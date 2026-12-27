@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.screens
 
+import dev.codaomni.android.ui.components.PaneAlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import dev.codaomni.shared.LikeSort
@@ -69,7 +69,7 @@ internal fun LikedLibraryHeader(library: AccountLibraryState, spec: LiquidGlassS
         library.recoverable.map { it.songKey }.filterTo(mutableSetOf()) { it in localKeys }.toSet()
     }
     var selected by remember { mutableStateOf(initial) }
-    AlertDialog(
+    PaneAlertDialog(
         onDismissRequest = { open = false },
         title = { Text("恢复旧版收藏") },
         text = {

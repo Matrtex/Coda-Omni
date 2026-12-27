@@ -26,8 +26,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -54,16 +54,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import dev.codaomni.android.LocalPane
 import dev.codaomni.android.ui.components.AnimatedEqualizerWave
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.QueueHeader
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
@@ -102,11 +107,11 @@ internal fun BoxScope.NowPlayingQueueOverlay(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxSize(0.82f)
-                .navigationBarsPadding()
+                .fillMaxSize(if (LocalPane.current.short) 1f else 0.82f)
+                .safeDrawingPadding()
                 .padding(horizontal = 10.dp, vertical = 10.dp)
                 .iosLiquidGlass(cornerRadius = 26.dp, tintAlpha = 0.94f, elevation = 24.dp, isLight = panel.isLight)
-                .background(Color(0xCC13151C), IosSquircleShape(26.dp))
+                .background(if (panel.isLight) panel.pageCanvas.copy(alpha = 0.80f) else Color(0xCC13151C), IosSquircleShape(26.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
@@ -156,108 +161,18 @@ internal fun ColumnScope.NowPlayingQueuePanel(
         }
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .pointerInput(Unit) {
-                var totalDy = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { totalDy = 0f },
-                    onVerticalDrag = { _, dy -> if (dy > 0) totalDy += dy },
-                    onDragEnd = { if (totalDy > 90f) onClose() },
-                )
-            }
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "待播队列",
-                color = panel.activeAccent,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+    QueueHeader(
+        "待播队列", queue.size, panel, loopModeLabel, onCycleLoopMode, onClearQueue,
+        CodaSfGlyph.ChevronDown, "收起队列", onClose,
+        Modifier.pointerInput(Unit) {
+            var totalDy = 0f
+            detectVerticalDragGestures(
+                onDragStart = { totalDy = 0f },
+                onVerticalDrag = { _, dy -> if (dy > 0) totalDy += dy },
+                onDragEnd = { if (totalDy > 90f) onClose() },
             )
-            Box(
-                modifier = Modifier
-                    .clip(IosSquircleShape(99.dp))
-                    .background(panel.activeAccent.copy(alpha = 0.14f))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = "${queue.size} 首",
-                    color = panel.activeAccent.copy(alpha = 0.86f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(IosSquircleShape(99.dp))
-                    .background(panel.activeAccent.copy(alpha = 0.12f))
-                    .clickable(onClick = onCycleLoopMode)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            ) {
-                Text(
-                    text = loopModeLabel,
-                    color = panel.activeAccent.copy(alpha = 0.90f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-            if (queue.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .clip(IosSquircleShape(99.dp))
-                        .background(panel.activeAccent.copy(alpha = 0.10f))
-                        .clickable(onClick = onClearQueue)
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        text = "清空",
-                        color = panel.secondaryInk,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(panel.activeAccent.copy(alpha = 0.14f))
-                    .clickable(onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.ChevronDown,
-                    tint = panel.activeAccent.copy(alpha = 0.90f),
-                    size = 15.dp,
-                    contentDescription = "收起队列",
-                )
-            }
-        }
-    }
+        },
+    )
 
     HorizontalDivider(color = panel.activeAccent.copy(alpha = 0.12f), thickness = 0.7.dp)
     Spacer(modifier = Modifier.height(6.dp))
@@ -388,7 +303,7 @@ private fun NowPlayingQueueRow(
             .clip(rowShape)
             .background(
                 when {
-                    isDragged -> Color(0xE6252836)
+                    isDragged -> if (panel.isLight) panel.surfaceCardBg else Color(0xE6252836)
                     isCurrent -> panel.activeAccent.copy(alpha = 0.18f)
                     else -> panel.activeAccent.copy(alpha = 0.06f)
                 },
@@ -462,7 +377,7 @@ private fun NowPlayingQueueRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (isCurrent) {
+                if (isCurrent && LocalPane.current.width >= 360.dp * LocalDensity.current.fontScale) {
                     Box(
                         modifier = Modifier
                             .clip(IosSquircleShape(99.dp))
@@ -489,7 +404,7 @@ private fun NowPlayingQueueRow(
             )
         }
 
-        if (song.durationMs > 0L) {
+        if (song.durationMs > 0L && LocalPane.current.width >= 360.dp * LocalDensity.current.fontScale) {
             Text(
                 text = MusicFormatters.formatDuration(song.durationMs),
                 color = panel.secondaryInk,
@@ -501,7 +416,8 @@ private fun NowPlayingQueueRow(
         // 拖动排序手柄（按住即刻上下拖动重排队列）
         Box(
             modifier = dragHandleModifier
-                .size(32.dp)
+                .semantics { contentDescription = "按住拖动排序" }
+                .size(48.dp)
                 .clip(CircleShape),
             contentAlignment = Alignment.Center,
         ) {
@@ -509,11 +425,10 @@ private fun NowPlayingQueueRow(
                 glyph = CodaSfGlyph.DragHandle,
                 tint = panel.activeAccent.copy(alpha = if (isDragged) 0.96f else 0.50f),
                 size = 16.dp,
-                contentDescription = "按住拖动排序",
             )
         }
 
-        IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+        IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
             Box(
                 modifier = Modifier
                     .size(21.dp)

@@ -47,6 +47,7 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.iosTactileClickable
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.pageBackground
 import dev.codaomni.android.ui.components.PlaylistGroupFilterBar
 import dev.codaomni.android.ui.components.PlaylistGroupSectionHeader
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
@@ -101,7 +102,8 @@ fun HomeCollectionScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(spec.pageCanvas)
+            .pageBackground(spec)
+            .padding(horizontal = HomeGutter)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),

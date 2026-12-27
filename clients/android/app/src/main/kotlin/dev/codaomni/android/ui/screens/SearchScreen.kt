@@ -3,8 +3,6 @@
 package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
-
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,8 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
-import dev.codaomni.android.ui.components.LoadingTail
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,11 +31,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
-import dev.codaomni.android.target
+import dev.codaomni.android.LocalPane
 import dev.codaomni.android.SearchSession
+import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.AlbumWallFilter
 import dev.codaomni.android.ui.components.HomeSectionHeader
 import dev.codaomni.android.ui.components.HorizontalAlbumRow
@@ -44,10 +45,12 @@ import dev.codaomni.android.ui.components.HorizontalArtistShelf
 import dev.codaomni.android.ui.components.InfiniteAlbumWall
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.LoadingTail
 import dev.codaomni.android.ui.components.PlatformFilterChipRow
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.TrackListSkeleton
+import dev.codaomni.android.ui.components.pageBackground
 import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.rememberPageTopInset
 import dev.codaomni.android.ui.components.rememberPersistentLazyListState
@@ -170,6 +173,36 @@ internal fun SearchScreen(
         if (wallVisible) spec.overAlbumWall() else spec
     }
 
+    val filters: @Composable () -> Unit = {
+        if (focused) {
+            SearchSuggestions(keyword, hotKeywords, localTracks, feedState, controls) { kw ->
+                if (!composing) {
+                    onKeywordChange(kw)
+                    submit(selectedSourceId)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        PlatformFilterChipRow(
+            authPlatforms = authPlatforms,
+            selectedSourceId = selectedSourceId,
+            spec = controls,
+            onSelectSource = { sid ->
+                onSelectSourceId(sid)
+                if (keyword.isNotBlank()) submit(sid)
+            },
+            persistKey = "search:platforms",
+            primarySource = feedState.primarySearchSource,
+            onSetPrimary = { id ->
+                feedState.setSearchPriority(id)
+                onShowToast(if (feedState.primarySearchSource.isEmpty()) "已取消搜索主源" else "已设为搜索主源")
+                if (session.submitted && selectedSourceId == "aggregate") submit(selectedSourceId)
+            },
+        )
+    }
+
     // 底层全幅通顶通边无限唱片墙 + 悬浮顶栏搜索胶囊 + 结果与详情叠加层
     Box(modifier = Modifier.fillMaxSize()) {
         if (wallVisible) {
@@ -190,7 +223,7 @@ internal fun SearchScreen(
                 )
             }
         } else if (!showWallBrowse) {
-            Box(modifier = Modifier.fillMaxSize().background(spec.pageCanvas))
+            Box(modifier = Modifier.fillMaxSize().pageBackground(spec))
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -222,167 +255,141 @@ internal fun SearchScreen(
                     },
                 )
 
-                if (focused) {
-                    SearchSuggestions(keyword, hotKeywords, localTracks, feedState, controls) { kw ->
-                        if (!composing) {
-                            onKeywordChange(kw)
-                            submit(selectedSourceId)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                PlatformFilterChipRow(
-                    authPlatforms = authPlatforms,
-                    selectedSourceId = selectedSourceId,
-                    spec = controls,
-                    onSelectSource = { sid ->
-                        onSelectSourceId(sid)
-                        if (keyword.isNotBlank()) submit(sid)
-                    },
-                    persistKey = "search:platforms",
-                    primarySource = feedState.primarySearchSource,
-                    onSetPrimary = { id ->
-                        feedState.setSearchPriority(id)
-                        onShowToast(if (feedState.primarySearchSource.isEmpty()) "已取消搜索主源" else "已设为搜索主源")
-                        if (session.submitted && selectedSourceId == "aggregate") submit(selectedSourceId)
-                    },
-                )
-            }
-
-            if (!showWallBrowse) {
-                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (streamingMore && hasResults) {
-                            LinearProgressIndicator(
-                                color = spec.foregroundInk.copy(alpha = 0.72f),
-                                trackColor = spec.surfaceCardBg,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .height(2.dp)
-                                    .clip(IosSquircleShape(99.dp)),
-                            )
-                        }
-                        if (!streamingMore && hasResults) Spacer(Modifier.height(10.dp))
-                        if (searching && !hasResults) {
+                if (!hasResults && LocalPane.current.height >= 132.dp) {
+                    Column(Modifier.padding(bottom = bottomInset).verticalScroll(rememberScrollState())) {
+                        filters()
+                        if (searching) {
                             TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
-                        } else if (!session.submitted) {
-                            Spacer(Modifier.height(8.dp))
-                        } else if (!hasResults) {
+                        } else if (session.submitted && !showWallBrowse) {
                             Text(
                                 text = if (failed) "加载失败，点按重试" else "暂无匹配结果，点按重新搜索",
                                 color = spec.secondaryInk,
                                 fontSize = 13.sp,
-                                modifier = Modifier.clickable { onSearch(selectedSourceId) }.padding(top = 18.dp, start = 4.dp),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().clickable { onSearch(selectedSourceId) }
+                                    .padding(vertical = 18.dp),
                             )
-                        } else {
-                            val isAggregate = selectedSourceId == "aggregate" || selectedSourceId == "library"
-                            val platformMap = remember(authPlatforms) { authPlatforms.associateBy { it.sourceId } }
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = bottomInset),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                if (session.playlists.isNotEmpty()) {
-                                    item(key = "search-playlists") { HomeSectionHeader("歌单", session.playlists.size.toString(), spec) {} }
-                                    itemsIndexed(session.playlists, key = { _, it -> "playlist-${it.playlistKey}" }) { _, playlist ->
-                                        Text(
-                                            "${playlist.name} · ${playlist.resolvedSourceName}",
-                                            color = spec.foregroundInk,
-                                            modifier = Modifier.fillMaxWidth().clickable {
-                                                focus.clearFocus()
-                                                if (!playlist.isCloud && store != null) {
-                                                    store.selected = playlist.id
-                                                    store.open = true
-                                                } else feedState.details.playlist(playlist)
-                                             }.padding(12.dp),
-                                        )
-                                    }
-                                }
-                                if (artistResults.isNotEmpty()) {
-                                    item(key = "search-artists") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            HomeSectionHeader("歌手", artistResults.size.toString(), spec) {
-                                                artistResults.firstOrNull()?.let { feedState.details.artist(it) }
-                                            }
-                                            HorizontalArtistShelf(
-                                                artists = artistResults,
-                                                isLight = isLight,
-                                                onOpenArtist = { ar -> feedState.details.artist(ar) },
-                                                persistKey = "search:shelf:artists",
-                                                platformLookup = platformMap,
-                                                showSourceBadge = isAggregate,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (albumResults.isNotEmpty()) {
-                                    item(key = "search-albums") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            HomeSectionHeader("专辑", albumResults.size.toString(), spec) {
-                                                albumResults.firstOrNull()?.let { feedState.details.album(it) }
-                                            }
-                                            HorizontalAlbumRow(
-                                                albums = albumResults,
-                                                activeAlbumKey = activePlaylistKey,
-                                                isPlaying = isPlaying,
-                                                isLight = isLight,
-                                                onOpenAlbum = { feedState.details.album(it) },
-                                                onPlayAlbum = { feedState.details.play(it.target()) },
-                                                persistKey = "search:shelf:albums",
-                                                platformLookup = platformMap,
-                                                showSourceBadge = isAggregate,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (results.isNotEmpty()) {
-                                    item(key = "search-songs-hdr") {
-                                        HomeSectionHeader("单曲", results.size.toString(), spec) {}
-                                    }
-                                    itemsIndexed(results, key = { _, song -> "sr-${song.songKey}" }) { idx, song ->
-                                        TrackItemRow(
-                                            song = song,
-                                            isActive = activeSongKey == song.songKey,
-                                            isPlaying = isPlaying,
-                                            isLight = isLight,
-                                            onPlay = { onPlayList(results, idx, null) },
-                                            onEnqueueNext = { onEnqueueNext(song) },
-                                            onOpenArtist = {
-                                                feedState.details.artist(
-                                                    song.sourceId,
-                                                    song.artistId,
-                                                    song.artistText.substringBefore('/').trim(),
-                                                )
-                                            },
-                                            showDivider = idx + 1 < results.size,
-                                            sourceBadge = platformMap[song.sourceId],
-                                            showSourceBadge = isAggregate,
-                                        )
-                                    }
-                                }
-                                if (streamingMore) item("search-tail") { LoadingTail(spec) }
-                                if (failed) item("search-retry") {
-                                    Text("部分内容未能加载，点按重试", Modifier.clickable { onSearch(selectedSourceId) },
-                                        color = spec.secondaryInk)
-                                }
-                            }
+                        } else if (showWallBrowse && wallAlbums.isEmpty() && !LocalPane.current.short) {
+                            Text(
+                                text = "轻点上方热门搜索词，或输入关键词检索单曲、歌手与专辑",
+                                textAlign = TextAlign.Center,
+                                lineHeight = 19.sp,
+                                color = spec.secondaryInk,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 18.dp),
+                            )
                         }
                     }
                 }
-            } else if (wallAlbums.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "轻点上方热门搜索词，或输入关键词检索单曲、歌手与专辑",
-                        color = spec.secondaryInk,
-                        fontSize = 13.sp,
-                    )
+            }
+
+            if (hasResults) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                    if (streamingMore) {
+                        LinearProgressIndicator(
+                            color = spec.foregroundInk.copy(alpha = 0.72f),
+                            trackColor = spec.surfaceCardBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .height(2.dp)
+                                .clip(IosSquircleShape(99.dp)),
+                        )
+                    }
+                    if (!streamingMore) Spacer(Modifier.height(10.dp))
+                    val isAggregate = selectedSourceId == "aggregate" || selectedSourceId == "library"
+                    val platformMap = remember(authPlatforms) { authPlatforms.associateBy { it.sourceId } }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = bottomInset),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item("search-filters") { Column { filters() } }
+                        if (session.playlists.isNotEmpty()) {
+                            item(key = "search-playlists") { HomeSectionHeader("歌单", session.playlists.size.toString(), spec) {} }
+                            itemsIndexed(session.playlists, key = { _, it -> "playlist-${it.playlistKey}" }) { _, playlist ->
+                                Text(
+                                    "${playlist.name} · ${playlist.resolvedSourceName}",
+                                    color = spec.foregroundInk,
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        focus.clearFocus()
+                                        if (!playlist.isCloud && store != null) {
+                                            store.selected = playlist.id
+                                            store.open = true
+                                        } else feedState.details.playlist(playlist)
+                                     }.padding(12.dp),
+                                )
+                            }
+                        }
+                        if (artistResults.isNotEmpty()) {
+                            item(key = "search-artists") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    HomeSectionHeader("歌手", artistResults.size.toString(), spec) {
+                                        artistResults.firstOrNull()?.let { feedState.details.artist(it) }
+                                    }
+                                    HorizontalArtistShelf(
+                                        artists = artistResults,
+                                        isLight = isLight,
+                                        onOpenArtist = { ar -> feedState.details.artist(ar) },
+                                        persistKey = "search:shelf:artists",
+                                        platformLookup = platformMap,
+                                        showSourceBadge = isAggregate,
+                                    )
+                                }
+                            }
+                        }
+                        if (albumResults.isNotEmpty()) {
+                            item(key = "search-albums") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    HomeSectionHeader("专辑", albumResults.size.toString(), spec) {
+                                        albumResults.firstOrNull()?.let { feedState.details.album(it) }
+                                    }
+                                    HorizontalAlbumRow(
+                                        albums = albumResults,
+                                        activeAlbumKey = activePlaylistKey,
+                                        isPlaying = isPlaying,
+                                        isLight = isLight,
+                                        onOpenAlbum = { feedState.details.album(it) },
+                                        onPlayAlbum = { feedState.details.play(it.target()) },
+                                        persistKey = "search:shelf:albums",
+                                        platformLookup = platformMap,
+                                        showSourceBadge = isAggregate,
+                                    )
+                                }
+                            }
+                        }
+                        if (results.isNotEmpty()) {
+                            item(key = "search-songs-hdr") {
+                                HomeSectionHeader("单曲", results.size.toString(), spec) {}
+                            }
+                            itemsIndexed(results, key = { _, song -> "sr-${song.songKey}" }) { idx, song ->
+                                TrackItemRow(
+                                    song = song,
+                                    isActive = activeSongKey == song.songKey,
+                                    isPlaying = isPlaying,
+                                    isLight = isLight,
+                                    onPlay = { onPlayList(results, idx, null) },
+                                    onEnqueueNext = { onEnqueueNext(song) },
+                                    onOpenArtist = {
+                                        feedState.details.artist(
+                                            song.sourceId,
+                                            song.artistId,
+                                            song.artistText.substringBefore('/').trim(),
+                                        )
+                                    },
+                                    showDivider = idx + 1 < results.size,
+                                    sourceBadge = platformMap[song.sourceId],
+                                    showSourceBadge = isAggregate,
+                                )
+                            }
+                        }
+                        if (streamingMore) item("search-tail") { LoadingTail(spec) }
+                        if (failed) item("search-retry") {
+                            Text("部分内容未能加载，点按重试", Modifier.clickable { onSearch(selectedSourceId) },
+                                color = spec.secondaryInk)
+                        }
+                    }
                 }
             }
         }

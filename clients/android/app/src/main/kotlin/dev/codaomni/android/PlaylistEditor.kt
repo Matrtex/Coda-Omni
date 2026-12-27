@@ -1,6 +1,7 @@
 // 通过系统文件选择器交换 JSON，在离线歌单中编辑、拖动和播放跨来源曲目。
 package dev.codaomni.android
 
+import dev.codaomni.android.ui.components.PaneAlertDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -13,13 +14,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.*
-import kotlinx.coroutines.*
 import kotlin.math.roundToInt
+import kotlinx.coroutines.*
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlaylistEditor(actions: LibraryActions) {
     val store = actions.store
@@ -78,13 +81,13 @@ internal fun PlaylistEditor(actions: LibraryActions) {
     fun play(list: LocalPlaylist, index: Int) {
         actions.nav.playback.playSongList(list.songs, index, "local:${list.id}")
     }
-    AlertDialog(
+    PaneAlertDialog(
         onDismissRequest = ::close,
         title = { Text(if (adding != null) "加入自建歌单" else current?.title ?: "自建歌单", maxLines = 2) },
         text = {
             Column {
                 if (current == null || adding != null) {
-                    Row {
+                    FlowRow {
                         TextButton(onClick = { editing = ""; title = "" }) { Text("新建") }
                         if (adding == null) {
                             TextButton(onClick = { openFile.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("导入") }
@@ -95,7 +98,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
                         }
                     }
                     if (lists.isEmpty()) Text("可混合收录不同平台的歌曲，离线也能编辑。")
-                    LazyColumn(Modifier.weight(1f, fill = false)) {
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
                         itemsIndexed(lists, key = { _, item -> item.id }) { index, list ->
                             EditorRow(list.title, "${list.songs.size} 首", index, { to ->
                                 store.edit { it.moved(index, to) }
@@ -113,7 +116,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
                         }
                     }
                 } else {
-                    Row {
+                    FlowRow {
                         TextButton(onClick = { editing = current.id; title = current.title }) { Text("重命名") }
                         TextButton(onClick = {
                             output = { PlaylistJson.encode(listOf(current)) }
@@ -122,7 +125,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
                     }
                     if (current.songs.isEmpty()) Text("点曲目旁的 ••• 或播放页红心，可添加歌曲。")
                     else TextButton(onClick = { play(current, 0) }) { Text("播放全部 · ${current.songs.size} 首") }
-                    LazyColumn(Modifier.weight(1f, fill = false)) {
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
                         itemsIndexed(current.songs, key = { _, song -> song.songKey }) { index, song ->
                             EditorRow(song.title, "${song.artistText} · ${song.sourceId}", index, { to ->
                                 update(current) { it.update(it.songs.moved(index, to)) }
@@ -141,7 +144,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
     )
     editing?.let { id ->
         val valid = title.isNotBlank() && lists.none { it.id != id && it.title.equals(title.trim(), true) }
-        AlertDialog(onDismissRequest = { editing = null }, title = { Text(if (id.isEmpty()) "新建歌单" else "重命名") },
+        PaneAlertDialog(onDismissRequest = { editing = null }, title = { Text(if (id.isEmpty()) "新建歌单" else "重命名") },
             text = {
                 OutlinedTextField(title, { title = it }, singleLine = true, isError = title.isNotBlank() && !valid,
                     label = { Text("歌单名称") })
@@ -160,7 +163,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
             })
     }
     deleting?.let { list ->
-        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除「${list.title}」？") },
+        PaneAlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除「${list.title}」？") },
             text = { Text("只移除此歌单，保留音频文件及其他收藏。") },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
             confirmButton = {
@@ -179,12 +182,13 @@ private fun EditorRow(
 ) {
     var delta by remember { mutableFloatStateOf(0f) }
     val onMove by rememberUpdatedState(move)
-    Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("≡", Modifier.width(32.dp).offset(y = with(androidx.compose.ui.platform.LocalDensity.current) { delta.toDp() }).pointerInput(index) {
+    val rowHeight = maxOf(64.dp, with(LocalDensity.current) { 46.sp.toDp() + 16.dp })
+    Row(Modifier.fillMaxWidth().height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+        Text("≡", Modifier.width(32.dp).offset(y = with(LocalDensity.current) { delta.toDp() }).pointerInput(index, rowHeight) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { delta = 0f }, onDragCancel = { delta = 0f },
                 onDragEnd = {
-                    val to = index + (delta / 64.dp.toPx()).roundToInt()
+                    val to = index + (delta / rowHeight.toPx()).roundToInt()
                     if (to != index) onMove(to)
                     delta = 0f
                 },

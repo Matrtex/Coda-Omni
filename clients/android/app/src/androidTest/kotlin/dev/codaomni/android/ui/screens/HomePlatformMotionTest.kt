@@ -3,18 +3,32 @@
 package dev.codaomni.android.ui.screens
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.codaomni.android.AppFeedState
+import dev.codaomni.android.storage.AndroidLocalStore
+import dev.codaomni.shared.SongModel
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,6 +38,35 @@ import kotlin.math.abs
 
 class HomePlatformMotionTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun shelvesReachSafeEndButLeaveTrailingSpaceAfterLastCard() {
+        rule.setContent {
+            val context = LocalContext.current
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.size(380.dp, 960.dp).padding(start = 12.dp, end = 24.dp)) {
+                    HomeScreen(
+                        feedState = remember { AppFeedState(AndroidLocalStore(context)) },
+                        homeListState = rememberLazyListState(), authPlatforms = emptyList(),
+                        localTracks = List(8) { SongModel("local-$it", title = "样本$it") },
+                        activeSongKey = null, activePlaylistKey = null, isPlaying = false, isLight = true,
+                        onSelectSource = {}, onRetry = {}, onPlayTracks = { _, _, _ -> },
+                        onEnqueueNext = {}, onOpenPlatforms = {}, onImportLocalAudio = {},
+                    )
+                }
+            }
+        }
+        val rows = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+        val editorial = rows[0]
+        val bounds = editorial.fetchSemanticsNode().boundsInRoot
+        assertEquals(30f, bounds.left, 0.5f)
+        assertEquals(356f, bounds.right, 0.5f)
+        assertEquals(bounds.left, rule.onNodeWithText("为你精选").fetchSemanticsNode().boundsInRoot.left, 0.5f)
+        editorial.performScrollToIndex(7)
+        val tail = editorial.fetchSemanticsNode().children.last().boundsInRoot
+        assertEquals(172f, tail.width, 0.5f)
+        assertEquals(20f, bounds.right - tail.right, 0.5f)
+    }
 
     @Test
     fun switchAndInterrupt() {

@@ -12,7 +12,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -27,13 +32,16 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 /** 全应用唯一液态玻璃深浅双套光学参数基准（1:1 对齐 Windows LiquidGlassMaterial.cs）。 */
@@ -70,6 +78,8 @@ data class LiquidGlassSpec(
     val trackBg: Color,
     val trackFill: Color,
 ) {
+    internal val pageTile by lazy { createPageTile() }
+
     companion object {
         /** 深色模式唯一参数：黑曜石画布 #0B0B0D、通透液态黑曜水晶、360° 零生硬白边。 */
         val Dark = LiquidGlassSpec(
@@ -143,6 +153,24 @@ data class LiquidGlassSpec(
     }
 }
 
+// 弹窗、输入框和菜单与主页面同步，避免深色模式下弹出默认浅色面板。
+@Composable
+internal fun CodaTheme(isLight: Boolean, content: @Composable () -> Unit) {
+    val spec = LiquidGlassSpec.of(isLight)
+    val colors = remember(spec) {
+        val scheme = if (isLight) lightColorScheme() else darkColorScheme()
+        scheme.copy(
+            primary = spec.primaryCtaBg, onPrimary = spec.primaryCtaFg,
+            surface = spec.pageCanvas, onSurface = spec.foregroundInk,
+            surfaceContainerHigh = if (isLight) spec.surfaceCardBg else Color(0xFF202126),
+            onSurfaceVariant = spec.secondaryInk, outline = spec.mutedInk,
+        )
+    }
+    MaterialTheme(colorScheme = colors) {
+        Surface(modifier = Modifier.fillMaxSize(), color = spec.pageCanvas, content = content)
+    }
+}
+
 /** 统一液态玻璃修饰符：存在实时取景宿主时执行 OriginOS 7 / iOS 26 深浅双模式全物理凸面折射着色器；独立卡片平滑回落。 */
 fun Modifier.iosLiquidGlass(
     cornerRadius: Dp = 99.dp,
@@ -150,6 +178,8 @@ fun Modifier.iosLiquidGlass(
     elevation: Dp = 10.dp,
     isLight: Boolean = false,
     pressGlow: Float = 0f,
+    blurRadius: Dp = LiquidGlassOpticalParams.blurRadiusDp(isLight),
+    endFadeWidth: Dp = 0.dp,
     pressGlowProvider: (() -> Float)? = null,
 ): Modifier = composed {
     val spec = LiquidGlassSpec.of(isLight)
@@ -177,6 +207,8 @@ fun Modifier.iosLiquidGlass(
         }
     }
 
+    // 无实时着色器时隔离磨砂背景，避免透明蒙版擦除下方页面。正常路径直接在着色器中收边。
+    val maskFallback = endFadeWidth > 0.dp && glassShader == null
     this
         .then(
             if (backdrop != null) {
@@ -194,8 +226,16 @@ fun Modifier.iosLiquidGlass(
             ambientColor = spec.shadowColor,
             spotColor = spec.shadowColor,
         )
-        .clip(shape)
+        .then(
+            if (maskFallback) Modifier.graphicsLayer {
+                this.shape = shape
+                clip = true
+                compositingStrategy = CompositingStrategy.Offscreen
+            } else Modifier.clip(shape),
+        )
         .drawBehind {
+            val fade = endFadeWidth.toPx().coerceIn(0f, size.width)
+            val rtl = layoutDirection == LayoutDirection.Rtl
             val radiusPx = minOf(cornerRadius.toPx(), minOf(size.width, size.height) / 2f)
             val resolvedGlow = pressGlowProvider?.invoke() ?: pressGlow
             val renderedLive = backdrop != null &&
@@ -205,6 +245,8 @@ fun Modifier.iosLiquidGlass(
                     backdrop = backdrop,
                     myOriginInRoot = myOriginInRoot,
                     cornerRadiusPx = radiusPx,
+                    blurRadiusPx = blurRadius.toPx(),
+                    endFadePx = if (rtl) -fade else fade,
                     spec = spec,
                     tintAlpha = tintAlpha,
                     pressGlow = resolvedGlow,
@@ -253,6 +295,18 @@ fun Modifier.iosLiquidGlass(
                         cornerRadius = CornerRadius(radiusPx, radiusPx),
                     )
                 }
+            }
+            if (maskFallback && fade > 0f) {
+                val edge = if (rtl) 0f else size.width
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0f to Color.Black, 0.25f to Color.Black.copy(alpha = 0.844f),
+                        0.5f to Color.Black.copy(alpha = 0.5f), 0.75f to Color.Black.copy(alpha = 0.156f),
+                        1f to Color.Transparent,
+                        startX = if (rtl) fade else edge - fade, endX = edge,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
             }
         }
 }

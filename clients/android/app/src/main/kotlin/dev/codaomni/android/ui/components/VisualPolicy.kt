@@ -1,6 +1,8 @@
 // 仅控制视觉装饰与进度采样，不改变后台媒体会话生命周期。
 package dev.codaomni.android.ui.components
 
+import android.app.ActivityManager
+import androidx.compose.ui.platform.LocalView
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
+internal val LocalRenderEffects = compositionLocalOf { true }
 internal val LocalMotion = compositionLocalOf { true }
 internal val LocalForeground = compositionLocalOf { true }
 internal val LocalGlassSpec = compositionLocalOf { LiquidGlassSpec.Dark }
@@ -28,6 +31,8 @@ internal val LocalGlassSpec = compositionLocalOf { LiquidGlassSpec.Dark }
 internal fun rememberVisualPolicy(): Pair<Boolean, Boolean> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val context = LocalContext.current
+    val view = LocalView.current
+    val lowRam = remember(context) { context.getSystemService(ActivityManager::class.java).isLowRamDevice }
     val power = remember(context) { context.getSystemService(PowerManager::class.java) }
     fun visible() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && power.isInteractive
     var foreground by remember { mutableStateOf(visible()) }
@@ -51,7 +56,7 @@ internal fun rememberVisualPolicy(): Pair<Boolean, Boolean> {
             context.unregisterReceiver(receiver)
         }
     }
-    return foreground to eco
+    return foreground to (eco || lowRam || !view.isHardwareAccelerated)
 }
 
 @Composable

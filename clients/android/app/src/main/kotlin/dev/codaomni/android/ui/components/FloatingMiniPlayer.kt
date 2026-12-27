@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -93,7 +95,7 @@ fun FloatingMiniPlayer(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val density = LocalDensity.current
-    val backdrop = LocalLiquidGlassBackdrop.current.takeIf { LocalMotion.current }
+    val backdrop = LocalLiquidGlassBackdrop.current
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
 
     val capsuleInteraction = remember { MutableInteractionSource() }
@@ -155,8 +157,8 @@ fun FloatingMiniPlayer(
         }
     }
 
-    val containerHeightDp = 64.dp
-    val capsuleHeightDp = 56.dp
+    val containerHeightDp = DockCapsuleEmbed * 2
+    val capsuleHeightDp = DockCapsuleHeight
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberGraphicsLayer() else null
     var lastBlurKey by remember { mutableStateOf("") }
@@ -213,8 +215,8 @@ fun FloatingMiniPlayer(
                     val rev = backdrop.revision
                     val relX = myOriginInRoot.x - backdrop.originInRoot.x
                     val relY = myOriginInRoot.y - backdrop.originInRoot.y
-                    val blurRadiusPx = (if (isLight) 10.dp else 11.5.dp).toPx()
-                    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(14)
+                    val blurRadiusPx = LiquidGlassOpticalParams.blurRadiusDp(isLight).toPx()
+                    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(16)
 
                     val blurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w.roundToInt()}x${h.roundToInt()}:${relX.roundToInt()},${relY.roundToInt()}:$isLight"
                     if (lastBlurKey != blurKey) {
@@ -226,12 +228,17 @@ fun FloatingMiniPlayer(
                         ).asComposeRenderEffect()
                         blurLayer.record(size = IntSize(w.roundToInt() + bleedPx * 2, h.roundToInt() + bleedPx * 2)) {
                             drawRect(color = spec.pageCanvas)
-                            translate(left = bleedPx - relX, top = bleedPx - relY) {
-                                drawLayer(backdrop.layer)
+                            // 先排除中线以下的内容，避免高斯核把已滚出可见区的封面带回上半部。
+                            clipRect(bottom = bleedPx + cy) {
+                                translate(left = bleedPx - relX, top = bleedPx - relY) {
+                                    drawLayer(backdrop.layer)
+                                }
                             }
                         }
                     }
 
+                    val canvas = spec.pageCanvas
+                    capsuleShader.setFloatUniform("uDockCanvas", canvas.red, canvas.green, canvas.blue, 1f)
                     capsuleShader.setFloatUniform("uSize", w, h)
                     capsuleShader.setFloatUniform("uPillCenter", pillCx, cy)
                     capsuleShader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
@@ -240,12 +247,12 @@ fun FloatingMiniPlayer(
                     capsuleShader.setFloatUniform("uTension", liquidTension)
                     capsuleShader.setFloatUniform("uFlowDir", flowDir)
                     capsuleShader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
-                    capsuleShader.setFloatUniform("uTintAlpha", if (isLight) 0.26f else 0.24f)
-                    capsuleShader.setFloatUniform("uSaturation", if (isLight) 1.32f else 1.38f)
+                    capsuleShader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(isLight))
+                    capsuleShader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
                     capsuleShader.setFloatUniform("uPxPerDp", this.density)
-                    capsuleShader.setFloatUniform("uBevelPx", 7.5.dp.toPx())
-                    capsuleShader.setFloatUniform("uRefractPx", 6.5.dp.toPx())
-                    capsuleShader.setFloatUniform("uDispersionPx", 0.75.dp.toPx())
+                    capsuleShader.setFloatUniform("uBevelPx", LiquidGlassOpticalParams.bevelDp.toPx())
+                    capsuleShader.setFloatUniform("uRefractPx", LiquidGlassOpticalParams.refractDp(isLight).toPx())
+                    capsuleShader.setFloatUniform("uDispersionPx", LiquidGlassOpticalParams.dispersionDp.toPx())
                     capsuleShader.setFloatUniform("uPressGlow", pressGlow)
 
                     lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
@@ -259,17 +266,36 @@ fun FloatingMiniPlayer(
                     }
                     drawLayer(lensLayer)
                 } else {
-                    val fillBrush = Brush.verticalGradient(listOf(spec.fallbackFillTop, spec.fallbackFillBottom))
+                    val fillBrush = Brush.verticalGradient(
+                        0f to spec.fallbackFillTop,
+                        0.5f to spec.fallbackFillBottom.copy(alpha = 0.30f),
+                        1f to spec.fallbackFillBottom.copy(alpha = 0.30f),
+                        startY = cy - pillHalfH,
+                        endY = cy + pillHalfH,
+                    )
                     drawRoundRect(
                         brush = fillBrush,
                         topLeft = Offset(pillCx - pillHalfW, cy - pillHalfH),
                         size = Size(pillHalfW * 2f, pillHalfH * 2f),
                         cornerRadius = CornerRadius(pillHalfH, pillHalfH),
                     )
+                    if (isLight) {
+                        val inset = 0.35.dp.toPx()
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = 0.11f),
+                            topLeft = Offset(pillCx - pillHalfW + inset, cy - pillHalfH + inset),
+                            size = Size((pillHalfW - inset) * 2, (pillHalfH - inset) * 2),
+                            cornerRadius = CornerRadius(pillHalfH - inset),
+                            style = Stroke(inset * 2),
+                        )
+                    }
                 }
             },
         contentAlignment = Alignment.CenterEnd,
     ) {
+        val emptyCompact = song == null && (maxWidth < 340.dp || density.fontScale > 1.45f)
+        val buttonSize = ((maxWidth - 120.dp) / 4).coerceIn(36.dp, 48.dp)
+        val buttonCount = if (emptyCompact) 2 else 4
         val fullWidthPx = with(density) { maxWidth.toPx() }
         val capsulePx = with(density) { capsuleHeightDp.toPx() }
         val padCollapsedPx = with(density) { 8.dp.toPx() }
@@ -313,7 +339,7 @@ fun FloatingMiniPlayer(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxWidth()
-                    .padding(start = 60.dp, end = 140.dp)
+                    .padding(start = 56.dp, end = buttonSize * buttonCount + 8.dp)
                     .graphicsLayer {
                         val raw = leadState.value
                         val p = raw.coerceIn(0f, 1f)
@@ -331,7 +357,7 @@ fun FloatingMiniPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
+                if (density.fontScale <= 1.45f) Text(
                     text = song?.artistText ?: "轻点主页曲目开始聆听",
                     color = spec.mutedInk,
                     fontSize = 11.sp,
@@ -357,7 +383,7 @@ fun FloatingMiniPlayer(
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onTogglePlay, enabled = expanded, modifier = Modifier.size(36.dp)) {
+                if (!emptyCompact) IconButton(onClick = onTogglePlay, enabled = expanded, modifier = Modifier.size(buttonSize)) {
                     if (isLoading && song != null) {
                         CircularProgressIndicator(
                             color = spec.foregroundInk,
@@ -373,7 +399,7 @@ fun FloatingMiniPlayer(
                         )
                     }
                 }
-                IconButton(onClick = onNext, enabled = expanded, modifier = Modifier.size(34.dp)) {
+                if (!emptyCompact) IconButton(onClick = onNext, enabled = expanded, modifier = Modifier.size(buttonSize)) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.Forward,
                         contentDescription = "下一首",
@@ -381,7 +407,7 @@ fun FloatingMiniPlayer(
                         size = 19.dp,
                     )
                 }
-                IconButton(onClick = onOpenQueue, enabled = expanded, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onOpenQueue, enabled = expanded, modifier = Modifier.size(buttonSize)) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.Queue,
                         contentDescription = "播放列表",
@@ -389,7 +415,7 @@ fun FloatingMiniPlayer(
                         size = 17.dp,
                     )
                 }
-                IconButton(onClick = onToggleExpanded, enabled = expanded, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onToggleExpanded, enabled = expanded, modifier = Modifier.size(buttonSize)) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.ChevronRight,
                         contentDescription = "收起播放胶囊",

@@ -10,12 +10,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,12 +38,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.ArtistHeader
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
@@ -49,6 +61,7 @@ import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.TrackListSkeleton
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.pageBackground
 import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
@@ -92,7 +105,7 @@ fun AlbumDetailScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(spec.pageCanvas)
+            .pageBackground(spec)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -154,6 +167,7 @@ fun AlbumDetailScreen(
                             ) {
                                 Text(
                                     text = artistName,
+                                    modifier = Modifier.weight(1f, fill = false),
                                     color = spec.activeAccent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
@@ -174,20 +188,7 @@ fun AlbumDetailScreen(
                         }
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DetailPlayAllChip(enabled = tracks.isNotEmpty(), spec = spec, modifier = Modifier.weight(1f)) { onPlayTracks(tracks, 0) }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(IosSquircleShape(99.dp))
-                            .background(spec.secondaryCtaBg)
-                            .clickable(enabled = tracks.isNotEmpty()) { onAddAllToQueue(tracks) }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("加入队列", color = spec.secondaryCtaFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
-                    }
-                }
+                DetailActions(tracks.isNotEmpty(), spec, { onPlayTracks(tracks, 0) }, { onAddAllToQueue(tracks) })
             }
         }
 
@@ -251,10 +252,6 @@ fun ArtistDetailScreen(
     val context = LocalContext.current
     val spec = LiquidGlassSpec.of(isLight)
     val setImmersiveHero = LocalImmersiveHeroSetter.current
-    DisposableEffect(setImmersiveHero) {
-        setImmersiveHero?.invoke(true)
-        onDispose { setImmersiveHero?.invoke(false) }
-    }
 
     val displayName = detail?.name?.ifBlank { artistName } ?: artistName
     val followKey = detail?.let { "${it.sourceId}:${it.id.ifBlank { displayName }}" } ?: displayName
@@ -270,12 +267,35 @@ fun ArtistDetailScreen(
     SyncLiquidGlassScroll(listState)
     val bottomInset = rememberPageBottomInset()
     val visibleSongs = hotSongs.take(8)
+    val bars = WindowInsets.statusBars
+    val density = LocalDensity.current
+    // 头图下段已溶入页面，系统栏进入这一区域时切回页面配色。
+    val threshold = with(density) { (ArtistPortraitHeight * 0.84f).roundToPx() } - bars.getTop(density)
+    val portrait by remember(listState, threshold) {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < threshold }
+    }
+    DisposableEffect(setImmersiveHero, portrait) {
+        setImmersiveHero?.invoke(if (portrait) ArtistHeader.Portrait else ArtistHeader.List)
+        onDispose { setImmersiveHero?.invoke(ArtistHeader.Hidden) }
+    }
 
     LazyColumn(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(spec.pageCanvas)
+            .pageBackground(spec)
+            .drawWithCache {
+                val inset = bars.getTop(this).toFloat()
+                val height = inset + 24.dp.toPx()
+                val tint = if (portrait) Color.Black.copy(alpha = 0.52f) else spec.pageCanvas
+                val shade = Brush.verticalGradient(
+                    0f to tint, (inset / height) to tint, 1f to tint.copy(alpha = 0f), endY = height,
+                )
+                onDrawWithContent {
+                    drawContent()
+                    if (inset > 0f) drawRect(shade, size = Size(size.width, height))
+                }
+            }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -430,7 +450,7 @@ fun ArtistDetailScreen(
 }
 
 @Composable
-private fun DetailBackHeader(label: String, spec: LiquidGlassSpec, isLight: Boolean, onBack: () -> Unit) {
+internal fun DetailBackHeader(label: String, spec: LiquidGlassSpec, isLight: Boolean, onBack: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -455,23 +475,31 @@ private fun DetailBackHeader(label: String, spec: LiquidGlassSpec, isLight: Bool
 }
 
 @Composable
-private fun DetailPlayAllChip(
+internal fun DetailActions(
     enabled: Boolean,
     spec: LiquidGlassSpec,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+    play: () -> Unit,
+    enqueue: () -> Unit,
 ) {
-    Row(
-        modifier = modifier
-            .clip(IosSquircleShape(99.dp))
-            .background(spec.primaryCtaBg)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.primaryCtaFg, size = 13.dp)
-        Spacer(modifier = Modifier.width(6.dp))
-        Text("播放全部", color = spec.primaryCtaFg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (primary in listOf(true, false)) {
+            val tint = if (primary) spec.primaryCtaFg else spec.secondaryCtaFg
+            Row(
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+                    .clip(IosSquircleShape(99.dp))
+                    .background(if (primary) spec.primaryCtaBg else spec.secondaryCtaBg)
+                    .clickable(enabled = enabled, onClick = if (primary) play else enqueue)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                if (primary) {
+                    CodaSfIcon(glyph = CodaSfGlyph.Play, tint = tint, size = 13.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(if (primary) "播放全部" else "加入队列", color = tint, fontSize = 13.sp,
+                    fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium)
+            }
+        }
     }
 }

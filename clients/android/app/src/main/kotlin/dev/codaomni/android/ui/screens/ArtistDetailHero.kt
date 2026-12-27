@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.screens
 
+import dev.codaomni.android.ui.components.LocalMotion
 import android.content.Context
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -37,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,6 +78,8 @@ import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.ArtistDetailModel
 
+internal val ArtistPortraitHeight = 420.dp
+
 private const val FOLLOW_PREFS_NAME = "coda_omni_followed_artists"
 private const val FOLLOW_PREFS_KEY = "artist_keys"
 
@@ -117,6 +119,7 @@ internal fun ArtistDetailHeroCard(
     onToggleFollow: () -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val allowBlur = LocalMotion.current
     val heroBgLayer = rememberGraphicsLayer()
     val heroBackdropHost = remember(heroBgLayer) { LiquidGlassBackdropHost(heroBgLayer) }
 
@@ -152,7 +155,7 @@ internal fun ArtistDetailHeroCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(420.dp)
+            .height(ArtistPortraitHeight)
             .background(spec.pageCanvas)
             .clipToBounds(),
     ) {
@@ -191,7 +194,7 @@ internal fun ArtistDetailHeroCard(
                             scaleX = 1.18f
                             scaleY = 1.18f
                             alpha = 0.72f
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            if (allowBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                 renderEffect = RenderEffect.createBlurEffect(36f, 36f, Shader.TileMode.CLAMP)
                                     .asComposeRenderEffect()
                             }

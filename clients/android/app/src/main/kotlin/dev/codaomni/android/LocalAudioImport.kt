@@ -1,10 +1,10 @@
 // 通过系统文档选择器分别申请音频文件或同目录歌词的只读访问。
 package dev.codaomni.android
 
+import dev.codaomni.android.ui.components.PaneAlertDialog
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,7 +51,7 @@ internal fun rememberAudioImport(playback: PlaybackCoordinator, add: (List<SongM
         }
     }
     if (choosing) {
-        AlertDialog(
+        PaneAlertDialog(
             onDismissRequest = { choosing = false },
             title = { Text("导入本机音频") },
             text = { Text("选择文件夹可读取同目录的同名歌词。选择音频文件时仅读取文件内的歌词。") },

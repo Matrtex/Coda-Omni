@@ -22,7 +22,6 @@ import dev.codaomni.shared.PackageProgress
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.OutlinedTextField
@@ -224,7 +223,7 @@ fun PluginHubCatalogCard(
     }
 
     pendingDownloadAction?.let { action ->
-        AlertDialog(
+        PaneAlertDialog(
             onDismissRequest = { pendingDownloadAction = null },
             title = { Text("第三方社区扩展确认") },
             text = {

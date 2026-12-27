@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.OutlinedTextField
@@ -87,7 +86,7 @@ internal fun LxScriptSection(
         Button({ confirm = true }, enabled = !busy && code.isNotBlank(), colors = colors) { Text("导入脚本") }
     }
     if (notice.isNotEmpty()) Text(notice, color = spec.secondaryInk)
-    if (confirm) AlertDialog(
+    if (confirm) PaneAlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("在$target 执行第三方脚本？") },
         text = { Text("脚本可访问网络和曲目信息。请只安装可信来源提供的脚本。") },

@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -82,7 +82,7 @@ internal fun AlbumSearchBar(
                 cursorBrush = SolidColor(spec.foregroundInk),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.weight(1f).height(48.dp).onFocusChanged { onFocus(it.isFocused) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged { onFocus(it.isFocused) },
                 decorationBox = { innerTextField ->
                     Row(
                         modifier = Modifier.padding(start = 14.dp, end = 8.dp),
@@ -128,7 +128,7 @@ internal fun AlbumSearchBar(
         if (keyword.isNotBlank()) {
             Box(
                 modifier = Modifier
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .clip(inputShape)
                     .background(spec.primaryCtaBg)
                     .clickable(onClick = onSearch)

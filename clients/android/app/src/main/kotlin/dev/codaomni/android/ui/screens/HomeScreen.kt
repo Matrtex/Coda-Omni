@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +43,13 @@ import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.SongModel
+
+internal val HomeGutter = 18.dp
+
+// 首页横向列表一直延伸到安全区末端。只有非横滚行需要固定的尾侧边距。
+private fun LazyListScope.insetItem(key: String, content: @Composable () -> Unit) {
+    item(key = key) { Box(Modifier.padding(end = HomeGutter)) { content() } }
+}
 
 @Composable
 fun HomeScreen(
@@ -101,11 +110,11 @@ fun HomeScreen(
     // 详情与分组全屏均采用叠加层：主页纵向及全部横向货架状态 100% 保活，返回零重刷
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-        state = homeListState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = scrollPadding,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+            state = homeListState,
+            modifier = Modifier.fillMaxSize().padding(start = HomeGutter),
+            contentPadding = scrollPadding,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         // 无数据和刷新时仍保留同一个选择条，进度线只占用标签下方原有的间距。
         if (railSpecs.size > 1) {
             item(key = "platform-rail") {
@@ -120,36 +129,37 @@ fun HomeScreen(
                         LinearProgressIndicator(
                             color = spec.foregroundInk.copy(alpha = 0.72f),
                             trackColor = spec.surfaceCardBg,
-                            modifier = Modifier.fillMaxWidth().offset(y = 40.dp).height(2.dp).clip(IosSquircleShape(99.dp)),
+                            modifier = Modifier.padding(end = HomeGutter).fillMaxWidth()
+                                .offset(y = 40.dp).height(2.dp).clip(IosSquircleShape(99.dp)),
                         )
                     }
                 }
             }
         }
         if (selectedSourceId == "aggregate") {
-            item(key = "home-local") {
+            insetItem(key = "home-local") {
                 TextButton(onClick = onImportLocalAudio) {
                     Text("导入本机音乐", color = spec.foregroundInk)
                 }
             }
         }
         if (feedState.home.failed) {
-            item(key = "home-retry") {
+            insetItem(key = "home-retry") {
                 TextButton(onClick = onRetry) { Text("部分推荐加载失败，点此重试", color = spec.foregroundInk) }
             }
         }
         if (feedState.library.syncing || loadingFeed) {
-            item(key = "home-library-sync") {
+            insetItem(key = "home-library-sync") {
                 LibrarySyncStatus(true, spec, loading = authPlatforms.none { it.enabled && it.loggedIn && it.hasLibrary })
             }
         }
         if (loadingFeed && !hasAnyContent) {
-            item(key = "home-loading") {
+            insetItem(key = "home-loading") {
                 HomeFeedSkeleton(isLight = isLight)
             }
         } else {
             if (!hasAnyContent) {
-                item(key = "home-empty") {
+                insetItem(key = "home-empty") {
                     HomeEmptyStateCard(
                         hasInstalledPlatforms = authPlatforms.isNotEmpty(),
                         isLight = isLight,
@@ -252,29 +262,31 @@ fun HomeScreen(
 
                 if (visibleTracks.isNotEmpty()) {
                     val previewPicks = visibleTracks.take(6)
-                    item(key = "picks-header") {
+                    insetItem(key = "picks-header") {
                         HomeSectionHeader("为你挑选", if (visibleTracks.size > 6) visibleTracks.size.toString() else null, spec) {
                             openedSection = HomeCollectionSection.PICKS
                         }
                     }
 
                     itemsIndexed(previewPicks, key = { idx, song -> "pick-${song.songKey}-$idx" }) { idx, song ->
-                        TrackItemRow(
-                            song = song,
-                            isActive = activeSongKey == song.songKey,
-                            isPlaying = isPlaying,
-                            isLight = isLight,
-                            onPlay = { onPlayTracks(visibleTracks, idx, null) },
-                            onEnqueueNext = { onEnqueueNext(song) },
-                            onOpenArtist = {
-                                feedState.details.artist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
-                            },
-                            showDivider = idx + 1 < previewPicks.size,
-                        )
+                        Box(Modifier.padding(end = HomeGutter)) {
+                            TrackItemRow(
+                                song = song,
+                                isActive = activeSongKey == song.songKey,
+                                isPlaying = isPlaying,
+                                isLight = isLight,
+                                onPlay = { onPlayTracks(visibleTracks, idx, null) },
+                                onEnqueueNext = { onEnqueueNext(song) },
+                                onOpenArtist = {
+                                    feedState.details.artist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
+                                },
+                                showDivider = idx + 1 < previewPicks.size,
+                            )
+                        }
                     }
 
                     if (visibleTracks.size > previewPicks.size) {
-                        item(key = "picks-more-cta") {
+                        insetItem(key = "picks-more-cta") {
                             HomeMoreSectionFooter(
                                 label = "查看全部 ${visibleTracks.size} 首精选推荐",
                                 spec = spec,

@@ -2,6 +2,10 @@
 
 package dev.codaomni.android.ui.components
 
+import dev.codaomni.android.LocalPane
+import androidx.compose.foundation.layout.safeDrawing
+import dev.codaomni.android.hidePageHeader
+import androidx.compose.ui.platform.LocalDensity
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -9,8 +13,6 @@ import android.os.Build
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +40,17 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+/** 深浅双模式与播放胶囊同步的统一液态玻璃光学参数基准。 */
+internal object LiquidGlassOpticalParams {
+    fun blurRadiusDp(isLight: Boolean): Dp = if (isLight) 7.5.dp else 12.dp
+    fun tintAlpha(isLight: Boolean, requested: Float = 0.52f): Float =
+        if (isLight) (0.44f + requested * 0.28f).coerceIn(0.58f, 0.78f) else 0.25f
+    const val saturation: Float = 1.35f
+    val bevelDp: Dp = 7.5.dp
+    fun refractDp(isLight: Boolean): Dp = if (isLight) 8.dp else 6.5.dp
+    val dispersionDp: Dp = 0.75.dp
+}
+
 /** 实时液态玻璃背景取景宿主：由主壳页面层或播放页背景层录制，供悬浮胶囊与控制球实时取景折射（零自递归、零空闲重绘）。 */
 @Stable
 class LiquidGlassBackdropHost(val layer: GraphicsLayer) {
@@ -57,8 +70,9 @@ val LocalLiquidGlassBackdrop = staticCompositionLocalOf<LiquidGlassBackdropHost?
 /** 向页面内部滚动列表提供的轻通知句柄（仅触发悬浮玻璃重采样，不暴露取景绘制能力）。 */
 val LocalBackdropScrollNotifier = staticCompositionLocalOf<(() -> Unit)?> { null }
 
-/** 控制主壳进入全幅通顶无边距沉浸模式（用于歌手详情页通顶大屏，自动隐藏顶部页面标题栏并放开左右边距）。 */
-val LocalImmersiveHeroSetter = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
+// 歌手页头图滚出后仍隐藏主标题，只切换状态栏的图标和底色。
+internal enum class ArtistHeader { Hidden, Portrait, List }
+internal val LocalImmersiveHeroSetter = staticCompositionLocalOf<((ArtistHeader) -> Unit)?> { null }
 
 /** 将 LazyColumn 滚动与布局变化实时同步至悬浮液态玻璃取景器（零重组、仅在滚动帧触发）。 */
 @Composable
@@ -85,11 +99,18 @@ fun rememberPageScrollPadding(extraTop: Dp = 68.dp, extraBottom: Dp = 12.dp): Pa
     PaddingValues(top = rememberPageTopInset(extraTop), bottom = rememberPageBottomInset(extraBottom))
 
 @Composable
-fun rememberPageTopInset(extraTop: Dp = 68.dp): Dp =
-    WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + extraTop
+fun rememberPageTopInset(extraTop: Dp = 68.dp): Dp {
+    val density = LocalDensity.current
+    val top = (WindowInsets.safeDrawing.getTop(density) - LocalPane.current.margins.getTop(density)).coerceAtLeast(0)
+    return with(density) { top.toDp() } + if (hidePageHeader()) 4.dp else extraTop
+}
 
 @Composable
-fun rememberPageBottomInset(extraBottom: Dp = 12.dp): Dp = LocalPageDockHeight.current + extraBottom
+fun rememberPageBottomInset(extraBottom: Dp = 12.dp): Dp {
+    val dock = LocalPageDockHeight.current
+    // 有底栏时内容直接延伸到导航栏上沿，让播放胶囊上半部能取景到模糊内容；无底栏时保留呼吸感。
+    return if (dock > 0.dp) dock else extraBottom
+}
 
 /** 将普通 ScrollState 滚动同步至悬浮液态玻璃取景器。 */
 @Composable
@@ -102,11 +123,18 @@ fun SyncLiquidGlassScroll(scrollState: ScrollState) {
     }
 }
 
-// OriginOS 7 / iOS 26 物理液态玻璃统一 AGSL 着色器：
-// 1. 紧凑外缘光学倒角折射（仅外缘 7dp 真实透镜弯曲 + 极细晶边微色散，中腹 80% 保持文字区绝对通透清晰）
-// 2. OriginOS 7 动态透彩三层着色（彩色通透增艳 + 像素级局部亮度自适应防误读）
-// 3. 物理级 1dp 纤锐 45° 斜角边缘光（彻底消除宽糊亮雾带与整条顶面白杠）
+// 抽屉和胶囊共用同一套亮度补偿与边缘阴影。
+internal const val LIGHT_GLASS_AGSL = """
+    float3 lightGlass(float3 rgb, float luma, float tint, float edgeDp) {
+        // 深色封面上增加遮光，亮部保留透色。只在窄边缘压暗以衬托高光。
+        float veil = clamp(tint + 0.18 * (1.0 - luma), 0.58, 0.84);
+        float shade = (1.0 - smoothstep(0.0, 1.5, edgeDp)) * 0.065;
+        return mix(rgb, float3(0.960, 0.968, 0.980), veil) - float3(shade);
+    }
+"""
+
 internal const val ORIGIN_LIQUID_GLASS_AGSL = """
+    $LIGHT_GLASS_AGSL
     uniform shader uInput;
     uniform float2 uSize;
     uniform float uRadius;
@@ -118,6 +146,7 @@ internal const val ORIGIN_LIQUID_GLASS_AGSL = """
     uniform float uTintAlpha;
     uniform float uSaturation;
     uniform float uPressGlow;
+    uniform float uEndFadePx;
 
     float pillSdf(float2 p, float2 innerHalf, float r) {
         float2 q = abs(p) - innerHalf;
@@ -159,30 +188,21 @@ internal const val ORIGIN_LIQUID_GLASS_AGSL = """
         rgb = clamp(mix(float3(luma), rgb, satBoost), 0.0, 1.0);
 
         if (uIsLight > 0.5) {
-            // 浅色晶透玻璃：清澈通透（告别浑浊灰白膜），暗底经过时温和提亮护字
-            float adaptiveVeil = clamp(0.54 + uTintAlpha + 0.08 * (1.0 - luma), 0.78, 0.90);
-            float3 crystalTint = float3(0.968, 0.974, 0.986);
-            rgb = mix(rgb, crystalTint, adaptiveVeil);
-            // 最外缘 1.2dp 极轻玻璃厚度收敛，白底上轮廓自然独立
-            float rimShade = smoothstep(1.4 * uPxPerDp, 0.0, edgeDistPx) * 0.05;
-            rgb -= float3(rimShade);
+            rgb = lightGlass(rgb, luma, uTintAlpha, edgeDistPx / uPxPerDp);
         } else {
-            // 深色液态水晶：保留背后多彩封面鲜活透出，仅在背后高亮时柔和压暗护字
-            float adaptiveShade = clamp(0.56 + uTintAlpha + 0.08 * smoothstep(0.32, 0.88, luma), 0.78, 0.90);
+            // 深色液态水晶：与浅色模式和播放胶囊共享统一光学参数基准
+            float adaptiveShade = clamp(0.55 + uTintAlpha + 0.08 * smoothstep(0.32, 0.88, luma), 0.78, 0.90);
             float3 obsidianTint = float3(0.050, 0.055, 0.070);
             rgb = mix(rgb, obsidianTint, adaptiveShade);
             rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
         }
 
-        // 纤锐物理级 1dp 边缘光（仅贴外沿 0.15~1.25dp，聚焦 45° 左上与右下弧面，告别宽糊顶边亮带！）
+        // 统一柔和边缘光（深浅双模式与播放胶囊同步，无孤立亮斑）
         float crispRim = smoothstep(1.35 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);
         float2 lightDir = normalize(float2(-0.74, -0.67));
-        float cornerTopLeft = pow(max(dot(n, lightDir), 0.0), 5.0);
-        float cornerBotRight = pow(max(dot(n, -lightDir), 0.0), 6.0);
-        // 极微全周切角基底（让曲线连贯但绝不形成白边）+ 45° 宝石切面斜角高光
-        float specularMask = cornerTopLeft * 0.88 + cornerBotRight * 0.48;
-        float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.45 + 0.22, 0.0, 1.0), 0.55);
-        float rimPower = (uIsLight > 0.5) ? 0.36 : 0.22;
+        float specularMask = 0.16 + pow(max(dot(n, lightDir), 0.0), 3.4) * 0.52 + pow(max(dot(n, -lightDir), 0.0), 4.0) * 0.22;
+        float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.30 + 0.18, 0.0, 1.0), 0.45);
+        float rimPower = (uIsLight > 0.5 ? 0.36 : 0.22);
         rgb += envLight * (crispRim * specularMask * rimPower);
 
         // OriginOS 7 点触弥散光反馈
@@ -196,7 +216,13 @@ internal const val ORIGIN_LIQUID_GLASS_AGSL = """
         float noise = fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
         rgb = clamp(rgb + float3(noise * 0.010), 0.0, 1.0);
 
-        return half4(rgb, 1.0);
+        // 预乘透明度让磨砂、折射和高光一起过渡到下层，不在边界残留白线。
+        float opacity = 1.0;
+        if (uEndFadePx != 0.0) {
+            float edge = uEndFadePx > 0.0 ? uSize.x - fragCoord.x : fragCoord.x;
+            opacity = smoothstep(0.0, abs(uEndFadePx), edge);
+        }
+        return half4(rgb * opacity, opacity);
     }
 """
 
@@ -205,6 +231,8 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
     backdrop: LiquidGlassBackdropHost,
     myOriginInRoot: Offset,
     cornerRadiusPx: Float,
+    blurRadiusPx: Float,
+    endFadePx: Float,
     spec: LiquidGlassSpec,
     tintAlpha: Float,
     pressGlow: Float,
@@ -223,13 +251,12 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
     val relX = myOriginInRoot.x - backdrop.originInRoot.x
     val relY = myOriginInRoot.y - backdrop.originInRoot.y
 
-    // OriginOS 7 轻透空间模糊（仅在底层页面滚动或几何变动时重录模糊层，按压/动画帧直接复用缓存零重糊）
-    val blurRadiusPx = (if (spec.isLight) 10.dp else 11.5.dp).toPx()
-    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(14)
+    // 统一液态玻璃空间模糊（与播放胶囊同步，仅在底层页面滚动或几何变动时重录）
+    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(16)
     val blurW = w + bleedPx * 2
     val blurH = h + bleedPx * 2
 
-    val nextBlurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w}x${h}:${relX.roundToInt()},${relY.roundToInt()}:${spec.isLight}"
+    val nextBlurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w}x${h}:${relX.roundToInt()},${relY.roundToInt()}:${spec.isLight}:$blurRadiusPx"
     if (blurCacheKey == null || blurCacheKey.value != nextBlurKey) {
         blurCacheKey?.value = nextBlurKey
         blurLayer.renderEffect = RenderEffect.createBlurEffect(
@@ -248,24 +275,20 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glassShader != null) {
         val minDimDp = minOf(size.width, size.height) / density
         val dimScale = (minDimDp / 52f).coerceIn(0.45f, 1.12f)
-        val bevelPx = (7.5f * dimScale).dp.toPx().coerceAtLeast(6f)
-        val refractPx = (6.5f * dimScale).dp.toPx()
-        val dispersionPx = (0.75f * dimScale).dp.toPx()
-        val baseTint = if (spec.isLight) {
-            (0.18f + tintAlpha * 0.14f).coerceIn(0.18f, 0.34f)
-        } else {
-            (0.16f + tintAlpha * 0.18f).coerceIn(0.16f, 0.35f)
-        }
+        val bevelPx = (LiquidGlassOpticalParams.bevelDp.value * dimScale).dp.toPx().coerceAtLeast(6f)
+        val refractPx = (LiquidGlassOpticalParams.refractDp(spec.isLight).value * dimScale).dp.toPx()
+        val dispersionPx = (LiquidGlassOpticalParams.dispersionDp.value * dimScale).dp.toPx()
 
         glassShader.setFloatUniform("uSize", size.width, size.height)
         glassShader.setFloatUniform("uRadius", cornerRadiusPx)
+        glassShader.setFloatUniform("uEndFadePx", endFadePx)
         glassShader.setFloatUniform("uPxPerDp", density)
         glassShader.setFloatUniform("uBevelPx", bevelPx)
         glassShader.setFloatUniform("uRefractPx", refractPx)
         glassShader.setFloatUniform("uDispersionPx", dispersionPx)
         glassShader.setFloatUniform("uIsLight", if (spec.isLight) 1f else 0f)
-        glassShader.setFloatUniform("uTintAlpha", baseTint)
-        glassShader.setFloatUniform("uSaturation", if (spec.isLight) 1.32f else 1.38f)
+        glassShader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(spec.isLight, tintAlpha))
+        glassShader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
         glassShader.setFloatUniform("uPressGlow", pressGlow.coerceIn(0f, 1f))
 
         lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
@@ -286,7 +309,7 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
         drawLayer(blurLayer)
     }
     drawRoundRect(
-        color = if (spec.isLight) Color(0xD8F6F8FC) else Color(0xD80E1016),
+        color = if (spec.isLight) Color(0xC2F6F8FC) else Color(0xD80E1016),
         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
     )
     drawRoundRect(

@@ -2,7 +2,11 @@
 
 package dev.codaomni.android.ui.nowplaying
 
-import android.content.res.Configuration
+import dev.codaomni.android.ui.components.LocalRenderEffects
+import dev.codaomni.android.LocalPane
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import dev.codaomni.android.ui.components.LocalForeground
 import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.KeepPlayerAwake
@@ -27,11 +31,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -124,8 +126,9 @@ fun NowPlayingScreen(
     val density = LocalDensity.current
     val config = LocalConfiguration.current
     val hostView = LocalView.current
-    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE ||
-        config.screenWidthDp > config.screenHeightDp + 80
+    val pane = LocalPane.current
+    val isLandscape = pane.landscapePlayer
+    val compact = pane.height < (300 + 80 * density.fontScale).dp || pane.width < 320.dp
     val audioOutputLabel = rememberLiveAudioOutputLabel(song.songKey)
 
     KeepPlayerAwake(hostView)
@@ -202,7 +205,7 @@ fun NowPlayingScreen(
                 remaining = (durationMs - displayedPos).coerceAtLeast(0L),
                 quality = qualityLabel,
                 playing = isPlaying,
-                compact = isLandscape,
+                compact = isLandscape || compact,
                 onQuality = if (availableQualities.size < 2) null else ({ overlaySheet = PlayerOverlaySheet.QUALITY }),
                 onPreview = { preview = it },
                 onCommit = { preview = null; onSeek((it * safeDuration).toLong()) },
@@ -264,8 +267,10 @@ fun NowPlayingScreen(
         )
     }
 
+    val effects = LocalMotion.current && android.os.Build.VERSION.SDK_INT >= 31
     val animate = LocalMotion.current && overlaySheet == null
-    CompositionLocalProvider(LocalMotion provides animate) {
+    val viewport = remember(song.songKey, lyrics) { LyricViewport() }
+    CompositionLocalProvider(LocalMotion provides animate, LocalLyricViewport provides viewport, LocalRenderEffects provides effects) {
     NowPlayingBackdropStage(
         driftEnabled = isPlaying && !isLyricsMode,
         artwork = artwork,
@@ -286,7 +291,7 @@ fun NowPlayingScreen(
             .background(Color(0xFF101118)),
     ) {
         if (isLandscape) {
-            Box(modifier = Modifier.fillMaxSize().blur(if (overlaySheet == PlayerOverlaySheet.QUEUE) 14.dp else 0.dp)) {
+            Box(modifier = Modifier.fillMaxSize().blur(if (effects && overlaySheet == PlayerOverlaySheet.QUEUE) 14.dp else 0.dp)) {
                 LandscapeNowPlayingStage(
                     song = song,
                     artwork = artwork,
@@ -313,16 +318,16 @@ fun NowPlayingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .blur(if (overlaySheet == PlayerOverlaySheet.QUEUE) 14.dp else 0.dp)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(top = 6.dp, bottom = 14.dp),
+                .blur(if (effects && overlaySheet == PlayerOverlaySheet.QUEUE) 14.dp else 0.dp)
+                .safeDrawingPadding()
+                .padding(horizontal = if (compact) 6.dp else 24.dp)
+                .padding(top = if (compact) 0.dp else 6.dp, bottom = if (compact) 0.dp else 14.dp),
         ) {
             // 顶部收起抓手条：支持轻点或按住下拉收起播放大屏，避免与系统侧滑返回/左滑切歌误触
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics { contentDescription = "收起播放大屏" }
                     .then(grabberDismissModifier)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
                     .padding(vertical = 8.dp),
@@ -340,11 +345,12 @@ fun NowPlayingScreen(
             ) {
                 val p = lyricsProgress.coerceIn(0f, 1f)
                 val titleSpace = (70 * density.fontScale + 24).dp
-                val bigCoverSize = minOf(maxWidth - 10.dp, maxHeight - titleSpace).coerceIn(48.dp, 338.dp)
+                val inline = maxHeight < titleSpace + 84.dp
+                val bigCoverSize = if (inline) 54.dp else minOf(maxWidth - 10.dp, maxHeight - titleSpace).coerceIn(48.dp, 338.dp)
                 val smallCoverSize = 54.dp
 
-                val coverStartX = (maxWidth - bigCoverSize) * 0.5f
-                val coverStartY = ((maxHeight - bigCoverSize - titleSpace) * 0.52f).coerceAtLeast(8.dp)
+                val coverStartX = if (inline) 0.dp else (maxWidth - bigCoverSize) * 0.5f
+                val coverStartY = if (inline) 2.dp else ((maxHeight - bigCoverSize - titleSpace) * 0.52f).coerceAtLeast(8.dp)
                 val coverEndX = 0.dp
                 val coverEndY = 2.dp
 
@@ -353,15 +359,15 @@ fun NowPlayingScreen(
                 val curCoverY = lerp(coverStartY, coverEndY, p)
                 val curCoverCorner = lerp(22.dp, 11.dp, p)
 
-                val titleStartY = coverStartY + bigCoverSize + 20.dp
+                val titleStartY = if (inline) 6.dp else coverStartY + bigCoverSize + 20.dp
                 val titleEndX = smallCoverSize + 12.dp
                 val titleEndY = 6.dp
 
-                val curTitleX = lerp(0.dp, titleEndX, p)
+                val curTitleX = if (inline) titleEndX else lerp(0.dp, titleEndX, p)
                 val curTitleY = lerp(titleStartY, titleEndY, p)
-                val curTitleWidth = (maxWidth - curTitleX).coerceAtLeast(120.dp)
-                val curTitleSp = (22f + (16.5f - 22f) * p).sp
-                val curArtistSp = (15f + (13.5f - 15f) * p).sp
+                val curTitleWidth = (maxWidth - curTitleX).coerceAtLeast(0.dp)
+                val curTitleSp = if (inline) 16.sp else (22f + (16.5f - 22f) * p).sp
+                val curArtistSp = if (inline) 13.sp else (15f + (13.5f - 15f) * p).sp
 
                 // 歌词主舞台（随形变进度平滑浮现并占据大头视野）
                 if (p > 0.02f && overlaySheet == null && LocalForeground.current) {
@@ -534,13 +540,13 @@ fun NowPlayingScreen(
             qualities = availableQualities,
             sourceName = qualitySourceName,
             onSelectQuality = { tierId -> overlaySheet = null; onSelectQuality(tierId) },
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (isLandscape) 40.dp else 100.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (pane.short) 8.dp else if (isLandscape) 40.dp else 100.dp),
         )
 
         AudioOutputPickerDropdown(
             visible = audioOutputMenuOpen,
             onDismiss = { overlaySheet = null },
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (isLandscape) 40.dp else 100.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (pane.short) 8.dp else if (isLandscape) 40.dp else 100.dp),
         )
     }
     }

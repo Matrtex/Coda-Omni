@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,9 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,21 +65,8 @@ private val EDITORIAL_PALETTES_LIGHT = listOf(
     listOf(Color(0xFFE7E4F4), Color(0xFFD6D1EA)),
 )
 
-/** 为横向货架添加右侧柔化渐隐提示（纯触控自然引导，不堆叠左右翻页箭头）。 */
+/** 横向货架保持完整右侧边缘展示（不再施加右侧渐隐/模糊遮罩）。 */
 fun Modifier.trailingEdgeFade(fadeRatio: Float = 0.09f): Modifier = this
-    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-    .drawWithContent {
-        drawContent()
-        val start = (1f - fadeRatio).coerceIn(0.6f, 0.98f)
-        drawRect(
-            brush = Brush.horizontalGradient(
-                0.0f to Color.Black,
-                start to Color.Black,
-                1.0f to Color.Transparent,
-            ),
-            blendMode = BlendMode.DstIn,
-        )
-    }
 
 /** 横向歌单货架（含右下角液态玻璃播放钮与三柱律动声波，点击卡片打开内联详情）。 */
 @Composable
@@ -417,11 +408,11 @@ fun TrackItemRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .heightIn(min = 64.dp)
                 .clip(IosSquircleShape(13.dp))
                 .background(if (isActive) spec.activePillBg else Color.Transparent)
                 .clickable(onClick = onPlay)
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -505,8 +496,11 @@ fun TrackItemRow(
             val actions = dev.codaomni.android.LocalActions.current
             if (actions != null) {
                 val liked = song.songKey in actions.library.cloudKeys
-                IconButton(onClick = { actions.store.actions = song }, modifier = Modifier.size(36.dp)) {
-                    Text(if (liked) "♥" else "•••", color = if (liked) spec.activeAccent else spec.secondaryInk)
+                IconButton(
+                    onClick = { actions.store.actions = song },
+                    modifier = Modifier.size(48.dp).semantics { contentDescription = "曲目操作" },
+                ) {
+                    Text(if (liked) "♥" else "•••", color = if (liked) spec.activeAccent else spec.secondaryInk, maxLines = 1)
                 }
             }
             if (song.durationMs > 0L) {
@@ -514,10 +508,12 @@ fun TrackItemRow(
                     text = listOfNotNull(song.popularity?.let { "热度 $it" }, MusicFormatters.formatDuration(song.durationMs)).joinToString("\n"),
                     color = spec.mutedInk,
                     fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    textAlign = TextAlign.End,
                 )
             }
             if (onEnqueueNext != null) {
-                IconButton(onClick = onEnqueueNext, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onEnqueueNext, modifier = Modifier.size(48.dp)) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.PlaylistAdd,
                         tint = spec.secondaryInk,

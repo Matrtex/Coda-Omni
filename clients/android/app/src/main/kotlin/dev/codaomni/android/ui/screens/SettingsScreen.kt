@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -31,18 +31,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.codaomni.android.playback.OemMediaCompat
 import dev.codaomni.android.storage.ApkInstallLaunchResult
 import dev.codaomni.android.storage.AppUpdateInstaller
@@ -50,13 +51,14 @@ import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.PanelTypography
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.shared.BridgeApiClient
+import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -332,8 +334,7 @@ internal fun SettingsSectionGroup(
         Text(
             text = title,
             color = spec.secondaryInk,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = PanelTypography.section,
             modifier = Modifier.padding(bottom = 6.dp),
         )
         HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp)
@@ -358,23 +359,16 @@ internal fun SettingsActionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = label,
-            color = spec.foregroundInk,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            modifier = Modifier.widthIn(max = 118.dp),
-            text = value,
-            color = valueColor,
-            fontSize = 12.5.sp,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (LocalDensity.current.fontScale > 1.2f) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, color = spec.foregroundInk, style = PanelTypography.item)
+                Text(value, color = valueColor, style = PanelTypography.value)
+            }
+        } else {
+            Text(label, Modifier.weight(1f), color = spec.foregroundInk, style = PanelTypography.item)
+            Text(value, Modifier.widthIn(max = 118.dp), color = valueColor, style = PanelTypography.value,
+                textAlign = TextAlign.End)
+        }
         if (showChevron && onClick != null) {
             CodaSfIcon(
                 glyph = CodaSfGlyph.ChevronRight,

@@ -2,10 +2,9 @@
 package dev.codaomni.android
 
 import android.os.SystemClock
-import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.codaomni.shared.BridgeApiClient
@@ -28,7 +27,7 @@ internal class CatalogSchedule {
 
 @Composable
 internal fun ForegroundCatalogChecks(bridge: BridgeApiClient, state: AppFeedState, installed: Boolean) {
-    val owner = LocalContext.current as? ComponentActivity ?: return
+    val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner, installed, bridge.baseUrl, bridge.remoteBridgeOnline) {
         if (!installed) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

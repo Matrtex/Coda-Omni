@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.LocalRenderEffects
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import androidx.compose.animation.AnimatedVisibility
@@ -105,6 +106,13 @@ internal fun NowPlayingBackdropStage(
     driftEnabled: Boolean,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    if (!LocalRenderEffects.current) {
+        Box(modifier) {
+            NowPlayingBackdrop(artwork = null, fluidColors = fluidColors)
+            content()
+        }
+        return
+    }
     val bgLayer = rememberGraphicsLayer()
     val backdropHost = remember(bgLayer) { LiquidGlassBackdropHost(bgLayer) }
     LaunchedEffect(artwork, fluidColors) {
@@ -158,7 +166,7 @@ internal fun NowPlayingBackdrop(
     val isBrightCover = fluidColors.luminance >= 0.62f
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF10121A))) {
-        if (artwork != null) {
+        if (artwork != null && LocalRenderEffects.current) {
             // 第一层：FillBounds 完整展开封面全部象限色彩（避免竖屏 Crop 把蓝/黄/青等边缘色裁掉导致变单色），搭配 38dp 柔润虚化
             Image(
                 bitmap = artwork,

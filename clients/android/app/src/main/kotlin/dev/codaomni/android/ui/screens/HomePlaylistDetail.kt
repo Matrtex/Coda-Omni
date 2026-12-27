@@ -11,19 +11,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,8 +32,8 @@ import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
-import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.pageBackground
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.TrackListSkeleton
@@ -75,37 +71,13 @@ fun HomePlaylistDetail(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(spec.pageCanvas)
+            .pageBackground(spec)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "playlist-back-bar") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                LiquidGlassOrbButton(
-                    size = 38.dp,
-                    isLight = isLight,
-                    onClick = onBack,
-                ) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.ChevronLeft,
-                        tint = spec.foregroundInk,
-                        size = 16.dp,
-                        contentDescription = backLabel,
-                    )
-                }
-                Text(
-                    text = backLabel,
-                    color = spec.secondaryInk,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clickable(onClick = onBack),
-                )
-            }
+            DetailBackHeader(backLabel, spec, isLight, onBack)
         }
 
         item(key = "playlist-hero") {
@@ -180,54 +152,7 @@ fun HomePlaylistDetail(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(IosSquircleShape(99.dp))
-                            .background(spec.primaryCtaBg)
-                            .clickable(enabled = tracks.isNotEmpty(), onClick = onPlayAll)
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        CodaSfIcon(
-                            glyph = CodaSfGlyph.Play,
-                            tint = spec.primaryCtaFg,
-                            size = 13.dp,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "播放全部",
-                            color = spec.primaryCtaFg,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(IosSquircleShape(99.dp))
-                            .background(spec.secondaryCtaBg)
-                            .clickable(enabled = tracks.isNotEmpty(), onClick = onAddAllToQueue)
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "加入队列",
-                            color = spec.secondaryCtaFg,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
+                DetailActions(tracks.isNotEmpty(), spec, onPlayAll, onAddAllToQueue)
             }
         }
 

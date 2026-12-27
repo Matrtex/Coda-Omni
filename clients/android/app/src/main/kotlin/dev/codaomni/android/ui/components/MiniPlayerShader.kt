@@ -3,6 +3,7 @@ package dev.codaomni.android.ui.components
 
 /** OriginOS 7 / iOS 26 温润液态玻璃实时折射着色器：克制液腰表面张力、柔和弯月面微弧与单向掠过焦散光波。 */
 internal const val MINI_PLAYER_CAPSULE_AGSL = """
+$LIGHT_GLASS_AGSL
 uniform shader uInput;
 uniform float2 uSize;
 uniform float2 uPillCenter;
@@ -19,6 +20,7 @@ uniform float uBevelPx;
 uniform float uRefractPx;
 uniform float uDispersionPx;
 uniform float uPressGlow;
+uniform float4 uDockCanvas;
 
 float dropletSdf(float2 p, float2 b, float r) {
     float halfW = max(b.x, 1.0);
@@ -70,26 +72,31 @@ half4 main(float2 fragCoord) {
     float bCh = uInput.eval(clamp(samplePos + disp, float2(0.0), maxC)).b;
     float3 rgb = float3(rCh, gCh, bCh);
 
+    // 按折射后的屏幕位置收尽封面色，保留完整倒角和高光。其他玻璃控件不参与底栏过渡。
+    if (uDockCanvas.a > 0.0) {
+        float y = localP.y / max(uPillHalf.y, 1.0);
+        rgb = mix(rgb, uDockCanvas.rgb, smoothstep(-1.0, 0.0, y));
+        // 下半部透出同坐标的银盐底纹，沿玻璃轮廓保留原有不透明度。
+        bodyAlpha *= 1.0 - 0.75 * smoothstep(-0.10, 0.24, y) * smoothstep(0.0, uBevelPx, edgeDistPx);
+    }
+
     float luma = dot(rgb, float3(0.299, 0.587, 0.114));
     float satBoost = mix(1.0, uSaturation, smoothstep(0.05, 0.28, luma));
     rgb = clamp(mix(float3(luma), rgb, satBoost), 0.0, 1.0);
 
     if (uIsLight > 0.5) {
-        float adaptiveVeil = clamp(0.54 + uTintAlpha + 0.08 * (1.0 - luma), 0.78, 0.90);
-        rgb = mix(rgb, float3(0.968, 0.974, 0.986), adaptiveVeil);
-        float rimShade = smoothstep(1.3 * uPxPerDp, 0.0, edgeDistPx) * 0.045;
-        rgb -= float3(rimShade);
+        rgb = lightGlass(rgb, luma, uTintAlpha, edgeDistPx / uPxPerDp);
     } else {
-        float adaptiveShade = clamp(0.56 + uTintAlpha + 0.08 * smoothstep(0.32, 0.88, luma), 0.78, 0.90);
+        float adaptiveShade = clamp(0.55 + uTintAlpha + 0.08 * smoothstep(0.32, 0.88, luma), 0.78, 0.90);
         rgb = mix(rgb, float3(0.050, 0.055, 0.070), adaptiveShade);
         rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
     }
 
     float crispRim = smoothstep(1.35 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);
     float2 lightDir = normalize(float2(-0.74, -0.67));
-    float specularMask = pow(max(dot(n, lightDir), 0.0), 4.6) * 0.88 + pow(max(dot(n, -lightDir), 0.0), 5.6) * 0.52;
-    float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.45 + 0.22, 0.0, 1.0), 0.55);
-    float rimPower = ((uIsLight > 0.5) ? 0.36 : 0.23) + 0.12 * motionWave;
+    float specularMask = 0.16 + pow(max(dot(n, lightDir), 0.0), 3.4) * 0.52 + pow(max(dot(n, -lightDir), 0.0), 4.0) * 0.22;
+    float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.30 + 0.18, 0.0, 1.0), 0.45);
+    float rimPower = (uIsLight > 0.5 ? 0.36 : 0.22) + 0.10 * motionWave;
     rgb += envLight * (crispRim * specularMask * rimPower);
 
     float normX = clamp((localP.x + max(uPillHalf.x, 1.0)) / max(2.0 * uPillHalf.x, 1.0), 0.0, 1.0);
@@ -99,6 +106,11 @@ half4 main(float2 fragCoord) {
     float pressBoost = uPressGlow * (1.0 - bevelSlope * 0.5) * ((uIsLight > 0.5) ? 0.14 : 0.11);
     rgb = clamp(rgb + float3(sheenSweep + pressBoost), 0.0, 1.0);
 
+    // 仅为浅色底栏的玻璃外沿补少量中性暗部。沿实际液滴轮廓衰减，保留内侧高光。
+    if (uIsLight > 0.5 && uDockCanvas.a > 0.0) {
+        float contact = 1.0 - smoothstep(0.10, 1.15, edgeDistPx / uPxPerDp);
+        rgb *= 1.0 - 0.125 * contact;
+    }
     return half4(half3(rgb * bodyAlpha), half(bodyAlpha));
 }
 """
