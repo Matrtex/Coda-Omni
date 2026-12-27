@@ -234,6 +234,7 @@ impl Media {
         };
         self.status = msg.into();
         if snapshot.state == FAILED {
+            self.shuffle_failed();
             crate::diag_log::log_error("audio", &format!("terminal playback failure: {msg}"));
             self.terminal_failure = Some((self.current, msg.into()));
         }
@@ -432,7 +433,7 @@ impl Media {
         }
     }
 
-    fn available(&self, i: usize) -> bool {
+    pub(crate) fn available(&self, i: usize) -> bool {
         self.tracks
             .get(i)
             .is_some_and(|t| !t.path.as_os_str().is_empty() || self.streams.contains_key(&i))
@@ -460,7 +461,6 @@ impl Media {
         let duration = track.duration;
         self.reset_track();
         self.current = i;
-        self.shuffle.record_visit(i);
         self.duration = duration;
         self.request_lyrics();
         if !self.importing {

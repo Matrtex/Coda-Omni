@@ -14,6 +14,14 @@ use windows::Win32::{
 pub(super) const CENTERS: [f32; 5] = [-58.5, -31.5, -4.5, 32.5, 58.5];
 pub(super) const UNLOCK_CMD: u8 = 7;
 pub(super) const LOCKED_DWELL_MS: u64 = 400;
+pub(super) const SINGLE_HEIGHT: f32 = 98.;
+pub(super) const DOUBLE_HEIGHT: f32 = 124.;
+
+pub(super) fn width_limit(work: RECT, dpi: u32) -> f32 {
+    let width = (work.right - work.left) as f32 * 96. / dpi as f32;
+    // 窄屏先收掉左右留白，仍给工具栏和工作区边缘留出余量。
+    (width - 64.).clamp(232., 820.).min((width - 16.).max(160.))
+}
 
 pub(super) fn button_at(dx_from_center: f32, y_dip: f32) -> u8 {
     if (7.0..37.).contains(&y_dip) {
@@ -260,6 +268,42 @@ pub(super) struct DesktopLine<'a> {
     pub(super) span: Option<crate::media::VerbatimSpan>,
 }
 
+fn distinct_translation<'a>(main: &str, aux: &'a str) -> &'a str {
+    let aux = aux.trim();
+    let normalized = |c: char| (!c.is_whitespace()).then(|| c.to_ascii_lowercase());
+    if aux.is_empty()
+        || main.chars().filter_map(normalized).eq(aux.chars().filter_map(normalized))
+    {
+        ""
+    } else {
+        aux
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Placement {
+    revision: Option<u64>,
+    bilingual: bool,
+}
+
+impl Placement {
+    // 间歇缺译时窗口收成单行，只有工作区底边的定位仍按双行计算，避免原文上下跳。
+    pub(super) fn size(&mut self, m: &Model, mut size: SIZE, dpi: u32) -> SIZE {
+        if !m.shell.prefs.show_lyrics || m.demo() {
+            return size;
+        }
+        if self.revision != Some(m.media.lyrics_revision) {
+            self.revision = Some(m.media.lyrics_revision);
+            self.bilingual = m.lines().iter().zip(&m.media.translations)
+                .any(|((_, text), aux)| !distinct_translation(text, aux).is_empty());
+        }
+        if self.bilingual {
+            size.cy = (DOUBLE_HEIGHT * dpi as f32 / 96.).ceil() as i32;
+        }
+        size
+    }
+}
+
 pub(super) fn current_line(m: &Model) -> DesktopLine<'_> {
     let i = m.active();
     let Some((begin, text)) = m.lines().get(i) else {
@@ -286,19 +330,11 @@ pub(super) fn current_line(m: &Model) -> DesktopLine<'_> {
     } else {
         0.
     };
-    let translated = if m.shell.prefs.show_lyrics {
+    let translated = if m.shell.prefs.show_lyrics && !m.demo() {
         m.media
             .translations
             .get(i)
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                m.media
-                    .romanizations
-                    .get(i)
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-            })
+            .map(|s| distinct_translation(text, s))
             .unwrap_or("")
     } else {
         ""

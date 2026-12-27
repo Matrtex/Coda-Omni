@@ -29,6 +29,7 @@ pub(super) struct QualityCatalog {
 #[derive(Default)]
 pub(super) struct QualityState {
     song_key: String,
+    lx: bool,
     context: (u64, u64, String),
     refresh_after: Option<Instant>,
     playback_fallback: Vec<QualityOption>,
@@ -40,6 +41,7 @@ pub(super) struct QualityState {
 
 impl QualityState {
     pub(super) fn clear(&mut self) {
+        self.lx = false;
         self.song_key.clear();
         self.context = (0, 0, String::new());
         self.refresh_after = None;
@@ -242,6 +244,7 @@ impl Online {
         self.playing_source.clone_from(&source_id);
         self.quality_state.song_key.clone_from(&active_key);
         let requested = quality.trim().to_string();
+        let allow_lx = self.plugins.iter().any(|p| p.lx && p.enabled);
         let payload = song.request();
         let lyrics_request = payload.clone();
         let context = (self.plugin_ver, self.account_ver, source_id.clone());
@@ -255,6 +258,7 @@ impl Online {
                     "quality": requested,
                     "preferHighestAvailable": !switching,
                     "allowCrossSourceFallback": false,
+                    "allowLxFallback": allow_lx,
                     "allowQualityDowngrade": automatic || !switching
                 }),
             ) {
@@ -299,6 +303,7 @@ impl Online {
                     return Ok(());
                 }
             };
+            let lx = root["audio"]["lxSourceId"].is_string();
             let has_qualities = root["availableQualities"].is_array();
             let parsed_options = parse_options(&root, "availableQualities");
             let actual_quality = string(&root["audio"]["quality"]);
@@ -325,6 +330,8 @@ impl Online {
                 if o.quality_state.song_key != key_for_audio {
                     return;
                 }
+                o.quality_state.lx = lx;
+                if lx { o.cancel(Group::Qualities); }
                 let mut song = song;
                 if song.cover.is_empty() && !resolved_cover.is_empty() {
                     song.cover = resolved_cover;
@@ -348,6 +355,7 @@ impl Online {
                     lrc: o.lyrics.take().unwrap_or_default(),
                     quality: actual_quality,
                     is_preview: trial,
+                    lx,
                 });
                 if !switching {
                     o.fetch_lyrics(key_for_audio, lyrics_request);
@@ -422,7 +430,7 @@ impl Online {
         }
         let key = song_key(&song);
         let context = (self.plugin_ver, self.account_ver, song.source.clone());
-        if self.quality_state.is_fresh(&key, &context) {
+        if (self.quality_state.lx && self.quality_state.song_key == key) || self.quality_state.is_fresh(&key, &context) {
             return;
         }
         let payload = song.request();
@@ -495,7 +503,6 @@ impl Online {
     pub fn take_playback(&mut self) -> Option<Playback> {
         self.playback.take()
     }
-
     pub fn take_lyrics(&mut self) -> Option<String> {
         if self.resolved && self.playback.is_none() {
             self.lyrics.take()

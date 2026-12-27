@@ -1,5 +1,6 @@
 // 音乐平台中心：分组优先级排序列表、双列可用平台卡片、本地曲库与高级选项。
 mod rows;
+mod lx;
 
 use super::*;
 pub(crate) use rows::selected;
@@ -66,8 +67,8 @@ impl Scene {
                 .text(summary, rect(X, t - 6., w, 22.), 12.5, Text, c, 0.62)?;
             t += 28.;
         }
-        if !m.online.plugins.is_empty() {
-            let count = m.online.plugins.len();
+        let count = m.online.plugins.iter().filter(|p| !p.lx).count();
+        if count > 0 {
             let heading = if w >= 480. {
                 format!("已安装 · 按优先级排序 ({count})")
             } else {
@@ -190,7 +191,7 @@ impl Scene {
     fn advanced_section(&mut self, m: &mut Model, mut t: f32, w: f32) -> Result<f32> {
         let c = ink(m);
         self.p.text(
-            "高级选项 · 自定义源与本地导入",
+            "高级选项 · 洛雪音源与插件导入",
             rect(X + 4., t, 182., 30.),
             12.,
             Text,
@@ -248,7 +249,7 @@ impl Scene {
                 "导入插件",
                 Cmd::PluginFile,
             )?;
-            t += 64.;
+            t = self.lx_group(m, t + 74., w)?;
         }
         Ok(t)
     }

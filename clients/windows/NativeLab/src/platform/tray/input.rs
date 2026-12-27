@@ -130,10 +130,8 @@ pub(super) fn activate(control: Control, m: &mut Model, desktop: &mut Desktop) -
             let _ = desktop.sync(m);
             None
         }
-        Control::Theme => {
-            m.command(Cmd::Theme);
-            None
-        }
+        // 先退出托盘的嵌套循环，避免 TIMER_SYNC 在主窗口呈帧前耗尽主题波纹。
+        Control::Theme => Some(Outcome::Theme),
         Control::Settings => {
             m.command(Cmd::Go(Page::Settings));
             Some(Outcome::Settings)
@@ -293,6 +291,34 @@ mod tests {
         m.media.current = 0;
         m.media.set_volume(0.5);
         m
+    }
+
+    #[test]
+    fn shuffle_tray_hotkey_and_media_key_share_the_main_navigation_path() {
+        use windows::Win32::Foundation::WPARAM;
+        use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_HOTKEY, WM_KEYDOWN};
+        let mut m = Model::new();
+        let mut desktop = Desktop::default();
+        for id in ["a", "b", "c"] {
+            let mut song = crate::online::Song::default();
+            song.source = "demo".into();
+            song.id = id.into();
+            m.prepare_catalog_song(song);
+        }
+        m.media.toggle_shuffle();
+        m.media.play_list(&[1, 0, 2], 2);
+        activate(Control::Prev, &mut m, &mut desktop);
+        assert_eq!(m.index(), 0);
+        let mut msg = MSG { message: WM_HOTKEY, wParam: WPARAM(82), ..Default::default() };
+        assert!(crate::window_input::dispatch(HWND::default(), &msg, &mut m, 96, 0., 0., 0.));
+        assert_eq!(m.index(), 1);
+        msg.message = WM_KEYDOWN;
+        msg.wParam = WPARAM(VK_MEDIA_NEXT_TRACK.0 as usize);
+        assert!(crate::platform::media_key(&msg, &mut m));
+        assert_eq!(m.index(), 0);
+        m.click(Action::Step(1));
+        assert_eq!(m.index(), 2);
+        assert_eq!(m.media.take_pending_stream(), Some(2));
     }
 
     #[test]

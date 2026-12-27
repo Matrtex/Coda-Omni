@@ -310,7 +310,7 @@ pub(super) fn render_left_column(
         }
     }
     if current {
-        let liked = m.media.favorites.contains(&id);
+        let liked = m.favorite_checked(id);
         let (heart_col, heart_a) = if liked {
             (0xfa2d48, 1.)
         } else if light {

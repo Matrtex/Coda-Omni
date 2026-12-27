@@ -430,6 +430,9 @@ fn map_unavailable_reason(reason: &str, logged_in: Option<bool>) -> Option<&'sta
 }
 
 pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static str {
+    if path.starts_with("/api/lx-sources") && status == 400 {
+        return super::lx::message(body);
+    }
     if status == 404 {
         if let Ok(val) = serde_json::from_slice::<Value>(body) {
             if val.get("status").and_then(Value::as_str) == Some("unavailable")

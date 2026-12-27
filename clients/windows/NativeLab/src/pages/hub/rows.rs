@@ -48,7 +48,7 @@ fn status(plugin: &Plugin) -> String {
 
 impl Scene {
     pub(super) fn installed_group(&mut self, m: &mut Model, top: f32, w: f32) -> Result<f32> {
-        let count = m.online.plugins.len();
+        let count = m.online.plugins.iter().take_while(|p| !p.lx).count();
         let total_h = count as f32 * INSTALLED_ROW_H;
         let end = top + total_h;
         if end < 0. || top > self.h {

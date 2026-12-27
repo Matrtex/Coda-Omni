@@ -87,7 +87,8 @@ impl Model {
                 }
             }
         }
-        self.shell.pending_cache = Some((
+        // LX 票据随脚本撤销，不得写入普通插件的持久音频缓存。
+        self.shell.pending_cache = (!p.lx).then_some((
             i,
             song.source.clone(),
             song.id.clone(),

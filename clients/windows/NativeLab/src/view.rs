@@ -1,6 +1,8 @@
 // 主页、本地列表、专辑墙和播放胶囊共享同一组绘制与点击区域，并支持稳态静态离屏缓存与脏矩形进度刷新。
 mod cache;
 mod retain;
+mod scroll;
+pub use scroll::ScrollThumb;
 #[cfg(test)]
 pub(crate) use cache::static_cache_eligible;
 
@@ -545,54 +547,18 @@ impl Scene {
         }
         self.gpu.set_frame_push_layers(self.p.take_push_layers());
         self.gpu.set_theme(m.light);
+        if m.shell.edit.is_some_and(|kind| kind != crate::shell::Edit::Search) {
+            // EDIT 是独立子窗口，底板也要在主题波纹之上，避免过渡时露出矩形文字区。
+            let draw = || crate::panel::draw_dialog_input(&self.p, m, self.w, self.h);
+            if m.wave.is_some() && !sync_resize {
+                return self.gpu.finish_with_overlay(m.wave, capture, !m.stage.open, Some(&draw));
+            }
+            draw()?;
+        }
         if sync_resize {
             self.gpu.finish_sync(!m.stage.open)
         } else {
             self.gpu.finish(m.wave, capture, !m.stage.open)
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct ScrollThumb {
-    pub travel: f32,
-    pub limit: f32,
-}
-impl Model {
-    pub fn track_thumb(&mut self, side: bool, area: Rect, track: f32, limit: f32) {
-        self.shell.scrolling.bars[side as usize].edge = Some(area.right);
-        let travel = track - (area.bottom - area.top);
-        if travel <= 0. || limit <= 0. {
-            return;
-        }
-        self.shell.scrollbars[side as usize] = Some(ScrollThumb { travel, limit });
-        let hit = Rect {
-            left: area.right - 11.,
-            right: area.right + 2.,
-            ..area
-        };
-        self.register(hit, Action::Do(crate::shell::Cmd::Scrollbar(side)));
-    }
-}
-impl Scene {
-    fn workspace_scroll(&self, m: &mut Model) {
-        if matches!(m.page, crate::model::Page::Wall | crate::model::Page::Flow) || self.h < 140. {
-            return;
-        }
-        let limit = (m.shell.content_h + 98. - self.h).max(0.);
-        m.target = m.target.min(limit);
-        if limit <= 0.5 {
-            return;
-        }
-        let top = 51.;
-        let track = self.h - top - 7.;
-        let height = (track * self.h / (self.h + limit)).clamp(34., track);
-        let y = top + (track - height) * (m.scroll / limit).clamp(0., 1.);
-        let hover = m.cursor.0 > self.w - 15. && m.cursor.1 >= top;
-        let w = if hover { 6.5 } else { 4.5 };
-        let thumb = rect(self.w - w - 3.5, y, w, height);
-        let alpha = if hover { 0.52 } else if m.light { 0.21 } else { 0.30 };
-        self.p.fill(thumb, w * 0.5, ink(m), m.shell.scrolling.bars[0].opacity.v * alpha);
-        m.track_thumb(false, thumb, track, limit);
     }
 }

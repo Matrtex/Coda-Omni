@@ -42,6 +42,29 @@ fn catalog_icon(item: &Value, repo: &Value) -> Option<String> {
     (route.len() <= 8192).then_some(route)
 }
 
+pub(super) fn read_plugin(path: &std::path::Path, max: u64) -> Result<Vec<u8>> {
+    use std::path::{Component,Prefix};
+    if !path.is_absolute() || !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_))) {
+        return Err("请选择本机磁盘上的插件文件");
+    }
+    let meta = path.symlink_metadata().map_err(|_| "无法读取插件信息")?;
+    if !meta.is_file()
+        || meta.file_attributes() & 0x400 != 0
+        || !(1..=max).contains(&meta.len())
+    {
+        return Err(if max == 2 << 20 { "请选择非空且不超过 2 MB 的本地 JS 脚本" } else { "插件包必须是 16 MB 以内的本地文件" });
+    }
+    let file = fs::File::open(path).map_err(|_| "无法读取插件包")?;
+    let mut data = Vec::new();
+    file.take(max + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| "读取插件失败")?;
+    if data.len() as u64 > max {
+        return Err("插件包过大");
+    }
+    Ok(data)
+}
+
 impl Online {
     pub(super) fn sync_plugins(&mut self) {
         self.cancel(Group::Sources);
@@ -49,6 +72,7 @@ impl Online {
             let plugins = task.http.get("/api/plugins")?;
             let lx = task.http.get("/api/lx-sources")?;
             let base = installed(&plugins, &lx)?;
+            let lx_unreadable = lx["registryError"].is_string();
             let accounts = base.iter().any(|p| !p.lx && p.enabled);
             task.deliver(move |o| {
                 if !o.selected.is_empty()
@@ -59,6 +83,7 @@ impl Online {
                     o.selected.clear();
                     o.clear_discovery();
                 }
+                if lx_unreadable { o.lx_status = "LX 注册表不可读，请检查 lx-registry.json".into(); }
                 o.replace_plugins(base);
                 o.sync_diag_plugins();
                 o.sync_catalog_state();
@@ -244,28 +269,12 @@ impl Online {
         if !self.ready {
             return false;
         }
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("js")) {
+            return self.import_lx_file(path);
+        }
         self.status = "正在验证本地插件…".into();
         self.submit(Group::Mutation, move |task| {
-            use std::path::{Component,Prefix};
-            if !path.is_absolute() || !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_))) {
-                return Err("请选择本机磁盘上的插件文件");
-            }
-            let meta = path.symlink_metadata().map_err(|_| "无法读取插件信息")?;
-            const MAX: u64 = 16 << 20;
-            if !meta.is_file()
-                || meta.file_attributes() & 0x400 != 0
-                || !(1..=MAX).contains(&meta.len())
-            {
-                return Err("插件包必须是 16 MB 以内的本地文件");
-            }
-            let file = fs::File::open(&path).map_err(|_| "无法读取插件包")?;
-            let mut data = Vec::new();
-            file.take(MAX + 1)
-                .read_to_end(&mut data)
-                .map_err(|_| "读取插件失败")?;
-            if data.len() as u64 > MAX {
-                return Err("插件包过大");
-            }
+            let data = read_plugin(&path, 16 << 20)?;
             match path
                 .extension()
                 .and_then(|s| s.to_str())
@@ -277,19 +286,6 @@ impl Online {
                     let root = task.http.send("POST", "/api/plugins/install-zip", &data)?;
                     if !root["plugin"]["id"].is_string() {
                         return Err("插件服务未确认安装");
-                    }
-                }
-                "js" => {
-                    let code = String::from_utf8(data).map_err(|_| "脚本必须为 UTF-8")?;
-                    let filename = path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("custom.js");
-                    let root = task
-                        .http
-                        .post("/api/lx-sources", &json!({"code":code,"filename":filename}))?;
-                    if !root["source"]["id"].is_string() {
-                        return Err("脚本安装失败");
                     }
                 }
                 _ => return Err("请使用 .codaplugin、.qplug、.zip 或 .js 插件文件"),
@@ -312,17 +308,12 @@ impl Online {
         let Some(p) = self.plugins.get(index) else {
             return;
         };
-        let (path, body) = if p.lx {
-            (
-                format!("/api/lx-sources/{}", escape(&p.id)),
-                json!({"enabled":!p.enabled}),
-            )
-        } else {
-            (
-                format!("/api/plugins/{}/mode", escape(&p.package)),
-                json!({"mode":if p.enabled {"disabled"} else {"enabled"}}),
-            )
-        };
+        if p.lx {
+            self.change_lx(p.id.clone(), Some(!p.enabled));
+            return;
+        }
+        let path = format!("/api/plugins/{}/mode", escape(&p.package));
+        let body = json!({"mode":if p.enabled {"disabled"} else {"enabled"}});
         self.submit(Group::Mutation, move |task| {
             task.http.json("PATCH", &path, &body)?;
             task.deliver(|o| o.mutated("插件状态已更新"))
@@ -334,21 +325,19 @@ impl Online {
         let Some(p) = self.plugins.get(index) else {
             return;
         };
-        let path = if p.lx {
-            format!("/api/lx-sources/{}", escape(&p.id))
-        } else {
-            format!("/api/plugins/{}", escape(&p.package))
-        };
-        let target = (!p.lx).then(|| p.package.clone());
+        if p.lx {
+            self.change_lx(p.id.clone(), None);
+            return;
+        }
+        let path = format!("/api/plugins/{}", escape(&p.package));
+        let package = p.package.clone();
         self.submit(Group::Mutation, move |task| {
             let root = task.http.send("DELETE", &path, &[])?;
             if root["ok"] != true {
                 return Err("未能卸载插件");
             }
             task.deliver(move |o| {
-                if let Some(package) = target {
-                    o.remove_package(&package);
-                }
+                o.remove_package(&package);
                 o.mutated("插件已卸载");
             })
         });
@@ -441,21 +430,7 @@ pub(super) fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
             items.push(base);
         }
     }
-    for row in array(&lx["sources"]) {
-        let id = string(&row["id"]);
-        if valid_id(&id) {
-            items.push(Plugin {
-                id,
-                name: string(&row["name"]),
-                version: string(&row["version"]),
-                order: 10_000,
-                lx: true,
-                enabled: row["enabled"] == true,
-                installed: true,
-                ..Default::default()
-            });
-        }
-    }
+    items.extend(array(&lx["sources"]).filter_map(super::lx::record));
     super::sort_plugins_by_priority(&mut items, "", &[]);
     Ok(items)
 }

@@ -2,11 +2,28 @@
 use super::{engine::Group, string, Online, Song};
 use serde_json::json;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LikeFeedback {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LikeResult {
+    Pending,
+    Local,
+    Synced,
+    Failed,
+}
+
+pub(crate) struct LikeFeedback {
     pub track_id: usize,
-    pub attempted_liked: bool,
-    pub message: String,
+    pub request: u64,
+    pub result: LikeResult,
+}
+
+fn like_result(reply: &serde_json::Value, liked: bool) -> LikeResult {
+    if reply["supported"] == false {
+        LikeResult::Local
+    } else if reply["ok"] == true && reply["liked"] == liked {
+        LikeResult::Synced
+    } else {
+        LikeResult::Failed
+    }
 }
 
 impl Online {
@@ -29,76 +46,59 @@ impl Online {
         crate::diag_log::update_plugins(summary);
     }
 
-    /// 异步执行云端红心收藏写入（Group::Mutation，零 UI 阻塞）；插件显式拒绝时返回回滚提示，不支持则静默保留本地状态。
-    pub fn set_track_liked(&mut self, track_id: usize, song: Song, liked: bool) -> bool {
-        if !self.ready
-            || !self
-                .plugins
-                .iter()
-                .any(|p| p.id == song.source && p.enabled && p.logged_in && !p.lx)
-        {
-            return false;
+    /// 只有无需回写或插件明确不支持才走本地路径。提交失败不能当作写入成功。
+    pub(crate) fn set_track_liked(
+        &mut self,
+        track_id: usize,
+        song: &Song,
+        liked: bool,
+        request: u64,
+    ) -> LikeResult {
+        let Some(plugin) = self
+            .plugins
+            .iter()
+            .find(|p| p.id == song.source && p.enabled && p.logged_in && p.has_library && !p.lx)
+        else {
+            return LikeResult::Local;
+        };
+        if !self.ready {
+            return LikeResult::Failed;
         }
-        let source_id = song.source.clone();
+        let (owner, epoch) = (plugin.owner.clone(), plugin.epoch.clone());
+        let source = song.source.clone();
         let payload = song.request();
-        self.submit(Group::Mutation, move |task| {
-            let resp = task.http.post_with_error_body(
+        let queued = self.submit(Group::Mutation, move |task| {
+            let reply = task.http.post_with_error_body(
                 "/api/library/like",
-                &json!({
-                    "sourceId": source_id,
-                    "song": payload,
-                    "liked": liked,
-                }),
+                &json!({"sourceId": source, "song": payload, "liked": liked}),
             );
-            let (cloud_ok, feedback) = match resp {
-                Ok(val) => {
-                    let ok = val["ok"] == true;
-                    let supported = val["supported"] != false;
-                    if ok || !supported {
-                        (ok, None)
-                    } else {
-                        let msg = string(&val["message"]);
-                        let err = string(&val["error"]);
-                        let detail = if !msg.is_empty() {
-                            msg
-                        } else if !err.is_empty() {
-                            err
-                        } else {
-                            "云端收藏同步失败".into()
-                        };
-                        (
-                            false,
-                            Some(LikeFeedback {
-                                track_id,
-                                attempted_liked: liked,
-                                message: detail,
-                            }),
-                        )
-                    }
-                }
-                Err(err) => (
-                    false,
-                    Some(LikeFeedback {
-                        track_id,
-                        attempted_liked: liked,
-                        message: err,
-                    }),
-                ),
-            };
-            if cloud_ok {
-                let _ = task.deliver(move |o| o.adjust_likes_summary(liked));
-            }
-            if let Some(fb) = feedback {
+            let result = reply
+                .as_ref()
+                .map_or(LikeResult::Failed, |v| like_result(v, liked));
+            if result == LikeResult::Failed {
                 crate::diag_log::log_warn(
                     "library-like",
-                    &format!("source={source_id} liked={liked} rejected: {}", fb.message),
+                    &format!("source={source} liked={liked} write failed"),
                 );
-                let _ = task.deliver(move |o| {
-                    o.like_feedback.push_back(fb);
-                });
             }
-            Ok(())
-        })
+            task.deliver(move |o| {
+                let result = if o.session_matches(&source, &owner, &epoch) {
+                    result
+                } else {
+                    LikeResult::Failed
+                };
+                o.like_feedback.push_back(LikeFeedback {
+                    track_id,
+                    request,
+                    result,
+                });
+            })
+        });
+        if queued {
+            LikeResult::Pending
+        } else {
+            LikeResult::Failed
+        }
     }
 
     pub fn take_like_feedback(&mut self) -> Option<LikeFeedback> {
@@ -302,6 +302,28 @@ mod tests {
                 m.tick(1. / 60.);
             }
             assert!((m.lyrics.offset - active as f32 * ROW).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn like_result_requires_matching_confirmation() {
+        assert_eq!(
+            like_result(&json!({"supported":false}), true),
+            LikeResult::Local
+        );
+        for liked in [true, false] {
+            assert_eq!(
+                like_result(&json!({"ok": true, "liked": liked}), liked),
+                LikeResult::Synced
+            );
+            for invalid in [
+                json!({}),
+                json!({"ok": true}),
+                json!({"ok": false}),
+                json!({"ok": true, "liked": !liked}),
+            ] {
+                assert_eq!(like_result(&invalid, liked), LikeResult::Failed);
+            }
         }
     }
 

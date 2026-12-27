@@ -20,6 +20,16 @@ pub(crate) use popovers::{build_quality_rows, quality_source_name};
 use popovers::*;
 use windows::core::Result;
 
+pub(crate) fn input_pill(w: f32, h: f32) -> Rect {
+    rect((w - 442.) * 0.5, (h - 40.) * 0.5, 442., 40.)
+}
+
+pub(crate) fn draw_dialog_input(p: &Paint, m: &Model, w: f32, h: f32) -> Result<()> {
+    use crate::wall::hub::{draw_input_pill, SearchHubPalette};
+    let palette = SearchHubPalette::for_theme(m.light);
+    draw_input_pill(p, input_pill(w, h), &palette, u8::from(m.shell.edit_focused) as f32, true)
+}
+
 fn volume_pill_rect(bar: Option<Rect>, w: f32, h: f32, slide: f32) -> Rect {
     let fallback = rect(w - 220., h - 68., 180., 52.);
     let b = bar.unwrap_or(fallback);
@@ -46,6 +56,29 @@ fn centered_popover_rect(w: f32, h: f32, pw: f32, ph: f32, slide: f32) -> Rect {
 /// 浅色主题下为 Toast 叠加高不透明度磨砂遮罩与细描边，防止底层搜索/曲库文字透字。
 pub(crate) fn toast_scrim(light: bool, alpha: f32) -> Option<(u32, f32, u32, f32)> {
     light.then_some((0xfafbfd, 0.92 * alpha, 0x0f172a, 0.10 * alpha))
+}
+
+const TOAST_TRAVEL: f32 = 10.;
+
+fn toast_rect(w: f32, h: f32, stage: bool, chars: usize, alpha: f32) -> Rect {
+    let height = 51.;
+    let mut width = (chars as f32 * 14. + 70.).clamp(152., (w * 0.63).max(152.));
+    let (left, top) = if stage {
+        // 舞台只调整锚点与可用宽度，给完整的滑入行程留出空间。
+        let l = StageLayout::compute(w, h);
+        width = width.min(l.viewport.left - 24.);
+        let left = ((l.x + l.right - width) * 0.5).clamp(12., l.viewport.left - width - 8.);
+        let below_title = l.top + 70.;
+        let top = if below_title + height + TOAST_TRAVEL < l.bottom_top {
+            below_title
+        } else {
+            l.cover.bottom - height - TOAST_TRAVEL - 16.
+        };
+        (left, top)
+    } else {
+        ((w - width) * 0.5, h * 0.48)
+    };
+    rect(left, top + TOAST_TRAVEL * (1. - alpha), width, height)
 }
 
 fn overlay_panel(m: &Model) -> Option<Panel> {
@@ -99,6 +132,11 @@ impl Scene {
                 )
             }
             Some(_) => rect(self.w * 0.5 - 262., 15., 524., self.h - 30.),
+            None if m.stage.open && m.shell.ttl > 0. && m.shell.edit.is_none() => {
+                let mut r = toast_rect(self.w, self.h, true, m.shell.toast.chars().count(), 1.);
+                r.bottom += TOAST_TRAVEL;
+                r
+            }
             None if m.shell.ttl > 0. || m.shell.edit.is_some_and(|kind| kind != Edit::Search) => {
                 rect(self.w * 0.14, self.h * 0.48 - 114., self.w * 0.72, 230.)
             }
@@ -143,6 +181,7 @@ impl Scene {
             let heading = match kind {
                 Edit::Search => "搜索歌曲、歌手、专辑",
                 Edit::Note(_) => "听歌笔记 · 仅本机本次播放可见",
+                Edit::LxUrl => "导入洛雪音源 · 输入可信的 HTTPS 脚本直链",
                 Edit::Hub => "输入插件源地址",
                 Edit::Proxy => "输入代理地址",
                 Edit::Create => "输入新歌单名称",
@@ -169,14 +208,7 @@ impl Scene {
             let a = ((2.35 - m.shell.ttl) / 0.17)
                 .min(m.shell.ttl / 0.19)
                 .clamp(0., 1.);
-            let width =
-                (m.shell.toast.chars().count() as f32 * 14. + 70.).clamp(152., self.w * 0.63);
-            let r = rect(
-                (self.w - width) / 2.,
-                self.h * 0.48 + 10. * (1. - a),
-                width,
-                51.,
-            );
+            let r = toast_rect(self.w, self.h, m.stage.open, m.shell.toast.chars().count(), a);
             self.gpu.surface(r, 20., m.light, a, Variant::Panel, 0.)?;
             if let Some((fill_col, fill_a, edge_col, edge_a)) = toast_scrim(m.light, a) {
                 self.p.fill(r, 20., fill_col, fill_a);
@@ -341,6 +373,7 @@ impl Scene {
                     Queue => "播放列表",
                     Comments => "歌曲评论",
                     Delete(_) => "删除歌单",
+                    RemovePlugin(_) if m.shell.remove_target.as_ref().is_some_and(|(_, lx)| *lx) => "删除洛雪音源",
                     RemovePlugin(_) => "卸载插件",
                     Add(_) => "加入歌单",
                     Sleep => "定时关闭",
