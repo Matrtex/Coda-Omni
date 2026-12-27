@@ -190,7 +190,7 @@ pub(crate) fn static_scene_key(
     (m.media.mode as u8).hash(&mut h);
     m.media.volume().to_bits().hash(&mut h);
     m.duration().to_bits().hash(&mut h);
-    m.media.favorites.contains(&selected).hash(&mut h);
+    m.favorite_checked(selected).hash(&mut h);
     if selected != usize::MAX {
         let (title, artist) = m.info(selected);
         title.hash(&mut h);
@@ -264,7 +264,7 @@ pub(crate) fn stage_idle_key(
     (m.media.mode as u8).hash(&mut h);
     m.media.volume().to_bits().hash(&mut h);
     (m.media.sleep_left() > 0).hash(&mut h);
-    m.media.favorites.contains(&id).hash(&mut h);
+    m.favorite_checked(id).hash(&mut h);
     let (title, artist) = m.info(id);
     title.hash(&mut h);
     artist.hash(&mut h);

@@ -283,7 +283,7 @@ unsafe fn build_menu(m: &Model, desktop_locked: bool) -> windows::core::Result<H
 
     let track = active_track(m);
     let can_fav = track.is_some() && !m.demo();
-    let liked = track.is_some_and(|(idx, _, _)| m.media.favorites.contains(&idx));
+    let liked = track.is_some_and(|(idx, _, _)| m.favorite_checked(idx));
     let mut fav_flags = MF_STRING;
     if !can_fav {
         fav_flags |= MF_GRAYED;

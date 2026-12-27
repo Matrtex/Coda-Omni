@@ -309,11 +309,20 @@ fn auth_fixture() -> Vec<u8> {
     let code = r#"
 module.exports.activate = c => {
   let sent = false;
+  let starred = false;
   function requireMock(ok) { if (!ok) throw new Error('模拟输入不一致'); }
   function result() { return {credentials:{cookie:'dummy-test'}}; }
   c.sources.register({id:'simulation',capabilities:{
     'library@1':{
       getUserPlaylists:()=>[],
+      setLiked(song, liked) {
+        if (song.id === 'unsupported') return {supported:false};
+        if (song.id === 'reject') return {ok:false,message:'拒绝写入'};
+        requireMock(song.id === 'ok' && typeof liked === 'boolean');
+        if (starred === liked) return {ok:false,message:'重复写入'};
+        starred = liked;
+        return {ok:true};
+      },
       getLikedSongsPage(offset, limit) {
         const total=1051;
         const count=Math.min(47,limit,total-offset);

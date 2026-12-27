@@ -430,11 +430,7 @@ impl Model {
             }
             Mute => self.media.toggle_mute(),
             Favorite(i) => {
-                self.media.toggle_favorite(i);
-                let liked = self.media.favorites.contains(&i);
-                if let Some(song) = self.shell.streams.get(&i).cloned() {
-                    self.online.set_track_liked(i, song, liked);
-                }
+                self.toggle_like(i);
                 if matches!(panel, Some(Panel::Track(_))) {
                     self.hide_panel();
                 }

@@ -48,6 +48,24 @@ pub(crate) fn toast_scrim(light: bool, alpha: f32) -> Option<(u32, f32, u32, f32
     light.then_some((0xfafbfd, 0.92 * alpha, 0x0f172a, 0.10 * alpha))
 }
 
+fn toast_rect(w: f32, h: f32, stage: bool, chars: usize, alpha: f32) -> Rect {
+    let width = (chars as f32 * 14. + 70.).clamp(152., (w * 0.63).max(152.));
+    let dy = 10. * (1. - alpha);
+    if !stage {
+        return rect((w - width) * 0.5, h * 0.48 + dy, width, 51.);
+    }
+    // 播放舞台优先使用曲名下方的空白。矮窗口退到封面内侧，始终避开歌词、红心与进度条。
+    let l = StageLayout::compute(w, h);
+    let width = width.min(l.viewport.left - 24.);
+    let left = ((l.x + l.right - width) * 0.5).clamp(12., l.viewport.left - width - 8.);
+    let top = if l.top + 124. <= l.bottom_top {
+        l.top + 70.
+    } else {
+        l.cover.bottom - 68.
+    };
+    rect(left, top + dy, width, 42.)
+}
+
 fn overlay_panel(m: &Model) -> Option<Panel> {
     m.shell
         .panel
@@ -99,6 +117,11 @@ impl Scene {
                 )
             }
             Some(_) => rect(self.w * 0.5 - 262., 15., 524., self.h - 30.),
+            None if m.stage.open && m.shell.ttl > 0. && m.shell.edit.is_none() => {
+                let mut r = toast_rect(self.w, self.h, true, m.shell.toast.chars().count(), 1.);
+                r.bottom += 10.;
+                r
+            }
             None if m.shell.ttl > 0. || m.shell.edit.is_some_and(|kind| kind != Edit::Search) => {
                 rect(self.w * 0.14, self.h * 0.48 - 114., self.w * 0.72, 230.)
             }
@@ -169,18 +192,14 @@ impl Scene {
             let a = ((2.35 - m.shell.ttl) / 0.17)
                 .min(m.shell.ttl / 0.19)
                 .clamp(0., 1.);
-            let width =
-                (m.shell.toast.chars().count() as f32 * 14. + 70.).clamp(152., self.w * 0.63);
-            let r = rect(
-                (self.w - width) / 2.,
-                self.h * 0.48 + 10. * (1. - a),
-                width,
-                51.,
-            );
+            let r = toast_rect(self.w, self.h, m.stage.open, m.shell.toast.chars().count(), a);
             self.gpu.surface(r, 20., m.light, a, Variant::Panel, 0.)?;
             if let Some((fill_col, fill_a, edge_col, edge_a)) = toast_scrim(m.light, a) {
                 self.p.fill(r, 20., fill_col, fill_a);
                 self.p.edge(r, 20., edge_col, edge_a);
+            } else if m.stage.open {
+                self.p.fill(r, 20., 0x131720, 0.76 * a);
+                self.p.edge(r, 20., 0xffffff, 0.12 * a);
             }
             self.p.text(&m.shell.toast, r, 13.5, Center, ink(m), a)?;
         }

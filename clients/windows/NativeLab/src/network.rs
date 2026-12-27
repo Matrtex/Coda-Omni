@@ -327,7 +327,7 @@ impl Model {
     }
     pub fn remote_liked(&self, i: usize, recommend: bool) -> bool {
         let song = if recommend { self.online.recommend.get(i) } else { self.online.songs.get(i) };
-        song.is_some_and(|s| self.media.stream_index(&key(s)).is_some_and(|id| self.media.favorites.contains(&id)))
+        song.is_some_and(|s| self.media.stream_index(&key(s)).is_some_and(|id| self.favorite_checked(id)))
     }
     pub fn request_qualities(&mut self) {
         if let Some((_, song)) = self
@@ -530,7 +530,7 @@ impl Model {
             }
             dirty = true;
         }
-        dirty
+        dirty | self.poll_like_writes()
     }
 }
 impl Scene {

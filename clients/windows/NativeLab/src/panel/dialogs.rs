@@ -32,7 +32,7 @@ pub(super) struct TrackMenuItem {
 }
 
 pub(super) fn track_menu_entries(m: &Model, i: usize) -> Vec<Option<TrackMenuItem>> {
-    let liked = m.media.favorites.contains(&i);
+    let liked = m.favorite_checked(i);
     let mut entries = vec![
         Some(TrackMenuItem {
             label: "立即播放",

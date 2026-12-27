@@ -2,6 +2,7 @@
 pub(crate) mod auto_skip;
 mod commands;
 mod edit;
+mod favorite;
 mod navigation;
 mod prefs;
 mod tween;
@@ -204,6 +205,7 @@ pub struct Shell {
     pub local_search: Option<(String, crate::pages::HitRevision)>,
     pub heading: String,
     pub toast: String,
+    likes: favorite::Writes,
     pub ttl: f32,
     pub flow: crate::flow::Flow,
     pub streams: HashMap<usize, Song>,
@@ -252,6 +254,7 @@ impl Shell {
             || self.scroll_to != self.offset
     }
     pub fn notice(&mut self, s: impl Into<String>) {
+        self.likes.notice = None;
         self.toast = s.into();
         self.ttl = 2.35;
     }

@@ -7,6 +7,32 @@ fn paths(m: &Media, ids: &[usize]) -> Vec<PathBuf> {
 }
 
 #[test]
+fn favorite_command_round_trips_local_add_and_remove_without_playback() {
+    use crate::{model::Model, shell::Cmd};
+    let dir = Fixture::new();
+    let root = dir.0.join("收藏");
+    let mut m = Model::new();
+    m.media.restore(root.clone());
+    m.media.import(vec![dir.wav("静音收藏")]);
+    wait(&mut m.media, |media| !media.importing);
+    for (liked, text) in [(true, "已收藏（仅本地）"), (false, "已取消收藏（仅本地）")] {
+        m.command(Cmd::Favorite(0));
+        assert_eq!(m.shell.toast, text);
+        assert!(m.shell.ttl > 0. && !m.playing());
+        drop(m);
+        m = Model::new();
+        m.media.restore(root.clone());
+        wait(&mut m.media, |media| !media.importing);
+        assert_eq!(m.favorite_checked(0), liked);
+        assert_eq!(m.media.favorite_meta.contains_key(&0), liked);
+        assert!(!m.playing());
+    }
+    m.command(Cmd::Favorite(usize::MAX));
+    assert_eq!(m.shell.toast, "曲目不可用，无法更改收藏");
+    assert!(m.media.favorites.is_empty());
+}
+
+#[test]
 fn resumes_with_stable_keys_after_restart_and_never_autoplays() {
     let dir = Fixture::new();
     let root = dir.0.join("配置");

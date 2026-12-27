@@ -280,7 +280,7 @@ impl MenuState {
                     format!("{artist} · {quality}")
                 };
                 let can_fav = !m.demo();
-                let liked = can_fav && m.media.favorites.contains(&idx);
+                let liked = can_fav && m.favorite_checked(idx);
                 (title, subtitle, Some(idx), can_fav, liked)
             }
             None => (

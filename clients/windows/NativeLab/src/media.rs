@@ -429,7 +429,7 @@ impl Media {
         }
     }
 
-    fn available(&self, i: usize) -> bool {
+    pub(crate) fn available(&self, i: usize) -> bool {
         self.tracks
             .get(i)
             .is_some_and(|t| !t.path.as_os_str().is_empty() || self.streams.contains_key(&i))
