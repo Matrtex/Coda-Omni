@@ -1,6 +1,7 @@
 // Apple Music / macOS Tahoe 居中悬浮液态玻璃播放胶囊：左侧播控簇 · 中央唱片信息与极细进度条 · 右侧音量与歌词队列。
 
 import React from 'react';
+import { PluginPlayerButton } from './PluginPlayerButton';
 import {
   Heart,
   ListMusic,
@@ -164,6 +165,7 @@ export const FloatingPlayerBar: React.FC = () => {
                   {currentSong ? formatArtists(currentSong.artists) : 'Coda-Omni'}
                 </span>
               </div>
+              {currentSong && <PluginPlayerButton key={currentSong.id} song={currentSong} />}
               {currentSong && (
                 <button
                   className={`btn-icon ${liked ? 'active' : ''}`}

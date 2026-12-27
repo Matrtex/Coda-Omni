@@ -20,6 +20,12 @@
 - 上传或 URL 安装时自动校验 ZIP 路径安全（阻断路径穿越）并计算/比对 SHA-256 摘要。
 - 各 `sources[]` 条目可声明 `profile`（`qualities`、`defaultQuality`、`supportsQualitySwitch`、`playback`、`lyrics`、`browse`），`playback.audio@1` 可选实现 `getTrackQualities(song)` 返回单曲音质数组，也可用对象的 `qualities` 或 `items` 字段提供。宿主保留插件顺序、标识和不可用原因。查询失败或没有有效档位时仅使用当前音源的 `profile.qualities`，两者均为空时不生成切换菜单。无法获取合法完整流时应返回或抛出带标准错误码的结构化错误，宿主默认严格保持原来源不自动换源。
 
+### 3.1 Web 端订阅播放
+
+需要用平台播放器处理会员权限的插件可声明 `ui.web` 权限，在音源的 `profile.playback.webPlayer` 配置 `embedOrigin` 和 `openOrigin`。两者均为独立的 HTTPS 来源，仅使用默认端口，主机名必须明确列入 `hosts`。前者用于内嵌播放器，后者用于在新标签页打开曲目。只允许用户主动打开已启用音源的播放器。
+
+曲目提供 `data.webPlayerPath`，例如 `/region/album/10?track=20`。路径段仅含字母、数字、下划线或短横线，可附一个字母键名、数字值的查询参数。请勿包含凭据或私人标识。播放器独立管理登录和播放，关闭时卸载。宿主不向其传递会话，也不将页面地址当作音频流。原有 `getAudioSource` 的试听应继续返回 `isTrial: true`。
+
 ## 4. 可选的插件账号授权
 
 Windows、Android 手机与平板 和 Web 支持在外部插件的 `auth@1` 中声明 `webLoginAuthorizeUrl`。仅在已配置官方授权服务时提供该字段。入口必须是绝对 HTTPS 地址，不含用户名、密码或片段。`webLoginUrl` 继续表示旧版手动入口。不要通过插件下发在登录页执行的提取脚本。

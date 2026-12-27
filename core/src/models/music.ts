@@ -191,6 +191,8 @@ export interface SourceProfile {
     strictSourceOnly?: boolean;
     /** 是否可能返回官方试听片段 */
     mayReturnTrial?: boolean;
+    /** Web 端按用户操作加载的订阅播放器，两个 HTTPS 来源均须列入插件白名单。 */
+    webPlayer?: { embedOrigin: string; openOrigin: string };
     /** 常见音频格式标识 */
     formats?: string[];
   };

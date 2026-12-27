@@ -1,5 +1,6 @@
 // 共享歌曲列表组件（严格 64px 行高 / 48px 封面 / 12px 水平留白）
 
+import { PluginPlayerButton } from '../player/PluginPlayerButton';
 import React, { useState } from 'react';
 import { Heart, ListPlus, Music2, Play, Plus, Trash2 } from 'lucide-react';
 import { formatAlbumName, formatArtists, formatDuration, getSongKey } from '@coda-omni/core';
@@ -81,6 +82,7 @@ export const TrackList: React.FC<TrackListProps> = ({
               <div className="track-meta">
                 <div className="track-title">
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{song.title}</span>
+                  {typeof song.data?.webPlayerPath === 'string' && <PluginPlayerButton song={song} />}
                   {song.fee === 1 && <span className="track-tag">VIP</span>}
                   {showSourceTag && (
                     <span

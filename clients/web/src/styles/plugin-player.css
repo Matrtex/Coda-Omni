@@ -1,0 +1,62 @@
+/* 歌曲列表与播放栏共用的订阅入口和独立播放器。 */
+
+.plugin-player-button {
+  flex: none;
+  padding: 3px 7px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.plugin-player-dialog {
+  margin: auto;
+  width: min(540px, 94vw);
+  padding: 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 16px 60px rgb(0 0 0 / 28%);
+  font-size: 14px;
+}
+
+.plugin-player-dialog::backdrop {
+  background: rgb(0 0 0 / 54%);
+}
+
+.plugin-player-dialog header,
+.plugin-player-dialog a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-player-dialog header span,
+.plugin-player-dialog p {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.plugin-player-dialog header button {
+  margin-left: auto;
+}
+
+.plugin-player-dialog iframe {
+  display: block;
+  height: 175px;
+  width: 100%;
+  margin: 12px 0;
+  border: 0;
+}
+
+.plugin-player-dialog a {
+  width: fit-content;
+  margin-top: 12px;
+  color: var(--accent);
+}

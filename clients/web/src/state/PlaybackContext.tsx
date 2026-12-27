@@ -59,6 +59,7 @@ export interface PlaybackContextValue {
   setSleepTimerMinutes: (minutes: number | null) => void;
   getCurrentPositionMs: () => number;
   playTracks: (songs: Song[], startIndex?: number) => Promise<void>;
+  pausePlayback: () => void;
   togglePlayPause: () => void;
   playNext: (manual?: boolean) => Promise<void>;
   playPrevious: () => Promise<void>;
@@ -365,16 +366,20 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
     [loadAndPlaySong]
   );
 
+  const pausePlayback = useCallback(() => {
+    engineRef.current?.pause();
+    setIsPlaying(false);
+  }, []);
+
   const togglePlayPause = useCallback(() => {
     const engine = engineRef.current;
     if (!engine || !engine.hasSource) return;
     if (engine.isPaused) {
       void engine.resume().then(() => setIsPlaying(true));
     } else {
-      engine.pause();
-      setIsPlaying(false);
+      pausePlayback();
     }
-  }, []);
+  }, [pausePlayback]);
 
   const seekToMs = useCallback((ms: number) => {
     const engine = engineRef.current;
@@ -537,14 +542,14 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
       queue, currentSong, currentAudio, trackQualities, qualitySourceName, currentQualityId,
       unavailableMessage, isPlaying, isBuffering, palette, lyrics, lyricsOffsetMs,
       setLyricsOffsetMs, sleepTimerEndsAt, setSleepTimerMinutes, getCurrentPositionMs,
-      playTracks, togglePlayPause, playNext, playPrevious, seekToMs, cyclePlayMode,
+      playTracks, pausePlayback, togglePlayPause, playNext, playPrevious, seekToMs, cyclePlayMode,
       addToNext, removeQueueItem, playAtQueueIndex, switchQuality,
     }),
     [
       queue, currentSong, currentAudio, trackQualities, qualitySourceName, currentQualityId,
       unavailableMessage, isPlaying, isBuffering, palette, lyrics, lyricsOffsetMs,
       sleepTimerEndsAt, setSleepTimerMinutes, getCurrentPositionMs, playTracks,
-      togglePlayPause, playNext, playPrevious, seekToMs, cyclePlayMode, addToNext,
+      pausePlayback, togglePlayPause, playNext, playPrevious, seekToMs, cyclePlayMode, addToNext,
       removeQueueItem, playAtQueueIndex, switchQuality,
     ]
   );
