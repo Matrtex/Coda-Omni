@@ -297,6 +297,7 @@ impl Model {
             Action::Theme => {
                 self.velocity = (0., 0.);
                 self.light = !self.light;
+                crate::signin::active::theme_changed(self.light);
                 self.save();
                 self.wave = Some((self.cursor.0.max(0.), self.cursor.1.max(0.), 0.));
             }
