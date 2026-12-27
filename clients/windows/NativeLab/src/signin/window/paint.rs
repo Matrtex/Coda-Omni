@@ -352,13 +352,15 @@ impl View {
                     );
                     Ok(())
                 }
-                NOTICE => {
-                    let ink = if self.invalid.get() == 0 {
+                NOTICE | PASSWORD_WARNING => {
+                    let ink = if id == PASSWORD_WARNING || self.invalid.get() == 0 {
                         (fg, 0.78)
                     } else {
                         (c.error, 1.)
                     };
-                    c.glyph(&c.info, rect(0., (h - 16.) * 0.5, 16., 16.), ink.0, ink.1);
+                    if id == NOTICE {
+                        c.glyph(&c.info, rect(0., (h - 16.) * 0.5, 16., 16.), ink.0, ink.1);
+                    }
                     c.label(
                         &label,
                         rect(22., 0., w - 22., h),
@@ -366,7 +368,7 @@ impl View {
                         REGULAR,
                         ink,
                         LEFT,
-                        self.layout.notice_tall,
+                        id == NOTICE && self.layout.notice_tall,
                     )
                 }
                 PREFIX => {

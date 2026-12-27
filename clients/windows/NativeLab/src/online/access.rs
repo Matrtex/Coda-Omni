@@ -48,15 +48,17 @@ fn host_of_https(url: &str) -> String {
 }
 
 fn manual_options(plugin: &Plugin) -> ManualOptions {
-    ManualOptions {
+    let options = ManualOptions {
         web_url: plugin.web_url.clone(),
         web_host: host_of_https(&plugin.web_url),
-        hint: if plugin.login_site().is_some() {
-            "仅使用已有的独立授权凭据。请勿复制网站会话或输入账号密码。".into()
-        } else {
-            plugin.web_hint.clone()
-        },
+        hint: plugin.web_hint.clone(),
         token_label: plugin.web_token_label.clone(),
+        ..Default::default()
+    };
+    if plugin.login_site().is_some() {
+        options.with_website_notice()
+    } else {
+        options
     }
 }
 

@@ -134,6 +134,11 @@ fn login_site_is_external_only_and_requires_the_installed_player_origin() {
     assert!(account(&mut p,&auth(site)));
     assert_eq!(p.methods,[Method::Manual,Method::Website]);
     assert!(manual_options(&p).hint.contains("请勿复制网站会话"));
+    assert_eq!(manual_options(&p).password_warning, "请勿输入账号密码。");
+    p.web_hint = "很长的说明。请勿输入 Example 账号密码。".into();
+    assert_eq!(manual_options(&p).password_warning, "请勿输入 Example 账号密码。");
+    p.web_hint = "请勿输入 example.com/redirect 账号密码。".into();
+    assert_eq!(manual_options(&p).password_warning, "请勿输入账号密码。");
     o.plugins.push(p);
     o.login(0,false);
     assert_eq!(o.sign_in.as_ref().unwrap().method, Some(1));

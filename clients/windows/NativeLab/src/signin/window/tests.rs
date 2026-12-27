@@ -45,6 +45,7 @@ fn hidden_signin_controls_are_masked_and_cleared() -> WinResult<()> {
             web_host: "auth.example.invalid".into(),
             hint: "可先在官方登录页获取凭据。".into(),
             token_label: "测试授权凭据".into(),
+            ..Default::default()
         };
         for m in [Method::Sms, Method::Password, Method::Manual] {
             let f = Form::new("测试插件", "demo", std::slice::from_ref(&m), &manual, false)?;
@@ -213,6 +214,7 @@ fn framed_signin_paints_buttons_and_descriptions_immediately_in_dark_and_light()
             web_host: "music.apple.com".into(),
             hint: "当前插件尚未配置 MusicKit 授权。可以继续使用公开内容，或导入已有的有效凭据。".into(),
             token_label: "Apple Music 授权凭据".into(),
+            ..Default::default()
         };
         let expected_ids = [CLOSE_BTN, OPEN_WEB, LABEL + 2, PASTE, NOTICE, CANCEL, SUBMIT];
         for light in [false, true] {
@@ -291,6 +293,63 @@ fn framed_signin_paints_buttons_and_descriptions_immediately_in_dark_and_light()
                     contrasted >= 24,
                     "light={light} 控件 id={id} 绘制缺少高对比度前景像素 (contrasted={contrasted})"
                 );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn manual_warning_survives_validation_and_cancel_at_each_scale() -> WinResult<()> {
+    let options = ManualOptions {
+        web_url: "https://music.apple.com/cn/login".into(),
+        web_host: "music.apple.com".into(),
+        hint: format!("{}请勿输入 Apple 账号密码。", "测试说明。".repeat(26)),
+        token_label: "Apple Music 网页凭据（media-user-token）".into(),
+        ..Default::default()
+    }.with_website_notice();
+    unsafe {
+        for light in [false, true] {
+            let f = Form::new("Apple Music", "来源  itunes\n插件  itunes", &[Method::Manual], &options, light)?;
+            let capture_enabled = std::env::var_os("CODA_SIGNIN_CAPTURE").is_some();
+            if capture_enabled {
+                let ex = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW;
+                SetWindowLongW(f.hwnd, GWL_EXSTYLE, ex.0 as i32);
+                SetLayeredWindowAttributes(f.hwnd, COLORREF(0), 0, LWA_ALPHA)?;
+            }
+            for dpi in [96, 120, 144, 168, 192] {
+                f.view.resize(f.hwnd, dpi, work_area()?.0, true)?;
+                if capture_enabled {
+                    let _ = ShowWindow(f.hwnd, SW_SHOWNOACTIVATE);
+                }
+                let warning = f.field(PASSWORD_WARNING);
+                let bounds = |id| -> WinResult<RECT> {
+                    let mut r = RECT::default();
+                    GetWindowRect(f.field(id), &mut r)?;
+                    Ok(r)
+                };
+                let r = bounds(PASSWORD_WARNING)?;
+                assert!(r.top >= bounds(NOTICE)?.bottom && r.bottom < bounds(SUBMIT)?.top);
+                assert!(r.bottom - r.top >= px(18, dpi));
+                assert_eq!(text(warning), "请勿输入 Apple 账号密码。");
+                let theme = if light { "light" } else { "dark" };
+                capture(&f, &format!("manual-{theme}-{dpi}"))?;
+                SendMessageW(f.field(SUBMIT), BM_CLICK, None, None);
+                assert_eq!(f.action().unwrap(), SUBMIT);
+                assert!(f.input(&Method::Manual, false).is_none());
+                assert_eq!(text(warning), options.password_warning);
+                capture(&f, &format!("invalid-{theme}-{dpi}"))?;
+                set(f.field(SECRET), "synthetic");
+                assert!(f.input(&Method::Manual, false).is_some());
+                f.clear();
+                f.busy(true);
+                f.status("正在验证…", 0);
+                assert_eq!(text(warning), options.password_warning);
+                SendMessageW(f.field(CANCEL), BM_CLICK, None, None);
+                assert_eq!(f.action().unwrap(), CANCEL);
+                f.busy(false);
+                f.status(&options.hint, 0);
+                assert_eq!(f.key(VK_ESCAPE), Some(CANCEL));
             }
         }
     }

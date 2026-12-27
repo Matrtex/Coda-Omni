@@ -8,6 +8,7 @@ pub(super) const ROW: i32 = 48;
 pub(super) const LABEL: i32 = 200;
 pub(super) const NOTICE: i32 = 204;
 pub(super) const PREFIX: i32 = 205;
+pub(super) const PASSWORD_WARNING: i32 = 206;
 const SS_OWNERDRAW: u32 = 13;
 const BODY: i32 = 100;
 const MARGIN: i32 = 24;
@@ -182,8 +183,18 @@ impl Layout {
             y += 68;
         }
         let notice_tall = hint.chars().count() > 26;
-        let notice_h = if notice_tall { 38 } else { 24 };
-        add(NOTICE, hint.clone(), [MARGIN, y + 12, INNER, notice_h]);
+        // 在原有两行提示区内独立保留密码警告。错误与等待消息只能替换第一行。
+        let protected = *method == Method::Manual && !manual.password_warning.is_empty();
+        let notice_h = if notice_tall || protected { 38 } else { 24 };
+        let status_h = if protected { notice_h / 2 } else { notice_h };
+        add(NOTICE, hint.clone(), [MARGIN, y + 12, INNER, status_h]);
+        if protected {
+            add(
+                PASSWORD_WARNING,
+                manual.password_warning.clone(),
+                [MARGIN, y + 12 + status_h, INNER, notice_h - status_h],
+            );
+        }
         let btn_y = y + notice_h + 26;
         add(CANCEL, "取消".into(), [MARGIN, btn_y, 124, 42]);
         add(
