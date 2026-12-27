@@ -17,18 +17,20 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 const NO_SEEK: u64 = u64::MAX;
 
 pub(super) enum Output {
-    Native(Player, Option<String>),
+    Native(Player, Option<String>, Option<Instant>),
     Windows(SystemPlayer),
 }
 
 impl Output {
     pub fn open(source: &str) -> Option<Self> {
-        Player::open(source, 0.)
-            .map(|player| Self::Native(player, valid_ticket(source).then(|| source.to_owned())))
+        let mut player = Player::prepare(source, 0.)?;
+        let deadline = (!player.try_start()).then(|| Instant::now() + Duration::from_secs(2));
+        let ticket = valid_ticket(source).then(|| source.to_owned());
+        Some(Self::Native(player, ticket, deadline))
     }
 
     pub fn fallback(self, path: &Path) -> Option<Self> {
-        let Self::Native(_, ticket) = self else {
+        let Self::Native(_, ticket, _) = self else {
             return None;
         };
         Self::system(path, ticket.as_deref())
@@ -41,10 +43,20 @@ impl Output {
         SystemPlayer::open(path, ticket).map(Self::Windows)
     }
 
-    pub fn snapshot(&mut self) -> Snapshot {
+    /// None 仅表示一直无法分配解码线程。切歌直接销毁待启动句柄，旧请求不会排队补播。
+    pub fn snapshot(&mut self) -> Option<Snapshot> {
         match self {
-            Self::Native(p, _) => p.snapshot(),
-            Self::Windows(p) => p.snapshot(),
+            Self::Native(p, _, deadline) => {
+                if let Some(until) = *deadline {
+                    if p.try_start() {
+                        *deadline = None;
+                    } else if Instant::now() >= until {
+                        return None;
+                    }
+                }
+                Some(p.snapshot())
+            }
+            Self::Windows(p) => Some(p.snapshot()),
         }
     }
 
@@ -54,21 +66,21 @@ impl Output {
         }
         let clamped = volume.clamp(0., 1.);
         match self {
-            Self::Native(p, _) => p.set_volume(clamped),
+            Self::Native(p, ..) => p.set_volume(clamped),
             Self::Windows(p) => p.set_volume(clamped),
         }
     }
 
     pub fn set_paused(&mut self, paused: bool) {
         match self {
-            Self::Native(p, _) => p.set_paused(paused),
+            Self::Native(p, ..) => p.set_paused(paused),
             Self::Windows(p) => p.set_paused(paused),
         }
     }
 
     pub fn seek(&mut self, millis: u64) {
         match self {
-            Self::Native(p, _) => p.seek(millis),
+            Self::Native(p, ..) => p.seek(millis),
             Self::Windows(p) => p.seek(millis),
         }
     }
@@ -406,6 +418,9 @@ mod tests {
         m.media.poll();
         assert_eq!(m.index(), 4);
         assert_eq!(m.media.history, [3]);
+        skipped.state.store(FAILED, Ordering::Release);
+        m.media.poll();
+        assert!(m.media.shuffle.failures().is_empty() && m.media.take_terminal_failure().is_none());
         ready(&mut m);
         m.click(Action::Step(-1));
         assert_eq!(m.index(), 3);

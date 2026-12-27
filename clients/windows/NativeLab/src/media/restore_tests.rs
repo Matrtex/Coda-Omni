@@ -298,7 +298,7 @@ fn system_fallback_decodes_local_silence_and_ignores_nonlocal_paths() {
     out.seek(500);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let s = out.snapshot();
+        let s = out.snapshot().unwrap();
         if s.state == READY {
             assert_eq!(s.duration_ms, 3000);
             break;
@@ -308,7 +308,7 @@ fn system_fallback_decodes_local_silence_and_ignores_nonlocal_paths() {
         std::thread::sleep(Duration::from_millis(10));
     }
     out.set_paused(false);
-    while out.snapshot().position_ms <= 600 {
+    while out.snapshot().unwrap().position_ms <= 600 {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }

@@ -20,6 +20,11 @@ pub(super) struct ShuffleHistory {
 }
 
 impl ShuffleHistory {
+    #[cfg(test)]
+    pub(super) fn failures(&self) -> &HashSet<usize> {
+        &self.failed
+    }
+
     pub(super) fn clear(&mut self) {
         *self = Self::default();
     }

@@ -161,7 +161,16 @@ impl Media {
             return false;
         };
         let native = matches!(player, Output::Native(..));
-        let snapshot = player.snapshot();
+        let Some(snapshot) = player.snapshot() else {
+            // 资源繁忙不代表音源损坏。保留导航路径和进度，允许原地重试。
+            self.cancel_quality();
+            self.player = None;
+            self.status = if self.playing { "音频资源忙，请稍后重试" } else { "已暂停" }.into();
+            self.playing = false;
+            self.started = false;
+            self.changed();
+            return true;
+        };
         let mut dirty = false;
         if snapshot.duration_ms > 0 {
             let duration = snapshot.duration_ms as f64 / 1000.0;

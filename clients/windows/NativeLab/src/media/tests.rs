@@ -1,6 +1,8 @@
 // 用临时无声 PCM 文件验证逐批导入、切曲竞态和播放时钟，隔离正式应用曲库。
 
 use super::*;
+#[path = "burst_tests.rs"]
+mod burst_tests;
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
 #[path = "legacy_likes_tests.rs"]
