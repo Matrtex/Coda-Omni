@@ -83,8 +83,8 @@ internal fun CapsuleLiquidGlassBox(
                     val rev = backdrop.revision
                     val relX = originInRoot.x - backdrop.originInRoot.x
                     val relY = originInRoot.y - backdrop.originInRoot.y
-                    val blurRadiusPx = (if (isLight) 10.dp else 11.5.dp).toPx()
-                    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(14)
+                    val blurRadiusPx = LiquidGlassOpticalParams.blurRadiusDp(isLight).toPx()
+                    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(16)
 
                     val blurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w.roundToInt()}x${h.roundToInt()}:${relX.roundToInt()},${relY.roundToInt()}:$isLight"
                     if (blurKeyState.value != blurKey) {
@@ -102,6 +102,7 @@ internal fun CapsuleLiquidGlassBox(
                         }
                     }
 
+                    shader.setFloatUniform("uDockCanvas", 0f, 0f, 0f, 0f)
                     shader.setFloatUniform("uSize", w, h)
                     shader.setFloatUniform("uPillCenter", pillCx, cy)
                     shader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
@@ -110,12 +111,12 @@ internal fun CapsuleLiquidGlassBox(
                     shader.setFloatUniform("uTension", 0f)
                     shader.setFloatUniform("uFlowDir", 1f)
                     shader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
-                    shader.setFloatUniform("uTintAlpha", if (isLight) 0.26f else 0.24f)
-                    shader.setFloatUniform("uSaturation", if (isLight) 1.32f else 1.38f)
+                    shader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(isLight))
+                    shader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
                     shader.setFloatUniform("uPxPerDp", this.density)
-                    shader.setFloatUniform("uBevelPx", 7.5.dp.toPx())
-                    shader.setFloatUniform("uRefractPx", 6.5.dp.toPx())
-                    shader.setFloatUniform("uDispersionPx", 0.75.dp.toPx())
+                    shader.setFloatUniform("uBevelPx", LiquidGlassOpticalParams.bevelDp.toPx())
+                    shader.setFloatUniform("uRefractPx", LiquidGlassOpticalParams.refractDp(isLight).toPx())
+                    shader.setFloatUniform("uDispersionPx", LiquidGlassOpticalParams.dispersionDp.toPx())
                     shader.setFloatUniform("uPressGlow", 0f)
 
                     lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(

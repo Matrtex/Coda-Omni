@@ -172,7 +172,10 @@ fn tray_menu_dispatches_mode_volume_mute_lyrics_lock_and_settings() {
     assert!(m.shell.prefs.desktop && !desktop.locked());
 
     let was_light = m.light;
-    dispatch(CMD_THEME, &mut m, &mut desktop);
+    let outcome = dispatch(CMD_THEME, &mut m, &mut desktop);
+    assert_eq!(outcome, Outcome::Theme);
+    switch_theme(&mut m, None);
+    assert!(m.wave.is_none());
     assert_ne!(m.light, was_light);
     assert_eq!(
         dispatch(CMD_SETTINGS, &mut m, &mut desktop),
@@ -184,6 +187,29 @@ fn tray_menu_dispatches_mode_volume_mute_lyrics_lock_and_settings() {
         Outcome::Restore
     );
     assert_eq!(dispatch(CMD_EXIT, &mut m, &mut desktop), Outcome::Exit);
+}
+
+#[test]
+fn tray_theme_returns_to_the_render_loop_before_starting_the_wave() {
+    let mut m = Model::new();
+    let mut desktop = Desktop::default();
+    m.shell.edit = Some(crate::shell::Edit::Create);
+    let cursor = m.cursor;
+    for target in [false, true, false, true] {
+        assert_eq!(input::activate(layout::Control::Theme, &mut m, &mut desktop), Some(Outcome::Theme));
+        assert_ne!(m.light, target);
+        switch_theme(&mut m, Some((1280., 820.)));
+        assert_eq!(m.wave, Some((1280., 820., 0.)));
+        assert_eq!(m.light, target);
+        assert_eq!(m.cursor, cursor);
+        assert!(m.tick(0.12));
+        assert!((0.1..0.2).contains(&m.wave.unwrap().2));
+    }
+    for _ in 0..30 {
+        m.tick(0.05);
+    }
+    assert!(m.wave.is_none() && !m.animated());
+    assert_eq!(m.shell.edit, Some(crate::shell::Edit::Create));
 }
 
 #[test]

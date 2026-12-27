@@ -7,6 +7,13 @@ plugins {
 }
 
 val enableAbiSplits = project.findProperty("enableAbiSplits")?.toString()?.equals("true", ignoreCase = true) == true
+val robolectricSdk34 by configurations.creating { isTransitive = false }
+val robolectricSdk35 by configurations.creating { isTransitive = false }
+val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+val syncRobolectricSdks by tasks.registering(Sync::class) {
+    from(robolectricSdk34, robolectricSdk35)
+    into(robolectricDepsDir)
+}
 
 android {
     namespace = "dev.codaomni.android"
@@ -16,11 +23,19 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.1.17"
+        versionCode = 18
+        versionName = "0.1.18"
     }
     buildFeatures {
         compose = true
+    }
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all {
+            it.dependsOn(syncRobolectricSdks)
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.absolutePath)
+        }
     }
     if (enableAbiSplits) {
         splits {
@@ -69,12 +84,18 @@ kotlin {
 dependencies {
     implementation(project(":shared"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    robolectricSdk34("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    robolectricSdk35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    testImplementation(platform("androidx.compose:compose-bom:2025.01.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.01.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.6.2")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     implementation(platform("androidx.compose:compose-bom:2025.01.00"))
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.window:window:1.3.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")

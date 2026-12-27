@@ -56,6 +56,7 @@ impl Model {
                 self.media.rename_playlist(p, text);
             }
             Edit::Proxy => self.online.set_proxy_url(text),
+            Edit::LxUrl => self.online.import_lx_url(text),
             Edit::Hub => {
                 self.online.configure(text);
             }

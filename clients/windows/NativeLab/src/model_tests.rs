@@ -252,6 +252,36 @@ fn stage_verbatim_lyrics_animate_while_playing_and_sleep_when_paused_or_plain() 
     m.media.playing = false;
     assert!(!m.animated(), "暂停后逐字歌词应立即停止持续呈帧");
     assert!(!m.high_refresh_animated());
+
+    // 普通主句与逐字伴唱重叠，只有真实发声片需要连续渲染。
+    m.media.apply_lyrics(r#"<tt><p begin="1s" end="9s">正文<span ttm:role="x-bg"><span begin="2s" end="3s">甲</span><span begin="4s" end="5s">乙</span></span></p></tt>"#);
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while !m.media.is_backing(1) && Instant::now() < deadline {
+        m.media.poll();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(m.media.is_backing(1));
+    m.media.playing = true;
+    m.lyrics.reset(0.);
+    for (t, expected) in [
+        (1.95, false),
+        (2.5, true),
+        (3.95, false),
+        (4.5, true),
+        (5.1, false),
+    ] {
+        m.media.position = t;
+        assert_eq!(m.active(), 0);
+        assert_eq!(m.animated(), expected);
+        assert_eq!(m.high_refresh_animated(), expected);
+        if t == 3.95 {
+            assert!((m.next_lyric_wake().unwrap().as_secs_f64() - 0.05).abs() < 0.001);
+        }
+    }
+    m.media.position = 2.5;
+    m.media.playing = false;
+    assert!(!m.animated() && !m.high_refresh_animated());
+    assert!(m.next_lyric_wake().is_none());
 }
 
 #[test]

@@ -22,6 +22,7 @@ type Files = BTreeMap<String, String>;
 #[derive(Clone)]
 pub struct Request {
     pub target: PathBuf,
+    pub interactive: bool,
     pub uninstall: bool,
     pub restart: bool,
     pub links: Links,
@@ -98,6 +99,7 @@ pub(crate) fn swap(
         new,
         legacy,
         None,
+        false,
         Instant::now() + LOCK_WAIT,
     )
 }
@@ -109,6 +111,7 @@ pub(crate) fn swap_with(
     new: Option<(&Path, &Files)>,
     legacy: bool,
     self_exe: Option<&Path>,
+    interactive: bool,
     until: Instant,
 ) -> Result<()> {
     let old_ci: HashMap<String, (&String, &String)> = old
@@ -161,11 +164,24 @@ pub(crate) fn swap_with(
             changed.push((name, actual, next.is_none()));
         }
     }
+    // 仅修复快捷方式、清单或卸载器时，不要求已校验且无需替换的播放器和桥退出。
+    let replacing = changed.iter().any(|(name, _, _)| {
+        name.eq_ignore_ascii_case(APP) || name.eq_ignore_ascii_case("coda-bridge.exe")
+    });
+    let mut app_guard = None;
+    if replacing {
+        let expected = old
+            .get(APP)
+            .filter(|_| interactive && !legacy)
+            .map(String::as_str);
+        app_guard = transaction::reserve(&dir.join(APP), until, true, expected)?;
+        wait_for_exit_until(&dir.join("coda-bridge.exe"), until)?;
+    }
     // 在移走任何文件前先统一等待全部待替换或待删除文件解除占用，
     // 避免先移走主程序后再因旧 DLL 等文件仍被占用而中断回滚。
     for (name, _, _) in &changed {
         let path = dir.join(name);
-        if self_exe.is_some_and(|exe| same(&path, exe)) {
+        if name.eq_ignore_ascii_case(APP) || self_exe.is_some_and(|exe| same(&path, exe)) {
             continue;
         }
         wait_for_exit_until(&path, until)?;
@@ -188,6 +204,9 @@ pub(crate) fn swap_with(
             };
             // 无法确定归属的旧文件保留备份，已知安装包也要等事务成功后才移除。
             batch.backup(&path, &saved, legacy && !legacy_setup(name, &expected))?;
+            if name.eq_ignore_ascii_case(APP) {
+                drop(app_guard.take());
+            }
             if removed {
                 batch.prune_parents(&path, dir);
             }
@@ -202,6 +221,9 @@ pub(crate) fn swap_with(
         order.sort_by_key(|name| name.as_str() == APP);
         for name in order {
             let path = dir.join(name);
+            if name.eq_ignore_ascii_case(APP) {
+                drop(app_guard.take());
+            }
             if batch.dirs.existing(&path)?.is_none() {
                 batch.relocate(&stage.join(name), &path)?;
             }
@@ -265,10 +287,12 @@ fn install(
     files.insert(MANIFEST.into(), digest.clone());
     let self_exe = env::current_exe().ok();
     let deadline = Instant::now() + LOCK_WAIT;
-    progress(78, "正在等待应用退出…");
-    wait_for_exit_until(&dir.join(APP), deadline)?;
-    wait_for_exit_until(&dir.join("coda-bridge.exe"), deadline)?;
-    progress(82, "正在更新程序文件并复核 SHA-256…");
+    progress(78, "正在检查占用。请勿重开播放器，必要时从托盘退出。");
+    // 应用内更新在拉起静默安装器后自行退出。即便只换卸载器，也要等旧实例完成存盘再重启。
+    if !request.interactive && request.restart && current.is_some() {
+        wait_for_exit_until(&dir.join(APP), deadline)?;
+        wait_for_exit_until(&dir.join("coda-bridge.exe"), deadline)?;
+    }
     swap_with(
         batch,
         dir,
@@ -276,6 +300,7 @@ fn install(
         Some((&stage.path, &files)),
         legacy,
         self_exe.as_deref(),
+        request.interactive,
         deadline,
     )?;
     progress(94, "正在设置快捷方式和卸载信息…");
@@ -283,14 +308,18 @@ fn install(
     registration::register(dir, &stage.manifest.version, size, &digest, &stub)
 }
 
-fn uninstall(batch: &mut Batch, dir: &Path, current: &Entry, progress: Progress) -> Result<()> {
+fn uninstall(
+    batch: &mut Batch,
+    request: &Request,
+    current: &Entry,
+    progress: Progress,
+) -> Result<()> {
+    let dir = &request.target;
     progress(8, "正在核对已安装文件…");
     let files = owned(batch, current)?;
     let self_exe = env::current_exe().ok();
     let deadline = Instant::now() + LOCK_WAIT;
-    wait_for_exit_until(&dir.join(APP), deadline)?;
-    wait_for_exit_until(&dir.join("coda-bridge.exe"), deadline)?;
-    progress(35, "正在移除程序文件，保留个人数据…");
+    progress(35, "正在等待播放器退出，保留个人数据…");
     swap_with(
         batch,
         dir,
@@ -298,6 +327,7 @@ fn uninstall(batch: &mut Batch, dir: &Path, current: &Entry, progress: Progress)
         None,
         false,
         self_exe.as_deref(),
+        request.interactive,
         deadline,
     )?;
     progress(82, "正在检查快捷方式的目标…");
@@ -323,7 +353,7 @@ pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
     transaction::run(|batch| {
         if request.uninstall {
             let entry = current.as_ref().context("没有找到当前用户的安装记录。")?;
-            uninstall(batch, dir, entry, progress)
+            uninstall(batch, &request, entry, progress)
         } else {
             install(
                 batch,
@@ -343,10 +373,12 @@ pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
             let handle = batch.dirs.required(&app)?;
             ensure!(hash(&handle)? == files[APP], "主程序校验失败，已取消启动");
         }
-        Command::new(app)
-            .current_dir(dir)
-            .spawn()
-            .context("安装已完成，但无法启动应用")?;
+        if !crate::shutdown::running(&app) {
+            Command::new(app)
+                .current_dir(dir)
+                .spawn()
+                .context("安装已完成，但无法启动应用")?;
+        }
     }
     progress(100, "操作已完成。");
     Ok(())

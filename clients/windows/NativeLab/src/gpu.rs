@@ -10,6 +10,7 @@ mod pacing;
 pub mod profile;
 mod surface;
 mod targets;
+mod wave;
 #[cfg(test)]
 mod tests;
 
@@ -169,6 +170,10 @@ impl Gpu {
         {
             return Err(E_INVALIDARG.into());
         }
+        Self::with_target(Some(hwnd), layout)
+    }
+
+    fn with_target(hwnd: Option<HWND>, layout: FrameLayout) -> Result<Self> {
         let create = |driver| Self::create(hwnd, layout, driver);
         if SOFTWARE.get() || std::env::var_os("CODA_LAB_WARP").is_some() {
             return create(D3D_DRIVER_TYPE_WARP);
@@ -176,7 +181,7 @@ impl Gpu {
         create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))
     }
 
-    fn create(hwnd: HWND, layout: FrameLayout, driver: D3D_DRIVER_TYPE) -> Result<Self> {
+    fn create(hwnd: Option<HWND>, layout: FrameLayout, driver: D3D_DRIVER_TYPE) -> Result<Self> {
         unsafe {
             let mut device = None;
             let mut commands = None;
@@ -215,7 +220,7 @@ impl Gpu {
 
             let dc = D2D1CreateDevice(&dxgi, None)?
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            let effects = Effects::new(&device)?;
+            let effects = Effects::new(&device, hwnd.is_none())?;
             let width = layout.content_w_px;
             let height = layout.content_h_px;
             let dpi = layout.dpi;
@@ -239,9 +244,11 @@ impl Gpu {
             };
             let (swap, composition) = if layout.framed {
                 let swap = factory.CreateSwapChainForComposition(&device, &desc, None)?;
-                let comp = composition::Composition::attach(&dxgi, hwnd, &swap)?;
-                (swap, Some(comp))
+                // 分层窗只取预乘位图，不把离屏交换链挂到桌面。
+                let comp = hwnd.map(|h| composition::Composition::attach(&dxgi, h, &swap)).transpose()?;
+                (swap, comp)
             } else {
+                let hwnd = hwnd.ok_or(E_INVALIDARG)?;
                 let swap = factory.CreateSwapChainForHwnd(&device, hwnd, &desc, None, None)?;
                 factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
                 (swap, None)
@@ -407,61 +414,11 @@ impl Gpu {
         self.in_d2d.set(true);
     }
 
-    /// 带外壳独立画布在 Present 后持久保留上一帧，仅在波纹启动首帧按需锁存，省去每帧全屏复制。
-    pub fn prepare_wave(&mut self, wave: Option<(f32, f32, f32)>) {
-        if self.chrome.is_some() && self.ready && wave.is_some() && self.transition.is_none() {
-            unsafe {
-                self.commands.CopyResource(&self.latest.pixels, &self.back);
-            }
-        }
-    }
-
     fn extent(&self) -> [f32; 2] {
         [
             self.width as f32 / self.scale,
             self.height as f32 / self.scale,
         ]
-    }
-
-    fn composite_wave(&mut self, x: f32, y: f32, progress: f32) -> Result<()> {
-        let k = progress.clamp(0.0, 1.0);
-        // 首帧锁存上次真正提交的图像，连点时直接以当前混合帧为新起点。
-        if self
-            .transition
-            .is_none_or(|(light, center, last)| self.light != light || center != [x, y] || k < last)
-        {
-            if self.frozen.is_none() {
-                self.frozen = Some(Snapshot::new(&self.device, self.width, self.height)?);
-            }
-            if let Some(old) = &mut self.frozen {
-                std::mem::swap(old, &mut self.latest);
-            }
-        }
-        self.transition = Some((self.light, [x, y], k));
-        let frozen = self.frozen.as_ref().ok_or_else(Error::empty)?;
-        unsafe {
-            if k <= 0.0 {
-                self.commands.CopyResource(&self.back, &frozen.pixels);
-            } else if k < 1.0 {
-                self.commands.CopyResource(&self.scene.pixels, &self.back);
-                let params = Effect::wave(self.extent(), 1.0 / self.scale, [x, y], k, self.light);
-                let viewport = D3D11_VIEWPORT {
-                    Width: self.width as f32,
-                    Height: self.height as f32,
-                    MaxDepth: 1.0,
-                    ..Default::default()
-                };
-                self.effects.draw(
-                    &self.commands,
-                    &self.target,
-                    Some(&self.scene.view),
-                    Pass::Wave(frozen),
-                    viewport,
-                    &params,
-                )?;
-            }
-        }
-        Ok(())
     }
 
     pub fn finish(
@@ -470,8 +427,18 @@ impl Gpu {
         capture: Option<&Path>,
         keep_frame: bool,
     ) -> Result<FrameOutcome> {
+        self.finish_with_overlay(wave, capture, keep_frame, None)
+    }
+
+    pub fn finish_with_overlay(
+        &mut self,
+        wave: Option<(f32, f32, f32)>,
+        capture: Option<&Path>,
+        keep_frame: bool,
+        overlay: Option<&dyn Fn() -> Result<()>>,
+    ) -> Result<FrameOutcome> {
         let (outcome, bmp) =
-            self.finish_inner(wave, capture.is_some(), keep_frame, self.sync_interval)?;
+            self.finish_inner(wave, capture.is_some(), keep_frame, self.sync_interval, overlay)?;
         if let (Some(path), Some(bytes)) = (capture, bmp) {
             std::fs::write(path, bytes)?;
         }
@@ -480,7 +447,7 @@ impl Gpu {
 
     /// 同步缩放首帧立即呈现并在 Present 之后原子提交 DirectComposition，避免白屏或瞬时消失。
     pub fn finish_sync(&mut self, keep_frame: bool) -> Result<FrameOutcome> {
-        let (outcome, _) = self.finish_inner(None, false, keep_frame, 0)?;
+        let (outcome, _) = self.finish_inner(None, false, keep_frame, 0, None)?;
         Ok(outcome)
     }
 
@@ -490,7 +457,7 @@ impl Gpu {
         wave: Option<(f32, f32, f32)>,
         keep_frame: bool,
     ) -> Result<Vec<u8>> {
-        self.finish_inner(wave, true, keep_frame, 1)?
+        self.finish_inner(wave, true, keep_frame, 1, None)?
             .1
             .ok_or_else(Error::empty)
     }
@@ -506,6 +473,7 @@ impl Gpu {
         readback: bool,
         keep_frame: bool,
         sync_interval: u32,
+        overlay: Option<&dyn Fn() -> Result<()>>,
     ) -> Result<(FrameOutcome, Option<Vec<u8>>)> {
         unsafe { self.dc.EndDraw(None, None)? };
         self.in_d2d.set(false);
@@ -514,6 +482,12 @@ impl Gpu {
         } else {
             self.transition = None;
             self.frozen = None;
+        }
+        if let Some(draw) = overlay {
+            unsafe { self.dc.BeginDraw() };
+            let result = draw();
+            unsafe { self.dc.EndDraw(None, None)? };
+            result?;
         }
         let has_chrome = self.chrome.is_some();
         let remember = keep_frame || readback || wave.is_some();

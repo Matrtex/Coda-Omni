@@ -3,6 +3,25 @@ use super::*;
 use crate::online::QualityOption;
 
 #[test]
+fn stage_toast_avoids_lyrics_metadata_and_playback_controls() {
+    for (w, h) in [(800., 500.), (960., 600.), (1280., 820.), (1920., 1080.)] {
+        let l = StageLayout::compute(w, h);
+        for chars in [6, 14, 100] {
+            for alpha in [0., 0.5, 1.] {
+                let r = toast_rect(w, h, true, chars, alpha);
+                let regular = toast_rect(w, h, false, chars, alpha);
+                assert!(((r.bottom - r.top) - (regular.bottom - regular.top)).abs() < 0.001);
+                let start = toast_rect(w, h, true, chars, 1.);
+                assert!((r.top - start.top - TOAST_TRAVEL * (1. - alpha)).abs() < 0.001);
+                assert!(r.left >= 12. && r.right < l.viewport.left);
+                assert!(r.bottom < l.bottom_top);
+                assert!(r.bottom < l.cover.bottom || r.top > l.top + 54.);
+            }
+        }
+    }
+}
+
+#[test]
 fn volume_pill_aligns_inside_right_edge_of_floating_bar() {
     let bar = rect(400., 772., 644., 52.);
     let collapsed = volume_pill_rect(Some(bar), 1300., 840., 0.);

@@ -2,6 +2,7 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Method {
     Web,
+    Website,
     Local,
     Account(usize, String),
     Qr(String, String),
@@ -16,6 +17,7 @@ impl Method {
             Self::Local => "本机快捷登录".into(),
             Self::Account(_, name) => name.clone(),
             Self::Web => "网页授权".into(),
+            Self::Website => "前往官网登录".into(),
             Self::Qr(_, label) if label.is_empty() => "扫码登录".into(),
             Self::Qr(_, label) => format!("扫码 · {label}"),
             Self::Sms => "短信验证".into(),
@@ -123,11 +125,28 @@ pub(crate) struct ManualOptions {
     pub web_host: String,
     pub hint: String,
     pub token_label: String,
+    pub password_warning: String,
+}
+
+impl ManualOptions {
+    // 官网说明由宿主提供，只从已过滤的提示末尾保留简短的账号名称。
+    pub fn with_website_notice(mut self) -> Self {
+        let issuer = self.hint.trim_end().strip_suffix(" 账号密码。")
+            .and_then(|s| s.rsplit_once("请勿输入 "))
+            .map(|(_, name)| name)
+            .filter(|name| !name.is_empty() && name.len() <= 16 && name.bytes().all(|c| c.is_ascii_alphanumeric()));
+        self.password_warning = match issuer {
+            Some(name) => format!("请勿输入 {name} 账号密码。"),
+            None => "请勿输入账号密码。".into(),
+        };
+        self.hint = "仅使用已有的独立授权凭据。请勿复制网站会话。".into();
+        self
+    }
 }
 
 pub(crate) mod active;
 mod window;
-pub(crate) use window::choose;
+pub(crate) use window::{choose, px, work_area, Canvas};
 
 #[cfg(test)]
 mod tests {

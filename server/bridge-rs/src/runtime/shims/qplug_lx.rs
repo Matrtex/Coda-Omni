@@ -433,6 +433,11 @@ pub const LX_SHIM_JS: &str = r#"
   var rpc = globalThis.__codaRpc;
   var meta = rpc.syncCall('get_manifest_info', {});
   var requestHandler = null;
+  var sources, complete;
+  var ready = new Promise(function (resolve) { complete = resolve; });
+  function checkReady() {
+    if (sources && typeof requestHandler === 'function') complete();
+  }
   var EVENT_NAMES = { request: 'request', inited: 'inited', updateAlert: 'updateAlert' };
 
   var lx = {
@@ -447,11 +452,22 @@ pub const LX_SHIM_JS: &str = r#"
       rawScript: meta.rawScript || ''
     },
     on: function (event, handler) {
-      if (event === EVENT_NAMES.request) requestHandler = handler;
+      if (event === EVENT_NAMES.request) {
+        requestHandler = handler;
+        checkReady();
+      }
+      return Promise.resolve();
     },
     send: function (event, data) {
-      if (event === EVENT_NAMES.inited && data && data.sources) {
-        rpc.syncCall('lx_inited', { platforms: Object.keys(data.sources) });
+      if (event === EVENT_NAMES.inited && data && data.sources && !sources) {
+        sources = Object.create(null);
+        for (const [id, spec] of Object.entries(data.sources)) {
+          if (!spec || (spec.type && spec.type !== 'music') ||
+              !Array.isArray(spec.actions) || !spec.actions.includes('musicUrl')) continue;
+          const tiers = spec.qualitys ?? spec.qualities ?? ['320k'];
+          if (Array.isArray(tiers)) sources[id] = tiers;
+        }
+        checkReady();
       }
       return Promise.resolve();
     },
@@ -464,7 +480,8 @@ pub const LX_SHIM_JS: &str = r#"
         method: opts.method || 'GET',
         headers: opts.headers || {},
         body: opts.body !== undefined ? opts.body : null,
-        timeout: opts.timeout || 15000
+        form: opts.form,
+        timeout: opts.timeout || 6000
       }).then(function (res) {
         if (cancelled || typeof cb !== 'function') return;
         cb(null, { statusCode: res.statusCode, headers: res.headers || {}, body: res.body }, res.body);
@@ -508,9 +525,12 @@ pub const LX_SHIM_JS: &str = r#"
   globalThis.lx = lx;
 
   globalThis.__lxBoot = async function (code) {
-    var fn = new Function('lx', code);
-    fn(lx);
-    return JSON.stringify({ ok: true });
+    // 独立函数作用域避免与脚本内 const lx 声明冲突。等待异步注册完成。
+    var fn;
+    try { fn = new Function(code); } catch (_) { return 'syntax'; }
+    await fn();
+    await ready;
+    return JSON.stringify(sources);
   };
 
   globalThis.__lxResolve = async function (source, quality, musicInfoJson) {
@@ -521,7 +541,8 @@ pub const LX_SHIM_JS: &str = r#"
       action: 'musicUrl',
       info: { type: quality, musicInfo: musicInfo }
     }));
-    return JSON.stringify({ ok: typeof url === 'string' ? url : null });
+    if (url && typeof url === 'object') url = url.url;
+    return typeof url === 'string' && url.length <= 2048 ? url : '';
   };
 })();
 "#;

@@ -6,6 +6,10 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
+pub(crate) fn bright_surface(lum: f32) -> bool {
+    lum >= 0.62
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Theme {
     pub light: bool,
@@ -24,7 +28,7 @@ pub(super) struct Theme {
 
 impl Theme {
     pub(super) fn new(lum: f32) -> Self {
-        if lum < 0.62 {
+        if !bright_surface(lum) {
             return Self {
                 light: false,
                 ink: 0xffffff,

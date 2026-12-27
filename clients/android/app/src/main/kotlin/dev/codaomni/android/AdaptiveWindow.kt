@@ -1,0 +1,112 @@
+// 依据当前窗口的分隔折痕选择连续可用区域，弹窗与主内容共用同一侧。
+package dev.codaomni.android
+
+import androidx.compose.foundation.layout.ime
+import android.app.Activity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import kotlinx.coroutines.flow.map
+
+internal data class WindowPane(
+    val width: Dp,
+    val height: Dp,
+    val margins: WindowInsets,
+) {
+    val short get() = height < 360.dp
+    val landscapePlayer get() = width >= 480.dp && width > height * 1.1f
+}
+
+internal val LocalPane = compositionLocalOf { WindowPane(360.dp, 640.dp, WindowInsets(0)) }
+
+@Composable
+internal fun hidePageHeader(): Boolean {
+    val pane = LocalPane.current
+    return pane.height < 160.dp || (pane.short && WindowInsets.ime.getBottom(LocalDensity.current) > 0)
+}
+
+// 分别枚举两轴的连续区间，避免先选较大半侧后错过三折屏的最宽区域。
+internal fun contiguousPane(
+    width: Int,
+    height: Int,
+    hinges: List<IntRect>,
+    visible: IntRect = IntRect(0, 0, width, height),
+): IntRect {
+    fun longest(length: Int, low: Int, high: Int, cuts: List<Pair<Int, Int>>): Pair<Int, Int> {
+        var start = 0
+        var best = 0 to 0
+        var bestVisible = -1
+        for ((near, far) in cuts.sortedBy { it.first } + (length to length)) {
+            if (near !in 0..length || far !in near..length) continue
+            val usable = (minOf(near, high) - maxOf(start, low)).coerceAtLeast(0)
+            if (near > start && usable > bestVisible) {
+                best = start to near
+                bestVisible = usable
+            }
+            start = maxOf(start, far)
+        }
+        return if (best.second > best.first) best else 0 to length
+    }
+    val vertical = hinges.filter { it.top <= 0 && it.bottom >= height }.map { it.left to it.right }
+    val horizontal = hinges.filter { it.left <= 0 && it.right >= width }.map { it.top to it.bottom }
+    val (left, right) = longest(width, visible.left, visible.right, vertical)
+    val (top, bottom) = longest(height, visible.top, visible.bottom, horizontal)
+    return IntRect(left, top, right, bottom)
+}
+
+@Composable
+internal fun ActivityWindow(activity: Activity, content: @Composable () -> Unit) {
+    val features = remember(activity) {
+        WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).map { info ->
+            info.displayFeatures.filterIsInstance<FoldingFeature>().filter {
+                it.isSeparating || it.occlusionType == FoldingFeature.OcclusionType.FULL
+            }.map { feature -> feature.bounds.run { IntRect(left, top, right, bottom) } }
+        }
+    }
+    val hinges by features.collectAsState(emptyList())
+    WindowContent(hinges, content = content)
+}
+
+@Composable
+internal fun WindowContent(
+    hinges: List<IntRect>,
+    safe: WindowInsets = WindowInsets.safeDrawing,
+    content: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val density = LocalDensity.current
+        val direction = LocalLayoutDirection.current
+        val visible = IntRect(
+            safe.getLeft(density, direction), safe.getTop(density),
+            w - safe.getRight(density, direction), h - safe.getBottom(density),
+        )
+        val rect = remember(w, h, hinges, visible) { contiguousPane(w, h, hinges, visible) }
+        val margins = remember(rect, w, h) { WindowInsets(rect.left, rect.top, w - rect.right, h - rect.bottom) }
+        val width = minOf(rect.right, visible.right) - maxOf(rect.left, visible.left)
+        val height = minOf(rect.bottom, visible.bottom) - maxOf(rect.top, visible.top)
+        val pane = with(density) { WindowPane(width.coerceAtLeast(0).toDp(), height.coerceAtLeast(0).toDp(), margins) }
+        CompositionLocalProvider(LocalPane provides pane) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(margins).clipToBounds()) { content() }
+        }
+    }
+}

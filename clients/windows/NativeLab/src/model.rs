@@ -227,10 +227,16 @@ impl Model {
         }
     }
     pub fn active(&self) -> usize {
-        let time = self.smooth_time();
-        self.lines()
-            .partition_point(|(s, _)| *s <= time + self.shell.prefs.offset as f64 * 0.5)
-            .saturating_sub(1)
+        let now = self.smooth_time() + self.shell.prefs.offset as f64 * 0.5;
+        let current = self
+            .lines()
+            .partition_point(|(s, _)| *s <= now)
+            .saturating_sub(1);
+        if self.demo() {
+            current
+        } else {
+            self.media.lyric_focus(current, now)
+        }
     }
     pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
         self.hit_slot(x, y).map(|(_, a)| a)
@@ -256,14 +262,14 @@ impl Model {
     }
     pub fn click(&mut self, a: Action) {
         let old = self.index();
-        let auto_play_on_step = self.shell.auto_skip.pending.is_some()
+        let failed_track = self.shell.auto_skip.pending.is_some()
             || self.shell.auto_skip.failed_track == Some(old);
         if matches!(a, Action::Step(_) | Action::Toggle | Action::Select(_)) {
             self.shell.auto_skip.cancel();
             self.online.cancel_pending_card();
             self.shell.flow.cancel_play();
         }
-        if matches!(a, Action::Step(_)) && auto_play_on_step && self.shell.toast.contains("自动切换") {
+        if matches!(a, Action::Step(_)) && failed_track && self.shell.toast.contains("自动切换") {
             self.shell.ttl = 0.;
         }
         if !matches!(a, Action::Toggle) && self.press.is_some() {
@@ -291,6 +297,7 @@ impl Model {
             Action::Theme => {
                 self.velocity = (0., 0.);
                 self.light = !self.light;
+                crate::signin::active::theme_changed(self.light);
                 self.save();
                 self.wave = Some((self.cursor.0.max(0.), self.cursor.1.max(0.), 0.));
             }
@@ -315,42 +322,38 @@ impl Model {
                 if self.demo() {
                     self.running = !self.running
                 } else {
+                    if self.media.waiting_for_stream() {
+                        self.cancel_resolution();
+                    }
                     self.media.toggle()
                 }
             }
             Action::Step(delta) => {
-                let pending = self.media.has_pending_stream()
-                    || matches!(self.shell.resolve, Some((i, None)) if i == old);
-                self.cancel_resolution();
                 if self.demo() {
                     self.demo = (self.demo as i32 + delta).rem_euclid(ALBUMS.len() as i32) as usize;
                     self.clock = 0.;
-                    if auto_play_on_step {
-                        self.running = true;
-                    }
-                } else {
-                    self.media.step(delta);
-                    let switched = self.index() != old;
-                    if (pending || (auto_play_on_step && switched)) && !self.media.queue.is_empty() {
-                        self.media.play(self.index());
-                    }
+                    self.running = true;
+                } else if self.media.step(delta) {
+                    self.cancel_resolution();
                 }
             }
             Action::Select(i) => {
                 if i >= self.count() {
                     return;
                 }
-                if i != old {
-                    if self.demo() {
+                if self.demo() {
+                    if i != old {
                         self.demo = i;
                         self.clock = 18.2;
-                    } else {
-                        self.cancel_resolution();
-                        self.media.select(i)
                     }
+                } else if i != old || !self.playing() {
+                    self.cancel_resolution();
+                    self.media.play(i);
                 }
                 self.stage.set_open(true);
-                self.prefetch_stage_comment_count();
+                if i == old {
+                    self.prefetch_stage_comment_count();
+                }
             }
             Action::Lyric(i) => {
                 if let Some((t, _)) = self.lines().get(i) {
@@ -365,7 +368,9 @@ impl Model {
             self.previous = old;
             self.crossfade = 0.;
             self.lyrics.reset(self.active() as f32 * ROW);
-            if self.stage.open && !self.media.has_pending_stream() {
+            if self.stage.open {
+                // 先提交播放请求，再预取评论，避免解析初始化清掉新曲目的预取。
+                self.dispatch_pending_stream();
                 self.prefetch_stage_comment_count();
             }
         }
@@ -378,24 +383,28 @@ impl Model {
         }
         self.lyrics.reset(self.active() as f32 * ROW);
     }
-    /// 仅当主舞台当前高亮句具备真实逐字时间轴且处于非手动浏览的播放态时返回 true。
+    /// 主唱或伴唱有正在扫光的音节才保持连续绘制。
     fn stage_verbatim_active(&self) -> bool {
         self.playing()
             && !self.demo()
             && !self.lyrics.manual
             && !self.lines().is_empty()
-            && self.media.has_word_timing(self.active())
+            && self.media.sweeping(
+                self.active(),
+                self.smooth_time() + self.shell.prefs.offset as f64 * 0.5,
+            )
     }
 
-    /// 普通行级歌词静置期间计算距离下一句切换的剩余时长，确保换句准时触发平滑滚动。
+    /// 静置时到下一句或下一音节再唤醒，包括主句中途进入的伴唱。
     pub fn next_lyric_wake(&self) -> Option<std::time::Duration> {
         if !self.stage.open || !self.playing() || self.lyrics.manual || self.lines().is_empty() {
             return None;
         }
-        let next_idx = self.active().saturating_add(1);
-        let (next_start, _) = self.lines().get(next_idx)?;
         let now = self.smooth_time() + self.shell.prefs.offset as f64 * 0.5;
-        let rem = *next_start - now;
+        let next = self.lines().partition_point(|(s, _)| *s <= now);
+        let row = self.lines().get(next).map(|r| r.0);
+        let word = self.media.next_word_wake(self.active(), now);
+        let rem = row.into_iter().chain(word).min_by(f64::total_cmp)? - now;
         (rem.is_finite() && rem > 0.0 && rem <= 0.15)
             .then(|| std::time::Duration::from_secs_f64(rem))
     }
@@ -474,6 +483,9 @@ impl Model {
         let old = self.index();
         let sleeping = self.media.sleep_left() > 0;
         let mut dirty = self.media.poll();
+        if old != self.index() {
+            self.cancel_resolution();
+        }
         if self.media.take_playback_ready() {
             self.shell.auto_skip.reset_streak();
         }
@@ -484,7 +496,7 @@ impl Model {
             }
         }
         if sleeping && self.media.sleep_left() == 0 {
-            self.cancel_resolution();
+            self.prepare_selection(self.index());
             self.online.stop_card_queue();
             self.shell.flow.cancel_play();
         }

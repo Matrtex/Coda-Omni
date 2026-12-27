@@ -1,5 +1,7 @@
 // 在后台解析本地或远程歌词，保留逐字时间、双语对齐、声部和间奏边界。
 
+#[path = "credits.rs"]
+mod credits;
 #[path = "timed.rs"]
 mod timed;
 #[path = "ttml.rs"]
@@ -19,7 +21,8 @@ use std::sync::Arc;
 use std::thread;
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(super) const MAX_LRC: usize = 1024 * 1024;
+pub(crate) use credits::credit_headers;
+pub(crate) const MAX_LRC: usize = 1024 * 1024;
 const MAX_LINES: usize = 8192;
 const MAX_CHARS: usize = 512;
 
@@ -37,6 +40,7 @@ pub(super) struct Timeline {
     pub translations: Vec<String>,
     pub romanizations: Vec<String>,
     pub secondary: Vec<bool>,
+    pub backing: Vec<usize>,
 }
 
 pub(super) struct Word {
@@ -66,25 +70,40 @@ struct Line {
     translation: String,
     roman: String,
     secondary: bool,
+    backing: bool,
+}
+
+// 只在整行两端去除排版占位，保留词间空格和字素内部的连接符。
+fn padding(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\u{feff}' | '\u{200b}')
 }
 
 impl Line {
     fn compose_text(&mut self) {
         if self.parts.is_empty() {
+            self.text = self.text.trim_matches(padding).to_owned();
             return;
         }
-        if let Some((_, _, first)) = self.parts.first_mut() {
-            *first = first.trim_start().to_owned();
+        for (_, _, text) in &mut self.parts {
+            let n = text.len() - text.trim_start_matches(padding).len();
+            text.drain(..n);
+            if !text.is_empty() {
+                break;
+            }
         }
-        if let Some((_, _, last)) = self.parts.last_mut() {
-            last.truncate(last.trim_end().len());
+        for (_, _, text) in self.parts.iter_mut().rev() {
+            text.truncate(text.trim_end_matches(padding).len());
+            if !text.is_empty() {
+                break;
+            }
         }
-        self.parts.retain(|(_, _, s)| !s.is_empty());
         self.text.clear();
         for (_, end, s) in &self.parts {
             self.text.push_str(s);
             self.end = self.end.max(*end);
         }
+        // 空片不占 UTF-16 长度，后续片仍按原始绝对时刻起唱。
+        self.parts.retain(|(_, _, s)| !s.is_empty());
     }
 
     fn words(&self) -> Vec<Word> {
@@ -120,11 +139,16 @@ impl Timeline {
         if line.text.trim().is_empty() || line.text.chars().count() > MAX_CHARS {
             return;
         }
+        if line.backing {
+            self.backing.push(self.rows.len());
+        }
         self.words.push(line.words());
         self.rows.push((line.begin, line.text));
         self.ends.push(line.end);
-        self.translations.push(line.translation);
-        self.romanizations.push(line.roman);
+        self.translations
+            .push(line.translation.trim_matches(padding).to_owned());
+        self.romanizations
+            .push(line.roman.trim_matches(padding).to_owned());
         self.secondary.push(line.secondary);
     }
 
@@ -139,14 +163,22 @@ impl Timeline {
             &mut self.translations
         };
         let mut used = vec![false; lines.len()];
-        // 先保留精确命中，再在相邻辅助行之间查找未消费的主行。
-        for exact in [true, false] {
+        let intro = self
+            .rows
+            .iter()
+            .take_while(|(_, text)| credits::is_credit(text))
+            .count();
+        // 先在同类行中精确、就近对齐，最后保留未标角色的同刻署名译文。
+        for (window, fallback) in [(0.0005, false), (0.6, false), (0.0005, true)] {
+            if fallback && intro == 0 {
+                break;
+            }
             for (i, line) in lines.iter().enumerate() {
                 if used[i] {
                     continue;
                 }
                 let t = line.begin;
-                let window = if exact { 0.0005 } else { 0.6 };
+                let credit = intro > 0 && credits::is_credit(&line.text);
                 let min = if i == 0 {
                     t - window
                 } else {
@@ -159,7 +191,8 @@ impl Timeline {
                 let to = self.rows.partition_point(|(ts, _)| *ts <= max);
                 if let Some(j) = (from..to)
                     .take(128)
-                    .filter(|&j| target[j].is_empty())
+                    .filter(|j| self.backing.binary_search(j).is_ok() == line.backing)
+                    .filter(|&j| target[j].is_empty() && (j < intro) == (credit || fallback))
                     .min_by(|&a, &b| {
                         (self.rows[a].0 - t)
                             .abs()
@@ -175,6 +208,68 @@ impl Timeline {
 }
 
 impl Media {
+    pub fn is_backing(&self, i: usize) -> bool {
+        self.backing.binary_search(&i).is_ok()
+    }
+
+    pub fn backing_active(&self, i: usize, now: f64) -> bool {
+        self.is_backing(i)
+            && self.lyrics.get(i).is_some_and(|row| row.0 <= now)
+            && self.lyric_end.get(i).is_some_and(|&end| now < end)
+    }
+
+    // 叠唱时保留主句焦点，伴唱仍独立扫光。单独的伴唱可以正常获得焦点。
+    pub fn lyric_focus(&self, current: usize, now: f64) -> usize {
+        if self.is_backing(current) {
+            if let Some(i) = (0..current).rev().find(|&i| !self.is_backing(i)) {
+                if self
+                    .lyric_end
+                    .get(i)
+                    .is_some_and(|&end| now < end || self.lyric_end[current] <= end)
+                {
+                    return i;
+                }
+            }
+        }
+        current
+    }
+
+    pub fn active_backing(&self, now: f64) -> impl Iterator<Item = usize> + '_ {
+        self.backing
+            .iter()
+            .copied()
+            .take_while(move |&i| self.lyrics[i].0 <= now)
+            .filter(move |&i| now < self.lyric_end[i])
+    }
+
+    pub fn sweeping(&self, focus: usize, now: f64) -> bool {
+        std::iter::once(focus)
+            .chain(self.active_backing(now))
+            .any(|i| {
+                self.words.get(i).is_some_and(|words| {
+                    words
+                        .iter()
+                        .take_while(|w| w.begin <= now)
+                        .any(|w| now < w.end)
+                })
+            })
+    }
+
+    pub fn next_word_wake(&self, focus: usize, now: f64) -> Option<f64> {
+        std::iter::once(focus)
+            .chain(self.active_backing(now))
+            .flat_map(|i| {
+                let word = self
+                    .words
+                    .get(i)
+                    .and_then(|words| words.iter().find(|w| w.begin > now));
+                let end = self.lyric_end.get(i).copied().filter(|&end| end > now);
+                word.map(|w| w.begin).into_iter().chain(end)
+            })
+            .min_by(f64::total_cmp)
+    }
+
+    #[cfg(test)]
     pub fn has_word_timing(&self, i: usize) -> bool {
         self.words.get(i).is_some_and(|w| !w.is_empty())
     }
@@ -291,18 +386,34 @@ fn from_disk(path: &Path) -> Timeline {
     if !regular(path).is_some_and(|m| m.is_file()) {
         return Timeline::default();
     }
+    // 同名普通 LRC 常与逐字文件共存。保留首个可用轨作降级，直到找到带正文时间片的轨道。
+    let mut selected = Timeline::default();
+    let mut headers = None;
     for ext in ["lrc", "ttml", "yrc", "krc", "qrc", "lrcx"] {
-        if let Some(raw) = sidecar(&path.with_extension(ext)) {
-            let mut rows = parse(&raw);
-            if !rows.rows.is_empty() {
-                for (suffix, roman) in [("trans.lrc", false), ("roma.lrc", true)] {
-                    if let Some(aux) = sidecar(&path.with_extension(suffix)) {
-                        rows.align(&aux, roman);
-                    }
-                }
-                return rows;
+        let Some(raw) = sidecar(&path.with_extension(ext)) else {
+            continue;
+        };
+        let mut rows = parse_with_headers(&raw, headers.as_ref());
+        if rows.has_timed_body() {
+            rows.align(&selected.translation_track(), false);
+            selected = rows;
+            break;
+        }
+        if selected.rows.is_empty() && !rows.rows.is_empty() {
+            let credits = credit_headers(&raw);
+            if !credits.is_empty() {
+                headers = Some(serde_json::json!(credits));
+            }
+            selected = rows;
+        }
+    }
+    if !selected.rows.is_empty() {
+        for (suffix, roman) in [("trans.lrc", false), ("roma.lrc", true)] {
+            if let Some(aux) = sidecar(&path.with_extension(suffix)) {
+                selected.align(&aux, roman);
             }
         }
+        return selected;
     }
     // 标签按需读取，曲库扫描阶段不解码图片和内嵌歌词。
     let options = ParseOptions::new()
@@ -324,6 +435,65 @@ fn from_disk(path: &Path) -> Timeline {
 }
 
 pub(super) fn parse(raw: &str) -> Timeline {
+    parse_with_headers(raw, None)
+}
+
+impl Timeline {
+    fn has_timed_body(&self) -> bool {
+        self.words.iter().enumerate().any(|(i, words)| {
+            !words.is_empty()
+                && self.backing.binary_search(&i).is_err()
+                && !credits::is_credit(&self.rows[i].1)
+        })
+    }
+
+    // 换用逐字主轨时，保留原行级 TTML 内嵌的译文，按原时间交给现有对齐逻辑。
+    fn translation_track(&self) -> String {
+        use std::fmt::Write;
+        let mut track = String::new();
+        for ((begin, _), text) in self.rows.iter().zip(&self.translations) {
+            if !text.is_empty() {
+                let ms = (begin * 1000.).round() as u64;
+                let text = text.replace(['\n', '\r'], " ");
+                let _ = writeln!(
+                    track,
+                    "[{}:{:02}.{:03}]{}",
+                    ms / 60000,
+                    ms / 1000 % 60,
+                    ms % 1000,
+                    text
+                );
+            }
+        }
+        track
+    }
+}
+
+pub(crate) fn preferred_lyrics<'a>(
+    candidates: impl Iterator<Item = &'a String>,
+) -> Option<(&'a String, String)> {
+    let mut candidates = candidates
+        .filter(|s| !s.is_empty() && s.len() <= MAX_LRC)
+        .peekable();
+    let first = candidates.next()?;
+    if candidates.peek().is_none() {
+        return Some((first, String::new()));
+    }
+    let mut fallback: Option<(&String, Timeline)> = None;
+    for raw in std::iter::once(first).chain(candidates) {
+        let rows = parse(raw);
+        if rows.has_timed_body() {
+            let aux = fallback.map_or_else(String::new, |(_, prior)| prior.translation_track());
+            return Some((raw, aux));
+        }
+        if fallback.is_none() && !rows.rows.is_empty() {
+            fallback = Some((raw, rows));
+        }
+    }
+    Some((fallback.map_or(first, |(raw, _)| raw), String::new()))
+}
+
+fn parse_with_headers(raw: &str, headers: Option<&serde_json::Value>) -> Timeline {
     let mut rows = Timeline::default();
     if raw.len() > MAX_LRC {
         return rows;
@@ -337,7 +507,13 @@ pub(super) fn parse(raw: &str) -> Timeline {
         .as_ref()
         .and_then(|p| p["main"].as_str())
         .unwrap_or(raw);
-    for line in parse_lines(main) {
+    let mut lines = parse_lines(main);
+    credits::merge(
+        &mut lines,
+        main,
+        packet.as_ref().and_then(|p| p.get("credits")).or(headers),
+    );
+    for line in lines {
         rows.push(line);
     }
     if let Some(p) = packet {
@@ -379,11 +555,13 @@ fn parse_lines(raw: &str) -> Vec<Line> {
                 };
                 if item.text.contains('<') {
                     timed::enhanced(&mut item);
+                } else {
+                    item.compose_text();
                 }
                 item
             })
             .collect();
     }
-    lines.sort_by(|a, b| a.begin.total_cmp(&b.begin));
+    lines.sort_by(|a, b| a.begin.total_cmp(&b.begin).then(a.backing.cmp(&b.backing)));
     lines
 }

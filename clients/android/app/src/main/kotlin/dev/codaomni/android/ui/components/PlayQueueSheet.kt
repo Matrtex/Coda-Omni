@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,13 +26,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -51,13 +56,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import dev.codaomni.android.LocalPane
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
 
@@ -111,7 +120,8 @@ fun PlayQueueSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .fillMaxHeight(0.66f)
+                        .fillMaxHeight(if (LocalPane.current.short) 1f else 0.78f)
+                        .safeDrawingPadding()
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                         .iosLiquidGlass(
                             cornerRadius = 26.dp,
@@ -125,77 +135,19 @@ fun PlayQueueSheet(
                             onClick = {},
                         ),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "播放列表",
-                                color = spec.foregroundInk,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Text(
-                                text = "${queue.size} 首",
-                                color = spec.mutedInk,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            QueueActionPill(
-                                label = loopModeLabel,
-                                spec = spec,
-                                onClick = onCycleLoopMode,
-                            )
-                            if (queue.isNotEmpty()) {
-                                QueueActionPill(
-                                    label = "清空",
-                                    spec = spec,
-                                    onClick = onClearQueue,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(spec.secondaryCtaBg)
-                                    .clickable(onClick = onDismiss),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CodaSfIcon(
-                                    glyph = CodaSfGlyph.Close,
-                                    tint = spec.secondaryInk,
-                                    size = 13.dp,
-                                    contentDescription = "关闭播放列表",
-                                )
-                            }
-                        }
-                    }
-
+                    QueueHeader(
+                        "播放列表", queue.size, spec, loopModeLabel, onCycleLoopMode, onClearQueue,
+                        CodaSfGlyph.Close, "关闭播放列表", onDismiss,
+                        Modifier.padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
+                    )
                     HorizontalDivider(color = spec.dividerColor, thickness = 0.7.dp)
 
                     if (queue.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 28.dp),
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 28.dp, vertical = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
@@ -318,6 +270,47 @@ fun PlayQueueSheet(
     }
 }
 
+// 两个队列入口采用相同的操作顺序，窄屏和大字体下把操作移到第二行。
+@Composable
+internal fun QueueHeader(
+    title: String,
+    count: Int,
+    spec: LiquidGlassSpec,
+    mode: String,
+    cycle: () -> Unit,
+    clear: () -> Unit,
+    icon: CodaSfGlyph,
+    closeLabel: String,
+    close: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val stacked = maxWidth < with(LocalDensity.current) { 312.sp.toDp() }
+        val actions: @Composable () -> Unit = {
+            QueueActionPill(mode, spec, cycle)
+            if (count > 0) QueueActionPill("清空", spec, clear)
+        }
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title, Modifier.weight(1f, fill = false), color = spec.foregroundInk,
+                        style = PanelTypography.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$count 首", color = spec.mutedInk, style = PanelTypography.value, maxLines = 1)
+                }
+                if (!stacked) actions()
+                IconButton(onClick = close) {
+                    Box(Modifier.size(30.dp).clip(CircleShape).background(spec.secondaryCtaBg),
+                        contentAlignment = Alignment.Center) {
+                        CodaSfIcon(icon, tint = spec.secondaryInk, size = 15.dp, contentDescription = closeLabel)
+                    }
+                }
+            }
+            if (stacked) Row { actions() }
+        }
+    }
+}
+
 @Composable
 private fun QueueActionPill(
     label: String,
@@ -326,10 +319,13 @@ private fun QueueActionPill(
 ) {
     Box(
         modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 7.dp)
             .clip(IosSquircleShape(99.dp))
             .background(spec.secondaryCtaBg)
-            .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
@@ -426,7 +422,7 @@ private fun QueueSheetRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (song.durationMs > 0L) {
+        if (song.durationMs > 0L && LocalPane.current.width >= 360.dp * LocalDensity.current.fontScale) {
             Text(
                 text = MusicFormatters.formatDuration(song.durationMs),
                 color = spec.mutedInk,
@@ -435,7 +431,8 @@ private fun QueueSheetRow(
         }
         Box(
             modifier = dragHandleModifier
-                .size(30.dp)
+                .semantics { contentDescription = "拖动排序" }
+                .size(48.dp)
                 .clip(CircleShape),
             contentAlignment = Alignment.Center,
         ) {
@@ -443,10 +440,9 @@ private fun QueueSheetRow(
                 glyph = CodaSfGlyph.DragHandle,
                 tint = spec.mutedInk,
                 size = 15.dp,
-                contentDescription = "拖动排序",
             )
         }
-        IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+        IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
             CodaSfIcon(
                 glyph = CodaSfGlyph.Close,
                 tint = spec.mutedInk,

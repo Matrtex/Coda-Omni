@@ -28,6 +28,7 @@ internal fun syncOemBrowsableQueue(tracks: List<SongModel>) {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun buildMediaItem(song: SongModel, playUri: Uri, coverBytes: ByteArray?, mimeType: String? = null, cacheToken: String? = null): MediaItem {
     val metaBuilder = MediaMetadata.Builder()
         .setTitle(song.title)

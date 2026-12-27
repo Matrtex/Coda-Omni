@@ -131,7 +131,7 @@ internal fun HomePlatformRail(
 
     val fade = remember {
         Brush.horizontalGradient(
-            0.0f to Color.Transparent, 0.04f to Color.Black, 0.91f to Color.Black, 1.0f to Color.Transparent,
+            0.0f to Color.Transparent, 0.04f to Color.Black, 1.0f to Color.Black,
         )
     }
     Row(

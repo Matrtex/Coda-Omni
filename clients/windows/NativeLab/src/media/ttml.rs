@@ -8,7 +8,6 @@ enum Role {
     #[default]
     Plain,
     Word(usize),
-    Ignore,
     Translation,
     Roman,
 }
@@ -30,7 +29,13 @@ fn append(line: &mut Line, role: Role, text: &str) {
         Role::Word(i) => line.parts[i].2.push_str(text),
         Role::Translation => line.translation.push_str(text),
         Role::Roman => line.roman.push_str(text),
-        Role::Ignore => {}
+    }
+}
+
+fn finish(mut line: Line, lines: &mut Vec<Line>) {
+    line.compose_text();
+    if !line.text.is_empty() && lines.len() < MAX_LINES {
+        lines.push(line);
     }
 }
 
@@ -39,8 +44,9 @@ pub(super) fn parse(raw: &str) -> Option<Vec<Line>> {
     let mut lines = Vec::new();
     let mut line: Option<Line> = None;
     let mut roles = Vec::new();
+    let mut parent = None;
     loop {
-        let active = roles.last().copied().unwrap_or_default();
+        let (active, _) = roles.last().copied().unwrap_or_default();
         match xml.read_event().ok()? {
             Event::DocType(_) => return None,
             Event::Eof => break,
@@ -52,16 +58,20 @@ pub(super) fn parse(raw: &str) -> Option<Vec<Line>> {
                 let mut start = None;
                 let mut stop = None;
                 let mut secondary = false;
+                let mut backing = false;
                 for attr in tag.attributes() {
                     let attr = attr.ok()?;
                     let value = attr.value.as_ref();
                     match attr.key.local_name().as_ref() {
                         "begin" => start = timestamp(value),
                         "end" => stop = timestamp(value),
-                        "agent" => secondary = value.to_ascii_lowercase().contains("v2"),
-                        "role" if !matches!(active, Role::Ignore) => {
+                        "agent" => secondary = value.trim().eq_ignore_ascii_case("v2"),
+                        "role" => {
                             here = match value {
-                                "x-bg" => Role::Ignore,
+                                "x-bg" => {
+                                    backing = true;
+                                    Role::Plain
+                                }
                                 "x-translation" => Role::Translation,
                                 "x-roman" => Role::Roman,
                                 _ => active,
@@ -70,15 +80,32 @@ pub(super) fn parse(raw: &str) -> Option<Vec<Line>> {
                         _ => {}
                     }
                 }
+                let mut restore = false;
                 if tag.local_name().as_ref() == "p" {
+                    if line.is_some() {
+                        return None;
+                    }
                     line = start.map(|begin| Line {
                         begin,
                         end: stop.unwrap_or(begin + 4.).max(begin + 0.1),
                         secondary,
+                        backing,
                         ..Default::default()
                     });
                 } else if tag.local_name().as_ref() == "span" && matches!(here, Role::Plain) {
-                    if let (Some(item), Some(begin)) = (&mut line, start) {
+                    if backing && line.as_ref().is_some_and(|l| !l.backing) {
+                        let primary = line.take()?;
+                        // 无显式边界的容器在闭合时采用子音节范围，纯文本继承段落。
+                        line = Some(Line {
+                            begin: start.unwrap_or(primary.begin),
+                            end: stop.unwrap_or(primary.end),
+                            backing: true,
+                            secondary: primary.secondary,
+                            ..Default::default()
+                        });
+                        parent = Some((primary, start, stop));
+                        restore = true;
+                    } else if let (Some(item), Some(begin)) = (&mut line, start) {
                         if item.parts.len() >= MAX_CHARS {
                             return None;
                         }
@@ -90,21 +117,29 @@ pub(super) fn parse(raw: &str) -> Option<Vec<Line>> {
                         ));
                     }
                 }
-                roles.push(here);
+                roles.push((here, restore));
             }
             Event::End(tag) => {
-                roles.pop()?;
-                if tag.local_name().as_ref() == "p" {
-                    if let Some(mut item) = line.take() {
-                        item.compose_text();
-                        item.text = item.text.trim().to_owned();
-                        if !item.text.is_empty() {
-                            lines.push(item);
-                            if lines.len() >= MAX_LINES {
-                                break;
-                            }
-                        }
+                let (_, restore) = roles.pop()?;
+                if restore {
+                    let (primary, start, stop) = parent.take()?;
+                    let mut bg = line.take()?;
+                    if let Some(first) = bg.parts.first() {
+                        bg.begin = start.unwrap_or(first.0);
+                        bg.end = stop.unwrap_or(first.1);
+                    } else if start.is_some() && stop.is_some() {
+                        bg.parts
+                            .push((bg.begin, bg.end, std::mem::take(&mut bg.text)));
                     }
+                    finish(bg, &mut lines);
+                    line = Some(primary);
+                } else if tag.local_name().as_ref() == "p" {
+                    if let Some(item) = line.take() {
+                        finish(item, &mut lines);
+                    }
+                }
+                if lines.len() >= MAX_LINES {
+                    break;
                 }
             }
             Event::Text(s) => {

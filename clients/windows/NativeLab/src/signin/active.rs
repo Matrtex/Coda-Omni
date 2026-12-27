@@ -7,6 +7,18 @@ use windows::Win32::{
 
 pub const WM_RAISE: u32 = WM_APP + 21;
 
+pub(crate) const WM_LOGIN_THEME: u32 = WM_APP + 122;
+
+pub(crate) fn theme_changed(light: bool) {
+    if let Some((main, popup)) = snapshot(None) {
+        for hwnd in [Some(main), popup].into_iter().flatten() {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), WM_LOGIN_THEME, WPARAM(light as usize), LPARAM(0));
+            }
+        }
+    }
+}
+
 static ACTIVE: Mutex<Option<Entry>> = Mutex::new(None);
 
 struct Entry {

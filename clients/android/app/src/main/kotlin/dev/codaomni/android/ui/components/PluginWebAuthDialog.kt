@@ -2,6 +2,9 @@
 
 package dev.codaomni.android.ui.components
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import dev.codaomni.android.LocalPane
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Message
@@ -20,9 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -77,7 +78,7 @@ internal fun PluginWebAuthDialog(
         ),
     ) {
         Surface(modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.systemBarsPadding().imePadding()) {
+            Column(Modifier.windowInsetsPadding(LocalPane.current.margins).safeDrawingPadding()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,

@@ -2,13 +2,13 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.LocalPane
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,10 +25,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import dev.codaomni.android.ui.components.PaneDialog
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
@@ -55,7 +54,7 @@ internal fun NowPlayingDeck(
     Column(
         modifier = if (compact) Modifier.widthIn(max = 720.dp).fillMaxWidth()
             .iosLiquidGlass(cornerRadius = 24.dp, tintAlpha = 0.36f, elevation = 18.dp, isLight = false)
-            .padding(horizontal = 12.dp, vertical = 3.dp) else Modifier.fillMaxWidth(),
+            .padding(horizontal = if (LocalPane.current.width < 300.dp) 0.dp else 12.dp, vertical = 3.dp) else Modifier.fillMaxWidth(),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(MusicFormatters.formatDuration(elapsed), color = Color.White, fontSize = 11.sp, maxLines = 1)
@@ -109,7 +108,7 @@ internal fun PlaybackTools(
     onQueue: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onClose) {
+    PaneDialog(onDismissRequest = onClose) {
         Column(
             modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().clip(IosSquircleShape(24.dp))
                 .background(Color(0xFF22242C)).verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
@@ -130,9 +129,9 @@ private fun ToolRow(title: String, value: String, action: () -> Unit) {
         modifier = Modifier.fillMaxWidth().clickable(onClick = action).padding(horizontal = 22.dp, vertical = 15.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.weight(1f))
-        Text(value, color = Color.White.copy(alpha = 0.76f), fontSize = 13.sp, maxLines = 1,
-            softWrap = false, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            if (value.isNotBlank()) Text(value, color = Color.White.copy(alpha = 0.76f), fontSize = 13.sp)
+        }
     }
 }

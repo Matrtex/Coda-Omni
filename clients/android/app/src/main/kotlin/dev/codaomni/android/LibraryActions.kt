@@ -1,6 +1,7 @@
 // 曲目行和播放大屏共用精确实体入口，本机收藏与平台红心分别操作。
 package dev.codaomni.android
 
+import dev.codaomni.android.ui.components.PaneAlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,13 +70,13 @@ internal fun SongLinks(song: SongModel, color: Color, size: TextUnit = 12.sp, fa
     val online = song.sourceId != "local"
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(song.artistText, color = color, fontSize = size, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false).clickable(enabled = online && (actions != null || fallback != null)) {
+            modifier = Modifier.alignByBaseline().weight(1f, fill = false).clickable(enabled = online && (actions != null || fallback != null)) {
                 if (actions != null) actions.artist(song) else fallback?.invoke()
             })
         if (song.albumName.isNotBlank()) {
-            Text("·", color = color, fontSize = size)
+            Text("·", Modifier.alignByBaseline(), color = color, fontSize = size)
             Text(song.albumName, color = color, fontSize = size, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).clickable(enabled = online && actions != null) {
+                modifier = Modifier.alignByBaseline().weight(1f, fill = false).clickable(enabled = online && actions != null) {
                     actions?.album(song)
                 })
         }
@@ -87,9 +88,9 @@ internal fun SongActions(actions: LibraryActions, exportSong: (SongModel) -> Uni
     val store = actions.store
     val library = actions.library
     actions.chooseArtist?.let { song ->
-        AlertDialog(onDismissRequest = { actions.chooseArtist = null }, title = { Text("选择歌手") },
+        PaneAlertDialog(onDismissRequest = { actions.chooseArtist = null }, title = { Text("选择歌手") },
             text = {
-                LazyColumn {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(song.artists) { artist ->
                         TextButton(onClick = {
                             actions.chooseArtist = null
@@ -103,7 +104,7 @@ internal fun SongActions(actions: LibraryActions, exportSong: (SongModel) -> Uni
         val local = library.local.any { it.songKey == song.songKey }
         val cloud = song.songKey in library.cloudKeys
         val account = actions.platforms().firstOrNull { it.sourceId == song.sourceId && it.enabled && it.loggedIn }
-        AlertDialog(onDismissRequest = { store.actions = null }, title = { Text(song.title, maxLines = 2) },
+        PaneAlertDialog(onDismissRequest = { store.actions = null }, title = { Text(song.title, maxLines = 2) },
             text = {
                 Column {
                     TextButton(onClick = {

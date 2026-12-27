@@ -127,9 +127,14 @@ class ThemeWaveController {
         captureLayer: GraphicsLayer,
         origin: Offset,
         toLight: Boolean,
+        reducedEffects: Boolean = false,
         applyTheme: () -> Unit,
     ) {
         if (isRunning) return
+        if (reducedEffects) {
+            applyTheme()
+            return
+        }
         val oldBmp = runCatching { captureLayer.toImageBitmap().asAndroidBitmap().ensureSoftwareArgb() }.getOrNull()
         if (oldBmp == null || oldBmp.width <= 1 || oldBmp.height <= 1) {
             applyTheme()
@@ -200,10 +205,16 @@ private fun AgslThemeWaveCanvas(
 ) {
     val density = LocalDensity.current.density
     val shader = remember(stage.id) {
-        RuntimeShader(THEME_WAVE_AGSL).apply {
-            setInputShader("oldTex", BitmapShader(stage.oldBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
-            setInputShader("newTex", BitmapShader(stage.newBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
-        }
+        runCatching {
+            RuntimeShader(THEME_WAVE_AGSL).apply {
+                setInputShader("oldTex", BitmapShader(stage.oldBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
+                setInputShader("newTex", BitmapShader(stage.newBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
+            }
+        }.getOrNull()
+    }
+    if (shader == null) {
+        FallbackOrganicWaveCanvas(stage, progress)
+        return
     }
     val brush = remember(shader) { ShaderBrush(shader) }
 

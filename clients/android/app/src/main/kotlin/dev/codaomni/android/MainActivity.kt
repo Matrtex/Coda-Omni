@@ -17,22 +17,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.ui.platform.LocalDensity
-import dev.codaomni.android.ui.components.LocalForeground
-import dev.codaomni.android.ui.components.LocalMotion
-import dev.codaomni.android.ui.components.LocalGlassSpec
-import dev.codaomni.android.ui.components.rememberVisualPolicy
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +37,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,43 +49,52 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import dev.codaomni.android.playback.OemMediaCompat
 import dev.codaomni.android.playback.PlayedAudioCache
-import dev.codaomni.shared.LocalDiagnostics
-import dev.codaomni.shared.DiagnosticEvent
 import dev.codaomni.android.playback.rememberPlaybackCoordinator
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.AppNavigationDrawer
+import dev.codaomni.android.ui.components.ArtistHeader
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.CenterLiquidToast
+import dev.codaomni.android.ui.components.CodaTheme
+import dev.codaomni.android.ui.components.DockCapsuleEmbed
 import dev.codaomni.android.ui.components.FloatingMiniPlayer
 import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LiquidGlassDock
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalBackdropScrollNotifier
+import dev.codaomni.android.ui.components.LocalForeground
+import dev.codaomni.android.ui.components.LocalGlassSpec
 import dev.codaomni.android.ui.components.LocalImmersiveHeroSetter
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
+import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.LocalPageDockHeight
 import dev.codaomni.android.ui.components.LocalScrollPositionRegistry
 import dev.codaomni.android.ui.components.MainHeaderBar
 import dev.codaomni.android.ui.components.ProfileSubpage
 import dev.codaomni.android.ui.components.ThemeWaveTransitionOverlay
+import dev.codaomni.android.ui.components.pageBackground
 import dev.codaomni.android.ui.components.rememberThemeWaveController
+import dev.codaomni.android.ui.components.rememberVisualPolicy
 import dev.codaomni.android.ui.screens.DiscoverScreen
 import dev.codaomni.android.ui.screens.HomeScreen
 import dev.codaomni.android.ui.screens.PlatformsScreen
 import dev.codaomni.android.ui.screens.SearchScreen
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.DiagnosticEvent
+import dev.codaomni.shared.LocalDiagnostics
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
-import dev.codaomni.shared.withLibraryLoader
 import dev.codaomni.shared.fetchAuthSummaryOrNull
 import dev.codaomni.shared.fetchPlaylistSummary
 import dev.codaomni.shared.isDeviceAudio
+import dev.codaomni.shared.withLibraryLoader
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -105,13 +109,16 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         ArtworkCache.initialize(cacheDir)
         PlayedAudioCache.initialize(this)
-        captureAudioIntent(intent)
+        if (savedInstanceState == null) captureAudioIntent(intent)
         setContent {
-            Surface(modifier = Modifier.fillMaxSize(), color = LiquidGlassSpec.Dark.pageCanvas) {
-                CodaOmniAndroidApp(
-                    externalAudioUri = pendingExternalAudio.value,
-                    onConsumeExternalAudio = { pendingExternalAudio.value = null },
-                )
+            ActivityWindow(this) {
+                val store = remember { AndroidLocalStore(this) }
+                var dark by remember { mutableStateOf(store.loadDarkTheme(true)) }
+                CodaTheme(isLight = !dark) {
+                    CodaOmniAndroidApp(store, dark, { dark = it; store.saveDarkTheme(it) }, pendingExternalAudio.value) {
+                        pendingExternalAudio.value = null
+                    }
+                }
             }
         }
     }
@@ -123,7 +130,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun captureAudioIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
+        if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme in listOf("file", "content")) {
             pendingExternalAudio.value = intent.data
         }
     }
@@ -131,23 +138,24 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun CodaOmniAndroidApp(
-    externalAudioUri: Uri? = null,
-    onConsumeExternalAudio: () -> Unit = {},
+    localStore: AndroidLocalStore,
+    isDarkTheme: Boolean,
+    onThemeChange: (Boolean) -> Unit,
+    externalAudioUri: Uri?,
+    onConsumeExternalAudio: () -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val localStore = remember { AndroidLocalStore(context) }
     val bridge = remember { BridgeApiClient(initialBaseUrl = localStore.loadBridgeUrl(), storage = localStore) }
     val (foreground, eco) = rememberVisualPolicy()
 
-    var activeTab by remember { mutableStateOf("home") }
-    var profileSubpage by remember { mutableStateOf(ProfileSubpage.NONE) }
+    var activeTab by rememberSaveable { mutableStateOf("home") }
+    var profileSubpage by rememberSaveable { mutableStateOf(ProfileSubpage.NONE) }
     var nowPlayingOpen by remember { mutableStateOf(false) }
     val playback = rememberPlaybackCoordinator(context, bridge, localStore, foreground, eco, nowPlayingOpen)
     var queueSheetOpen by remember { mutableStateOf(false) }
-    var miniPlayerExpanded by remember { mutableStateOf(true) }
-    var isDarkTheme by remember { mutableStateOf(localStore.loadDarkTheme(true)) }
+    var miniPlayerExpanded by rememberSaveable { mutableStateOf(true) }
     val themeWaveController = rememberThemeWaveController()
     val rootCaptureLayer = rememberGraphicsLayer()
     val pageBackdropLayer = rememberGraphicsLayer()
@@ -156,8 +164,8 @@ private fun CodaOmniAndroidApp(
     var bridgeOnline by remember { mutableStateOf(false) }
     var bridgeUrlInput by remember { mutableStateOf(bridge.baseUrl) }
     var syncStatus by remember { mutableStateOf("") }
-    var searchKeyword by remember { mutableStateOf("") }
-    var searchSourceId by remember { mutableStateOf("aggregate") }
+    var searchKeyword by rememberSaveable { mutableStateOf("") }
+    var searchSourceId by rememberSaveable { mutableStateOf("aggregate") }
     val search = remember { SearchSession() }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var authPlatforms by remember { mutableStateOf<List<PlatformAccountModel>>(emptyList()) }
@@ -188,22 +196,24 @@ private fun CodaOmniAndroidApp(
 
     val isLight = !isDarkTheme
     val spec = LiquidGlassSpec.of(isLight)
-    var immersiveHeroActive by remember { mutableStateOf(false) }
+    var artistHeader by remember { mutableStateOf(ArtistHeader.Hidden) }
+    val immersiveHeroActive = artistHeader != ArtistHeader.Hidden
     val loggedInAccount = remember(authPlatforms) { authPlatforms.firstOrNull { it.enabled && it.loggedIn } }
 
     LaunchedEffect(activeTab) {
         if (activeTab != "search") search.cancel()
-        immersiveHeroActive = false
+        artistHeader = ArtistHeader.Hidden
         if (activeTab != "plugins") profileSubpage = ProfileSubpage.NONE
     }
 
-    // 同步状态栏与导航栏明暗图标（正在播放页与通顶歌手大屏时状态栏自动切换亮色图标）
+    // 浅色评论面板覆盖深色播放页时，系统图标也要同步切换。
+    val lightSurface = isLight && (!nowPlayingOpen || playback.commentFeed.opened)
     SideEffect {
         val act = context as? Activity ?: return@SideEffect
         runCatching {
             val ctrl = WindowCompat.getInsetsController(act.window, view)
-            ctrl.isAppearanceLightStatusBars = isLight && !nowPlayingOpen && !immersiveHeroActive
-            ctrl.isAppearanceLightNavigationBars = isLight && !nowPlayingOpen
+            ctrl.isAppearanceLightStatusBars = lightSurface && (nowPlayingOpen || artistHeader != ArtistHeader.Portrait)
+            ctrl.isAppearanceLightNavigationBars = lightSurface
         }
     }
 
@@ -324,8 +334,11 @@ private fun CodaOmniAndroidApp(
             profileSubpage = destination
         },
     ) { openDrawer, drawerVisible ->
-        val pageMotion = foreground && !eco && !nowPlayingOpen && !queueSheetOpen && !drawerVisible
+        // 抽屉打开时暂停页面动画，右侧露出的播放器仍从静止页面取景。
+        val pageGlass = foreground && !eco && !nowPlayingOpen && !queueSheetOpen
+        val pageMotion = pageGlass && !drawerVisible
         val density = LocalDensity.current
+        val dockOverlap = if (LocalPane.current.short) 0.dp else DockCapsuleEmbed
         val keyboard = WindowInsets.ime.getBottom(density) > 0
         var dockHeightPx by remember { mutableIntStateOf(0) }
         val safeSides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
@@ -335,6 +348,7 @@ private fun CodaOmniAndroidApp(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawWithContent {
+                            if (eco) return@drawWithContent drawContent()
                             rootCaptureLayer.record { this@drawWithContent.drawContent() }
                             drawLayer(rootCaptureLayer)
                         },
@@ -343,27 +357,28 @@ private fun CodaOmniAndroidApp(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(spec.pageCanvas)
+                            .pageBackground(spec)
                             .onGloballyPositioned { coords ->
                                 backdropHost.originInRoot = coords.positionInRoot()
                                 backdropHost.sizePx = coords.size
                             }
                             .drawWithContent {
+                                if (eco) return@drawWithContent drawContent()
                                 pageBackdropLayer.record { this@drawWithContent.drawContent() }
                                 drawLayer(pageBackdropLayer)
                             },
                     ) {
                         CompositionLocalProvider(
                             LocalBackdropScrollNotifier provides if (pageMotion) backdropHost::notifyChanged else null,
-                            LocalImmersiveHeroSetter provides { immersiveHeroActive = it },
+                            LocalImmersiveHeroSetter provides { artistHeader = it },
                             LocalScrollPositionRegistry provides feedState.scrollRegistry,
-                            LocalPageDockHeight provides if (keyboard) 0.dp else with(density) { dockHeightPx.toDp() },
+                            LocalPageDockHeight provides if (keyboard) 0.dp else with(density) { (dockHeightPx - dockOverlap.roundToPx()).coerceAtLeast(0).toDp() },
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .windowInsetsPadding(safeSides).imePadding()
-                                    .padding(horizontal = if (immersiveHeroActive || activeTab == "search") 0.dp else 18.dp),
+                                    .padding(horizontal = if (immersiveHeroActive || activeTab == "search" || activeTab == "home") 0.dp else 18.dp),
                             ) {
                                 when (activeTab) {
                                     "discover" -> DiscoverScreen(
@@ -493,12 +508,14 @@ private fun CodaOmniAndroidApp(
                                     )
                                 }
                             }
-                            dev.codaomni.android.ui.screens.DetailHost(navigation, isLight)
+                            Box(Modifier.fillMaxSize().windowInsetsPadding(safeSides).imePadding()) {
+                                dev.codaomni.android.ui.screens.DetailHost(navigation, isLight)
+                            }
                         }
                     }
 
-                    CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost) {
-                        val showMainHeader = !immersiveHeroActive && !(activeTab == "plugins" && profileSubpage != ProfileSubpage.NONE)
+                    CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost.takeIf { pageGlass }) {
+                        val showMainHeader = !hidePageHeader() && !immersiveHeroActive && !(activeTab == "plugins" && profileSubpage != ProfileSubpage.NONE)
                         if (showMainHeader) {
                             MainHeaderBar(
                                 activeTab = activeTab,
@@ -514,8 +531,9 @@ private fun CodaOmniAndroidApp(
                                             captureLayer = rootCaptureLayer,
                                             origin = themeBtnCenter,
                                             toLight = !nextDark,
+                                            reducedEffects = eco,
                                         ) {
-                                            isDarkTheme = nextDark; localStore.saveDarkTheme(nextDark)
+                                            onThemeChange(nextDark)
                                         }
                                     }
                                 },
@@ -524,10 +542,11 @@ private fun CodaOmniAndroidApp(
                         }
 
                         if (!keyboard) LiquidGlassDock(
+                            onCompactPlayer = { if (playback.currentSong != null) nowPlayingOpen = true else queueSheetOpen = true },
                             playerExpanded = miniPlayerExpanded,
                             activeTab = activeTab,
                             onSelectTab = { navigation.stack.clear(); activeTab = it },
-                            isLight = isLight,
+                            spec = spec,
                             modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeightPx = it.height },
                         ) {
                             FloatingMiniPlayer(

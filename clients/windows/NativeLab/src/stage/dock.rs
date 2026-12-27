@@ -77,6 +77,15 @@ pub(super) fn quality_trigger_width(
     } else {
         source.to_owned()
     };
+    let label = if current && remote && !can_pick && m.player_url(id).is_some() {
+        if m.online.current_preview {
+            format!("试听 · 官方播放器 ↗ · {source}")
+        } else {
+            format!("官方播放器 ↗ · {label}")
+        }
+    } else {
+        label
+    };
     let text_w: f32 = label
         .chars()
         .map(|c| if c.is_ascii() { 6.3 } else { 11.0 })
@@ -169,8 +178,13 @@ pub(super) fn render_bottom_controls_static(
     let (label, _dot_col, can_pick, trigger_w) = quality_trigger_width(m, id, current, remote);
     let q_rect = layout.quality_trigger(trigger_w);
     if droplet_active != Some(StageDroplet::Quality) {
-        let action = Action::Do(Cmd::StageDroplet(StageDroplet::Quality));
-        let (face, hover, press) = if can_pick {
+        let open_player = current && remote && !can_pick && m.player_url(id).is_some();
+        let action = Action::Do(if open_player {
+            Cmd::OpenPlayer(id)
+        } else {
+            Cmd::StageDroplet(StageDroplet::Quality)
+        });
+        let (face, hover, press) = if can_pick || open_player {
             let (_, h, pr) = m.effect(Kind::Quality, action, q_rect);
             (scaled(q_rect, 1. + 0.025 * h - 0.035 * pr, 0.), h, pr)
         } else {
@@ -209,6 +223,8 @@ pub(super) fn render_bottom_controls_static(
                 ((theme.secondary * 0.88) + 0.12 * hover).min(1.) * dim,
                 light,
             )?;
+        }
+        if can_pick || open_player {
             m.register(q_rect, action);
         }
     }

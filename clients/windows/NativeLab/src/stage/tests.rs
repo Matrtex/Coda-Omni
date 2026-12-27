@@ -247,9 +247,9 @@ fn karaoke_cursor_handles_zero_end_pre_intro_word_timing_and_interlude() {
     );
     assert_eq!(lyrics::effective_line_end(10.0, None, None, 0.0), 14.2);
 
-    // 前奏尚未到达首句、起句 200ms 内零游标、句末间奏均保持实心聚焦色（chars）。
+    // 普通行保持实心聚焦色，逐字行等待首个可见字时不能提前整行闪亮。
     assert_eq!(lyrics::karaoke_cursor(8, 2.0, 4.0, 8.0, None), 8.0);
-    assert_eq!(lyrics::karaoke_cursor(8, 4.05, 4.0, 8.0, Some(0.0)), 8.0);
+    assert_eq!(lyrics::karaoke_cursor(8, 4.05, 4.0, 8.0, Some(0.0)), 0.0);
     assert_eq!(lyrics::karaoke_cursor(8, 9.5, 4.0, 8.0, None), 8.0);
 
     // 逐字时间轴在句中按真实进度单调推进。

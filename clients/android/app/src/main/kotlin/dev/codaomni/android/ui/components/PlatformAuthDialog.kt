@@ -13,17 +13,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -37,8 +33,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.codaomni.android.LocalPane
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginWebAuthorization
@@ -71,8 +66,10 @@ import dev.codaomni.shared.passwordLogin
 import dev.codaomni.shared.pollQrLogin
 import dev.codaomni.shared.sendSmsCodeDetailed
 import dev.codaomni.shared.smsLoginDetailed
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class QrStageState(
     val loading: Boolean = true,
@@ -236,16 +233,15 @@ fun PlatformAuthDialog(
                     indication = null,
                     onClick = onDismiss,
                 )
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
+                .windowInsetsPadding(LocalPane.current.margins)
+                .safeDrawingPadding()
                 .padding(horizontal = 16.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .widthIn(max = 420.dp)
+                    .fillMaxWidth()
                     .iosLiquidGlass(
                         cornerRadius = 28.dp,
                         tintAlpha = if (isLight) 0.94f else 0.88f,
@@ -288,17 +284,17 @@ fun PlatformAuthDialog(
                         Text(
                             text = if (bridge.remoteBridgeOnline) "凭据将交给当前连接的 Bridge 验证" else "凭据由本机插件验证，用于同步个人歌单",
                             color = spec.secondaryInk,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(48.dp)
+                            .clickable(onClick = onDismiss)
+                            .padding(8.dp)
                             .clip(CircleShape)
-                            .background(spec.secondaryCtaBg)
-                            .clickable(onClick = onDismiss),
+                            .background(spec.secondaryCtaBg),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = spec.foregroundInk, modifier = Modifier.size(17.dp))
@@ -398,16 +394,16 @@ fun PlatformAuthDialog(
                             },
                         )
 
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SecondaryAuthActionPill(
                                 text = "保存二维码",
                                 icon = Icons.Rounded.Download,
                                 enabled = qrStage.rendered != null,
                                 spec = spec,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     val raw = qrStage.rendered?.raw ?: return@SecondaryAuthActionPill
                                     scope.launch {
@@ -422,7 +418,7 @@ fun PlatformAuthDialog(
                                 icon = Icons.Rounded.Refresh,
                                 enabled = true,
                                 spec = spec,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = { qrReloadToken += 1 },
                             )
                         }

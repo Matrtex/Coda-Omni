@@ -1,5 +1,6 @@
 // 在新建临时目录中启动真实 Bridge，仅安装本地自制的离线元数据插件。
-pub(super) mod platform_ui;
+pub(crate) mod platform_ui;
+pub(crate) mod lx;
 use super::*;
 use serde_json::json;
 use std::{
@@ -7,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) fn drain(o: &mut Online) {
+pub(crate) fn drain(o: &mut Online) {
     let start = Instant::now();
     while o.busy() {
         assert!(start.elapsed() < Duration::from_secs(25), "{}", o.status);
@@ -79,7 +80,7 @@ module.exports.activate = c => {
 }
 
 // 测试仅需两个不压缩的 ZIP 条目，避免把打包器引入客户端。
-fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(crate) fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     fn crc(data: &[u8]) -> u32 {
         let mut crc = u32::MAX;
         for &b in data {
@@ -124,7 +125,7 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     buffer
 }
 
-pub(super) struct TempDir(pub(super) PathBuf);
+pub(crate) struct TempDir(pub(crate) PathBuf);
 impl Drop for TempDir {
     fn drop(&mut self) {
         for _ in 0..20 {
@@ -209,10 +210,16 @@ fn isolated_offline_plugin_lifecycle() {
     drain(&mut o);
     assert!(o.take_playback().is_none());
     assert!(o.take_lyrics().is_none());
+    // 连点切回相同来源、相同曲目时，旧请求即使已入队也不得覆盖最后一次点播。
+    let mut old = song.clone();
+    old.title = "已取消的点播".into();
+    o.play(old, "");
     o.play(song.clone(), "");
     o.comments(song, true);
     drain(&mut o);
-    let p = o.take_playback().unwrap_or_else(|| panic!("{}", o.status));
+    let mut p = o.take_playback().unwrap_or_else(|| panic!("{}", o.status));
+    o.activate_playback(&mut p);
+    assert_eq!(p.song.title, "离线测试");
     assert_eq!(o.current_quality_id, "basic");
     assert!(p.url.starts_with("http://127.0.0.1:"));
     assert!(p.url.contains("/api/proxy/audio?ticket="));
@@ -309,11 +316,20 @@ fn auth_fixture() -> Vec<u8> {
     let code = r#"
 module.exports.activate = c => {
   let sent = false;
+  let starred = false;
   function requireMock(ok) { if (!ok) throw new Error('模拟输入不一致'); }
   function result() { return {credentials:{cookie:'dummy-test'}}; }
   c.sources.register({id:'simulation',capabilities:{
     'library@1':{
       getUserPlaylists:()=>[],
+      setLiked(song, liked) {
+        if (song.id === 'unsupported') return {supported:false};
+        if (song.id === 'reject') return {ok:false,message:'拒绝写入'};
+        requireMock(song.id === 'ok' && typeof liked === 'boolean');
+        if (starred === liked) return {ok:false,message:'重复写入'};
+        starred = liked;
+        return {ok:true};
+      },
       getLikedSongsPage(offset, limit) {
         const total=1051;
         const count=Math.min(47,limit,total-offset);
@@ -347,7 +363,7 @@ module.exports.activate = c => {
       validate: creds => creds.cookie==='dummy-test',
       restoreSession: creds => creds.cookie==='dummy-test',
       getProfile: creds => creds.cookie==='dummy-test' ? {id:'local-1',nickname:'虚构用户',avatarUrl:'https://images.example.test/avatar'} : null,
-      getMembership: () => ({label:'模拟会员'}),
+      getMembership: () => ({label:'模拟会员',isVip:true}),
       logout: () => true
   }}});
 };
@@ -429,6 +445,7 @@ fn simulated_login_methods_and_interrupted_bridge() {
         assert!(o.plugins[0].logged_in, "{}", o.status);
         assert_eq!(o.plugins[0].nickname, "虚构用户");
         assert_eq!(o.plugins[0].membership, "模拟会员");
+        assert!(o.plugins[0].vip, "标准会员布尔声明应完整传递到客户端");
         assert_eq!(o.plugins[0].avatar, "https://images.example.test/avatar");
         assert!(o.take_invalidated_source().is_none());
         if o.last_restart.is_none() {

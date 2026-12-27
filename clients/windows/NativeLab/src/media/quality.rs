@@ -70,7 +70,10 @@ impl Media {
         if self.player.is_none() || self.current != next.track {
             return false;
         }
-        let sample = next.player.snapshot();
+        let Some(sample) = next.player.snapshot() else {
+            self.status = FAILED_SWITCH.into();
+            return true;
+        };
         if Instant::now() >= next.deadline || sample.state == ENDED {
             self.status = FAILED_SWITCH.into();
             return true;
@@ -123,7 +126,7 @@ impl Media {
         } else if sample.position_ms.abs_diff(now) > 350 {
             next.player.seek(now);
         }
-        if next.player.snapshot().state != READY {
+        if next.player.snapshot().is_none_or(|s| s.state != READY) {
             self.status = FAILED_SWITCH.into();
             return true;
         }

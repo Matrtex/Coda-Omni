@@ -2,6 +2,8 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -83,6 +84,17 @@ private fun shouldDefaultCenterLyrics(lyrics: List<LyricLineModel>): Boolean {
     return count > 0 && (sum / count) <= 17.5f
 }
 
+// 横竖舞台切换会更换组合位置，手动浏览进度和行对齐选择随歌曲保留。
+internal class LyricViewport {
+    val list = LazyListState()
+    val focus = mutableStateOf<Int?>(null)
+    val browsing = mutableStateOf(false)
+    val translation = mutableStateOf(true)
+    val alignment = mutableStateOf<Boolean?>(null)
+}
+
+internal val LocalLyricViewport = compositionLocalOf<LyricViewport?> { null }
+
 /** Apple Music 风格大字滚动歌词舞台：视口比例黄金焦带、等字号零重排 GPU 缩放、水波级联弹簧与触控即清景深。 */
 @Composable
 internal fun NowPlayingLyricsPanel(
@@ -96,22 +108,23 @@ internal fun NowPlayingLyricsPanel(
     onSeek: (Long) -> Unit,
 ) {
     val density = LocalDensity.current
-    val listState = rememberLazyListState()
+    val viewport = LocalLyricViewport.current ?: remember(lyrics) { LyricViewport() }
+    val listState = viewport.list
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
     var viewportHeightPx by remember { mutableIntStateOf(0) }
-    var manualFocusIndex by remember(lyrics) { mutableStateOf<Int?>(null) }
-    var userScrollActive by remember(lyrics) { mutableStateOf(false) }
+    var manualFocusIndex by viewport.focus
+    var userScrollActive by viewport.browsing
     var isProgrammaticScroll by remember { mutableStateOf(false) }
     var hasInitialPositioned by remember(lyrics) { mutableStateOf(false) }
     var lastAutoScrolledIndex by remember(lyrics) { mutableIntStateOf(-1) }
     var waveNonce by remember(lyrics) { mutableIntStateOf(0) }
     var waveTargetIndex by remember(lyrics) { mutableIntStateOf(-1) }
     var waveStepDelta by remember(lyrics) { mutableIntStateOf(0) }
-    var showTranslation by remember { mutableStateOf(true) }
+    var showTranslation by viewport.translation
     var offsetControlsOpen by remember { mutableStateOf(false) }
 
     val autoCentered = remember(lyrics) { shouldDefaultCenterLyrics(lyrics) }
-    var alignOverride by remember(lyrics) { mutableStateOf<Boolean?>(null) }
+    var alignOverride by viewport.alignment
     val centerAligned = alignOverride ?: autoCentered
     val hasAnyTranslation = remember(lyrics) { lyrics.any { !it.translation.isNullOrBlank() } }
 
@@ -203,8 +216,6 @@ internal fun NowPlayingLyricsPanel(
     LaunchedEffect(cursor.lineIndex, lyrics, geometry) {
         if (layoutKey != geometry) {
             layoutKey = geometry
-            userScrollActive = false
-            manualFocusIndex = null
             hasInitialPositioned = false
         }
         val targetIdx = cursor.lineIndex.takeIf { it in lyrics.indices } ?: if (lyrics.isNotEmpty()) 0 else -1

@@ -16,18 +16,31 @@ class GlassContrastTest {
     }
 
     @Test
-    fun dockLabelsAndPlayerRemainReadableOverTintedGlass() {
+    fun dockAndPlayerRemainReadableOnPageAndGlass() {
         for (spec in listOf(LiquidGlassSpec.Light, LiquidGlassSpec.Dark)) {
             val veil = spec.pageCanvas.copy(alpha = 0.78f)
-            val blur = if (spec.isLight) Color(0xD8F6F8FC) else Color(0xD80E1016)
+            val blur = if (spec.isLight) Color(0xC2F6F8FC) else Color(0xD80E1016)
             for (cover in listOf(Color.Black, Color.White)) {
-                for (fill in listOf(spec.fallbackFillTop, spec.fallbackFillBottom, veil, blur)) {
-                    val glass = spec.dockTint.compositeOver(fill.compositeOver(cover))
+                for (fill in listOf(spec.fallbackFillTop, spec.fallbackFillBottom, veil, blur, spec.pageCanvas)) {
+                    val glass = fill.compositeOver(cover)
                     for (ink in listOf(spec.activeAccent, spec.mutedInk, spec.foregroundInk, spec.secondaryInk)) {
                         assertReadable(ink, glass)
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun lightGlassPreservesTintRangeAndTextContrast() {
+        val optics = LiquidGlassOpticalParams
+        val spec = LiquidGlassSpec.Light
+        val minimum = optics.tintAlpha(true, 0f)
+        assertTrue(minimum < optics.tintAlpha(true, 0.68f))
+        assertTrue(optics.blurRadiusDp(true) < optics.blurRadiusDp(false))
+        val overBlack = Color(0.960f, 0.968f, 0.980f, minimum + 0.18f).compositeOver(Color.Black)
+        for (ink in listOf(spec.foregroundInk, spec.secondaryInk, spec.mutedInk)) {
+            assertReadable(ink, overBlack)
         }
     }
 

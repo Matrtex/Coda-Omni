@@ -155,9 +155,6 @@ impl Model {
         let old = self.index();
         self.cancel_resolution();
         self.media.step(1);
-        if !self.media.queue.is_empty() {
-            self.media.play(self.index());
-        }
         if old != self.index() {
             self.online.local_notes.clear();
             self.shell.micro.interrupt(old, self.crossfade);
@@ -264,10 +261,9 @@ mod tests {
         let mut m = model_with_streams(2);
         // 模拟 Bridge 已就绪且目标音源停用/解析失败：必须立刻清除 shell.resolve 并触发自动跳过。
         m.online.ready = true;
-        m.shell.resolve = Some((0, None));
-        let song = m.shell.streams[&0].clone();
-        m.online.play(song, "");
+        m.media.play(0);
         assert!(m.update_online());
+        assert!(!m.playing());
         assert!(m.shell.resolve.is_none(), "解析失败必须立即清除 shell.resolve");
         assert!(m.shell.auto_skip.pending.is_some());
     }
@@ -339,11 +335,11 @@ mod tests {
         assert_eq!(capped.index(), 0);
         assert!(capped.media.has_pending_stream());
 
-        // 3. 正常手动暂停后点下一首不应误自动起播，保持暂停态。
+        // 3. 正常暂停后手动切歌同样请求播放，不依赖上一次失败。
         let mut paused = model_with_streams(3);
         assert!(!paused.playing() && paused.shell.auto_skip.pending.is_none());
         paused.click(Action::Step(1));
         assert_eq!(paused.index(), 1);
-        assert!(!paused.playing() && !paused.media.has_pending_stream());
+        assert!(paused.playing() && paused.media.has_pending_stream());
     }
 }

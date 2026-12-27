@@ -13,11 +13,11 @@ pub(super) fn mode_icon(mode: PlayMode) -> &'static str {
 }
 
 pub const SHADOW_PAD: f32 = 14.0;
-pub const CARD_WIDTH: f32 = 284.0;
+pub const CARD_WIDTH: f32 = 320.0;
 pub const WIN_WIDTH: f32 = CARD_WIDTH + SHADOW_PAD * 2.0;
 pub const CARD_RADIUS: f32 = 18.0;
 pub const WORK_MARGIN_DIP: f32 = 6.0;
-pub const ROW_HEIGHT: f32 = 35.0;
+pub const ROW_HEIGHT: f32 = 36.0;
 pub const VOLUME_STEP: f32 = 0.05;
 pub const VOLUME_FINE_STEP: f32 = 0.01;
 pub const ENTRANCE_MS: f32 = 220.0;
@@ -84,6 +84,10 @@ impl BoxF {
         self.bottom - self.top
     }
 
+    pub fn rect(self) -> crate::paint::Rect {
+        crate::paint::rect(self.left, self.top, self.width(), self.height())
+    }
+
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.left && y >= self.top && x < self.right && y < self.bottom
     }
@@ -118,37 +122,37 @@ impl Layout {
     pub fn build() -> Self {
         let card_x = SHADOW_PAD;
         let card_y = SHADOW_PAD;
-        let inner_x = card_x + 6.0;
-        let inner_w = CARD_WIDTH - 12.0;
+        let inner_x = card_x + 8.0;
+        let inner_w = CARD_WIDTH - 16.0;
         let mut y = card_y + 8.0;
 
         // 1. 正在播放迷你曲目卡片（封面 + 标题歌手音质 + 红心）。
-        let header = BoxF::new(inner_x, y, inner_w, 52.0);
-        let cover = BoxF::new(header.left + 8.0, header.top + 7.0, 38.0, 38.0);
-        let favorite = BoxF::new(header.right - 8.0 - 30.0, header.top + 11.0, 30.0, 30.0);
-        y += header.height();
+        let header = BoxF::new(inner_x, y, inner_w, 56.0);
+        let cover = BoxF::new(header.left + 8.0, header.top + 7.0, 42.0, 42.0);
+        let favorite = BoxF::new(header.right - 40.0, header.top + 12.0, 32.0, 32.0);
 
-        // 2. 迷你播控与行内液态音量条。
-        let transport_strip = BoxF::new(inner_x + 6.0, y + 2.0, inner_w - 12.0, 44.0);
+        // 2. 播控与音量分组，滑杆两端留出拖动空间。
+        let transport_strip = BoxF::new(inner_x + 6.0, header.bottom + 6.0, inner_w - 12.0, 56.0);
         let cy = transport_strip.top + transport_strip.height() * 0.5;
-        let prev = BoxF::new(transport_strip.left + 8.0, cy - 14.0, 28.0, 28.0);
-        let play_pause = BoxF::new(prev.right + 4.0, cy - 16.0, 32.0, 32.0);
-        let next = BoxF::new(play_pause.right + 4.0, cy - 14.0, 28.0, 28.0);
-        let transport_divider_x = next.right + 7.0;
-        let vol_left = transport_divider_x + 6.0;
-        let vol_right = transport_strip.right - 8.0;
-        let volume_area = BoxF::new(vol_left, transport_strip.top, vol_right - vol_left, 44.0);
-        let mute = BoxF::new(vol_left, cy - 13.0, 26.0, 26.0);
+        let prev = BoxF::new(transport_strip.left + 8.0, cy - 16.0, 32.0, 32.0);
+        let play_pause = BoxF::new(prev.right + 4.0, cy - 20.0, 40.0, 40.0);
+        let next = BoxF::new(play_pause.right + 4.0, cy - 16.0, 32.0, 32.0);
+        let transport_divider_x = next.right + 10.0;
+        let volume_area = BoxF::new(
+            transport_divider_x,
+            transport_strip.top,
+            transport_strip.right - transport_divider_x,
+            transport_strip.height(),
+        );
+        let mute = BoxF::new(volume_area.left + 10.0, cy - 15.0, 30.0, 30.0);
         let volume_slider = BoxF::new(
             mute.right + 6.0,
-            cy - 11.0,
-            vol_right - mute.right - 10.0,
-            22.0,
+            cy - 15.0,
+            volume_area.right - mute.right - 20.0,
+            30.0,
         );
-        y = transport_strip.bottom + 6.0;
-
-        let div0 = y + 2.0;
-        y += 6.0;
+        let div0 = transport_strip.bottom + 9.0;
+        y = div0 + 7.0;
 
         // 3. 播放模式与桌面歌词控制。
         let mode = BoxF::new(inner_x, y, inner_w, ROW_HEIGHT);
@@ -158,8 +162,8 @@ impl Layout {
         let lyrics_lock = BoxF::new(inner_x, y, inner_w, ROW_HEIGHT);
         y += ROW_HEIGHT;
 
-        let div1 = y + 4.0;
-        y += 8.0;
+        let div1 = y + 5.0;
+        y += 10.0;
 
         // 4. 主窗口、外观与设置。
         let restore = BoxF::new(inner_x, y, inner_w, ROW_HEIGHT);
@@ -169,8 +173,8 @@ impl Layout {
         let settings = BoxF::new(inner_x, y, inner_w, ROW_HEIGHT);
         y += ROW_HEIGHT;
 
-        let div2 = y + 4.0;
-        y += 8.0;
+        let div2 = y + 5.0;
+        y += 10.0;
 
         // 5. 退出应用。
         let exit = BoxF::new(inner_x, y, inner_w, ROW_HEIGHT);
@@ -280,7 +284,7 @@ impl MenuState {
                     format!("{artist} · {quality}")
                 };
                 let can_fav = !m.demo();
-                let liked = can_fav && m.media.favorites.contains(&idx);
+                let liked = can_fav && m.favorite_checked(idx);
                 (title, subtitle, Some(idx), can_fav, liked)
             }
             None => (
@@ -330,9 +334,7 @@ impl MenuState {
 }
 
 pub fn drag_volume(x: f32, track: BoxF) -> f32 {
-    let w = track.width().max(1.0);
-    let half = 7.0_f32.min(w * 0.4);
-    ((x - track.left - half) / (w - 2.0 * half).max(1.0)).clamp(0.0, 1.0)
+    crate::slider::drag_value(x, track.rect())
 }
 
 /// 将标准滚轮（±120）与高精度触控板小步增量连续映射为音量偏移。

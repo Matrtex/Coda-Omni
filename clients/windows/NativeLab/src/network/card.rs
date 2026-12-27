@@ -8,12 +8,12 @@ impl Model {
                 .map(|s| self.prepare_catalog_song(s))
                 .collect();
             if first && !ids.is_empty() {
-                self.cancel_resolution();
                 let start = if self.media.mode == crate::media::PlayMode::Shuffle {
                     ids[self.media.random_index(ids.len())]
                 } else {
                     ids[0]
                 };
+                self.prepare_selection(start);
                 self.media.play_list(&ids, start);
             } else {
                 for id in ids {

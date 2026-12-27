@@ -206,6 +206,7 @@ fn spawn_mock(
     cfg: RecoveryConfig,
 ) -> (Player, MockCounters, JoinHandle<Result<(), ()>>) {
     let player = Player {
+        pending: None,
         shared: Arc::new(Controls::default()),
     };
     player.set_volume(0.);

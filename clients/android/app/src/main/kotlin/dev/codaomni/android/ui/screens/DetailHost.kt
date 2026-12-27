@@ -2,7 +2,6 @@
 package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,7 +66,7 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean) {
         }
         LaunchedEffect(albums) { if (albums?.next == 0 && !albums.error) albums.load(0) }
         val artistHome = albums != null
-        Box(Modifier.fillMaxSize().background(spec.pageCanvas).padding(horizontal = if (artistHome) 0.dp else 18.dp)) {
+        Box(Modifier.fillMaxSize().pageBackground(spec).padding(horizontal = if (artistHome) 0.dp else 18.dp)) {
             when {
                 entry.expanded -> {
                     val state = rememberPersistentLazyListState("all:${t.kind}:${t.key}")

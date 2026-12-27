@@ -192,11 +192,13 @@ fn bar_layout(w: f32, h: f32, bar_y: f32, lift: f32) -> BarLayout {
 }
 
 fn bar_subtitle(m: &Model, selected: usize) -> Option<String> {
-    m.media
-        .tracks
-        .get(selected)
-        .filter(|t| !t.artist.is_empty() && !t.album.is_empty())
-        .map(|t| format!("{} · {}", t.artist, t.album))
+    let t = m.media.tracks.get(selected)?;
+    let preview = m.online.current_preview && m.shell.streams.contains_key(&selected);
+    if !preview && (t.artist.is_empty() || t.album.is_empty()) {
+        return None;
+    }
+    Some([if preview { "试听" } else { "" }, &t.artist, &t.album]
+        .into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "))
 }
 
 impl Scene {
@@ -416,7 +418,7 @@ impl Scene {
                     0.42,
                 )?;
             } else {
-                let liked = m.media.favorites.contains(&selected);
+                let liked = m.favorite_checked(selected);
                 circle_button(
                     p,
                     m,

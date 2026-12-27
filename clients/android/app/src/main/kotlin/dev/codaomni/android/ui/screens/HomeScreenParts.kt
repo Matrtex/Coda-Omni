@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
@@ -51,9 +52,9 @@ internal fun HomeEmptyStateCard(
         CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = spec.mutedInk, size = 34.dp)
         Spacer(modifier = Modifier.height(10.dp))
         if (!hasInstalledPlatforms) {
-            Text("欢迎使用 Coda-Omni 纯净播放器", color = spec.foregroundInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("欢迎使用 Coda-Omni 纯净播放器", color = spec.foregroundInk, textAlign = TextAlign.Center, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(6.dp))
-            Text("本体不含内置商业音乐源；前往插件中心按需下载平台，或直接导入本地无损音频", color = spec.secondaryInk, fontSize = 12.5.sp)
+            Text("本体不含内置商业音乐源；前往插件中心按需下载平台，或直接导入本地无损音频", color = spec.secondaryInk, textAlign = TextAlign.Center, fontSize = 13.sp, lineHeight = 19.sp)
             Spacer(modifier = Modifier.height(16.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
@@ -71,9 +72,9 @@ internal fun HomeEmptyStateCard(
                 ) { Text("导入本地音频", maxLines = 1, softWrap = false) }
             }
         } else {
-            Text("暂未加载到网络推荐", color = spec.foregroundInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("暂未加载到网络推荐", color = spec.foregroundInk, textAlign = TextAlign.Center, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(6.dp))
-            Text("请检查网络连接后点击重试，或直接导入本机无损音频", color = spec.secondaryInk, fontSize = 12.5.sp)
+            Text("请检查网络连接后点击重试，或直接导入本机无损音频", color = spec.secondaryInk, textAlign = TextAlign.Center, fontSize = 13.sp, lineHeight = 19.sp)
             Spacer(modifier = Modifier.height(16.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),

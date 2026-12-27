@@ -264,8 +264,15 @@ pub(super) unsafe fn show(
     let (instance, class) = ensure_class()?;
     let title = HSTRING::from(format!("{} 托盘菜单", env!("APP_PRODUCT")));
     let mut pos = place_popup(anchor, renderer.size, work, dpi);
+    // 激活另一个顶层窗口会让系统 EDIT 结束预编辑。此时只显示可点击的托盘菜单。
+    let focus = GetFocus();
+    let keep_ime = IsChild(owner, focus).as_bool() && crate::platform::composing(focus);
+    let mut style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    if keep_ime {
+        style |= WS_EX_NOACTIVATE;
+    }
     let hwnd = CreateWindowExW(
-        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        style,
         class,
         &title,
         WS_POPUP,
@@ -285,7 +292,6 @@ pub(super) unsafe fn show(
         sync_timer: false,
     };
     let mut state = MenuState::from_model(m, desktop.locked());
-    let start = Instant::now();
     // 首帧保留微弱可见度，避免 0 透明度分层窗在首帧前无法命中。
     (state.anim_opacity, state.anim_scale, state.anim_offset_y) = entrance_transform(16.0);
 
@@ -301,7 +307,8 @@ pub(super) unsafe fn show(
 
     // 首帧渲染成功才显示弹窗，任何异常立即交回上层回退原 Win32 菜单。
     renderer.present(hwnd, pos, &state)?;
-    let _ = ShowWindow(hwnd, SW_SHOW);
+    let start = Instant::now();
+    let _ = ShowWindow(hwnd, if keep_ime { SW_SHOWNOACTIVATE } else { SW_SHOW });
     let _ = SetWindowPos(
         hwnd,
         Some(HWND_TOPMOST),
@@ -309,11 +316,13 @@ pub(super) unsafe fn show(
         0,
         0,
         0,
-        SWP_NOMOVE | SWP_NOSIZE,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
     );
-    let _ = BringWindowToTop(hwnd);
-    let _ = SetForegroundWindow(hwnd);
-    let _ = SetFocus(Some(hwnd));
+    if !keep_ime {
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
     ARMED.set(true);
 
     guard.anim_timer = SetTimer(Some(hwnd), TIMER_ANIM, 16, None) != 0;
@@ -335,6 +344,8 @@ pub(super) unsafe fn show(
             PostQuitMessage(msg.wParam.0 as i32);
             break;
         }
+        // 自绘托盘拥有独立消息循环，沿用主循环成功取消息后的心跳规则。
+        crate::watchdog::heartbeat();
         if msg.hwnd == owner && msg.message == crate::platform::MENU {
             match classify_tray_message(msg.lParam.0 as u32, start.elapsed().as_millis()) {
                 TrayAction::Ignore => continue,
@@ -347,6 +358,13 @@ pub(super) unsafe fn show(
         }
         if msg.hwnd == owner && msg.message == crate::platform::CLOSE {
             let _ = PostMessageW(Some(owner), crate::platform::CLOSE, msg.wParam, msg.lParam);
+            break;
+        }
+        if keep_ime && msg.hwnd != hwnd
+            && matches!(msg.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_KEYDOWN)
+        {
+            // 让主循环按原来的 IME 和快捷键规则处理返回编辑框的输入。
+            let _ = PostMessageW(Some(msg.hwnd), msg.message, msg.wParam, msg.lParam);
             break;
         }
         if crate::platform::media_key(&msg, m) {
@@ -453,6 +471,9 @@ pub(super) unsafe fn show(
             }
         }
         if is_timer && msg.wParam.0 == TIMER_SYNC {
+            if keep_ime && GetFocus() != focus {
+                break;
+            }
             let dt = last_tick.elapsed().as_secs_f32().min(0.1);
             last_tick = Instant::now();
             let _ = m.tick(dt);

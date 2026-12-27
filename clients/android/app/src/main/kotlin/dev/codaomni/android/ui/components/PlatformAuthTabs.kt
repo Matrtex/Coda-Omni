@@ -7,11 +7,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,10 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,14 +99,14 @@ internal fun SmsLoginTabContent(
             colors = fieldColors,
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = smsCode,
                 onValueChange = { onSmsCodeChange(it.trim().take(8)) },
                 placeholder = { Text("输入短信验证码") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 shape = IosSquircleShape(14.dp),
                 colors = fieldColors,
             )
@@ -110,7 +114,7 @@ internal fun SmsLoginTabContent(
                 text = if (smsCooldown > 0) "${smsCooldown}s" else "获取验证码",
                 enabled = smsCooldown == 0 && validNumber && !busy,
                 spec = spec,
-                modifier = Modifier.height(54.dp),
+                modifier = Modifier.fillMaxWidth(),
                 onClick = onSendCode,
             )
         }
@@ -272,8 +276,9 @@ internal fun WebOrCookieLoginTabContent(
             colors = fieldColors,
         )
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryAuthActionPill(
+                modifier = Modifier.fillMaxWidth(),
                 text = "粘贴剪贴板",
                 icon = Icons.Rounded.ContentPaste,
                 enabled = !busy,
@@ -284,7 +289,6 @@ internal fun WebOrCookieLoginTabContent(
                 text = if (busy) "校验中…" else "验证并登录",
                 enabled = !busy && cookieInput.isNotBlank(),
                 spec = spec,
-                modifier = Modifier.weight(1f),
                 onClick = onSubmitCookie,
             )
         }
@@ -299,33 +303,34 @@ internal fun AuthSegmentedBar(
     onSelect: (String) -> Unit,
 ) {
     val barShape = IosSquircleShape(14.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(barShape)
-            .background(spec.inputBg)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().clip(barShape).background(spec.inputBg)
             .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, barShape) else Modifier)
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        options.forEach { opt ->
-            val active = selectedId == opt.id
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .clip(IosSquircleShape(11.dp))
-                    .background(if (active) spec.primaryCtaBg else Color.Transparent)
-                    .clickable { onSelect(opt.id) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = opt.label,
-                    color = if (active) spec.primaryCtaFg else spec.secondaryInk,
-                    fontSize = 12.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                )
+        // 登录方式按可用宽度换行，给每种方式保留完整名称及触控区。
+        val minWidth = with(LocalDensity.current) { 66.sp.toDp() }
+        val columns = (maxWidth / minWidth).toInt().coerceAtLeast(1)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            options.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    row.forEach { opt ->
+                        val active = selectedId == opt.id
+                        Box(
+                            Modifier.weight(1f).heightIn(min = 48.dp)
+                                .clip(IosSquircleShape(11.dp))
+                                .background(if (active) spec.primaryCtaBg else Color.Transparent)
+                                .clickable { onSelect(opt.id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                opt.label, color = if (active) spec.primaryCtaFg else spec.secondaryInk,
+                                fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -343,7 +348,7 @@ internal fun PrimaryAuthActionPill(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .heightIn(min = 48.dp)
             .clip(IosSquircleShape(99.dp))
             .background(if (enabled) spec.primaryCtaBg else spec.primaryCtaBg.copy(alpha = 0.42f))
             .clickable(enabled = enabled, onClick = onClick)
@@ -377,7 +382,7 @@ internal fun SecondaryAuthActionPill(
 ) {
     Row(
         modifier = modifier
-            .height(40.dp)
+            .heightIn(min = 48.dp)
             .clip(IosSquircleShape(99.dp))
             .background(if (enabled) spec.secondaryCtaBg else spec.secondaryCtaBg.copy(alpha = 0.45f))
             .clickable(enabled = enabled, onClick = onClick)

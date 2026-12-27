@@ -244,7 +244,7 @@ internal fun AppleMusicLyricRow(
                 alpha = alphaState.value
                 translationY = waveOffsetY.value
                 val blurPx = blurDpState.value * density.density
-                renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.35f) {
+                renderEffect = if (motion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.35f) {
                     AndroidRenderEffect.createBlurEffect(blurPx, blurPx, AndroidShader.TileMode.DECAL).asComposeRenderEffect()
                 } else {
                     null

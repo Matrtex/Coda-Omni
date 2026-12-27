@@ -27,6 +27,12 @@ pub(super) fn valid_ticket(url: &str) -> bool {
 }
 
 impl Media {
+    /// 已经打开的在线播放器在暂停、恢复和同曲重选时保持同一实例。
+    pub(crate) fn reuses_stream(&self, i: usize) -> bool {
+        self.current == i && self.player.is_some() && self.streams.contains_key(&i)
+            && self.queue.contains(&i)
+    }
+
     pub fn stream_index(&self, key: &str) -> Option<usize> {
         self.stream_keys.get(key).copied()
     }
@@ -96,7 +102,7 @@ impl Media {
     ) -> Option<usize> {
         let i = self.bind_stream(key, track, url, lyrics)?;
         self.cached_playback = None;
-        self.toggle();
+        self.start_playback();
         Some(i)
     }
 
@@ -135,14 +141,12 @@ impl Media {
         );
         self.trim_lyrics(i);
         let resume = (self.current == i && self.queue.contains(&i)).then_some(self.position);
-        self.player = None;
-        self.playing = false;
         self.select(i);
         if let Some(seconds) = resume {
             self.seek(seconds);
         }
         self.cached_playback = Some((i, cache_key));
-        self.toggle();
+        self.start_playback();
         Some(i)
     }
 
@@ -164,11 +168,12 @@ impl Media {
         if let Some(stream) = self.streams.get_mut(&idx) {
             stream.url.clear();
         }
-        self.playing = false;
         self.started = false;
         self.player = None;
         self.cached_fallback = Some((idx, cache_key));
-        self.status = "缓存已失效，正在回退在线播放…".into();
+        if self.playing {
+            self.status = "缓存已失效，正在回退在线播放…".into();
+        }
         self.changed();
         true
     }
@@ -262,8 +267,6 @@ impl Media {
         self.trim_lyrics(i);
         // 同曲换票时沿用刚恢复或等待期间拖动后的进度，首次打开解码器前完成定位。
         let resume = (self.current == i && self.queue.contains(&i)).then_some(self.position);
-        self.player = None;
-        self.playing = false;
         self.select(i);
         if let Some(seconds) = resume {
             self.seek(seconds);
@@ -339,6 +342,7 @@ impl Media {
         }
         let keep = |i: &usize| !retired.contains(i);
         self.queue.retain(keep);
+        self.play_next_queue.retain(keep);
         self.shuffle.retain(keep);
         self.cloud_likes.retain(keep);
         self.favorites.retain(keep);

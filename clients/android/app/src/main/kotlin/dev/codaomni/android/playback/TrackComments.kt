@@ -57,7 +57,8 @@ internal class TrackComments(
     private val cache = linkedMapOf<Key, Count>()
     private var countJob: Job? = null
     private var stage = false
-    private var opened = false
+    var opened by mutableStateOf(false)
+        private set
     private var ready = false
     private var song: SongModel? = null
     private var key: Key? = null

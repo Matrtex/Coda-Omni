@@ -1,12 +1,14 @@
 // 独立 STA 授权窗口仅接受插件声明的 HTTPS 页和受信回调，绝不复用播放器页面或用户浏览器资料。
+mod pane;
 pub(super) use super::challenge::origin;
 use super::{
     challenge::{navigation, nonce, Challenge},
     Result,
 };
 use crate::signin::active;
+use pane::{FocusMove, Pane, WebHost};
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     fs,
     path::Path,
     rc::Rc,
@@ -19,9 +21,12 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     core::{w, Error, Interface, Result as WinResult, BOOL, HSTRING, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{E_FAIL, HWND, LPARAM, LRESULT, RECT, WPARAM},
-        System::{Com::*, LibraryLoader::GetModuleHandleW},
-        UI::WindowsAndMessaging::*,
+        Foundation::{E_FAIL, HWND, LPARAM, RECT, WPARAM},
+        System::Com::*,
+        UI::{
+            Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE},
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -69,132 +74,56 @@ fn run(
     result
 }
 
-unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let pane = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Pane).as_ref();
-    match msg {
-        active::WM_RAISE => {
-            active::handle_raise_on_owner_thread(hwnd, w.0 != 0);
-            if let Some(p) = pane {
-                p.focus_webview();
-            }
-            return LRESULT(0);
-        }
-        WM_SIZE => {
-            if let Some(p) = pane {
-                let _ = p.layout();
-            }
-        }
-        WM_ACTIVATE if (w.0 & 0xffff) != WA_INACTIVE as usize => {
-            if let Some(p) = pane {
-                p.focus_webview();
-            }
-        }
-        WM_DPICHANGED if l.0 != 0 => {
-            let r = *(l.0 as *const RECT);
-            let _ = SetWindowPos(
-                hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-            if let Some(p) = pane {
-                let _ = p.layout();
-            }
-            return LRESULT(0);
-        }
-        _ => {}
-    }
-    DefWindowProcW(hwnd, msg, w, l)
-}
+struct ControllerHost(ICoreWebView2Controller);
 
-struct Pane {
-    hwnd: HWND,
-    controller: RefCell<Option<ICoreWebView2Controller>>,
-    bounds: Cell<RECT>,
-}
-impl Drop for Pane {
-    fn drop(&mut self) {
-        unsafe {
-            // 必须先清空 GWLP_USERDATA，防止 controller.Close() 期间重入 window_proc 借用正在析构的 Pane。
-            if IsWindow(Some(self.hwnd)).as_bool() {
-                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
-            }
-            if let Some(controller) = self.controller.take() {
-                let _ = controller.Close();
-            }
-            if IsWindow(Some(self.hwnd)).as_bool() {
-                let _ = DestroyWindow(self.hwnd);
-            }
-        }
+impl WebHost for ControllerHost {
+    unsafe fn set_bounds(&self, rect: RECT) -> WinResult<()> {
+        self.0.SetBounds(rect)
     }
-}
-impl Pane {
-    unsafe fn new(
-        title: &str,
-        owner: Option<HWND>,
-        is_popup: bool,
-        light: bool,
-        probe: bool,
-    ) -> WinResult<Rc<Self>> {
-        let instance = GetModuleHandleW(None)?;
-        let class = if crate::product::LAB {
-            w!("CodaNativeLabPluginWebAuthWindow")
-        } else {
-            w!("CodaOmniPluginWebAuthWindow")
+    unsafe fn move_focus(&self, dir: FocusMove) {
+        let reason = match dir {
+            FocusMove::Programmatic => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+            FocusMove::Next => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
+            FocusMove::Previous => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
         };
-        let desc = WNDCLASSW {
-            hInstance: instance.into(),
-            lpszClassName: class,
-            hIcon: crate::platform::app_icon()?,
-            lpfnWndProc: Some(window_proc),
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            ..Default::default()
-        };
-        RegisterClassW(&desc);
-        let mut area = RECT::default();
-        SystemParametersInfoW(
-            SPI_GETWORKAREA, 0, Some((&mut area as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
-        )?;
-        let width = (area.right - area.left).min(if is_popup { 540 } else { 680 });
-        let height = (area.bottom - area.top).min(760);
-        let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE::default(), class, &HSTRING::from(title),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            area.left + (area.right - area.left - width) / 2,
-            area.top + (area.bottom - area.top - height) / 2,
-            width, height, owner, None, Some(instance.into()), None,
-        )?;
-        crate::window_rect::apply_dwm_chrome(hwnd, !light, false);
-        let pane = Rc::new(Self {
-            hwnd,
-            controller: RefCell::new(None),
-            bounds: Cell::new(RECT::default()),
-        });
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::as_ptr(&pane) as isize);
-        if !probe {
-            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-            let _ = BringWindowToTop(hwnd);
-            let _ = SetForegroundWindow(hwnd);
-        }
-        Ok(pane)
+        let _ = self.0.MoveFocus(reason);
     }
-
-    unsafe fn focus_webview(&self) {
-        if let Some(controller) = self.controller.borrow().clone() {
-            let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-        }
+    unsafe fn close(&self) {
+        let _ = self.0.Close();
     }
+}
 
-    unsafe fn layout(&self) -> WinResult<()> {
-        if let Some(controller) = self.controller.borrow().clone() {
-            let mut rect = RECT::default();
-            GetClientRect(self.hwnd, &mut rect)?;
-            if rect != self.bounds.get() && rect.right > 0 && rect.bottom > 0 {
-                self.bounds.set(rect);
-                controller.SetBounds(rect)?;
+unsafe fn attach_controller(pane: &Rc<Pane>, controller: &ICoreWebView2Controller) -> WinResult<()> {
+    pane.set_host(Box::new(ControllerHost(controller.clone())));
+    let weak = Rc::downgrade(pane);
+    let mut token = 0;
+    controller.add_AcceleratorKeyPressed(
+        &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            if let (Some(p), Some(a)) = (weak.upgrade(), args) {
+                let mut key = 0;
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                a.VirtualKey(&mut key)?;
+                a.KeyEventKind(&mut kind)?;
+                if key == VK_ESCAPE.0 as u32 && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                    a.SetHandled(true)?;
+                    PostMessageW(Some(p.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+                }
             }
-        }
-        Ok(())
-    }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    let weak = Rc::downgrade(pane);
+    controller.add_MoveFocusRequested(
+        &MoveFocusRequestedEventHandler::create(Box::new(move |_, args| {
+            if let (Some(p), Some(a)) = (weak.upgrade(), args) {
+                a.SetHandled(true)?;
+                let _ = SetFocus(Some(p.child(pane::CANCEL_BTN)));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )
 }
 
 struct Session {
@@ -202,13 +131,22 @@ struct Session {
     popup: RefCell<Option<Rc<Pane>>>,
     challenge: Challenge,
     result: RefCell<Option<Result<String>>>,
-    light: bool,
     probe: bool,
 }
 impl Session {
     fn finish(&self, result: Result<String>) {
         if self.result.borrow().is_none() {
             self.result.replace(Some(result));
+        }
+    }
+
+    unsafe fn show_site(&self, hwnd: HWND, site: &str, state: &str) -> WinResult<()> {
+        if self.main.hwnd == hwnd {
+            self.main.status(site, state)
+        } else if let Some(p) = { self.popup.borrow().clone() }.filter(|p| p.hwnd == hwnd) {
+            p.status(site, state)
+        } else {
+            Ok(())
         }
     }
 }
@@ -224,13 +162,12 @@ unsafe fn pump(
     probe: bool,
     exited: Arc<AtomicBool>,
 ) -> Result<String> {
-    let title = format!("{}  ·  插件授权", challenge.site);
     // 独立 STA 线程窗口不跨线程绑定主窗 owner HWND，避免隐式 AttachThreadInput 死锁。
-    let main = Pane::new(&title, None, false, light, probe).map_err(|_| INIT)?;
+    let main = Pane::new(&challenge.site, pane::GRANT, None, false, light, probe).map_err(|_| INIT)?;
     let _guard = (!probe).then(|| active::register(source_id, main.hwnd));
     let launch = challenge.launch(entry);
     let session = Rc::new(Session {
-        main, popup: RefCell::new(None), challenge, result: RefCell::new(None), light, probe,
+        main, popup: RefCell::new(None), challenge, result: RefCell::new(None), probe,
     });
     let path = root.to_path_buf();
     let weak = Rc::downgrade(&session);
@@ -298,6 +235,10 @@ unsafe fn pump(
             if msg.message == WM_QUIT {
                 return Err(CANCEL);
             }
+            let popup = session.popup.borrow().clone();
+            if session.main.input(&msg) || popup.is_some_and(|p| p.input(&msg)) {
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -340,7 +281,7 @@ unsafe fn start_controller(
             let init = || -> WinResult<()> {
                 status?;
                 let controller = controller.ok_or_else(|| Error::from(E_FAIL))?;
-                pane.controller.replace(Some(controller.clone()));
+                attach_controller(&pane, &controller)?;
                 controller.cast::<ICoreWebView2Controller4>()?.SetAllowExternalDrop(false)?;
                 let view = controller.CoreWebView2()?;
                 let mut private = BOOL::default();
@@ -474,7 +415,7 @@ unsafe fn navigation_policy(
                 s.finish(Err("已阻止跳出插件授权页"));
                 return Ok(());
             }
-            SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  正在连接")))?;
+            s.show_site(hwnd, &site, "正在连接")?;
             a.SetCancel(false)
         })), &mut tok,
     )?;
@@ -489,7 +430,7 @@ unsafe fn navigation_policy(
                 s.finish(Err("加载授权页失败，请检查网络后重试"));
             } else if let Some(sender) = sender {
                 if let Some(site) = navigation(&text(|p| sender.Source(p))?) {
-                    let _ = SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  插件授权")));
+                    let _ = s.show_site(hwnd, &site, "插件授权");
                 }
             }
             Ok(())
@@ -511,11 +452,12 @@ unsafe fn navigation_policy(
             Ok(())
         })), &mut tok,
     )?;
+    let weak = Rc::downgrade(session);
     view.add_SourceChanged(
         &SourceChangedEventHandler::create(Box::new(move |sender, _| {
-            if let Some(sender) = sender {
+            if let (Some(s), Some(sender)) = (weak.upgrade(), sender) {
                 if let Some(site) = navigation(&text(|p| sender.Source(p))?) {
-                    SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  插件授权")))?;
+                    s.show_site(hwnd, &site, "插件授权")?;
                 }
             }
             Ok(())
@@ -547,7 +489,7 @@ unsafe fn navigation_policy(
             if uri != "about:blank" && navigation(&uri).is_none() {
                 return Ok(());
             }
-            let pane = Pane::new("验证账号  ·  正在连接", Some(s.main.hwnd), true, s.light, s.probe)?;
+            let pane = Pane::new("等待站点地址", s.main.notice, Some(s.main.hwnd), true, s.main.light(), s.probe)?;
             active::set_popup(s.main.hwnd, Some(pane.hwnd));
             s.popup.replace(Some(pane.clone()));
             let deferred = Popup { deferral: a.GetDeferral()?, args: a };

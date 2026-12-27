@@ -63,6 +63,24 @@ fn methods_are_strictly_declared_and_channeled() {
 }
 
 #[test]
+fn membership_requires_an_explicit_boolean_for_the_active_login() {
+    let mut p = plugin();
+    for (logged, flag, expected) in [
+        (true, json!(true), true),
+        (true, json!(null), false),
+        (true, json!("true"), false),
+        (true, json!(false), false),
+        (false, json!(true), false),
+    ] {
+        assert!(account(&mut p, &summary(json!({
+            "loggedIn":logged, "supported":true,
+            "profile":{"isVip":true}, "membership":{"label":"VIP", "isVip":flag}
+        }))));
+        assert_eq!(p.vip, expected);
+    }
+}
+
+#[test]
 fn public_profile_reset_on_logout_and_no_secret_fields_reflected() {
     let mut p = plugin();
     let state = summary(json!({
@@ -112,6 +130,47 @@ fn disabled_methods_cannot_submit_and_sms_sender_excludes_code() {
         serde_json::to_value(body).unwrap(),
         json!({"phone":"13800000000","countryCode":"86"})
     );
+}
+
+#[test]
+fn login_site_is_external_only_and_requires_the_installed_player_origin() {
+    let mut o = Online { ready: true, ..Default::default() };
+    let mut p = plugin();
+    p.installed = true;
+    p.player_origin = Some("https://player.example.test".into());
+    let auth = |url: &str| summary(json!({
+        "loggedIn":false, "supported":true, "cookie":true, "webLoginUrl":url,
+        "webLoginAuthorizeUrl":"https://auth.example.test/grant", "webAuthorizationReady":false
+    }));
+    for url in ["https://other.test/login","https://player.example.test.evil.test/login",
+        "https://player.example.test/a?return=b","https://player.example.test/../bad",
+        "https://player.example.test//evil","https://player.example.test/%2f"] {
+        assert!(account(&mut p,&auth(url)));
+        assert_eq!(p.methods, [Method::Manual]);
+    }
+    let site = "https://player.example.test/cn/login";
+    assert!(account(&mut p,&auth(site)));
+    assert_eq!(p.methods,[Method::Manual,Method::Website]);
+    assert!(manual_options(&p).hint.contains("请勿复制网站会话"));
+    assert_eq!(manual_options(&p).password_warning, "请勿输入账号密码。");
+    p.web_hint = "很长的说明。请勿输入 Example 账号密码。".into();
+    assert_eq!(manual_options(&p).password_warning, "请勿输入 Example 账号密码。");
+    p.web_hint = "请勿输入 example.com/redirect 账号密码。".into();
+    assert_eq!(manual_options(&p).password_warning, "请勿输入账号密码。");
+    o.plugins.push(p);
+    o.login(0,false);
+    assert_eq!(o.sign_in.as_ref().unwrap().method, Some(1));
+    o.open_login_site(|_| false);
+    assert!(o.sign_in.as_ref().unwrap().error.is_some());
+    o.open_login_site(|url| url == site);
+    assert!(o.sign_in.as_ref().unwrap().site_opened);
+    assert!(!o.plugins[0].logged_in && !o.plugins[0].vip);
+    o.plugins[0].enabled = false;
+    o.open_login_site(|_| panic!("停用后不应打开网页"));
+    assert!(o.sign_in.as_ref().unwrap().error.is_some());
+    o.cancel_login();
+    o.open_login_site(|_| panic!("取消后不应打开网页"));
+    assert!(o.sign_in.is_none());
 }
 
 #[test]

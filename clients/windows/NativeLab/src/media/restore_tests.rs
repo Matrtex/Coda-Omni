@@ -7,6 +7,32 @@ fn paths(m: &Media, ids: &[usize]) -> Vec<PathBuf> {
 }
 
 #[test]
+fn favorite_command_round_trips_local_add_and_remove_without_playback() {
+    use crate::{model::Model, shell::Cmd};
+    let dir = Fixture::new();
+    let root = dir.0.join("收藏");
+    let mut m = Model::new();
+    m.media.restore(root.clone());
+    m.media.import(vec![dir.wav("静音收藏")]);
+    wait(&mut m.media, |media| !media.importing);
+    for (liked, text) in [(true, "已收藏（仅本地）"), (false, "已取消收藏（仅本地）")] {
+        m.command(Cmd::Favorite(0));
+        assert_eq!(m.shell.toast, text);
+        assert!(m.shell.ttl > 0. && !m.playing());
+        drop(m);
+        m = Model::new();
+        m.media.restore(root.clone());
+        wait(&mut m.media, |media| !media.importing);
+        assert_eq!(m.favorite_checked(0), liked);
+        assert_eq!(m.media.favorite_meta.contains_key(&0), liked);
+        assert!(!m.playing());
+    }
+    m.command(Cmd::Favorite(usize::MAX));
+    assert_eq!(m.shell.toast, "曲目不可用，无法更改收藏");
+    assert!(m.media.favorites.is_empty());
+}
+
+#[test]
 fn resumes_with_stable_keys_after_restart_and_never_autoplays() {
     let dir = Fixture::new();
     let root = dir.0.join("配置");
@@ -272,7 +298,7 @@ fn system_fallback_decodes_local_silence_and_ignores_nonlocal_paths() {
     out.seek(500);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let s = out.snapshot();
+        let s = out.snapshot().unwrap();
         if s.state == READY {
             assert_eq!(s.duration_ms, 3000);
             break;
@@ -282,7 +308,7 @@ fn system_fallback_decodes_local_silence_and_ignores_nonlocal_paths() {
         std::thread::sleep(Duration::from_millis(10));
     }
     out.set_paused(false);
-    while out.snapshot().position_ms <= 600 {
+    while out.snapshot().unwrap().position_ms <= 600 {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -313,7 +339,7 @@ fn unresolved_streams_only_schedule_and_logout_is_scoped() {
     assert_eq!(media.prepare_stream("source-a:1", online_item("甲")), first);
     assert!(media.tracks[first].path.as_os_str().is_empty() && media.player.is_none());
     media.play_list(&[first, other, 0], first);
-    assert!(!media.playing && media.player.is_none());
+    assert!(media.waiting_for_stream() && !media.is_playback_started());
     assert_eq!(media.take_pending_stream(), Some(first));
     assert_eq!(media.take_pending_stream(), None);
     media.play(other);
@@ -356,7 +382,7 @@ fn automatic_advance_waits_for_bridge_instead_of_opening_empty_path() {
     wait(&mut m, |m| m.started);
     m.seek(2.85);
     wait(&mut m, |m| m.current == id);
-    assert!(!m.playing && m.player.is_none());
+    assert!(m.waiting_for_stream() && !m.is_playback_started());
     assert_eq!(m.take_pending_stream(), Some(id));
     assert_eq!(m.queue, [0, id]);
 }
@@ -405,9 +431,22 @@ fn restores_minimal_online_references_without_any_playable_credentials() {
 }
 
 #[test]
-#[ignore = "仅回环 HTTP 200 与临时静音 WAV，需 Windows 系统媒体引擎"]
-fn loopback_ticket_without_ranges_falls_back_to_windows() {
+#[ignore = "仅回环 HTTP 200 与临时静音 WAV，需音频设备"]
+fn bounded_loopback_ticket_without_ranges_stays_native() {
     let server = super::quality_tests::Server::new();
+    let mut m = Media::default();
+    m.set_volume(0.);
+    m.play_stream("4:demo:123", online_item("静音"), &server.full, "")
+        .unwrap();
+    wait(&mut m, |m| !m.playing || m.position >= 0.15);
+    assert!(m.started && m.playing && matches!(m.player, Some(Output::Native(..))));
+    assert_eq!(server.count(), 1);
+}
+
+#[test]
+#[ignore = "仅回环 HTTP 200 与临时静音 WAV，需 Windows 系统媒体引擎"]
+fn loopback_ticket_without_length_falls_back_to_windows() {
+    let server = super::quality_tests::Server::missing_length();
     assert!(Output::system(std::path::Path::new(""), Some("http://example.invalid")).is_none());
     let mut m = Media::default();
     m.set_volume(0.);

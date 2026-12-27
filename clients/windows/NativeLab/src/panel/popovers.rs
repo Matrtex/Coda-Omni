@@ -20,11 +20,7 @@ pub(crate) struct QualityRow {
 
 /// 将在线插件返回的动态音质目录映射为可绘制项，保留不可用档位原因且严格对齐 Cmd::Quality 索引。
 pub(crate) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
-    let active_id = if !m.online.current_quality_id.is_empty() {
-        m.online.current_quality_id.as_str()
-    } else {
-        m.preferred_quality()
-    };
+    let active_id = m.online.current_quality_id.trim();
     if !m.online.quality_options.is_empty() {
         return m
             .online
@@ -34,17 +30,22 @@ pub(crate) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
                 let cmd_index = (opt.available && opt.selectable)
                     .then(|| m.online.qualities.iter().position(|id| id == &opt.id))
                     .flatten();
-                let right = if cmd_index.is_none() && !opt.reason.is_empty() {
+                let selected = !active_id.is_empty() && opt.id.eq_ignore_ascii_case(active_id);
+                let right = if selected && m.online.current_preview {
+                    "当前试听".into()
+                } else if cmd_index.is_none() && !opt.reason.is_empty() {
                     opt.reason.clone()
                 } else if !opt.badge.is_empty() {
                     opt.badge.clone()
+                } else if opt.requires_vip && opt.detail.is_empty() {
+                    "需会员".into()
                 } else {
                     opt.detail.clone()
                 };
                 QualityRow {
                     label: crate::stage::localized_quality_label(&opt.id, &opt.label).to_owned(),
                     right,
-                    selected: !active_id.is_empty() && opt.id.eq_ignore_ascii_case(active_id),
+                    selected,
                     cmd_index,
                 }
             })

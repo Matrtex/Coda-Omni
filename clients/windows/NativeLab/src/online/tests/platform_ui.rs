@@ -1,4 +1,8 @@
 // 在独立目录加载合成插件，用实际窗口消息模型和 D2D 像素验证平台、音质与扫码流程。
+#[path = "favorite.rs"]
+mod favorite;
+#[path = "login.rs"]
+mod login;
 use super::*;
 use crate::{
     model::{Action, Model, Page},
@@ -10,7 +14,7 @@ use windows::{
     Win32::{Foundation::HWND, System::Com::*, UI::WindowsAndMessaging::*},
 };
 
-fn run(test: impl FnOnce(HWND) -> WinResult<()>) -> WinResult<()> {
+pub(crate) fn run(test: impl FnOnce(HWND) -> WinResult<()>) -> WinResult<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let hwnd = CreateWindowExW(
@@ -34,7 +38,7 @@ fn run(test: impl FnOnce(HWND) -> WinResult<()>) -> WinResult<()> {
     }
 }
 
-fn capture(scene: &mut Scene, m: &mut Model, name: &str) -> WinResult<()> {
+pub(crate) fn capture(scene: &mut Scene, m: &mut Model, name: &str) -> WinResult<()> {
     let file = std::env::var_os("CODA_QA_FRAMES")
         .map(|p| PathBuf::from(p).join(format!("hub-{name}.bmp")));
     scene.frame(m, file.as_deref())
@@ -56,7 +60,7 @@ fn poll_until(m: &mut Model, done: impl Fn(&Online) -> bool) {
     }
 }
 
-fn tap(m: &mut Model, cmd: Cmd) {
+pub(crate) fn tap(m: &mut Model, cmd: Cmd) {
     let action = Action::Do(cmd);
     let &(r, _) = m
         .hotspots
@@ -70,7 +74,7 @@ fn tap(m: &mut Model, cmd: Cmd) {
     m.cursor = (-1., -1.);
 }
 
-fn model() -> (TempDir, Model) {
+pub(crate) fn model() -> (TempDir, Model) {
     let exe = PathBuf::from(std::env::var_os("TEST_LAB_BRIDGE").expect("需要配套 Bridge"));
     let temp =
         TempDir(std::env::temp_dir().join(format!("Coda-Hub-{}", challenge::nonce().unwrap())));
@@ -82,6 +86,45 @@ fn model() -> (TempDir, Model) {
     drain(&mut m.online);
     assert!(m.online.ready && m.online.plugins.is_empty());
     (temp, m)
+}
+
+#[test]
+#[ignore = "需要配套 Bridge 与 D2D 隐藏窗口，使用临时目录和自制脚本"]
+fn lx_advanced_actions() -> WinResult<()> {
+    run(|hwnd| {
+        let (_temp, online) = lx::setup(None);
+        let mut m = Model::new();
+        m.page = Page::Sources;
+        m.light = false;
+        m.online = online;
+        let mut scene = Scene::new(hwnd,1300,840,96)?;
+        scene.frame(&mut m,None)?;
+        tap(&mut m,Cmd::ToggleAdvanced);
+        capture(&mut scene,&mut m,"lx")?;
+        tap(&mut m,Cmd::LxFile);
+        assert_eq!(m.shell.pending.take(),Some(Cmd::LxFile));
+        tap(&mut m,Cmd::Input(crate::shell::Edit::LxUrl));
+        assert_eq!(m.shell.pending.take(),Some(Cmd::Input(crate::shell::Edit::LxUrl)));
+        tap(&mut m,Cmd::Enable(1));
+        drain(&mut m.online);
+        assert!(!m.online.plugins[1].enabled);
+        m.light = true;
+        capture(&mut scene,&mut m,"lx-disabled")?;
+        tap(&mut m,Cmd::Enable(1));
+        drain(&mut m.online);
+        assert!(m.online.plugins[1].enabled);
+        m.submit(crate::shell::Edit::LxUrl,"https://localhost/invalid.js");
+        drain(&mut m.online);
+        assert!(m.online.lx_status.contains("HTTPS"));
+        capture(&mut scene,&mut m,"lx-error")?;
+        tap(&mut m,Cmd::Pop(Panel::RemovePlugin(1)));
+        m.tick(0.3);
+        capture(&mut scene,&mut m,"lx-remove")?;
+        tap(&mut m,Cmd::Uninstall(1));
+        drain(&mut m.online);
+        assert_eq!(m.online.plugins.len(),1);
+        Ok(())
+    })
 }
 
 #[test]

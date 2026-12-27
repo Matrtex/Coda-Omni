@@ -195,6 +195,7 @@ impl Controls {
 }
 
 pub struct Player {
+    pub(crate) pending: Option<Arc<str>>,
     pub(crate) shared: Arc<Controls>,
 }
 
@@ -208,17 +209,34 @@ pub struct Snapshot {
 
 impl Player {
     pub fn open(source: &str, volume: f32) -> Option<Self> {
+        let mut player = Self::prepare(source, volume)?;
+        player.try_start().then_some(player)
+    }
+
+    /// 只校验音源并建立独立控制状态，允许宿主在等待线程名额时暂停、定位或取消。
+    pub fn prepare(source: &str, volume: f32) -> Option<Self> {
         if !input::local_file(Path::new(source)) && !input::valid_ticket(source) {
             return None;
         }
-        let guard = WorkerGuard::try_acquire()?;
         let player = Self {
+            pending: Some(Arc::from(source)),
             shared: Arc::new(Controls::default()),
         };
         player.set_volume(volume);
-        let state = player.shared.clone();
-        let source = source.to_owned();
-        thread::Builder::new()
+        Some(player)
+    }
+
+    /// 返回 false 时尚未创建线程，调用方可在下一轮轮询重试。已启动的句柄不会重复提交。
+    pub fn try_start(&mut self) -> bool {
+        let Some(source) = self.pending.as_ref() else {
+            return true;
+        };
+        let Some(guard) = WorkerGuard::try_acquire() else {
+            return false;
+        };
+        let state = self.shared.clone();
+        let source = source.clone();
+        if thread::Builder::new()
             .name("coda-audio".into())
             .spawn(move || {
                 let _guard = guard;
@@ -228,8 +246,12 @@ impl Player {
                     state.finish_failed();
                 }
             })
-            .ok()?;
-        Some(player)
+            .is_err()
+        {
+            return false;
+        }
+        self.pending = None;
+        true
     }
 
     pub fn set_volume(&self, value: f32) {

@@ -2,13 +2,19 @@
 
 package dev.codaomni.android.ui.components
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.windowInsetsPadding
+import dev.codaomni.android.LocalPane
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
@@ -17,8 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.contentDescription
@@ -39,27 +43,24 @@ fun MainHeaderBar(
     modifier: Modifier = Modifier,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val narrow = LocalPane.current.width < 360.dp
     // 单一连续多段渐变：状态栏与标题区全实防撞字，下方 22dp 丝滑无断层渐隐至透明
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0.00f to spec.pageCanvas,
-                    0.64f to spec.pageCanvas,
-                    0.76f to spec.pageCanvas.copy(alpha = 0.86f),
-                    0.87f to spec.pageCanvas.copy(alpha = 0.44f),
-                    0.95f to spec.pageCanvas.copy(alpha = 0.12f),
-                    1.00f to Color.Transparent,
-                ),
-            )
-            .statusBarsPadding()
+            .pageBackground(spec) {
+                verticalMask(
+                    0f, size.height,
+                    0f to 1f, 0.64f to 1f, 0.76f to 0.86f, 0.87f to 0.44f, 0.95f to 0.12f, 1f to 0f,
+                )
+            }
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
             .padding(bottom = 18.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 6.dp),
+                .padding(horizontal = if (narrow) 10.dp else 20.dp).padding(top = 12.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -79,7 +80,8 @@ fun MainHeaderBar(
                     else -> "主页"
                 },
                 color = spec.foregroundInk,
-                fontSize = 28.sp,
+                fontSize = minOf(28f, 32f / LocalDensity.current.fontScale).sp,
+                overflow = TextOverflow.Ellipsis,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false,

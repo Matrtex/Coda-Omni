@@ -1,7 +1,33 @@
-// 在线音轨本地 LRU 缓存命中、损坏自愈回退、云端收藏回写反馈与离线诊断导出通知协同。
+// 在线音轨本地 LRU 缓存命中、损坏自愈回退、离线诊断导出通知协同。
 use crate::{model::Model, online::Song};
 
 impl Model {
+    /// 仅在换曲或需要重新解析时撤销旧请求，同曲恢复不清空现有音质。
+    pub(crate) fn prepare_selection(&mut self, i: usize) {
+        if !self.media.reuses_stream(i) {
+            self.cancel_resolution();
+        }
+    }
+
+    /// 旧曲目、旧档位的回执不能拿走当前请求。相同曲目的不同批次由引擎取消票据区分。
+    pub(crate) fn matching_resolution(
+        &mut self, p: &crate::online::Playback,
+    ) -> Option<(usize, Option<String>)> {
+        let (i, requested) = self.shell.resolve.as_ref()?;
+        let song = self.shell.streams.get(i)?;
+        if *i != self.index()
+            || !self.media.queue.contains(i)
+            || (requested.is_none() && !self.media.waiting_for_stream())
+            || song.id != p.song.id
+            || song.source != p.song.source
+            || requested.is_some() != p.switching
+            || requested.as_ref().is_some_and(|q| q != &p.quality)
+        {
+            return None;
+        }
+        self.shell.resolve.take()
+    }
+
     /// 待播在线曲目优先尝试零网络等待的本地磁盘 LRU 缓存；未命中时返回 false 由调用方走桥接解析。
     pub(super) fn try_play_cached_online(&mut self, i: usize, song: &Song, preferred: &str) -> bool {
         let Some(cache) = self.shell.audio_cache.as_ref() else {
@@ -21,7 +47,8 @@ impl Model {
         {
             return false;
         }
-        self.online.current_quality_id = quality;
+        self.shell.resolve = None;
+        self.online.bind_cached_song(song, quality);
         self.shell.current = Some((i, song.clone()));
         self.shell.pending_cache = None;
         self.online.ensure_lyrics(song);
@@ -32,7 +59,7 @@ impl Model {
         true
     }
 
-    /// 轮询缓存自愈回退、起播就绪后台写入缓存、云端收藏回写反馈及诊断日志导出提示。
+    /// 轮询缓存自愈回退、起播就绪后台写入缓存、诊断日志导出提示。
     pub(super) fn poll_cache_and_ops(&mut self) -> bool {
         let mut dirty = false;
         if let Some((idx, cache_key)) = self.media.take_cached_fallback() {
@@ -43,7 +70,7 @@ impl Model {
                 "audio-cache",
                 "cached track missing or corrupt; evicted and falling back to online stream",
             );
-            if idx == self.index() && self.media.queue.contains(&idx) {
+            if idx == self.index() && self.media.waiting_for_stream() && self.media.queue.contains(&idx) {
                 if let Some(song) = self.shell.streams.get(&idx).cloned() {
                     self.shell.resolve = Some((idx, None));
                     let preferred = self
@@ -56,15 +83,6 @@ impl Model {
                     dirty = true;
                 }
             }
-        }
-        if let Some(fb) = self.online.take_like_feedback() {
-            // 仅当远端插件显式拒绝（而非不支持）且本地状态仍与本次乐观切换一致时自动回滚并轻提示。
-            if self.media.favorites.contains(&fb.track_id) == fb.attempted_liked {
-                self.media.toggle_favorite(fb.track_id);
-            }
-            self.shell
-                .notice(format!("云端收藏同步失败：{}", fb.message));
-            dirty = true;
         }
         if let Some(notice) = self.online.take_diag_notice() {
             self.shell.notice(notice);

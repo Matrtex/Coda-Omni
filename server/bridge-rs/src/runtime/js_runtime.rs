@@ -16,6 +16,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, Notify};
 
+#[path = "lx_actor.rs"]
+mod lx_actor;
+
 const MEMORY_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 const DEFAULT_CALL_TIMEOUT_SECS: u64 = 20;
 const MAX_CONCURRENT_READS: usize = 6;
@@ -301,6 +304,10 @@ pub async fn spawn_sandbox_actor(
                     }
                 };
 
+                if kind == SandboxKind::Lx {
+                    lx_actor::run(js_rt, js_ctx, state, entry_code, boot_tx, normal_rx).await;
+                    return;
+                }
                 let state_sync = state.clone();
                 let state_async = state.clone();
                 let boot_result: Result<(), String> = js_ctx
@@ -356,17 +363,7 @@ pub async fn spawn_sandbox_actor(
                                     .map_err(|e| format_js_error(&ctx, e))?;
                                 let _ = run_promise_string(&ctx, prom).await?;
                             }
-                            SandboxKind::Lx => {
-                                ctx.eval::<(), _>(LX_SHIM_JS)
-                                    .map_err(|e| format_js_error(&ctx, e))?;
-                                let boot_fn: Function = globals
-                                    .get("__lxBoot")
-                                    .map_err(|e| format_js_error(&ctx, e))?;
-                                let prom: Promise = boot_fn
-                                    .call((entry_code,))
-                                    .map_err(|e| format_js_error(&ctx, e))?;
-                                let _ = run_promise_string(&ctx, prom).await?;
-                            }
+                            SandboxKind::Lx => unreachable!(),
                         }
                         Ok::<(), String>(())
                     })
@@ -579,11 +576,6 @@ async fn run_exclusive_command<'js>(ctx: &Ctx<'js>, cmd: ActorCommand) {
                 .map(|w| w.get("ok").cloned().unwrap_or(w));
             let _ = reply.send(res);
         }
-        ActorCommand::ResolveLx { source, quality, music_info_json, reply } => {
-            let res = call_wrapped_json(ctx, "__lxResolve", (source, quality, music_info_json))
-                .await
-                .map(|w| w.get("ok").and_then(|v| v.as_str()).map(|s| s.to_string()));
-            let _ = reply.send(res);
-        }
+        ActorCommand::ResolveLx { .. } => unreachable!(),
     }
 }

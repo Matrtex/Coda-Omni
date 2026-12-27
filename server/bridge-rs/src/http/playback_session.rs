@@ -16,6 +16,32 @@ pub(super) struct PlaybackSession<'a> {
     alternates: HashMap<String, Scope>,
 }
 
+// 部分插件把权限原因放在 message 中。对外可以隐藏账号提示，内部仍需保留权限边界。
+pub(super) fn restriction(
+    raw: &str,
+    audio: &Value,
+    name: &str,
+    logged_in: bool,
+) -> Option<(&'static str, String)> {
+    use super::media_quality::{classify_unavailable_for_auth, is_account_or_auth_nag};
+    let message = audio["message"].as_str().unwrap_or("");
+    let result = classify_unavailable_for_auth(message, name, logged_in);
+    if matches!(
+        result.0,
+        "vip_required"
+            | "drm_protected"
+            | "copyright_restricted"
+            | "region_locked"
+            | "login_required"
+    ) {
+        Some(result)
+    } else if is_account_or_auth_nag(raw) || is_account_or_auth_nag(message) {
+        Some(("auth_unavailable", "该曲目暂无法播放".into()))
+    } else {
+        None
+    }
+}
+
 fn expired() -> Response {
     err_resp(StatusCode::CONFLICT, "平台状态已变化，请重新解析")
 }
@@ -45,6 +71,26 @@ impl<'a> PlaybackSession<'a> {
         }
     }
 
+    pub async fn lx(&self, song: &Value, quality: &str, downgrade: bool) -> Option<Response> {
+        match self
+            .st
+            .lx_manager
+            .resolve_url(song, quality, downgrade)
+            .await
+        {
+            Ok(Some((audio, provider, options))) => {
+                let mut scope = self.primary.clone();
+                scope.include(&provider);
+                let mut session =
+                    PlaybackSession::new(self.st, self.source, self.name, &options, false);
+                session.primary = self.primary.clone();
+                Some(session.respond(audio, scope, None))
+            }
+            Err(message) => Some(err_resp(StatusCode::BAD_GATEWAY, message)),
+            Ok(None) => None,
+        }
+    }
+
     pub fn matched(&self, audio: Value, key: Option<String>) -> Response {
         let Some(id) = audio
             .get("matchedSourceId")
@@ -69,7 +115,7 @@ impl<'a> PlaybackSession<'a> {
         if !scope.current() || !self.primary.current() {
             return expired();
         }
-        let trial = audio["isTrial"] == true;
+        let trial = super::media_playback::is_trial_audio(&audio);
         if let Some(key) = key.filter(|_| !trial) {
             self.st.media_cache.insert_scoped(
                 key,
@@ -132,7 +178,9 @@ fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value, scope: Scope, overse
             }
         }
     }
-    let ticket = st.proxy_tickets.issue_scoped_overseas(url, map, scope, overseas);
+    let ticket = st
+        .proxy_tickets
+        .issue_scoped_overseas(url, map, scope, overseas);
     obj.insert(
         "proxiedUrl".to_string(),
         Value::String(format!("/api/proxy/audio?ticket={ticket}")),

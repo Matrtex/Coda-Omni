@@ -4,9 +4,6 @@ package dev.codaomni.android.ui.components
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -14,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlatformPreferences
 
@@ -52,11 +48,11 @@ internal fun SourceOptions(
             TextButton({ quality = prefs.quality(id); show = true }, enabled = enabled) { Text("优先音质 · $label", color = spec.foregroundInk) }
         }
     }
-    if (show) AlertDialog(
+    if (show) PaneAlertDialog(
         onDismissRequest = { show = false },
         title = { Text("${source.name} · 优先音质") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column {
                 TextButton({ select("") }) { Text("自动选择最高可用音质") }
                 tiers.forEach { tier ->
                     TextButton({ select(tier.id) }, enabled = tier.available && tier.selectable) {

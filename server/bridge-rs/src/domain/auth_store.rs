@@ -23,6 +23,12 @@ pub struct SavedAuthSession {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub membership: Option<Value>,
     pub updated_at: i64,
+    // 仅为显式网页授权记录所属插件和授权原点，不保存带参数的页面地址。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) web_binding: Option<(String, String)>,
+    // 插件更新后可能拒绝旧会话，只暂停本进程的授权，不覆盖磁盘记录。
+    #[serde(skip)]
+    restore_failed: bool,
 }
 
 pub struct AuthSessionStore {
@@ -65,7 +71,23 @@ impl AuthSessionStore {
     }
 
     pub fn get(&self, source_id: &str) -> Option<SavedAuthSession> {
+        self.for_restore(source_id).filter(|s| !s.restore_failed)
+    }
+
+    pub(crate) fn for_restore(&self, source_id: &str) -> Option<SavedAuthSession> {
         self.sessions.read().ok()?.get(source_id).cloned()
+    }
+
+    pub(crate) fn record_restore(&self, source_id: &str, scope: &Scope, restored: bool) {
+        if let Ok(mut map) = self.sessions.write() {
+            if let Some(entry) = map.get_mut(source_id) {
+                let failed = !restored;
+                if scope.current() && entry.restore_failed != failed {
+                    self.invalidate(source_id);
+                    entry.restore_failed = failed;
+                }
+            }
+        }
     }
 
     pub fn list_ids(&self) -> Vec<String> {
@@ -82,7 +104,21 @@ impl AuthSessionStore {
         profile: Option<Value>,
         membership: Option<Value>,
     ) {
+        self.save_bound(source_id, credentials, profile, membership, None);
+    }
+
+    pub(crate) fn save_bound(
+        &self,
+        source_id: &str,
+        credentials: HashMap<String, String>,
+        profile: Option<Value>,
+        membership: Option<Value>,
+        grant: Option<(&Scope, (String, String))>,
+    ) -> bool {
         if let Ok(mut map) = self.sessions.write() {
+            if grant.as_ref().is_some_and(|(scope, _)| !scope.current()) {
+                return false;
+            }
             self.invalidate(source_id);
             map.insert(
                 source_id.to_string(),
@@ -91,10 +127,15 @@ impl AuthSessionStore {
                     profile,
                     membership,
                     updated_at: now_ms(),
+                    web_binding: grant.map(|(_, binding)| binding),
+                    restore_failed: false,
                 },
             );
+        } else {
+            return false;
         }
         self.persist();
+        true
     }
 
     pub fn update_profile(

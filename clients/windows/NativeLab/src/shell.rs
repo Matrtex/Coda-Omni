@@ -2,6 +2,7 @@
 pub(crate) mod auto_skip;
 mod commands;
 mod edit;
+mod favorite;
 mod navigation;
 mod prefs;
 mod tween;
@@ -41,6 +42,7 @@ pub enum Edit {
     Create,
     Rename(usize),
     Hub,
+    LxUrl,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Cmd {
@@ -66,6 +68,7 @@ pub enum Cmd {
     Migrate,
     Offset(i32),
     PluginFile,
+    LxFile,
     Input(Edit),
     Mode,
     Mute,
@@ -104,6 +107,8 @@ pub enum Cmd {
     Sync(bool),
     DesktopUpdate(bool),
     ReleaseNotes,
+    OpenPlayer(usize),
+    OpenLoginSite,
     CopyQr(usize),
     RefreshQr(usize),
     More,
@@ -163,6 +168,7 @@ pub struct Shell {
     pub fetch: Option<crate::network::Fetch>,
     pub saved_search: Option<crate::network::SearchState>,
     pub edit: Option<Edit>,
+    pub edit_focused: bool,
     pub force_tray: bool,
     pub folder: Option<PathBuf>,
     pub prefs: Prefs,
@@ -204,6 +210,7 @@ pub struct Shell {
     pub local_search: Option<(String, crate::pages::HitRevision)>,
     pub heading: String,
     pub toast: String,
+    likes: favorite::Writes,
     pub ttl: f32,
     pub flow: crate::flow::Flow,
     pub streams: HashMap<usize, Song>,
@@ -213,6 +220,8 @@ pub struct Shell {
     pub(crate) favorites_cache: Option<crate::media::FavoritesCacheKey>,
     pub micro: crate::interactions::Interactions,
     pub selection: Vec<usize>,
+    pub pending_lx_url: bool,
+    pub remove_target: Option<(String, bool)>,
     pub pending_files: std::collections::VecDeque<PathBuf>,
     pub pending_install: Option<String>,
     pub previous_count: usize,
@@ -252,6 +261,7 @@ impl Shell {
             || self.scroll_to != self.offset
     }
     pub fn notice(&mut self, s: impl Into<String>) {
+        self.likes.notice = None;
         self.toast = s.into();
         self.ttl = 2.35;
     }
@@ -388,6 +398,9 @@ impl Model {
             self.shell.offset = 0.;
             self.shell.scroll_to = 0.;
             self.shell.panel_limit = 0.;
+        }
+        if let Panel::RemovePlugin(i) = p {
+            self.shell.remove_target = self.online.plugins.get(i).map(|v| (v.id.clone(), v.lx));
         }
         self.shell.panel = Some(p);
         self.shell.leaving = false;

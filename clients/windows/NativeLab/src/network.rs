@@ -1,5 +1,6 @@
 // 从插件运行时接收增量结果，保持播放、封面和异步歌词与当前曲目绑定。
 mod card;
+mod playback;
 mod playback_cache;
 mod sync;
 use crate::paint::Rect;
@@ -97,6 +98,7 @@ impl Model {
     }
     pub fn cancel_resolution(&mut self) {
         self.shell.resolve = None;
+        self.shell.current = None;
         self.shell.pending_cache = None;
         if let Some(cache) = &self.shell.audio_cache { cache.cancel_download(); }
         self.media.cancel_quality();
@@ -144,7 +146,15 @@ impl Model {
                 }
             }
             Uninstall(i) => {
-                self.online.uninstall(i);
+                // 确认框打开期间，异步刷新可能让列表重新排序。
+                if self.shell.panel != Some(Panel::RemovePlugin(i)) {
+                    return;
+                }
+                if let Some((id, lx)) = self.shell.remove_target.take() {
+                    if let Some(index) = self.online.plugins.iter().position(|p| p.lx == lx && p.id == id) {
+                        self.online.uninstall(index);
+                    }
+                }
                 self.hide_panel();
             }
             Enable(i) => {
@@ -152,6 +162,9 @@ impl Model {
                     self.hide_panel();
                 }
                 self.online.toggle(i);
+            }
+            OpenLoginSite if self.shell.panel == Some(Panel::Qr) && !self.shell.leaving => {
+                self.shell.pending = Some(c);
             }
             Auth(i) => {
                 if self.online.plugins.get(i).is_some_and(|p| p.logged_in) {
@@ -225,7 +238,7 @@ impl Model {
                     if !recommend && self.page == Page::Remote {
                         self.online.remember_card(self.shell.detail.clone());
                     }
-                    self.cancel_resolution();
+                    self.prepare_selection(id);
                     self.media.play_list(&ids, id);
                 }
             }
@@ -262,7 +275,7 @@ impl Model {
             }
             Quality(i) => {
                 let requested = self.online.qualities.get(i).cloned().unwrap_or_default();
-                if requested.is_empty() {
+                if requested.is_empty() || self.media.waiting_for_stream() {
                     self.hide_panel();
                     return;
                 }
@@ -326,7 +339,7 @@ impl Model {
     }
     pub fn remote_liked(&self, i: usize, recommend: bool) -> bool {
         let song = if recommend { self.online.recommend.get(i) } else { self.online.songs.get(i) };
-        song.is_some_and(|s| self.media.stream_index(&key(s)).is_some_and(|id| self.media.favorites.contains(&id)))
+        song.is_some_and(|s| self.media.stream_index(&key(s)).is_some_and(|id| self.favorite_checked(id)))
     }
     pub fn request_qualities(&mut self) {
         if let Some((_, song)) = self
@@ -396,16 +409,7 @@ impl Model {
                 self.shell.streams.entry(i).or_insert_with(|| Song::restored_with_cover(source, id, t, cover));
             }
         }
-        if let Some(i) = self.media.take_pending_stream() {
-            if let Some(song) = self.shell.streams.get(&i).cloned() {
-                let preferred = self.shell.prefs.platform_qualities.get(&song.source).map_or("", String::as_str).to_owned();
-                if !self.try_play_cached_online(i, &song, &preferred) {
-                    self.shell.resolve = Some((i, None));
-                    self.online.play(song, &preferred);
-                    if self.stage.open { self.prefetch_stage_comment_count(); }
-                }
-            }
-        }
+        self.dispatch_pending_stream();
         self.online
             .refill_card_queue(&self.media.queue, self.media.current);
         let mut dirty = self.online.poll() | self.poll_cache_and_ops();
@@ -465,6 +469,10 @@ impl Model {
             if self.shell.panel == Some(Panel::Disclaimer) {
                 self.hide_panel();
             }
+            if std::mem::take(&mut self.shell.pending_lx_url) {
+                self.shell.pending = Some(Cmd::Input(crate::shell::Edit::LxUrl));
+                dirty = true;
+            }
             if let Some(path) = self.shell.pending_files.front() {
                 if self.online.import(path.clone()) {
                     self.shell.pending_files.pop_front();
@@ -478,6 +486,7 @@ impl Model {
             }
         }
         if let Some(error) = self.online.take_quality_error() {
+            self.online.status.clear();
             if self.shell.resolve.as_ref().is_some_and(|(_, q)| q.is_some()) {
                 self.shell.resolve = None;
             }
@@ -485,54 +494,16 @@ impl Model {
             dirty = true;
         }
         if let Some((err_key, error)) = self.online.take_playback_error() {
-            if self.shell.resolve.as_ref().is_some_and(|(_, q)| q.is_none())
-                || self.shell.streams.get(&self.index()).is_some_and(|s| key(s) == err_key)
-            {
-                self.shell.resolve = None;
-                self.schedule_auto_skip(error);
-            }
+            self.fail_resolution(&err_key, error);
             dirty = true;
         }
         if let Some(p) = self.online.take_playback() {
-            let song = p.song;
-            if let Some((i, quality)) = self.shell.resolve.take().filter(|(i, _)| {
-                *i == self.index()
-                    && self.media.queue.contains(i)
-                    && self
-                        .shell
-                        .streams
-                        .get(i)
-                        .is_some_and(|s| s.id == song.id && s.source == song.source)
-            }) {
-                if let Some(requested) = quality {
-                    self.media.switch_quality(&p.url, requested);
-                } else if self
-                    .media
-                    .play_stream(&key(&song), track(&song), &p.url, &p.lrc)
-                    == Some(i)
-                {
-                    if !song.cover.is_empty() {
-                        self.media.set_stream_cover(i, &song.cover);
-                        self.shell.set_cover(i, song.cover.clone());
-                        if let Some(existing) = self.shell.streams.get_mut(&i) {
-                            if existing.cover.is_empty() { existing.cover.clone_from(&song.cover); }
-                        }
-                    }
-                    self.shell.pending_cache = Some((i, song.source.clone(), song.id.clone(), p.quality, p.is_preview, p.url));
-                    self.shell.current = Some((i, song));
-                    if self.stage.open {
-                        self.request_qualities();
-                        self.prefetch_stage_comment_count();
-                    }
-                    if self.shell.panel == Some(Panel::Comments) && !self.shell.leaving {
-                        self.request_comments(self.online.comments_latest);
-                    }
-                }
-            }
+            self.accept_resolution(p);
             dirty = true;
         }
         if let Some(quality) = self.media.take_quality() {
             self.online.current_quality_id = quality;
+            self.online.current_preview = false;
             let label = crate::stage::quality_badge_text(self, true);
             self.shell.bump_ui_rev();
             if let Some(label) = label {
@@ -577,7 +548,7 @@ impl Model {
             }
             dirty = true;
         }
-        dirty
+        dirty | self.poll_like_writes()
     }
 }
 impl Scene {

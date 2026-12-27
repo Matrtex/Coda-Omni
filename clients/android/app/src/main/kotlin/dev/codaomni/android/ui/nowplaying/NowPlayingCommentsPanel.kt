@@ -2,6 +2,8 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import androidx.compose.foundation.layout.safeDrawingPadding
+import dev.codaomni.android.LocalPane
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -26,10 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -162,10 +162,9 @@ internal fun FullScreenCommentsOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding().imePadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 6.dp, bottom = 14.dp),
+                    .safeDrawingPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(vertical = if (LocalPane.current.short) 0.dp else 6.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -218,20 +217,128 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
 ) {
     val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
     var draftNote by remember(songKey) { mutableStateOf("") }
+    key(songKey, comments.sort) {
+        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            item(key = "header") {
+                CommentHeader(songTitle, songArtist, artwork, comments, onSwitchSort, onClose)
+            }
+            if (comments.notes.isNotEmpty()) {
+                item { Text("本机随笔", color = panel.foregroundInk, modifier = Modifier.padding(top = 12.dp)) }
+                itemsIndexed(comments.notes) { _, note -> CommentRowItem(note) }
+            }
+            if (comments.supported && comments.source != null) {
+                item {
+                    Text(
+                        listOfNotNull("来源 · ${comments.source}", comments.total?.let { "共 $it 条" }).joinToString("  "),
+                        color = panel.secondaryInk,
+                        fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
+            }
+            itemsIndexed(comments.items) { _, comment ->
+                CommentRowItem(comment)
+                HorizontalDivider(color = panel.activeAccent.copy(alpha = 0.10f), thickness = 0.7.dp)
+            }
+            item {
+                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        comments.loading && comments.items.isEmpty() ->
+                            dev.codaomni.android.ui.components.TrackListSkeleton(count = 4, isLight = panel.isLight)
+                        comments.loading -> dev.codaomni.android.ui.components.LoadingTail(panel)
+                        comments.failed || comments.more -> Text(
+                            if (comments.failed) "加载失败，点击重试" else "加载更多",
+                            modifier = Modifier.clickable(onClick = onMore).padding(12.dp), color = panel.foregroundInk,
+                        )
+                        !comments.supported -> Text("当前来源不支持评论", color = panel.foregroundInk)
+                        comments.items.isEmpty() -> Text("当前曲目暂无公开听友评论", color = panel.foregroundInk)
+                    }
+                }
+            }
+            if (comments.more && !comments.failed && !comments.loading) {
+                item(key = "comment-tail") {
+                    LaunchedEffect(comments.offset, comments.sort) { onMore() }
+                }
+            }
+        }
+    }
+
+    val inputShape = IosSquircleShape(20.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .padding(top = 8.dp)
+            .clip(inputShape)
+            .background(panel.activeAccent.copy(alpha = 0.10f))
+            .border(0.75.dp, panel.activeAccent.copy(alpha = 0.16f), inputShape)
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (draftNote.isEmpty()) {
+                Text(
+                    text = "写下此刻听歌随笔…",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = panel.secondaryInk,
+                    fontSize = 13.sp,
+                )
+            }
+            BasicTextField(
+                value = draftNote,
+                onValueChange = { draftNote = it },
+                singleLine = true,
+                textStyle = TextStyle(color = panel.activeAccent, fontSize = 13.sp),
+                cursorBrush = SolidColor(panel.activeAccent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(
+                    onSend = {
+                        if (draftNote.isNotBlank()) {
+                            onSubmitNote(draftNote)
+                            draftNote = ""
+                        }
+                    },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(if (draftNote.isNotBlank()) panel.activeAccent else panel.activeAccent.copy(alpha = 0.14f))
+                .clickable(enabled = draftNote.isNotBlank()) {
+                    onSubmitNote(draftNote)
+                    draftNote = ""
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            CodaSfIcon(
+                glyph = CodaSfGlyph.SendUp,
+                tint = if (draftNote.isNotBlank()) panel.primaryCtaFg else panel.activeAccent.copy(alpha = 0.45f),
+                size = 15.dp,
+                contentDescription = "发送随笔",
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommentHeader(
+    songTitle: String,
+    songArtist: String,
+    artwork: ImageBitmap?,
+    comments: CommentState,
+    onSwitchSort: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
     val totalBadge = comments.total?.let(MusicFormatters::formatCommentCountCompact).orEmpty()
 
-    // 全屏评论双行响应式头部：第一行歌曲封面 + 标题/评论数单行徽章 + 收起按钮，第二行统计 + 同心圆角排序胶囊，彻底杜绝窄屏或大字号折行
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
-                var totalDy = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { totalDy = 0f },
-                    onVerticalDrag = { _, dy -> if (dy > 0) totalDy += dy },
-                    onDragEnd = { if (totalDy > 90f) onClose() },
-                )
-            }
             .padding(top = 6.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -275,7 +382,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                         maxLines = 1,
                         softWrap = false,
                     )
-                    if (totalBadge.isNotEmpty()) {
+                    if (totalBadge.isNotEmpty() && LocalDensity.current.fontScale <= 1.3f) {
                         Box(
                             modifier = Modifier
                                 .clip(IosSquircleShape(99.dp))
@@ -369,107 +476,6 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
     }
 
     HorizontalDivider(color = panel.activeAccent.copy(alpha = 0.12f), thickness = 0.7.dp)
-
-    key(songKey, comments.sort) {
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (comments.notes.isNotEmpty()) {
-                item { Text("本机随笔", color = panel.foregroundInk, modifier = Modifier.padding(top = 12.dp)) }
-                itemsIndexed(comments.notes) { _, note -> CommentRowItem(note) }
-            }
-            if (comments.supported && comments.source != null) {
-                item {
-                    Text(
-                        listOfNotNull("来源 · ${comments.source}", comments.total?.let { "共 $it 条" }).joinToString("  "),
-                        color = panel.secondaryInk,
-                        fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp),
-                    )
-                }
-            }
-            itemsIndexed(comments.items) { _, comment ->
-                CommentRowItem(comment)
-                HorizontalDivider(color = panel.activeAccent.copy(alpha = 0.10f), thickness = 0.7.dp)
-            }
-            item {
-                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                    when {
-                        comments.loading && comments.items.isEmpty() ->
-                            dev.codaomni.android.ui.components.TrackListSkeleton(count = 4, isLight = panel.isLight)
-                        comments.loading -> dev.codaomni.android.ui.components.LoadingTail(panel)
-                        comments.failed || comments.more -> Text(
-                            if (comments.failed) "加载失败，点击重试" else "加载更多",
-                            modifier = Modifier.clickable(onClick = onMore).padding(12.dp), color = panel.foregroundInk,
-                        )
-                        !comments.supported -> Text("当前来源不支持评论", color = panel.foregroundInk)
-                        comments.items.isEmpty() -> Text("当前曲目暂无公开听友评论", color = panel.foregroundInk)
-                    }
-                }
-            }
-            if (comments.more && !comments.failed && !comments.loading) {
-                item(key = "comment-tail") {
-                    LaunchedEffect(comments.offset, comments.sort) { onMore() }
-                }
-            }
-        }
-    }
-
-    val inputShape = IosSquircleShape(20.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .imePadding()
-            .padding(top = 8.dp)
-            .clip(inputShape)
-            .background(panel.activeAccent.copy(alpha = 0.10f))
-            .border(0.75.dp, panel.activeAccent.copy(alpha = 0.16f), inputShape)
-            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (draftNote.isEmpty()) {
-                Text(
-                    text = "写下此刻听歌随笔…",
-                    color = panel.secondaryInk,
-                    fontSize = 13.sp,
-                )
-            }
-            BasicTextField(
-                value = draftNote,
-                onValueChange = { draftNote = it },
-                singleLine = true,
-                textStyle = TextStyle(color = panel.activeAccent, fontSize = 13.sp),
-                cursorBrush = SolidColor(panel.activeAccent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(
-                    onSend = {
-                        if (draftNote.isNotBlank()) {
-                            onSubmitNote(draftNote)
-                            draftNote = ""
-                        }
-                    },
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(if (draftNote.isNotBlank()) panel.activeAccent else panel.activeAccent.copy(alpha = 0.14f))
-                .clickable(enabled = draftNote.isNotBlank()) {
-                    onSubmitNote(draftNote)
-                    draftNote = ""
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            CodaSfIcon(
-                glyph = CodaSfGlyph.SendUp,
-                tint = if (draftNote.isNotBlank()) panel.primaryCtaFg else panel.activeAccent.copy(alpha = 0.45f),
-                size = 15.dp,
-                contentDescription = "发送随笔",
-            )
-        }
-    }
 }
 
 @Composable

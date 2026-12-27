@@ -11,6 +11,17 @@ use std::time::Duration;
 
 const QUALITIES_TIMEOUT_MS: u64 = 3_000;
 
+/// 官方播放器限定原源时，不把曲目信息交给其他插件或脚本尝试补全试听。
+pub(super) fn fallback_policy(profile: Option<&Value>, cross: bool, lx: bool) -> (bool, bool) {
+    if profile.is_some_and(|p| {
+        let playback = &p["playback"];
+        playback["strictSourceOnly"] == true && playback["webPlayer"].is_object()
+    }) {
+        return (false, false);
+    }
+    (cross, lx)
+}
+
 #[derive(Deserialize)]
 pub(crate) struct TrackQualitiesBody {
     song: Value,
@@ -356,6 +367,15 @@ pub(crate) async fn resolve_track_qualities(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn strict_web_player_preserves_origin_and_preview() {
+        let strict = serde_json::json!({"playback":{"strictSourceOnly":true,"webPlayer":{}}});
+        assert_eq!(super::fallback_policy(Some(&strict), true, true), (false, false));
+        assert_eq!(super::fallback_policy(None, false, true), (false, true));
+        let other = serde_json::json!({"playback":{"strictSourceOnly":true}});
+        assert_eq!(super::fallback_policy(Some(&other), true, true), (true, true));
+        assert!(super::super::media_playback::is_trial_audio(&serde_json::json!({"isPreview":true})));
+    }
     use super::*;
 
     #[test]

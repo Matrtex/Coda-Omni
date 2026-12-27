@@ -23,6 +23,14 @@ pub(super) struct Server {
 
 impl Server {
     pub(super) fn new() -> Self {
+        Self::start(false)
+    }
+
+    pub(super) fn missing_length() -> Self {
+        Self::start(true)
+    }
+
+    fn start(omit_length: bool) -> Self {
         let dir = Fixture::new();
         let bytes = fs::read(dir.wav_seconds("静音", 16)).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -40,7 +48,7 @@ impl Server {
                     continue;
                 };
                 calls.fetch_add(1, Ordering::Relaxed);
-                let _ = serve(client, &bytes);
+                let _ = serve(client, &bytes, omit_length);
             }
         });
         unsafe {
@@ -84,7 +92,7 @@ impl Drop for Server {
     }
 }
 
-fn serve(mut client: TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+fn serve(mut client: TcpStream, bytes: &[u8], omit_length: bool) -> std::io::Result<()> {
     client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_millis(400)))?;
     client.set_write_timeout(Some(Duration::from_millis(400)))?;
@@ -98,6 +106,11 @@ fn serve(mut client: TcpStream, bytes: &[u8]) -> std::io::Result<()> {
         return client.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
+    }
+    if omit_length {
+        // 不提供 Content-Length，以连接关闭标记结束，原生解码不能安全地全量读取。
+        client.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nConnection: close\r\n\r\n")?;
+        return client.write_all(bytes);
     }
     let mut body = bytes;
     let span = raw
@@ -131,6 +144,31 @@ fn serve(mut client: TcpStream, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[test]
+#[ignore = "需要配套 Bridge 和 Windows 音频设备，使用临时代理与静音 WAV"]
+fn lx_import_to_native_playback() {
+    use crate::online::tests::{drain, lx};
+    let server = Server::new();
+    let port = server.range.split('/').nth(2).unwrap().split(':').nth(1).unwrap().parse().unwrap();
+    let (_temp, mut online) = lx::setup(Some(port));
+    online.search("离线测试");
+    drain(&mut online);
+    let mut m = crate::model::Model::new();
+    m.online = online;
+    m.media.set_volume(0.);
+    let i = m.prepare_catalog_song(m.online.songs[0].clone());
+    m.media.play(i);
+    m.dispatch_pending_stream();
+    drain(&mut m.online);
+    let playback = m.online.take_playback().expect("LX 解析应成功");
+    assert!(playback.lx && playback.quality == "lossless");
+    m.accept_resolution(playback);
+    wait(&mut m.media, |m| m.is_playback_started() && m.position > 0.25);
+    assert!(matches!(m.media.player,Some(Output::Native(..))));
+    assert!(server.count() > 0 && m.shell.pending_cache.is_none());
+    eprintln!("LX 静音 WAV 实播进度 {} ms，代理请求 {} 次", m.media.position * 1000.,server.count());
+}
+
+#[test]
 fn no_active_player_or_local_stream_cannot_queue_a_switch() {
     let mut m = Media::default();
     m.switch_quality(
@@ -153,6 +191,53 @@ fn quality_reseek_handles_remote_drift_without_looping_and_resyncs_user_seek() {
     // 预解码期间用户大幅拖动进度条（>800ms）允许重定位一次，之后收敛交接。
     assert!(quality::should_reseek_candidate(Some(30_000), 30_050, 45_000, 0));
     assert!(!quality::should_reseek_candidate(Some(45_000), 45_050, 46_200, 1));
+}
+
+#[test]
+#[ignore = "使用回环票据与临时全零 WAV 验证过渡期暂停、恢复和实际输出时钟"]
+fn resumed_ticket_opens_only_the_last_track_and_obeys_pause_before_ready() {
+    use crate::model::{Action, Model};
+    use crate::online::{Playback, Song};
+    let server = Server::new();
+    let mut m = Model::new();
+    m.media.set_volume(0.);
+    for id in ["first", "second"] {
+        let mut song = Song::default();
+        song.source = "demo".into();
+        song.id = id.into();
+        let i = m.prepare_catalog_song(song);
+        m.media.enqueue(i);
+    }
+    let ticket = |song| Playback {
+        song,
+        url: server.range.clone(),
+        lrc: String::new(),
+        quality: String::new(),
+        is_preview: false,
+        lx: false,
+        switching: false,
+        options: Vec::new(),
+    };
+    m.click(Action::Step(1));
+    m.dispatch_pending_stream();
+    m.click(Action::Toggle);
+    m.accept_resolution(ticket(m.shell.streams[&1].clone()));
+    assert!(!m.playing() && m.media.player.is_none() && server.count() == 0);
+    m.click(Action::Toggle);
+    m.dispatch_pending_stream();
+    m.accept_resolution(ticket(m.shell.streams[&1].clone()));
+    assert!(m.playing() && m.media.player.is_some());
+    m.click(Action::Toggle);
+    wait(&mut m.media, |media| media.position_synced_at.is_some());
+    assert!(!m.playing() && m.media.history.is_empty());
+    let paused = m.media.position;
+    thread::sleep(Duration::from_millis(120));
+    m.media.poll();
+    assert_eq!(m.media.position, paused);
+    m.click(Action::Toggle);
+    wait(&mut m.media, |media| media.position > paused + 0.1);
+    assert!(m.playing() && m.media.is_playback_started());
+    assert_eq!(m.media.history, [1]);
 }
 
 #[test]
@@ -188,7 +273,8 @@ fn switch_waits_for_pcm_keeps_latest_seek_pause_and_records() {
     m.seek(3.2);
     wait(&mut m, |m| m.quality_switch.is_none());
     assert_eq!(m.take_quality().as_deref(), Some("普通"), "{}", m.status);
-    assert!(matches!(m.player, Some(Output::Windows(_))));
+    // 这段静音 WAV 有明确长度且小于全量读取上限，HTTP 200 仍应走原生解码。
+    assert!(matches!(m.player, Some(Output::Native(..))));
     assert!(m.playing && m.position >= 3.19 && m.records.is_empty());
     let position = m.position;
     wait(&mut m, |m| m.position > position + 0.08);
@@ -249,6 +335,6 @@ fn stepping_after_candidate_ready_never_restores_previous_track() {
     thread::sleep(Duration::from_millis(80));
     m.poll();
     assert_eq!(m.current, new_track);
-    assert!(!m.playing && m.player.is_none() && m.take_quality().is_none());
+    assert!(m.waiting_for_stream() && m.take_quality().is_none());
     assert_eq!(m.history, [0]);
 }

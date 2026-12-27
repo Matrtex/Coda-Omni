@@ -245,6 +245,10 @@ impl Model {
                 self.hide_panel();
             }
             ReleaseNotes | CopyQr(_) => self.shell.pending = Some(c),
+            OpenPlayer(_) => {
+                self.dismiss_track_menu_now();
+                self.shell.pending = Some(c);
+            }
             RefreshQr(id) => self.online.refresh_qr(id),
             DesktopUpdate(refresh) => self.online.update_desktop(refresh),
             SyncLikes => self.online.sync_likes_sorted(self.shell.prefs.favorites_sort),
@@ -392,6 +396,7 @@ impl Model {
             }
             Dismiss => {
                 if panel == Some(Panel::Disclaimer) {
+                    self.shell.pending_lx_url = false;
                     self.shell.pending_files.clear();
                     self.shell.pending_install = None;
                 }
@@ -414,7 +419,11 @@ impl Model {
                 }
                 self.shell.pending = Some(c);
             }
-            Files | Migrate | Folder | PluginFile | Input(_) | Tray | Pin | Desktop | Minimize
+            Input(Edit::LxUrl) if !self.online.accepted => {
+                self.shell.pending_lx_url = true;
+                self.show_panel(Panel::Disclaimer);
+            }
+            Files | Migrate | Folder | PluginFile | LxFile | Input(_) | Tray | Pin | Desktop | Minimize
             | Maximize | Close => {
                 if c == Tray {
                     self.hide_panel();
@@ -430,11 +439,7 @@ impl Model {
             }
             Mute => self.media.toggle_mute(),
             Favorite(i) => {
-                self.media.toggle_favorite(i);
-                let liked = self.media.favorites.contains(&i);
-                if let Some(song) = self.shell.streams.get(&i).cloned() {
-                    self.online.set_track_liked(i, song, liked);
-                }
+                self.toggle_like(i);
                 if matches!(panel, Some(Panel::Track(_))) {
                     self.hide_panel();
                 }
@@ -450,7 +455,7 @@ impl Model {
                 self.shell.notice("已添加到播放队列");
             }
             QueuePlay(i) => {
-                self.cancel_resolution();
+                self.prepare_selection(i);
                 self.media.play(i);
             }
             Remove(i) => {
@@ -479,7 +484,7 @@ impl Model {
                     self.click(Action::Select(i));
                     return;
                 }
-                self.cancel_resolution();
+                self.prepare_selection(i);
                 if self.shell.selection.contains(&i) {
                     self.media.play_list(&self.shell.selection, i);
                     self.online.likes.extend_queue = self.page == Page::Favorites;
@@ -498,12 +503,12 @@ impl Model {
                     self.shell.notice("歌单里还没有歌曲");
                     return;
                 };
-                self.cancel_resolution();
                 let start = if self.media.mode == crate::media::PlayMode::Shuffle {
                     ids[self.media.random_index(ids.len())]
                 } else {
                     ids[0]
                 };
+                self.prepare_selection(start);
                 self.media.play_list(&ids, start);
             }
             PlayShelf(i, result) => {

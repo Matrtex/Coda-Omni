@@ -173,15 +173,14 @@ jobs:
           mkdir -p out-pkg
           APP_APK="$(find clients/android/app/build/outputs/apk/release -name '*.apk' | head -n 1)"
           WEAR_APK="$(find clients/android/wear/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          test -f "$APP_APK"
+          test -f "$WEAR_APK"
           cp "$APP_APK" "out-pkg/Coda-Omni-${VERSION}-Android.apk"
           cp "$WEAR_APK" "out-pkg/Coda-Omni-${VERSION}-WearOS.apk"
-          echo "=== Android APK 签名指纹校验 ==="
-          APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [[ -n "$APKSIGNER" ]]; then
-            "$APKSIGNER" verify --print-certs "out-pkg/Coda-Omni-${VERSION}-Android.apk"
-          else
-            keytool -printcert -jarfile "out-pkg/Coda-Omni-${VERSION}-Android.apk" || true
-          fi
+          echo "=== 校验 Android & Wear OS APK 正式发布签名基线 ==="
+          python3 tools/verify_apk_signature.py \
+            --android "out-pkg/Coda-Omni-${VERSION}-Android.apk" \
+            --wear "out-pkg/Coda-Omni-${VERSION}-WearOS.apk"
 
       - name: 清理临时签名密钥文件
         if: always()
@@ -203,7 +202,15 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
     steps:
-      - name: 汇总每平台单一成品并生成 SHA-256 校验和
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 汇总每平台单一成品、公开前验签并生成 SHA-256 校验和
         run: |
           set -euo pipefail
           mkdir -p artifacts release-files
@@ -211,6 +218,15 @@ jobs:
           find artifacts -type f ! -name 'release-notes-generated.md' -exec cp {} release-files/ \;
           notes_file="$(find artifacts -type f -name 'release-notes-generated.md' | head -n 1)"
           cp "$notes_file" release-notes.md
+          apk_count="$(find release-files -maxdepth 1 -name '*.apk' | wc -l)"
+          if [[ "$apk_count" -ne 2 ]]; then
+            echo "release-files 应仅包含手机与 Wear 两份最终 APK，当前数量: $apk_count" >&2
+            exit 1
+          fi
+          echo "=== 公开前强制核验最终上传的 Android 与 Wear OS APK 签名 ==="
+          python3 tools/verify_apk_signature.py \
+            --android "release-files/Coda-Omni-${VERSION}-Android.apk" \
+            --wear "release-files/Coda-Omni-${VERSION}-WearOS.apk"
           cd release-files
           sha256sum * > SHA256SUMS.txt
           ls -lh

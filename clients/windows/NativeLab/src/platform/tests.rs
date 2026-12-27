@@ -1,5 +1,103 @@
 // 验证高缩放下原生编辑框位置、选区与窗口重建。
 use super::*;
+
+#[test]
+fn dialog_text_stays_centered_inside_the_pill_at_mixed_dpi() {
+    for dpi in [96, 120, 144, 168, 192] {
+        let scale = dpi as f32 / 96.;
+        for inset in [0, (10. * scale).round() as i32] {
+            let client = RECT {
+                right: (1281. * scale) as i32 + 2 * inset,
+                bottom: (821. * scale) as i32 + 2 * inset,
+                ..Default::default()
+            };
+            let [x, y, w, h] = field_geometry(Edit::Create, client, dpi, inset);
+            assert!((2 * x + w - client.right).abs() <= 1);
+            assert!((2 * y + h - client.bottom).abs() <= 1);
+            assert!((w as f32 - 410. * scale).abs() <= 1.);
+            assert!((h as f32 - 24. * scale).abs() <= 1.);
+        }
+    }
+}
+
+#[test]
+#[ignore = "在隐藏窗口验证歌单原生输入框、焦点和中英文选区"]
+fn playlist_edit_survives_theme_changes_and_submits_only_on_enter() -> Result<()> {
+    use windows::Win32::UI::{Controls::EM_GETSEL, Input::Ime::*};
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let name = w!("CodaOmni.PlaylistEditTest");
+        CUSTOM.set(true);
+        let hwnd = window_loop::create_window(instance, name, Some(procedure), false)?;
+        let mut host = Host::new(hwnd);
+        let mut m = Model::new();
+        for key in [VK_ESCAPE, VK_RETURN] {
+            host.field(Edit::Create, &m)?;
+            m.shell.edit = Some(Edit::Create);
+            host.sync_field(&mut m);
+            let edit = host.field.as_ref().unwrap().hwnd;
+            assert_eq!(
+                GetWindowLongPtrW(edit, GWL_EXSTYLE) & WS_EX_CLIENTEDGE.0 as isize,
+                0
+            );
+            assert_eq!(GetWindowLongPtrW(edit, GWL_STYLE) & WS_BORDER.0 as isize, 0);
+            assert_eq!(GetFocus(), edit);
+            assert!(m.shell.edit_focused);
+            for ch in "夜曲🎧 Live".encode_utf16() {
+                SendMessageW(edit, WM_CHAR, Some(WPARAM(ch as usize)), None);
+            }
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(4)));
+            let imc = ImmGetContext(edit);
+            assert!(!imc.is_invalid());
+            let _ = ImmReleaseContext(edit, imc);
+            for light in [false, true, false, true] {
+                m.click(Action::Theme);
+                assert!(host.sync_field(&mut m));
+                assert!(!host.sync_field(&mut m));
+                assert_eq!(FIELD_LIGHT.get(), light);
+                assert_eq!(host.field.as_ref().unwrap().hwnd, edit);
+                assert_eq!(SendMessageW(edit, EM_GETSEL, None, None).0, 2 | (4 << 16));
+                let current = ImmGetContext(edit);
+                assert_eq!(current, imc);
+                let _ = ImmReleaseContext(edit, current);
+            }
+            let _ = SetFocus(None);
+            assert!(host.sync_field(&mut m) && !m.shell.edit_focused);
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client)?;
+            let x = client.right / 2 - 212 * GetDpiForWindow(hwnd) as i32 / 96;
+            let y = client.bottom / 2;
+            assert!(host.editing(
+                &MSG {
+                    hwnd,
+                    message: WM_LBUTTONDOWN,
+                    lParam: LPARAM((x | (y << 16)) as isize),
+                    ..Default::default()
+                },
+                &mut m
+            ));
+            assert!(host.sync_field(&mut m) && m.shell.edit_focused);
+            assert!(host.editing(
+                &MSG {
+                    hwnd: edit,
+                    message: WM_KEYDOWN,
+                    wParam: WPARAM(key.0 as usize),
+                    ..Default::default()
+                },
+                &mut m
+            ));
+            assert!(host.field.is_none() && m.shell.edit.is_none());
+            assert_eq!(m.media.playlists.len(), usize::from(key == VK_RETURN));
+        }
+        assert_eq!(m.media.playlists[0].name, "夜曲🎧 Live");
+        drop(host);
+        DestroyWindow(hwnd)?;
+        UnregisterClassW(name, Some(instance))?;
+        CUSTOM.set(false);
+    }
+    Ok(())
+}
+
 #[test]
 fn search_field_stays_inside_capsule_across_mixed_dpi() {
     for dpi in [96, 120, 144, 168, 192] {
@@ -57,7 +155,7 @@ fn search_edit_preserves_utf16_selection_on_resize() -> Result<()> {
             0
         );
         SetWindowTextW(edit, w!("曲目🎧搜索"))?;
-        assert!(host.sync_search(&mut model));
+        assert!(host.sync_field(&mut model));
         assert_eq!(model.mosaic.draft_empty, Some(false));
         SendMessageW(edit, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(4)));
         let mut media = Model::fixture();
@@ -78,7 +176,7 @@ fn search_edit_preserves_utf16_selection_on_resize() -> Result<()> {
         assert!(!media_key(&msg, &mut media));
         assert_eq!(SendMessageW(edit, EM_GETSEL, None, None).0, 2 | (4 << 16));
         SetWindowPos(hwnd, None, 0, 0, 1720, 960, SWP_NOZORDER | SWP_NOACTIVATE)?;
-        assert!(host.sync_search(&mut model));
+        assert!(host.sync_field(&mut model));
         assert_eq!(SendMessageW(edit, EM_GETSEL, None, None).0, 2 | (4 << 16));
         let mut rect = RECT::default();
         GetWindowRect(edit, &mut rect)?;
@@ -93,7 +191,7 @@ fn search_edit_preserves_utf16_selection_on_resize() -> Result<()> {
         );
         assert_eq!(GetWindowTextLengthW(edit), 6);
         SetWindowTextW(edit, w!(""))?;
-        assert!(host.sync_search(&mut model));
+        assert!(host.sync_field(&mut model));
         assert_eq!(model.mosaic.draft_empty, Some(true));
         assert!(host.field.as_ref().unwrap().transparent);
         let pill = crate::paint::rect(414., 28., 520., 40.);
@@ -111,8 +209,42 @@ fn search_edit_preserves_utf16_selection_on_resize() -> Result<()> {
         ));
         assert_eq!(host.field.as_ref().unwrap().hwnd, edit);
         model.navigate(model::Page::Home);
-        assert!(host.sync_search(&mut model));
+        assert!(host.sync_field(&mut model));
         assert!(host.field.is_none() && model.shell.edit.is_none());
+        drop(host);
+        DestroyWindow(hwnd)?;
+        UnregisterClassW(name, Some(instance))?;
+        CUSTOM.set(false);
+    }
+    Ok(())
+}
+
+
+#[test]
+#[ignore = "在隐藏窗口核对新建歌单和洛雪地址共用的原生输入框及对话框底板"]
+fn shared_input_dialogs() -> Result<()> {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let name = w!("CodaOmni.SharedDialogTest");
+        CUSTOM.set(true);
+        let hwnd = window_loop::create_window(instance, name, Some(procedure), false)?;
+        let mut host = Host::new(hwnd);
+        let mut m = Model::new();
+        let mut scene = crate::view::Scene::new(hwnd, 1300, 840, 96)?;
+        for (kind, label) in [(Edit::Create, "playlist"), (Edit::LxUrl, "lx-url")] {
+            host.field(kind, &m)?;
+            m.shell.edit = Some(kind);
+            for (light, theme) in [(true, "light"), (false, "dark")] {
+                m.light = light;
+                host.sync_field(&mut m);
+                assert!(m.shell.edit_focused);
+                assert_eq!(host.field.as_ref().unwrap().kind, kind);
+                let file = std::env::var_os("CODA_QA_FRAMES")
+                    .map(|p| std::path::PathBuf::from(p).join(format!("{label}-{theme}.bmp")));
+                scene.frame(&mut m, file.as_deref())?;
+            }
+        }
+        drop(scene);
         drop(host);
         DestroyWindow(hwnd)?;
         UnregisterClassW(name, Some(instance))?;
