@@ -1,5 +1,6 @@
 // 在新建临时目录中启动真实 Bridge，仅安装本地自制的离线元数据插件。
 pub(super) mod platform_ui;
+pub(crate) mod lx;
 use super::*;
 use serde_json::json;
 use std::{
@@ -7,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) fn drain(o: &mut Online) {
+pub(crate) fn drain(o: &mut Online) {
     let start = Instant::now();
     while o.busy() {
         assert!(start.elapsed() < Duration::from_secs(25), "{}", o.status);
@@ -124,7 +125,7 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     buffer
 }
 
-pub(super) struct TempDir(pub(super) PathBuf);
+pub(crate) struct TempDir(pub(crate) PathBuf);
 impl Drop for TempDir {
     fn drop(&mut self) {
         for _ in 0..20 {

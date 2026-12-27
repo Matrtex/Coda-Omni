@@ -164,7 +164,7 @@ impl Host {
                 proxy = m.online.proxy.address();
                 &proxy
             }
-            Edit::Create | Edit::Note(_) => "",
+            Edit::Create | Edit::Note(_) | Edit::LxUrl => "",
         };
         // 无重定向窗口中的系统编辑框用分层子窗口呈现，保留系统选区和输入法。
         let mut style = if kind == Edit::Search {
@@ -327,13 +327,16 @@ impl Host {
     pub unsafe fn sync(&mut self, m: &mut Model) {
         STAGE.set(m.stage.open || m.shell.panel.is_some());
         match m.shell.pending.take() {
-            Some(c @ (Cmd::Files | Cmd::Migrate | Cmd::Folder | Cmd::PluginFile)) => {
+            Some(c @ (Cmd::Files | Cmd::Migrate | Cmd::Folder | Cmd::PluginFile | Cmd::LxFile)) => {
                 match pick(self.hwnd, c) {
                     Ok(files) if c == Cmd::Migrate => {
                         if let Some(path) = files.into_iter().next() {
                             m.media.migrate_legacy(path);
                         }
                     }
+                    Ok(files) if c == Cmd::LxFile && files.iter().any(|p| {
+                        !p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("js"))
+                    }) => m.shell.notice("请选择 .js 格式的洛雪脚本"),
                     Ok(files) => m.import_paths(files),
                     Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => {
                         m.shell.notice("无法读取所选路径")

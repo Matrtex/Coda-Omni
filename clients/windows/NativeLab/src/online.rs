@@ -11,6 +11,7 @@ mod content;
 mod discovery;
 mod engine;
 mod likes;
+mod lx;
 mod local_auth;
 mod ops;
 mod pages;
@@ -322,6 +323,7 @@ impl Online {
         self.images.revision().hash(h);
         self.selected.hash(h);
         self.status.hash(h);
+        self.lx_status.hash(h);
         self.hub.hash(h);
         self.explore_topic.hash(h);
         self.explore_seed.hash(h);
@@ -369,6 +371,7 @@ pub struct Playback {
     pub lrc: String,
     pub quality: String,
     pub is_preview: bool,
+    pub lx: bool,
 }
 
 #[derive(Default)]
@@ -389,6 +392,7 @@ pub struct Online {
     pub likes: likes::Likes,
     pub release: release::Release,
     pub status: String,
+    pub lx_status: String,
     pub plugins: Vec<Plugin>,
     pub catalog: Vec<Plugin>,
     pub accepted: bool,
@@ -485,4 +489,4 @@ fn array(v: &Value) -> impl Iterator<Item = &Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

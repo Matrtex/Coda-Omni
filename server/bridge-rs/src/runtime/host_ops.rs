@@ -46,7 +46,7 @@ pub struct SandboxState {
     pub secrets: Mutex<HashMap<String, String>>,
     pub cookie_jar: Mutex<PluginCookieJar>,
     pub registered_sources: Mutex<Vec<RegisteredSourceMeta>>,
-    pub lx_platforms: Mutex<Vec<String>>,
+    pub lx_platforms: Mutex<std::collections::BTreeMap<String, Vec<String>>>,
     pub logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     pub(crate) body_budget: super::http_body::BodyBudget,
     pub network: Arc<NetworkProxyManager>,
@@ -149,17 +149,6 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
             if let Ok(mut list) = state.registered_sources.lock() {
                 list.retain(|s| s.id != id);
                 list.push(RegisteredSourceMeta { id, capabilities: caps, foreign_songs: foreign });
-            }
-            Ok(Value::Bool(true))
-        }
-        "lx_inited" => {
-            let platforms: Vec<String> = args
-                .get("platforms")
-                .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
-                .unwrap_or_default();
-            if let Ok(mut list) = state.lx_platforms.lock() {
-                *list = platforms;
             }
             Ok(Value::Bool(true))
         }

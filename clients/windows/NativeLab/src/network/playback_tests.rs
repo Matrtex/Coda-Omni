@@ -26,6 +26,7 @@ fn response(m: &Model, i: usize) -> Playback {
         lrc: String::new(),
         quality: String::new(),
         is_preview: false,
+        lx: false,
     }
 }
 

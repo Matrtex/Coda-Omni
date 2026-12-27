@@ -218,12 +218,13 @@ pub(crate) async fn fetch_repo(
 }
 
 pub(crate) async fn list_lx(State(st): State<Arc<BridgeState>>) -> Response {
-    ok(json!({ "sources": st.lx_manager.list() }))
+    ok(json!({ "sources": st.lx_manager.list(), "registryError": st.lx_manager.registry_error }))
 }
 
 #[derive(Deserialize)]
 pub(crate) struct InstallLxBody {
-    code: String,
+    code: Option<String>,
+    url: Option<String>,
     filename: Option<String>,
 }
 
@@ -231,9 +232,15 @@ pub(crate) async fn install_lx(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<InstallLxBody>,
 ) -> Response {
-    match st
-        .lx_manager
-        .install_script(&body.code, body.filename.as_deref())
+    let (code, filename) = match (body.code, body.url) {
+        (Some(code), None) => (code, body.filename),
+        (None, Some(url)) => match crate::runtime::lx_manager::download(&url).await {
+            Ok(code) => (code, None),
+            Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+        },
+        _ => return err_resp(StatusCode::BAD_REQUEST, "请提供 LX 脚本或 HTTPS 地址"),
+    };
+    match st.lx_manager.install_script(&code, filename.as_deref())
         .await
     {
         Ok(source) => ok(json!({ "source": source })),
@@ -251,16 +258,20 @@ pub(crate) async fn toggle_lx(
     Path(id): Path<String>,
     Json(body): Json<ToggleLxBody>,
 ) -> Response {
-    let source = st.lx_manager.set_enabled(&id, body.enabled).await;
-    ok(json!({ "source": source }))
+    match st.lx_manager.set_enabled(&id, body.enabled).await {
+        Ok(source) => ok(json!({ "source": source })),
+        Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
+    }
 }
 
 pub(crate) async fn remove_lx(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
-    st.lx_manager.remove(&id);
-    ok(json!({ "ok": true }))
+    match st.lx_manager.remove(&id).await {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
+    }
 }
 
 #[derive(Deserialize)]

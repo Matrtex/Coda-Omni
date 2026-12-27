@@ -131,6 +131,31 @@ fn serve(mut client: TcpStream, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[test]
+#[ignore = "需要配套 Bridge 和 Windows 音频设备，使用临时代理与静音 WAV"]
+fn lx_import_to_native_playback() {
+    use crate::online::tests::{drain, lx};
+    let server = Server::new();
+    let port = server.range.split('/').nth(2).unwrap().split(':').nth(1).unwrap().parse().unwrap();
+    let (_temp, mut online) = lx::setup(Some(port));
+    online.search("离线测试");
+    drain(&mut online);
+    let mut m = crate::model::Model::new();
+    m.online = online;
+    m.media.set_volume(0.);
+    let i = m.prepare_catalog_song(m.online.songs[0].clone());
+    m.media.play(i);
+    m.dispatch_pending_stream();
+    drain(&mut m.online);
+    let playback = m.online.take_playback().expect("LX 解析应成功");
+    assert!(playback.lx && playback.quality == "lossless");
+    m.accept_resolution(playback);
+    wait(&mut m.media, |m| m.is_playback_started() && m.position > 0.25);
+    assert!(matches!(m.media.player,Some(Output::Native(..))));
+    assert!(server.count() > 0 && m.shell.pending_cache.is_none());
+    eprintln!("LX 静音 WAV 实播进度 {} ms，代理请求 {} 次", m.media.position * 1000.,server.count());
+}
+
+#[test]
 fn no_active_player_or_local_stream_cannot_queue_a_switch() {
     let mut m = Media::default();
     m.switch_quality(
@@ -176,6 +201,7 @@ fn resumed_ticket_opens_only_the_last_track_and_obeys_pause_before_ready() {
         lrc: String::new(),
         quality: String::new(),
         is_preview: false,
+        lx: false,
     };
     m.click(Action::Step(1));
     m.dispatch_pending_stream();

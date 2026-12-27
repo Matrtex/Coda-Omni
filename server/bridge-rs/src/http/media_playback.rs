@@ -23,6 +23,8 @@ pub(crate) struct PlaybackBody {
     quality: Option<String>,
     #[serde(default, rename = "allowCrossSourceFallback")]
     allow_cross_source_fallback: bool,
+    #[serde(default, rename = "allowLxFallback")]
+    allow_lx_fallback: bool,
     #[serde(rename = "allowQualityDowngrade")]
     allow_quality_downgrade: Option<bool>,
     #[serde(rename = "preferHighestAvailable")]
@@ -150,6 +152,7 @@ async fn resolve_from_single_plugin(
     allow_downgrade: bool,
     best_available: bool,
     target_duration_ms: i64,
+    allow_lx: bool,
 ) -> Result<Value, (&'static str, String)> {
     let Some(rt) = st.plugin_manager.get_source_runtime(source_id) else {
         return Err(("source_not_installed", format!("音源未启用或未安装：{source_id}")));
@@ -220,6 +223,9 @@ async fn resolve_from_single_plugin(
                         .or_else(|| audio.get("message").and_then(Value::as_str))
                         .unwrap_or("unavailable");
                     let (code, default_msg) = classify_unavailable_for_auth(raw, &rt.name, logged_in);
+                    if allow_lx && code == "unavailable" {
+                        if let Some(error) = super::playback_session::restriction(raw, &audio, &rt.name, logged_in) { return Err(error); }
+                    }
                     let msg = if matches!(code, "vip_required" | "copyright_restricted" | "region_locked" | "login_required" | "network_error" | "drm_protected") {
                         default_msg
                     } else {
@@ -277,6 +283,9 @@ async fn resolve_from_single_plugin(
             }
             Ok(Err(e)) => {
                 consecutive_timeouts = 0;
+                if allow_lx && logged_in && super::media_quality::is_account_or_auth_nag(&e) {
+                    return Err(("auth_unavailable", "该曲目暂无法播放".into()));
+                }
                 if best_available {
                     let (code, msg) = classify_unavailable_for_auth(&e, &rt.name, logged_in);
                     if matches!(
@@ -331,7 +340,7 @@ async fn resolve_ranked_batch(
         let st_cl = st.clone();
         let req = requested.to_string();
         join_set.spawn(async move {
-            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, allow_downgrade, false, target_duration_ms).await.ok()?;
+            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, allow_downgrade, false, target_duration_ms, false).await.ok()?;
             Some((score, cand_id, cand_name, hit, audio))
         });
     }
@@ -492,7 +501,6 @@ pub(crate) async fn resolve_playback(
     Json(body): Json<PlaybackBody>,
 ) -> Response {
     let allow_downgrade = body.allow_quality_downgrade.unwrap_or(true);
-    // 仅当调用方既未指定目标音质又未显式关闭 preferHighestAvailable 时，默认启用最高可用档位探测。
     let prefer_highest = body.prefer_highest_available.unwrap_or(body.quality.is_none());
     let best_available = prefer_highest && allow_downgrade;
     let requested = body.quality.unwrap_or_else(|| if best_available { String::new() } else { "lossless".to_string() });
@@ -522,7 +530,7 @@ pub(crate) async fn resolve_playback(
     }
 
     // 1. 严格优先歌曲原来源插件：默认绝不跨平台或切 UGC 翻唱，避免曲目信息与音源错位
-    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, best_available, target_duration_ms).await;
+    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, best_available, target_duration_ms, body.allow_lx_fallback).await;
     let primary_err = match primary {
         Ok(audio) => {
             if !is_trial_audio(&audio) {
@@ -539,10 +547,8 @@ pub(crate) async fn resolve_playback(
             if !session.primary.current() {
                 return super::err_resp(StatusCode::CONFLICT, "平台状态已变化，请重新解析");
             }
-            if rt.is_none() {
-                if let Some(lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
-                    return session.respond(lx_audio, session.primary.clone(), None);
-                }
+            if rt.is_none() || (body.allow_lx_fallback && matches!(reason, "unavailable" | "network_error" | "quality_unsupported")) {
+                if let Some(response) = session.lx(&body.song, &requested, allow_downgrade).await { return response; }
             }
             return unavailable_resp(source_id, &source_name, reason, message, st.auth_store.get(source_id).is_some(), &available_qualities);
         }
@@ -580,8 +586,8 @@ pub(crate) async fn resolve_playback(
         }
     }
 
-    if let Some(lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
-        return session.respond(lx_audio, session.primary.clone(), None);
+    if let Some(response) = session.lx(&body.song, &requested, allow_downgrade).await {
+        return response;
     }
 
     if !session.primary.current() {

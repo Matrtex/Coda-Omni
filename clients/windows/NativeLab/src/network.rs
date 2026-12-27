@@ -145,7 +145,15 @@ impl Model {
                 }
             }
             Uninstall(i) => {
-                self.online.uninstall(i);
+                // 确认框打开期间，异步刷新可能让列表重新排序。
+                if self.shell.panel != Some(Panel::RemovePlugin(i)) {
+                    return;
+                }
+                if let Some((id, lx)) = self.shell.remove_target.take() {
+                    if let Some(index) = self.online.plugins.iter().position(|p| p.lx == lx && p.id == id) {
+                        self.online.uninstall(index);
+                    }
+                }
                 self.hide_panel();
             }
             Enable(i) => {
@@ -456,6 +464,10 @@ impl Model {
         if self.online.accepted && self.online.ready {
             if self.shell.panel == Some(Panel::Disclaimer) {
                 self.hide_panel();
+            }
+            if std::mem::take(&mut self.shell.pending_lx_url) {
+                self.shell.pending = Some(Cmd::Input(crate::shell::Edit::LxUrl));
+                dirty = true;
             }
             if let Some(path) = self.shell.pending_files.front() {
                 if self.online.import(path.clone()) {

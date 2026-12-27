@@ -85,6 +85,45 @@ fn model() -> (TempDir, Model) {
 }
 
 #[test]
+#[ignore = "需要配套 Bridge 与 D2D 隐藏窗口，使用临时目录和自制脚本"]
+fn lx_advanced_actions() -> WinResult<()> {
+    run(|hwnd| {
+        let (_temp, online) = lx::setup(None);
+        let mut m = Model::new();
+        m.page = Page::Sources;
+        m.light = false;
+        m.online = online;
+        let mut scene = Scene::new(hwnd,1300,840,96)?;
+        scene.frame(&mut m,None)?;
+        tap(&mut m,Cmd::ToggleAdvanced);
+        capture(&mut scene,&mut m,"lx")?;
+        tap(&mut m,Cmd::LxFile);
+        assert_eq!(m.shell.pending.take(),Some(Cmd::LxFile));
+        tap(&mut m,Cmd::Input(crate::shell::Edit::LxUrl));
+        assert_eq!(m.shell.pending.take(),Some(Cmd::Input(crate::shell::Edit::LxUrl)));
+        tap(&mut m,Cmd::Enable(1));
+        drain(&mut m.online);
+        assert!(!m.online.plugins[1].enabled);
+        m.light = true;
+        capture(&mut scene,&mut m,"lx-disabled")?;
+        tap(&mut m,Cmd::Enable(1));
+        drain(&mut m.online);
+        assert!(m.online.plugins[1].enabled);
+        m.submit(crate::shell::Edit::LxUrl,"https://localhost/invalid.js");
+        drain(&mut m.online);
+        assert!(m.online.lx_status.contains("HTTPS"));
+        capture(&mut scene,&mut m,"lx-error")?;
+        tap(&mut m,Cmd::Pop(Panel::RemovePlugin(1)));
+        m.tick(0.3);
+        capture(&mut scene,&mut m,"lx-remove")?;
+        tap(&mut m,Cmd::Uninstall(1));
+        drain(&mut m.online);
+        assert_eq!(m.online.plugins.len(),1);
+        Ok(())
+    })
+}
+
+#[test]
 #[ignore = "使用本机 Bridge、自制离线插件与隐藏窗口，二维码指向无效测试域名"]
 fn switch_channels_quality_and_cancel() -> WinResult<()> {
     run(|hwnd| {

@@ -143,6 +143,7 @@ impl Scene {
             let heading = match kind {
                 Edit::Search => "搜索歌曲、歌手、专辑",
                 Edit::Note(_) => "听歌笔记 · 仅本机本次播放可见",
+                Edit::LxUrl => "导入洛雪音源 · 输入可信的 HTTPS 脚本直链",
                 Edit::Hub => "输入插件源地址",
                 Edit::Proxy => "输入代理地址",
                 Edit::Create => "输入新歌单名称",
@@ -341,6 +342,7 @@ impl Scene {
                     Queue => "播放列表",
                     Comments => "歌曲评论",
                     Delete(_) => "删除歌单",
+                    RemovePlugin(_) if m.shell.remove_target.as_ref().is_some_and(|(_, lx)| *lx) => "删除洛雪音源",
                     RemovePlugin(_) => "卸载插件",
                     Add(_) => "加入歌单",
                     Sleep => "定时关闭",

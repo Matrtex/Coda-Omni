@@ -392,6 +392,7 @@ impl Model {
             }
             Dismiss => {
                 if panel == Some(Panel::Disclaimer) {
+                    self.shell.pending_lx_url = false;
                     self.shell.pending_files.clear();
                     self.shell.pending_install = None;
                 }
@@ -414,7 +415,11 @@ impl Model {
                 }
                 self.shell.pending = Some(c);
             }
-            Files | Migrate | Folder | PluginFile | Input(_) | Tray | Pin | Desktop | Minimize
+            Input(Edit::LxUrl) if !self.online.accepted => {
+                self.shell.pending_lx_url = true;
+                self.show_panel(Panel::Disclaimer);
+            }
+            Files | Migrate | Folder | PluginFile | LxFile | Input(_) | Tray | Pin | Desktop | Minimize
             | Maximize | Close => {
                 if c == Tray {
                     self.hide_panel();

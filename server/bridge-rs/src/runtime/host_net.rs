@@ -105,7 +105,7 @@ pub fn build_plugin_sandbox_state(
         secrets: Mutex::new(load_string_map(&secrets_file)),
         cookie_jar: Mutex::new(PluginCookieJar::new(load_cookies(&cookies_file))),
         registered_sources: Mutex::new(Vec::new()),
-        lx_platforms: Mutex::new(Vec::new()),
+        lx_platforms: Default::default(),
         logs,
         body_budget: Default::default(),
         network,
@@ -479,41 +479,34 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
 
 async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
     let raw_url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
-    let method = reqwest::Method::from_bytes(
-        args.get("method")
-            .and_then(|v| v.as_str())
-            .unwrap_or("GET")
-            .to_ascii_uppercase()
-            .as_bytes(),
-    )
-    .unwrap_or(reqwest::Method::GET);
+    if !super::lx_manager::valid_url(raw_url) {
+        return Err(("permission", "LX 只允许公网 HTTP(S) 请求".into()));
+    }
+    let method = match args["method"].as_str().unwrap_or("GET").to_ascii_uppercase().as_str() {
+        "GET" => reqwest::Method::GET,
+        "POST" => reqwest::Method::POST,
+        "HEAD" => reqwest::Method::HEAD,
+        _ => return Err(("permission", "LX 请求方法不受支持".into())),
+    };
     let mut headers = HeaderMap::new();
-    if let Some(hmap) = args.get("headers").and_then(|v| v.as_object()) {
-        for (k, v) in hmap {
-            if let (Ok(hn), Some(vs)) = (HeaderName::from_bytes(k.as_bytes()), v.as_str()) {
-                if let Ok(hv) = HeaderValue::from_str(vs) {
-                    headers.insert(hn, hv);
-                }
+    if let Some(hmap) = args["headers"].as_object() {
+        for (k,v) in hmap {
+            if matches!(k.to_ascii_lowercase().as_str(), "host" | "connection" | "content-length" | "transfer-encoding"
+                | "cookie" | "authorization" | "proxy-authorization" | "x-coda-session" | "upgrade") { continue; }
+            if let (Ok(hn),Some(vs)) = (HeaderName::from_bytes(k.as_bytes()),v.as_str()) {
+                if let Ok(hv) = HeaderValue::from_str(vs) { headers.insert(hn,hv); }
             }
         }
     }
-    let timeout_ms = args
-        .get("timeout")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(15_000)
-        .clamp(1000, 30_000);
-    let mut req = state
-        .network
-        .client_for_url(raw_url)
-        .request(method, raw_url)
-        .headers(headers)
+    let timeout_ms = args["timeout"].as_u64().unwrap_or(6000).clamp(100, 7000);
+    let mut req = state.network.direct_client().request(method, raw_url).headers(headers)
         .timeout(Duration::from_millis(timeout_ms));
-    if let Some(b) = args.get("body") {
-        if let Some(s) = b.as_str() {
-            req = req.body(s.to_string());
-        } else if !b.is_null() {
-            req = req.json(b);
-        }
+    if args["form"].is_object() {
+        req = req.form(&args["form"]);
+    } else if let Some(text) = args["body"].as_str() {
+        req = req.body(text.to_owned());
+    } else if !args["body"].is_null() {
+        req = req.json(&args["body"]);
     }
     let state_io = state.clone();
     let (status, out_headers, body) = state
@@ -522,7 +515,7 @@ async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'
             let res = req
                 .send()
                 .await
-                .map_err(|e| ("network", format!("LX 请求失败: {e}")))?;
+                .map_err(|e| ("network", format!("LX 请求失败: {}", e.without_url())))?;
             let status = res.status().as_u16();
             let mut out_headers = Map::new();
             for (k, v) in res.headers() {
@@ -531,6 +524,7 @@ async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'
                 }
             }
             let body = state_io.body_budget.read(res).await?;
+            if body.bytes.len() > 2 << 20 { return Err(("network", "LX 响应过大".into())); }
             Ok((status, out_headers, body))
         })
         .await
