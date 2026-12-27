@@ -40,7 +40,7 @@ impl Scene {
         let more = methods.len() > if segmented { tabs.len() } else { 1 };
         let height = match selected.as_ref() {
             Some(Method::Qr(..)) => 382. + if segmented { 44. } else { 0. },
-            Some(Method::Web) => 332.,
+            Some(Method::Web | Method::Website) => 332.,
             Some(Method::Local) => 296.,
             _ => 100. + methods.len().min(7) as f32 * 46.,
         };
@@ -77,7 +77,8 @@ impl Scene {
                     "使用平台应用扫码登录".to_owned()
                 }
             }
-            Some(Method::Web) => "官方网页授权 · 自动获取令牌".to_owned(),
+            Some(Method::Web) => "授权后登录此应用".to_owned(),
+            Some(Method::Website) => "应用未登录 · 官网使用独立会话".to_owned(),
             Some(Method::Local) => "本机桌面客户端快捷登录".to_owned(),
             _ => "选择登录方式".to_owned(),
         };
@@ -117,11 +118,52 @@ impl Scene {
                 self.code_and_actions(m, card, i, more)
             }
             (Some(i), Some(Method::Web)) => self.web_auth_view(m, body, i, more),
+            (_, Some(Method::Website)) => self.website_view(m, body, more),
             (Some(i), Some(Method::Local)) => self.local_auth_view(m, body, i, more),
             _ => self.method_list(m, body),
         };
         p.pop();
         result
+    }
+
+    fn website_view(&self, m: &mut Model, body: Rect, more: bool) -> Result<()> {
+        let p = &self.p;
+        let c = ink(m);
+        let w = body.right - body.left;
+        let view = m.online.sign_in.as_ref().unwrap();
+        let host = view.plugin.player_origin.as_deref().unwrap_or_default();
+        let opened = view.site_opened;
+        let card = rect(body.left, body.top + 2., w, 108.);
+        p.fill(card, 16., c, 0.048);
+        p.text("官方播放器", rect(card.left + 14., card.top + 11., w - 28., 18.), 11.5, Bold, c, 0.6)?;
+        p.text(host, rect(card.left + 14., card.top + 31., w - 28., 22.), 13.5, Bold, c, 0.96)?;
+        p.wrapped(
+            "此插件未提供可用的应用授权回调。官网登录后，可在浏览器中查看订阅和整曲播放权限。",
+            rect(card.left + 14., card.top + 56., w - 28., 44.), 12., c, 0.78,
+        )?;
+        let note = rect(body.left + 4., card.bottom + 8., w - 8., 38.);
+        if let Some(err) = &view.error {
+            p.wrapped(err, note, 12., if m.light { 0xb71436 } else { 0xff8295 }, 0.96)?;
+        } else {
+            let text = if opened {
+                "已请求打开浏览器。应用无法读取官网登录状态，也不会自动同步资料库。"
+            } else {
+                "官网登录不会登录此应用或解锁应用内整曲。无需复制或粘贴网站凭据。"
+            };
+            p.wrapped(text, note, 12., c, 0.76)?;
+        }
+        primary(
+            p, m, rect(body.left, body.bottom - 80., w, 38.),
+            if opened { "重新打开官网" } else { "在浏览器中打开官网" },
+            Cmd::OpenLoginSite,
+        )?;
+        let secondary = rect(body.left, body.bottom - 34., w, 32.);
+        if more {
+            label(p, m, secondary, "其他登录方式", Cmd::LoginMethod(None))?;
+        } else {
+            label(p, m, secondary, "关闭", Cmd::Dismiss)?;
+        }
+        Ok(())
     }
 
     fn web_auth_view(&self, m: &mut Model, body: Rect, method: usize, more: bool) -> Result<()> {
@@ -170,7 +212,7 @@ impl Scene {
             0.95,
         )?;
         p.wrapped(
-            "仅在官方页面完成登录并同意授权，验证通过后将自动捕获令牌并返回。",
+            "请在独立窗口确认授权。插件验证并恢复会话后，应用才会显示已登录。授权请求 5 分钟内有效。",
             rect(card.left + 14., card.top + 56., w - 28., 44.),
             11.8,
             c,

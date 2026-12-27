@@ -49,7 +49,7 @@ fn quality_and_pending_removal_do_not_rewrite_playback() {
     s.title = "test".into();
     m.online.songs.push(s);
     m.command(Cmd::Remote(0, false));
-    m.update_online();
+    m.dispatch_pending_stream();
     assert!(m.shell.resolve.is_some());
     m.online.qualities.push("high".into());
     m.command(Cmd::Quality(0));
@@ -74,10 +74,10 @@ fn stepping_while_waiting_for_a_ticket_starts_the_new_track() {
         }
         m.command(Cmd::Remote(0, false));
         if sent {
-            m.update_online();
+            m.dispatch_pending_stream();
         }
         m.click(Action::Step(1));
-        m.update_online();
+        m.dispatch_pending_stream();
         assert_eq!(m.shell.resolve, Some((1, None)));
         assert_eq!(m.index(), 1);
     }

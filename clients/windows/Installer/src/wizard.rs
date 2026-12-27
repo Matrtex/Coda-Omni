@@ -50,7 +50,7 @@ const LOGO: i32 = 1011;
 
 enum Update {
     Progress(usize, String),
-    Finished(Result<()>, Option<&'static str>),
+    Finished(Result<()>, Option<&'static str>, bool),
 }
 
 struct Wizard {
@@ -142,7 +142,7 @@ impl Wizard {
             (
                 "卸载",
                 "U",
-                format!("当前版本 {installed}   ·   仅卸载当前用户的应用"),
+                format!("当前版本 {installed}   ·   将退出播放器，保留个人数据"),
             )
         } else if let Some(old) = &self.version {
             if !self.removable {
@@ -157,14 +157,14 @@ impl Wizard {
                 (
                     "重新安装",
                     "I",
-                    format!("版本 {version}   ·   请先退出应用，歌单、插件和个人设置将保留"),
+                    format!("版本 {version}   ·   如需替换程序，将保存并退出播放器，保留个人数据"),
                 )
             } else {
                 (
                     "更新",
                     "I",
                     format!(
-                        "从 {old} 更新到 {version}   ·   请先退出应用，歌单、插件和个人设置将保留"
+                        "从 {old} 更新到 {version}   ·   如需替换程序，将保存并退出播放器，保留个人数据"
                     ),
                 )
             }
@@ -250,7 +250,7 @@ impl Wizard {
         if uninstall
             && MessageBoxW(
                 Some(win),
-                &HSTRING::from(format!("确定要卸载 {PRODUCT} 吗？个人数据将保留。")),
+                &HSTRING::from(format!("确定退出并卸载 {PRODUCT} 吗？个人数据将保留。")),
                 &HSTRING::from(format!("卸载 {PRODUCT}")),
                 MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2,
             ) != IDYES
@@ -285,10 +285,11 @@ impl Wizard {
             } else {
                 None
             };
+            let removing = request.uninstall;
             let result = engine::execute(request, &|percent, message| {
                 let _ = sender.send(Update::Progress(percent, message.to_owned()));
             });
-            let _ = sender.send(Update::Finished(result, completion));
+            let _ = sender.send(Update::Finished(result, completion, removing));
         }) {
             self.set_busy(win, false);
             let _ = KillTimer(Some(win), 1);
@@ -304,16 +305,33 @@ impl Wizard {
                     text(win, STATUS, &format!("{message}   {percent}%"));
                     SendDlgItemMessageW(win, PROGRESS, PBM_SETPOS, WPARAM(percent), LPARAM(0));
                 }
-                Update::Finished(result, completion) => {
+                Update::Finished(result, completion, removing) => {
                     let _ = KillTimer(Some(win), 1);
                     if let Err(error) = result {
                         self.set_busy(win, false);
-                        MessageBoxW(
-                            Some(win),
-                            &HSTRING::from(format!("{error:#}")),
-                            &HSTRING::from(PRODUCT),
-                            MB_ICONERROR,
-                        );
+                        if crate::transaction::is_locked(&error) {
+                            let detail = format!(
+                                "文件仍在使用中。请从通知区域菜单选择“退出”，关闭占用文件的程序后点“重试”。安装结束前请勿重新启动播放器。\r\n\r\n{error:#}"
+                            );
+                            if MessageBoxW(
+                                Some(win),
+                                &HSTRING::from(detail),
+                                &HSTRING::from(PRODUCT),
+                                MB_RETRYCANCEL | MB_ICONWARNING,
+                            ) == IDRETRY
+                            {
+                                if let Err(e) = self.start(win, removing) {
+                                    alert(&format!("{e:#}"));
+                                }
+                            }
+                        } else {
+                            MessageBoxW(
+                                Some(win),
+                                &HSTRING::from(format!("{error:#}")),
+                                &HSTRING::from(PRODUCT),
+                                MB_ICONERROR,
+                            );
+                        }
                     } else {
                         if let Some(message) = completion {
                             MessageBoxW(

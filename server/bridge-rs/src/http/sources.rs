@@ -46,7 +46,7 @@ pub(crate) async fn toggle_platform(
         Ok(plugin) => {
             super::plugins::invalidate_plugin(&st, &plugin);
             if body.enabled {
-                auth::restore_saved_sessions(&st).await;
+                auth::restore_package(&st, &plugin.id).await;
             }
             ok(json!({ "ok": true, "id": id, "pluginId": plugin_id, "enabled": body.enabled }))
         }

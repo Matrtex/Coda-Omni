@@ -277,7 +277,7 @@ impl Online {
         self.likes.accounts_settled && !self.can_sync_likes()
     }
 
-    pub(super) fn adjust_likes_summary(&mut self, liked: bool) {
+    pub(crate) fn adjust_likes_summary(&mut self, liked: bool) {
         if let Some(total) = self.likes.cloud_summary_total.as_mut() {
             *total = if liked { total.saturating_add(1) } else { total.saturating_sub(1) };
             self.content_rev = self.content_rev.wrapping_add(1);

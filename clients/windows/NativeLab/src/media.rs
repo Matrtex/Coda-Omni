@@ -10,6 +10,7 @@ mod legacy_snapshot;
 mod library;
 mod lyrics;
 mod output;
+mod playback;
 mod profile;
 mod profile_worker;
 mod quality;
@@ -28,6 +29,7 @@ use profile::{Profile, Session};
 pub use audio_cache::AudioCache;
 pub use favorites::{parse_liked_at, FavoriteMeta, FavoriteSort};
 pub use lyrics::VerbatimSpan;
+pub(crate) use lyrics::{credit_headers, preferred_lyrics, MAX_LRC};
 pub(crate) use favorites::FavoritesCacheKey;
 pub use queue::{ListeningRecord, PlayMode, Playlist};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -50,6 +52,7 @@ pub struct Track {
 pub struct Media {
     pub tracks: Vec<Track>,
     pub current: usize,
+    /// 当前曲目的播放意图，包含等待票据和打开设备。实际开始收听以输出就绪为准。
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
@@ -58,6 +61,7 @@ pub struct Media {
     pub translations: Vec<String>,
     pub romanizations: Vec<String>,
     pub secondary: Vec<bool>,
+    backing: Vec<usize>,
     pub revision: u64,
     pub status: String,
     pub importing: bool,
@@ -157,7 +161,16 @@ impl Media {
             return false;
         };
         let native = matches!(player, Output::Native(..));
-        let snapshot = player.snapshot();
+        let Some(snapshot) = player.snapshot() else {
+            // 资源繁忙不代表音源损坏。保留导航路径和进度，允许原地重试。
+            self.cancel_quality();
+            self.player = None;
+            self.status = if self.playing { "音频资源忙，请稍后重试" } else { "已暂停" }.into();
+            self.playing = false;
+            self.started = false;
+            self.changed();
+            return true;
+        };
         let mut dirty = false;
         if snapshot.duration_ms > 0 {
             let duration = snapshot.duration_ms as f64 / 1000.0;
@@ -187,14 +200,14 @@ impl Media {
         self.cancel_quality();
         let previous = self.player.take();
         if snapshot.state == FAILED && native {
-            // Rust 解码器要求 206，返回 200 的本机授权票据交给系统媒体引擎。
+            // 原生解码失败时沿用最新暂停意图，在恢复音量前交给系统媒体引擎。
             if let Some(mut next) =
                 previous.and_then(|p| p.fallback(&self.tracks[self.current].path))
             {
                 crate::diag_log::log_warn("audio", "native decoder failed; falling back to SystemPlayer");
-                next.set_volume(self.volume());
                 next.set_paused(!self.playing);
                 next.seek((self.position * 1000.).round() as u64);
+                next.set_volume(self.volume());
                 self.player = Some(next);
                 self.status = "正在使用系统解码".into();
                 return true;
@@ -204,14 +217,20 @@ impl Media {
             return true;
         }
         self.finish_record(snapshot.state == ENDED);
-        let advance = snapshot.state == ENDED && self.playing;
+        let was_playing = self.playing;
         self.playing = false;
+        self.started = false;
+        if !was_playing && snapshot.state == FAILED {
+            // 暂停后才到达的打开失败不能触发自动跳过，也不能丢失恢复位置。
+            self.status = "已暂停".into();
+            return true;
+        }
         self.position = 0.;
         self.duration = self.tracks[self.current].duration;
-        if advance {
+        if snapshot.state == ENDED && was_playing {
             if let Some(i) = self.destination(1, true) {
                 self.choose(i);
-                self.toggle();
+                self.start_playback();
                 return true;
             }
         }
@@ -224,6 +243,7 @@ impl Media {
         };
         self.status = msg.into();
         if snapshot.state == FAILED {
+            self.shuffle_failed();
             crate::diag_log::log_error("audio", &format!("terminal playback failure: {msg}"));
             self.terminal_failure = Some((self.current, msg.into()));
         }
@@ -372,6 +392,7 @@ impl Media {
                     self.translations = lines.translations;
                     self.romanizations = lines.romanizations;
                     self.secondary = lines.secondary;
+                    self.backing = lines.backing;
                     return true;
                 }
                 self.start_lyrics();
@@ -421,7 +442,7 @@ impl Media {
         }
     }
 
-    fn available(&self, i: usize) -> bool {
+    pub(crate) fn available(&self, i: usize) -> bool {
         self.tracks
             .get(i)
             .is_some_and(|t| !t.path.as_os_str().is_empty() || self.streams.contains_key(&i))
@@ -447,15 +468,11 @@ impl Media {
             return;
         };
         let duration = track.duration;
-        let resume = self.playing;
         self.reset_track();
         self.current = i;
-        self.shuffle.record_visit(i);
         self.duration = duration;
         self.request_lyrics();
-        if resume {
-            self.toggle();
-        } else if !self.importing {
+        if !self.importing {
             self.status.clear();
         }
     }
@@ -468,11 +485,14 @@ impl Media {
         self.translations.clear();
         self.romanizations.clear();
         self.secondary.clear();
+        self.backing.clear();
     }
 
     fn reset_track(&mut self) {
         self.cancel_quality();
         self.finish_record(false);
+        self.terminal_failure = None;
+        self.playback_ready = false;
         self.pending_stream = None;
         self.player = None;
         self.playing = false;
@@ -510,67 +530,6 @@ impl Media {
         } else {
             self.before_mute.unwrap_or(0.85)
         });
-    }
-
-    pub fn toggle(&mut self) {
-        if !self.available(self.current) {
-            return;
-        }
-        let Some(track) = self.tracks.get(self.current) else {
-            return;
-        };
-        if !self.queue.contains(&self.current) {
-            // 清空队列后空格和媒体键保持空状态，只有主动选择才重新入队。
-            return;
-        }
-        self.interacted = true;
-        if let Some(player) = self.player.as_mut() {
-            self.playing = !self.playing;
-            player.set_paused(!self.playing);
-            self.position_synced_at = self.playing.then(Instant::now);
-            if self.playing && self.started {
-                self.observed = Some(Instant::now());
-            } else {
-                self.pause_record();
-            }
-        } else {
-            let opened = if let Some(stream) = self.streams.get_mut(&self.current) {
-                if stream.url.is_empty() {
-                    self.pending_stream = Some(self.current);
-                    self.status = "正在获取播放地址…".into();
-                    return;
-                }
-                // 每次真正打开解码器只交付一次临时票据，队列重播时重新解析。
-                Output::open(&std::mem::take(&mut stream.url))
-            } else {
-                track.path.to_str().and_then(Output::open)
-            };
-            let Some(mut player) = opened else {
-                if self.trigger_cached_fallback_if_active() {
-                    return;
-                }
-                self.status = "音频未能启动，请稍后重试".into();
-                return;
-            };
-            if self.duration > 0.0 && self.position >= self.duration {
-                self.position = 0.0;
-            }
-            if self.position > 0.0 {
-                player.seek((self.position * 1000.0).round() as u64);
-            }
-            player.set_volume(self.volume());
-            self.player = Some(player);
-            self.playing = true;
-            self.started = false;
-            self.observed = None;
-        }
-        self.status = if self.playing {
-            "正在播放"
-        } else {
-            "已暂停"
-        }
-        .into();
-        self.changed();
     }
 
     pub fn seek(&mut self, seconds: f64) {

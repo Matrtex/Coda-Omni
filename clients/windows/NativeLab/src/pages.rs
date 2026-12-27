@@ -458,7 +458,7 @@ impl Scene {
                     0.59,
                 )?;
             }
-            let liked = m.media.favorites.contains(&i);
+            let liked = m.favorite_checked(i);
             crate::view::button(
                 p,
                 m,

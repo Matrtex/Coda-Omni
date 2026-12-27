@@ -159,7 +159,7 @@ impl Scene {
                 )),
                 Cmd::Play(id) => Some((
                     Action::Do(Cmd::Favorite(id)),
-                    m.media.favorites.contains(&id),
+                    m.favorite_checked(id),
                 )),
                 _ => None,
             };

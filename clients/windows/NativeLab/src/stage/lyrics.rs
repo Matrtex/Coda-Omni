@@ -1,9 +1,9 @@
-// 正在播放舞台右栏：变高折行景深歌词、跨折行逐字高亮、前奏锁亮与手动浏览时间标。
+// 正在播放舞台右栏：变高折行景深歌词、跨折行逐字高亮、伴唱同步与手动浏览时间标。
 use super::{layout::StageLayout, theme::Theme};
 use crate::{
     model::{Action, Model, ROW},
     paint::{
-        lyrics_flow::{row_text_width_scaled, SECONDARY_INSET},
+        lyrics_flow::{row_scale, row_text_width, BACKING_OPACITY},
         Font::*,
         *,
     },
@@ -141,8 +141,8 @@ pub(super) fn effective_line_end(
 #[cfg(test)]
 pub(super) fn karaoke_cursor(
     chars: usize,
-    clock: f32,
-    start: f32,
+    _clock: f32,
+    _start: f32,
     _end: f32,
     word_progress: Option<f32>,
 ) -> f32 {
@@ -150,17 +150,7 @@ pub(super) fn karaoke_cursor(
         return 0.;
     }
     let count = chars as f32;
-    if clock < start {
-        return count;
-    }
-    let Some(wp) = word_progress else {
-        return count;
-    };
-    let raw = wp.clamp(0., 1.) * count;
-    if raw <= 0.005 && clock - start <= 0.2 {
-        return count;
-    }
-    raw.clamp(0., count)
+    word_progress.unwrap_or(1.).clamp(0., 1.) * count
 }
 
 fn sub_line_for(m: &Model, i: usize) -> Option<&str> {
@@ -241,11 +231,10 @@ fn render_lyrics_inner(
     let column_w = (end_x - lx).max(1.);
     let offset = m.shell.prefs.offset as f64 * 0.5;
     let clock_f64 = m.smooth_time() + offset;
-    let clock = clock_f64 as f32;
 
     let origin = layout.origin;
     let viewport = layout.viewport;
-    let lyric_scale = layout.lyric_scale;
+    let lyric_scale = row_scale(layout.lyric_scale, false);
     let line_count = if current { m.lines().len() } else { 0 };
     if line_count == 0 {
         p.clip(viewport);
@@ -295,7 +284,7 @@ fn render_lyrics_inner(
             (
                 m.lines()[i].1.as_str(),
                 sub_line_for(m, i),
-                m.media.secondary.get(i) == Some(&true),
+                !m.demo() && m.media.is_backing(i),
             )
         }),
         line_count,
@@ -315,7 +304,9 @@ fn render_lyrics_inner(
             continue;
         }
         let d = dy / (ROW * lyric_scale);
-        let is_playback_active = i == active_idx;
+        let backing = !m.demo() && m.media.is_backing(i);
+        let is_playback_active =
+            i == active_idx || (backing && m.media.backing_active(i, clock_f64));
         let locked_active = is_playback_active && !m.lyrics.manual;
         let (scale, mut alpha, mut blur) = m.lyrics.focus(d, is_playback_active);
         // 对齐 LyricModels.ApplyContinuousFocus：播放态当前句始终清晰锐利不发暗。
@@ -328,15 +319,9 @@ fn render_lyrics_inner(
                 m.register(hit, Action::Lyric(i));
             }
         }
-        let secondary = m.media.secondary.get(i) == Some(&true);
-        let inset = if secondary {
-            SECONDARY_INSET * lyric_scale
-        } else {
-            0.
-        };
-        let text_w = row_text_width_scaled(column_w, secondary, lyric_scale);
-        let boxes = row.local_boxes_scaled(inset, text_w, lyric_scale);
-        let (start, line) = &m.lines()[i];
+        let lyric_scale = row_scale(lyric_scale, backing);
+        let boxes = row.local_boxes_scaled(row_text_width(column_w), lyric_scale);
+        let (_, line) = &m.lines()[i];
         let extra = sub_line_for(m, i);
 
         let line_base = transform(
@@ -353,39 +338,55 @@ fn render_lyrics_inner(
         } else {
             232. / 255.
         };
+        let gain = if backing { BACKING_OPACITY } else { 1. };
         if locked_active {
-            let full_chars = line.graphemes(true).count() as f32;
-            if let Some(span) = (!m.demo())
+            if backing {
+                p.layer(
+                    rect(-8., -row.slot_h * 0.5, column_w + 16., row.slot_h),
+                    0.,
+                    BACKING_OPACITY,
+                )?;
+            }
+            let result = if let Some(span) = (!m.demo())
                 .then(|| m.media.verbatim_span(i, clock_f64))
                 .flatten()
             {
-                if clock < *start as f32
-                    || (span.utf16_start == 0 && span.utf16_len == 0 && clock - *start as f32 <= 0.2)
-                {
-                    p.lyrics_scaled(line, boxes.primary, full_chars, lyric_scale)?;
-                } else {
-                    p.lyrics_verbatim_scaled(line, boxes.primary, span, lyric_scale)?;
-                }
+                // 占位期间 span 为空，按未唱颜色绘制，避免首字前短暂整行闪亮。
+                p.lyrics_verbatim_scaled(line, boxes.primary, span, lyric_scale)
             } else {
-                // 纯行级 LRC（无逐字时间戳）整行清晰高亮，绝不做虚假匀速卡拉 OK 扫光。
-                p.lyrics_scaled(line, boxes.primary, full_chars, lyric_scale)?;
+                p.lyrics_scaled(
+                    line,
+                    boxes.primary,
+                    line.graphemes(true).count() as f32,
+                    lyric_scale,
+                )
+            };
+            if backing {
+                p.pop();
             }
+            result?;
             if let (Some(sub_line), Some(sub_rect)) = (extra, boxes.sub) {
                 p.lyric_sub_sharp_scaled(
                     sub_line,
                     sub_rect,
                     ink,
-                    0.72 * active_alpha * alpha,
+                    0.72 * active_alpha * alpha * gain,
                     lyric_scale,
                 )?;
             }
         } else {
-            p.faded_scaled(line, boxes.primary, row_opacity * alpha, blur, lyric_scale)?;
+            p.faded_scaled(
+                line,
+                boxes.primary,
+                row_opacity * alpha * gain,
+                blur,
+                lyric_scale,
+            )?;
             if let (Some(sub_line), Some(sub_rect)) = (extra, boxes.sub) {
                 p.faded_sub_scaled(
                     sub_line,
                     sub_rect,
-                    0.72 * row_opacity * alpha,
+                    0.72 * row_opacity * alpha * gain,
                     blur,
                     lyric_scale,
                 )?;

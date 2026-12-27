@@ -48,11 +48,17 @@ fn host_of_https(url: &str) -> String {
 }
 
 fn manual_options(plugin: &Plugin) -> ManualOptions {
-    ManualOptions {
+    let options = ManualOptions {
         web_url: plugin.web_url.clone(),
         web_host: host_of_https(&plugin.web_url),
         hint: plugin.web_hint.clone(),
         token_label: plugin.web_token_label.clone(),
+        ..Default::default()
+    };
+    if plugin.login_site().is_some() {
+        options.with_website_notice()
+    } else {
+        options
     }
 }
 
@@ -140,7 +146,7 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
         return true;
     }
     let entry = string(&a["webLoginAuthorizeUrl"]);
-    if web::origin(&entry).is_some() {
+    if a["webAuthorizationReady"] != false && web::origin(&entry).is_some() {
         p.entry = entry;
         p.methods.push(Method::Web);
     }
@@ -186,6 +192,9 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     }
     if a["cookie"] == true {
         p.methods.push(Method::Manual);
+    }
+    if p.entry.is_empty() && p.login_site().is_some() {
+        p.methods.push(Method::Website);
     }
     p.can_login = !p.methods.is_empty();
     true
@@ -244,6 +253,11 @@ pub(super) enum Body<'a> {
     },
     Credential {
         cookie: &'a str,
+    },
+    WebGrant {
+        cookie: &'a str,
+        authorization_url: &'a str,
+        plugin_id: &'a str,
     },
 }
 
@@ -376,8 +390,10 @@ fn authorize(
                 task,
                 plugin,
                 "cookie",
-                Body::Credential {
+                Body::WebGrant {
                     cookie: credential.as_str(),
+                    authorization_url: &plugin.entry,
+                    plugin_id: &plugin.package,
                 },
             )
             .map_err(str::to_owned)
@@ -420,6 +436,7 @@ pub struct SignIn {
     pub error: Option<String>,
     pub scanned: bool,
     pub busy: bool,
+    pub site_opened: bool,
 }
 
 impl SignIn {
@@ -430,6 +447,7 @@ impl SignIn {
             error: None,
             scanned: false,
             busy: false,
+            site_opened: false,
         }
     }
     pub fn origin(&self) -> Option<String> {
@@ -446,6 +464,7 @@ impl SignIn {
             && self.plugin.methods == p.methods
             && self.plugin.entry == p.entry
             && self.plugin.web_url == p.web_url
+            && self.plugin.player_origin == p.player_origin
     }
 }
 
@@ -469,8 +488,11 @@ impl Online {
             return;
         }
         self.cancel_login();
-        // 对齐原版 WPF ChooseInitialTab：优先网页授权页（展示已校验来源与手动回退），其次扫码，最后单方式直入。
-        if let Some(web_idx) = plugin.methods.iter().position(|m| matches!(m, Method::Web)) {
+        // 有授权回调时优先应用内授权。仅有官网和手动方式时先展示登录边界。
+        let website_only = plugin.methods.iter().all(|m| matches!(m, Method::Website | Method::Manual));
+        if let Some(web_idx) = plugin.methods.iter().position(|m| {
+            *m == Method::Web || (website_only && *m == Method::Website)
+        }) {
             let mut view = SignIn::new(plugin);
             view.method = Some(web_idx);
             self.sign_in = Some(view);
@@ -519,6 +541,13 @@ impl Online {
             return;
         };
         let method = plugin.methods[i].clone();
+        if method == Method::Website {
+            let mut view = SignIn::new(plugin);
+            view.method = Some(i);
+            self.sign_in = Some(view);
+            self.status.clear();
+            return;
+        }
         let keep_in_panel = matches!(method, Method::Qr(..) | Method::Web | Method::Local);
         if keep_in_panel {
             let mut view = SignIn::new(plugin.clone());

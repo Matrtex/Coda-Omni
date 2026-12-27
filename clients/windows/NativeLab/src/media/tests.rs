@@ -1,6 +1,8 @@
 // 用临时无声 PCM 文件验证逐批导入、切曲竞态和播放时钟，隔离正式应用曲库。
 
 use super::*;
+#[path = "burst_tests.rs"]
+mod burst_tests;
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
 #[path = "legacy_likes_tests.rs"]
@@ -170,6 +172,34 @@ fn rejects_oversized_lrc() {
     wait(&mut media, |m| !m.importing && m.lyrics_task.is_none());
     assert!(media.lyrics.is_empty());
     assert_eq!(media.tracks.len(), 1);
+}
+
+#[test]
+#[ignore = "仅用临时全零 WAV 验证真实音频时钟，需可用音频设备"]
+fn paused_steps_and_opening_toggles_drive_the_device_clock() {
+    use crate::model::{Action, Model};
+    let dir = Fixture::new();
+    let mut m = Model::new();
+    m.media.set_volume(0.);
+    m.media.import(vec![dir.wav("甲"), dir.wav("乙")]);
+    wait(&mut m.media, |media| !media.importing);
+    for delta in [1, -1, 1] {
+        m.click(Action::Step(delta));
+        assert!(m.playing() && m.media.player.is_some());
+        for _ in 0..21 {
+            m.click(Action::Toggle);
+        }
+        assert!(!m.playing());
+        wait(&mut m.media, |media| media.position_synced_at.is_some());
+        let paused = m.media.position;
+        std::thread::sleep(Duration::from_millis(150));
+        m.media.poll();
+        assert!(!m.playing() && m.media.position == paused);
+        m.click(Action::Toggle);
+        wait(&mut m.media, |media| media.position > paused + 0.1);
+        assert!(m.playing() && m.media.is_playback_started());
+        m.click(Action::Toggle);
+    }
 }
 
 #[test]

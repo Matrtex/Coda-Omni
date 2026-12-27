@@ -78,7 +78,7 @@ pub(super) fn parse(raw: &str) -> Option<Line> {
             return Some(Line {
                 begin,
                 end,
-                text: decoded,
+                text: decoded.trim_matches(super::padding).to_owned(),
                 ..Default::default()
             });
         }

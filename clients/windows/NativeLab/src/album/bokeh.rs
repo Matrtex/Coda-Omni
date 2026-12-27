@@ -68,7 +68,7 @@ impl Sample {
         for (y, row) in self.0.chunks_exact(n).enumerate() {
             let amount = if y * 100 >= n * 35 { 1.35 } else { 0.85 };
             for &[b, g, r] in row {
-                lum += (0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64) * amount;
+                lum += crate::paint::perceived_luma(r, g, b) * amount;
                 weight += amount;
             }
         }

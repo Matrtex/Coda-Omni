@@ -29,6 +29,7 @@ pub(super) struct QualityCatalog {
 #[derive(Default)]
 pub(super) struct QualityState {
     song_key: String,
+    lx: bool,
     context: (u64, u64, String),
     refresh_after: Option<Instant>,
     playback_fallback: Vec<QualityOption>,
@@ -40,6 +41,7 @@ pub(super) struct QualityState {
 
 impl QualityState {
     pub(super) fn clear(&mut self) {
+        self.lx = false;
         self.song_key.clear();
         self.context = (0, 0, String::new());
         self.refresh_after = None;
@@ -145,6 +147,13 @@ fn selectable_ids(options: &[QualityOption], supports_switch: bool) -> Vec<Strin
         .collect()
 }
 
+fn is_preview(root: &Value) -> bool {
+    root["status"] == "trial_only"
+        || root["audio"]["isTrial"] == true
+        || root["audio"]["isPreview"] == true
+        || root["isPreview"] == true
+}
+
 pub(super) fn ticket(root: &Value, port: u16, source: &str, quality: &str) -> Result<String> {
     let audio = &root["audio"];
     if root["sourceId"] != source
@@ -153,11 +162,7 @@ pub(super) fn ticket(root: &Value, port: u16, source: &str, quality: &str) -> Re
         return Err("该音乐源暂时无法播放");
     }
     let returned = string(&audio["quality"]);
-    if !quality.is_empty()
-        && (returned != quality.trim()
-            || root["status"] == "trial_only"
-            || audio["isTrial"] == true)
-    {
+    if !quality.is_empty() && (returned != quality.trim() || is_preview(root)) {
         return Err("当前曲目暂不支持所选音质");
     }
     let path = audio["proxiedUrl"].as_str().unwrap_or_default();
@@ -205,6 +210,10 @@ impl Online {
         self.quality_state.lyrics_settled_key = Some(song_key(song));
     }
 
+    pub fn starting_sources(&self) -> bool {
+        self.is_starting() || (self.plugins.is_empty() && self.group_active(Group::Sources))
+    }
+
     pub fn play(&mut self, song: Song, quality: &str) { self.resolve_song(song, quality, false); }
 
     /// 切歌时优先交付播放地址，音频确认后再顺序拉取歌词，避免串行插件阻塞起播。
@@ -225,7 +234,10 @@ impl Online {
             self.status = "该音源已停用或被移除".into();
             if switching {
                 self.quality_state.error = Some(self.status.clone());
-            } else if self.ready {
+            } else {
+                if !self.ready {
+                    self.status = "插件服务尚未就绪，请稍后重试".into();
+                }
                 self.quality_state.lyrics_settled_key = Some(active_key.clone());
                 self.quality_state.playback_error = Some((active_key, self.status.clone()));
             }
@@ -235,11 +247,13 @@ impl Online {
         self.playing_source.clone_from(&source_id);
         self.quality_state.song_key.clone_from(&active_key);
         let requested = quality.trim().to_string();
+        let has_player = self.player_target(&song).is_some();
+        let allow_lx = self.plugins.iter().any(|p| p.lx && p.enabled);
         let payload = song.request();
         let lyrics_request = payload.clone();
         let context = (self.plugin_ver, self.account_ver, source_id.clone());
         self.status = if switching { "正在切换音质…" } else { "" }.into();
-        self.submit(Group::Playback, move |task| {
+        let submitted = self.submit(Group::Playback, move |task| {
             let automatic = requested.is_empty();
             let root = match task.http.post_with_error_body(
                 "/api/playback/resolve",
@@ -248,11 +262,17 @@ impl Online {
                     "quality": requested,
                     "preferHighestAvailable": !switching,
                     "allowCrossSourceFallback": false,
+                    "allowLxFallback": allow_lx,
                     "allowQualityDowngrade": automatic || !switching
                 }),
             ) {
                 Ok(v) => v,
                 Err(e) => {
+                    let e = if has_player {
+                        format!("{e}，可在官方播放器中查看")
+                    } else {
+                        e
+                    };
                     crate::diag_log::log_warn(
                         "playback",
                         &format!("resolve failed source={} err={e}", song.source),
@@ -292,13 +312,11 @@ impl Online {
                     return Ok(());
                 }
             };
+            let lx = root["audio"]["lxSourceId"].is_string();
             let has_qualities = root["availableQualities"].is_array();
             let parsed_options = parse_options(&root, "availableQualities");
             let actual_quality = string(&root["audio"]["quality"]);
-            let trial = root["status"] == "trial_only"
-                || root["audio"]["isTrial"] == true
-                || root["audio"]["isPreview"] == true
-                || root["isPreview"] == true;
+            let trial = is_preview(&root);
             let resolved_cover = [
                 &root["song"]["cover"],
                 &root["song"]["coverUrl"],
@@ -318,6 +336,11 @@ impl Online {
                 if o.quality_state.song_key != key_for_audio {
                     return;
                 }
+                o.quality_state.lx = lx;
+                if !switching {
+                    o.current_preview = trial;
+                }
+                if lx { o.cancel(Group::Qualities); }
                 let mut song = song;
                 if song.cover.is_empty() && !resolved_cover.is_empty() {
                     song.cover = resolved_cover;
@@ -325,10 +348,13 @@ impl Online {
                 if !switching && !actual_quality.is_empty() {
                     o.current_quality_id.clone_from(&actual_quality);
                 }
-                if !switching || (has_qualities && !parsed_options.is_empty()) {
+                let dynamic = o.quality_state.is_fresh(&key_for_audio, &ctx_for_audio);
+                if (lx || !dynamic) && (!switching || (has_qualities && !parsed_options.is_empty())) {
                     o.apply_fallback_qualities(parsed_options, ctx_for_audio);
                 }
-                o.status = if trial {
+                o.status = if trial && has_player {
+                    "当前仅试听，整曲请在官方播放器中确认订阅与可用性"
+                } else if trial {
                     "平台提供的是试听片段"
                 } else {
                     ""
@@ -341,12 +367,21 @@ impl Online {
                     lrc: o.lyrics.take().unwrap_or_default(),
                     quality: actual_quality,
                     is_preview: trial,
+                    lx,
                 });
                 if !switching {
                     o.fetch_lyrics(key_for_audio, lyrics_request);
                 }
             })
         });
+        if !submitted {
+            let error = "无法提交播放请求，请稍后重试".to_owned();
+            if switching {
+                self.quality_state.error = Some(error);
+            } else {
+                self.quality_state.playback_error = Some((self.quality_state.song_key.clone(), error));
+            }
+        }
     }
 
     /// 歌词解析使用独立 Group::Lyrics 通道，避免慢速歌词上游阻塞起播与切歌；无论有词、空词或失败都显式结算当前曲目键。
@@ -387,7 +422,11 @@ impl Online {
         options: Vec<QualityOption>,
         context: (u64, u64, String),
     ) {
-        let supports = options.iter().any(|q| q.available && q.selectable);
+        // 起播响应只有静态档位，不得抢在单曲查询前开放已禁用的音质切换。
+        let fixed = !self.quality_state.lx && self.plugins.iter().any(|p| {
+            p.id == context.2 && p.enabled && !p.lx && p.fixed_quality
+        });
+        let supports = !fixed && options.iter().any(|q| q.available && q.selectable);
         self.quality_state.playback_fallback = options.clone();
         self.quality_state.context = context;
         self.quality_options = options;
@@ -407,7 +446,7 @@ impl Online {
         }
         let key = song_key(&song);
         let context = (self.plugin_ver, self.account_ver, song.source.clone());
-        if self.quality_state.is_fresh(&key, &context) {
+        if (self.quality_state.lx && self.quality_state.song_key == key) || self.quality_state.is_fresh(&key, &context) {
             return;
         }
         let payload = song.request();
@@ -474,13 +513,13 @@ impl Online {
         self.quality_options.clear();
         self.supports_quality_switch = false;
         self.current_quality_id.clear();
+        self.current_preview = false;
         self.quality_state.clear();
     }
 
     pub fn take_playback(&mut self) -> Option<Playback> {
         self.playback.take()
     }
-
     pub fn take_lyrics(&mut self) -> Option<String> {
         if self.resolved && self.playback.is_none() {
             self.lyrics.take()
@@ -491,88 +530,5 @@ impl Online {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quality_prefers_dynamic_then_profile_and_hides_when_unsupported() {
-        let dynamic = json!({
-            "sourceName": "模拟源",
-            "qualities": [
-                {"id": " hires ", "label": "Hi-Res"},
-                {"id": "hires", "label": "重复"},
-                {"id": "lossless", "label": "无损", "selectable": false}
-            ],
-            "profile": {"qualities": [{"id": "standard", "label": "标准"}]}
-        });
-        let c = parse_catalog(&dynamic);
-        assert!(c.supports_switch);
-        assert_eq!(c.options.len(), 2);
-        assert_eq!(c.options[0].id, "hires");
-        assert_eq!(selectable_ids(&c.options, c.supports_switch), ["hires"]);
-
-        let profile_only = json!({
-            "profile": {"qualities": [{"id": "standard", "label": "标准"}]}
-        });
-        let c2 = parse_catalog(&profile_only);
-        assert!(c2.supports_switch);
-        assert_eq!(
-            selectable_ids(&c2.options, c2.supports_switch),
-            ["standard"]
-        );
-
-        let disabled = json!({
-            "supportsQualitySwitch": false,
-            "qualities": [{"id": "lossless", "label": "无损"}]
-        });
-        let c3 = parse_catalog(&disabled);
-        assert!(!c3.supports_switch);
-        assert!(selectable_ids(&c3.options, c3.supports_switch).is_empty());
-
-        let empty = json!({"qualities": []});
-        let c4 = parse_catalog(&empty);
-        assert!(!c4.supports_switch && c4.options.is_empty());
-    }
-
-    #[test]
-    fn quality_cache_respects_ttl_and_context_invalidation() {
-        let mut o = Online {
-            playing_source: "src".into(),
-            ..Default::default()
-        };
-        let song = Song {
-            source: "src".into(),
-            id: "1".into(),
-            ..Default::default()
-        };
-        let key = song_key(&song);
-        let ctx = (o.plugin_ver, o.account_ver, "src".to_string());
-        o.quality_state.song_key.clone_from(&key);
-        o.apply_quality_catalog(
-            parse_catalog(&json!({"qualities":[{"id":"lossless"}]})),
-            ctx.clone(),
-        );
-        assert!(o.quality_state.is_fresh(&key, &ctx));
-        assert_eq!(o.qualities, ["lossless"]);
-        o.quality_state.invalidate_cache();
-        assert!(!o.quality_state.is_fresh(&key, &ctx));
-        // 插件明确撤回档位后应清空菜单。
-        o.apply_quality_catalog(parse_catalog(&json!({"qualities":[]})), ctx);
-        assert!(o.qualities.is_empty() && !o.supports_quality_switch);
-    }
-
-    #[test]
-    fn proxy_and_quality_must_match_request() {
-        let mut row = json!({"sourceId":"test","status":"playable","audio":{
-            "quality":" lossless ","proxiedUrl":"/api/proxy/audio?ticket=0123456789abcdef0123456789abcdef"
-        }});
-        assert!(ticket(&row, 56000, "test", "lossless").is_ok());
-        assert!(ticket(&row, 56000, "other", "lossless").is_err());
-        assert!(ticket(&row, 56000, "test", "higher").is_err());
-        row["status"] = json!("trial_only");
-        assert!(ticket(&row, 56000, "test", "lossless").is_err());
-        assert!(ticket(&row, 56000, "test", "").is_ok());
-        row["audio"]["proxiedUrl"] = json!("http://example.invalid/audio");
-        assert!(ticket(&row, 56000, "test", "").is_err());
-    }
-}
+#[path = "quality_tests.rs"]
+mod tests;

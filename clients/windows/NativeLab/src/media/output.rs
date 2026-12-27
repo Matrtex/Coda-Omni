@@ -17,18 +17,20 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 const NO_SEEK: u64 = u64::MAX;
 
 pub(super) enum Output {
-    Native(Player, Option<String>),
+    Native(Player, Option<String>, Option<Instant>),
     Windows(SystemPlayer),
 }
 
 impl Output {
     pub fn open(source: &str) -> Option<Self> {
-        Player::open(source, 0.)
-            .map(|player| Self::Native(player, valid_ticket(source).then(|| source.to_owned())))
+        let mut player = Player::prepare(source, 0.)?;
+        let deadline = (!player.try_start()).then(|| Instant::now() + Duration::from_secs(2));
+        let ticket = valid_ticket(source).then(|| source.to_owned());
+        Some(Self::Native(player, ticket, deadline))
     }
 
     pub fn fallback(self, path: &Path) -> Option<Self> {
-        let Self::Native(_, ticket) = self else {
+        let Self::Native(_, ticket, _) = self else {
             return None;
         };
         Self::system(path, ticket.as_deref())
@@ -41,10 +43,20 @@ impl Output {
         SystemPlayer::open(path, ticket).map(Self::Windows)
     }
 
-    pub fn snapshot(&mut self) -> Snapshot {
+    /// None 仅表示一直无法分配解码线程。切歌直接销毁待启动句柄，旧请求不会排队补播。
+    pub fn snapshot(&mut self) -> Option<Snapshot> {
         match self {
-            Self::Native(p, _) => p.snapshot(),
-            Self::Windows(p) => p.snapshot(),
+            Self::Native(p, _, deadline) => {
+                if let Some(until) = *deadline {
+                    if p.try_start() {
+                        *deadline = None;
+                    } else if Instant::now() >= until {
+                        return None;
+                    }
+                }
+                Some(p.snapshot())
+            }
+            Self::Windows(p) => Some(p.snapshot()),
         }
     }
 
@@ -54,21 +66,21 @@ impl Output {
         }
         let clamped = volume.clamp(0., 1.);
         match self {
-            Self::Native(p, _) => p.set_volume(clamped),
+            Self::Native(p, ..) => p.set_volume(clamped),
             Self::Windows(p) => p.set_volume(clamped),
         }
     }
 
     pub fn set_paused(&mut self, paused: bool) {
         match self {
-            Self::Native(p, _) => p.set_paused(paused),
+            Self::Native(p, ..) => p.set_paused(paused),
             Self::Windows(p) => p.set_paused(paused),
         }
     }
 
     pub fn seek(&mut self, millis: u64) {
         match self {
-            Self::Native(p, _) => p.seek(millis),
+            Self::Native(p, ..) => p.seek(millis),
             Self::Windows(p) => p.seek(millis),
         }
     }
@@ -351,6 +363,136 @@ fn run_system_worker(shared: &Arc<SystemShared>, path: &Path, ticket: Option<&st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::PlayMode;
+    use crate::model::{Action, Model};
+
+    fn opening_track() -> (Model, Arc<SystemShared>) {
+        let mut m = Model::new();
+        for id in ["first", "second"] {
+            let mut song = crate::online::Song::default();
+            song.id = id.into();
+            song.source = "demo".into();
+            let i = m.prepare_catalog_song(song);
+            m.media.enqueue(i);
+        }
+        m.click(Action::Step(1));
+        assert_eq!(m.media.take_pending_stream(), Some(1));
+        let shared = Arc::new(SystemShared::new());
+        m.media.player = Some(Output::Windows(SystemPlayer { shared: shared.clone() }));
+        (m, shared)
+    }
+
+    #[test]
+    fn shuffle_only_commits_ready_outputs_and_retraces_natural_end() {
+        use crate::shell::Cmd;
+        let mut m = Model::new();
+        for id in ["a", "b", "c", "d", "e"] {
+            let mut song = crate::online::Song::default();
+            song.source = "demo".into();
+            song.id = id.into();
+            let i = m.prepare_catalog_song(song);
+            m.media.enqueue(i);
+        }
+        let open = |m: &mut Model| {
+            assert_eq!(m.media.take_pending_stream(), Some(m.index()));
+            let shared = Arc::new(SystemShared::new());
+            m.media.player = Some(Output::Windows(SystemPlayer { shared: shared.clone() }));
+            shared
+        };
+        let ready = |m: &mut Model| {
+            let shared = open(m);
+            shared.state.store(READY, Ordering::Release);
+            m.media.poll();
+            assert!(m.media.is_playback_started());
+            shared
+        };
+        m.media.toggle_shuffle();
+        m.command(Cmd::QueuePlay(3));
+        let first = ready(&mut m);
+        m.command(Cmd::QueuePlay(1));
+        let skipped = open(&mut m);
+        m.command(Cmd::QueuePlay(4));
+        assert!(first.stopped.load(Ordering::Acquire) && skipped.stopped.load(Ordering::Acquire));
+        skipped.state.store(READY, Ordering::Release);
+        first.state.store(ENDED, Ordering::Release);
+        m.media.poll();
+        assert_eq!(m.index(), 4);
+        assert_eq!(m.media.history, [3]);
+        skipped.state.store(FAILED, Ordering::Release);
+        m.media.poll();
+        assert!(m.media.shuffle.failures().is_empty() && m.media.take_terminal_failure().is_none());
+        ready(&mut m);
+        m.click(Action::Step(-1));
+        assert_eq!(m.index(), 3);
+        let replay = ready(&mut m);
+        replay.state.store(ENDED, Ordering::Release);
+        m.media.poll();
+        assert_eq!(m.index(), 4);
+        let last = ready(&mut m);
+        last.state.store(ENDED, Ordering::Release);
+        m.media.poll();
+        assert_ne!(m.index(), 4);
+        m.click(Action::Step(-1));
+        assert_eq!(m.index(), 4);
+        assert_eq!(m.media.history, [4, 3]);
+    }
+
+    #[test]
+    fn opening_and_ready_output_obey_last_toggle_without_starting_history_early() {
+        let (mut m, shared) = opening_track();
+        for n in 0..101 {
+            m.click(Action::Toggle);
+            assert_eq!(m.playing(), n % 2 == 1);
+            assert_eq!(shared.paused.load(Ordering::Acquire), !m.playing());
+        }
+        shared.state.store(READY, Ordering::Release);
+        m.media.poll();
+        assert!(!m.playing() && !m.media.is_playback_started() && m.media.history.is_empty());
+        m.click(Action::Toggle);
+        m.media.poll();
+        assert!(m.playing() && m.media.is_playback_started());
+        assert!(!shared.paused.load(Ordering::Acquire));
+        assert_eq!(m.media.history, [1]);
+        m.click(Action::Toggle);
+        assert!(!m.playing() && shared.paused.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn paused_open_failure_never_restarts_via_cache_or_auto_skip() {
+        for cached in [false, true] {
+            let (mut m, shared) = opening_track();
+            m.media.cached_playback = cached.then(|| (1, "cache".into()));
+            m.click(Action::Toggle);
+            shared.state.store(FAILED, Ordering::Release);
+            m.tick(0.01);
+            assert!(!m.playing() && m.media.player.is_none());
+            assert!(m.shell.resolve.is_none() && m.shell.auto_skip.pending.is_none());
+            assert!(shared.stopped.load(Ordering::Acquire));
+            m.click(Action::Toggle);
+            assert!(m.media.has_pending_stream() && m.playing());
+        }
+    }
+
+    #[test]
+    fn only_unpaused_end_advances_and_sequence_stops_at_tail() {
+        for (mode, paused, target) in [
+            (PlayMode::RepeatAll, false, Some(0)),
+            (PlayMode::RepeatOne, false, Some(1)),
+            (PlayMode::Sequence, false, None),
+            (PlayMode::RepeatAll, true, None),
+        ] {
+            let (mut m, shared) = opening_track();
+            m.media.mode = mode;
+            if paused {
+                m.click(Action::Toggle);
+            }
+            shared.state.store(ENDED, Ordering::Release);
+            m.media.poll();
+            assert_eq!(m.playing(), target.is_some());
+            assert_eq!(m.media.take_pending_stream(), target);
+            assert!(shared.stopped.load(Ordering::Acquire));
+        }
+    }
 
     #[test]
     fn system_player_handle_drop_is_non_blocking_atomic_flip() {

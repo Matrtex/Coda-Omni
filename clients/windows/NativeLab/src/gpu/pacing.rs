@@ -5,8 +5,7 @@ use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::WaitForSingleObject,
     UI::WindowsAndMessaging::{
-        MsgWaitForMultipleObjectsEx, MWMO_INPUTAVAILABLE, QS_ALLINPUT, QS_MOUSEMOVE, QS_TIMER,
-        QUEUE_STATUS_FLAGS,
+        MsgWaitForMultipleObjectsEx, MWMO_INPUTAVAILABLE, QS_ALLINPUT, QS_TIMER, QUEUE_STATUS_FLAGS,
     },
 };
 
@@ -169,18 +168,20 @@ pub fn frame_remaining_ms(last_present: Instant, min_ms: u32) -> u32 {
     rem.as_micros().div_ceil(1000).min(u128::from(min_ms)) as u32
 }
 
-/// 可被离散输入唤醒的短等待，屏蔽高频鼠标移动与定时器以免空转惊群。
+// 动画期间主定时器停用。若等待时排除鼠标移动，长时间无消息时 Windows 可能把仍在泵消息的窗口判为挂起。
+const PACING_WAKE_MASK: QUEUE_STATUS_FLAGS = QUEUE_STATUS_FLAGS(QS_ALLINPUT.0 & !QS_TIMER.0);
+
+/// 接受完整输入唤醒，提前醒来时由 FramePacer::pending_wait 继续约束呈帧截止时间。
 pub fn wait_pacing(remaining: Duration) {
     let ms = remaining.as_micros().div_ceil(1000);
     if ms == 0 {
         return;
     }
-    let wake_mask = QUEUE_STATUS_FLAGS(QS_ALLINPUT.0 & !(QS_MOUSEMOVE.0 | QS_TIMER.0));
     unsafe {
         let _ = MsgWaitForMultipleObjectsEx(
             None,
             ms.min(u128::from(u32::MAX - 1)) as u32,
-            wake_mask,
+            PACING_WAKE_MASK,
             MWMO_INPUTAVAILABLE,
         );
     }
@@ -278,7 +279,9 @@ impl FramePacer {
 
     /// 兜底节流生效且尚未到达绝对截止时刻时返回剩余等待时长，离散消息可更新输入但不得提前放行呈帧。
     pub fn pending_wait(&self, now: Instant) -> Option<Duration> {
-        self.deadline.and_then(|d| d.checked_duration_since(now)).filter(|d| !d.is_zero())
+        self.deadline
+            .and_then(|d| d.checked_duration_since(now))
+            .filter(|d| !d.is_zero())
     }
 
     /// 结算本帧结果（高刷默认入口）：返回需要补足的等待时长，`None` 表示健康 VSync 路径零额外睡眠。
@@ -329,7 +332,9 @@ impl FramePacer {
             return self.schedule_with_period(frame_start, now, LOW_RATE_PERIOD);
         }
         self.low_rate = false;
-        let interval = self.last_present.map(|prev| now.saturating_duration_since(prev));
+        let interval = self
+            .last_present
+            .map(|prev| now.saturating_duration_since(prev));
         let frame_elapsed = now.saturating_duration_since(frame_start);
         self.last_present = Some(now);
 

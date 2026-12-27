@@ -1,4 +1,4 @@
-// 在线音轨本地 LRU 缓存命中、损坏自愈回退、云端收藏回写反馈与离线诊断导出通知协同。
+// 在线音轨本地 LRU 缓存命中、损坏自愈回退、离线诊断导出通知协同。
 use crate::{model::Model, online::Song};
 
 impl Model {
@@ -21,6 +21,7 @@ impl Model {
         {
             return false;
         }
+        self.online.current_preview = false;
         self.online.current_quality_id = quality;
         self.shell.current = Some((i, song.clone()));
         self.shell.pending_cache = None;
@@ -32,7 +33,7 @@ impl Model {
         true
     }
 
-    /// 轮询缓存自愈回退、起播就绪后台写入缓存、云端收藏回写反馈及诊断日志导出提示。
+    /// 轮询缓存自愈回退、起播就绪后台写入缓存、诊断日志导出提示。
     pub(super) fn poll_cache_and_ops(&mut self) -> bool {
         let mut dirty = false;
         if let Some((idx, cache_key)) = self.media.take_cached_fallback() {
@@ -43,7 +44,7 @@ impl Model {
                 "audio-cache",
                 "cached track missing or corrupt; evicted and falling back to online stream",
             );
-            if idx == self.index() && self.media.queue.contains(&idx) {
+            if idx == self.index() && self.media.waiting_for_stream() && self.media.queue.contains(&idx) {
                 if let Some(song) = self.shell.streams.get(&idx).cloned() {
                     self.shell.resolve = Some((idx, None));
                     let preferred = self
@@ -56,15 +57,6 @@ impl Model {
                     dirty = true;
                 }
             }
-        }
-        if let Some(fb) = self.online.take_like_feedback() {
-            // 仅当远端插件显式拒绝（而非不支持）且本地状态仍与本次乐观切换一致时自动回滚并轻提示。
-            if self.media.favorites.contains(&fb.track_id) == fb.attempted_liked {
-                self.media.toggle_favorite(fb.track_id);
-            }
-            self.shell
-                .notice(format!("云端收藏同步失败：{}", fb.message));
-            dirty = true;
         }
         if let Some(notice) = self.online.take_diag_notice() {
             self.shell.notice(notice);

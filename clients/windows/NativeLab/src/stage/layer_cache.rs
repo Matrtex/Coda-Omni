@@ -106,7 +106,7 @@ pub(super) fn stage_static_key(
     if let Some(t) = m.media.tracks.get(id) {
         t.album.hash(&mut hasher);
     }
-    m.media.favorites.contains(&id).hash(&mut hasher);
+    m.favorite_checked(id).hash(&mut hasher);
     (m.media.sleep_left() > 0).hash(&mut hasher);
     hasher.finish()
 }

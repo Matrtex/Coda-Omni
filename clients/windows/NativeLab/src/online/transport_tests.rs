@@ -73,6 +73,13 @@ fn http_404_unavailable_preserves_real_reason_while_missing_route_keeps_fallback
     );
     let qq_auth_unavail = r#"{"status":"unavailable","reason":"unavailable","loggedIn":true,"message":"QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限"}"#.as_bytes();
     assert!(extract_playback_error_message(qq_auth_unavail).is_none());
+    for (reason, expected) in [
+        ("quality_unsupported", "当前曲目暂不支持所选音质"),
+        ("drm_protected", "该曲目受数字版权保护，暂无法播放"),
+    ] {
+        let body = json!({"status":"unavailable","reason":reason,"message":"原始异常"}).to_string();
+        assert_eq!(extract_playback_error_message(body.as_bytes()).as_deref(), Some(expected));
+    }
     let timeout_unavail = r#"{"status":"unavailable","reason":"network_error","loggedIn":true}"#.as_bytes();
     assert_eq!(
         extract_playback_error_message(timeout_unavail).as_deref(),

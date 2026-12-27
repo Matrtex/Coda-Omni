@@ -32,7 +32,7 @@ pub(super) struct TrackMenuItem {
 }
 
 pub(super) fn track_menu_entries(m: &Model, i: usize) -> Vec<Option<TrackMenuItem>> {
-    let liked = m.media.favorites.contains(&i);
+    let liked = m.favorite_checked(i);
     let mut entries = vec![
         Some(TrackMenuItem {
             label: "立即播放",
@@ -83,6 +83,14 @@ pub(super) fn track_menu_entries(m: &Model, i: usize) -> Vec<Option<TrackMenuIte
             tone: TrackItemTone::Normal,
         }),
     ];
+    if m.player_url(i).is_some() {
+        entries.insert(1, Some(TrackMenuItem {
+            label: "打开官方播放器",
+            glyph: "\u{e8a7}",
+            cmd: Cmd::OpenPlayer(i),
+            tone: TrackItemTone::Normal,
+        }));
+    }
     if let Page::Playlist(pl) = m.page {
         entries.push(Some(TrackMenuItem {
             label: "从歌单移除",
@@ -350,6 +358,8 @@ pub(super) fn render_confirm_body(
 ) -> Result<()> {
     let (info, cmd) = match panel {
         Panel::Delete(i) => ("只移除歌单，保留本地音乐文件。", Cmd::Delete(i)),
+        Panel::RemovePlugin(i) if m.shell.remove_target.as_ref().is_some_and(|(_, lx)| *lx) =>
+            ("将移除本机保存的 LX 脚本，原始文件会保留。", Cmd::Uninstall(i)),
         Panel::RemovePlugin(i) => ("卸载后将无法继续使用此插件。", Cmd::Uninstall(i)),
         _ => return Ok(()),
     };

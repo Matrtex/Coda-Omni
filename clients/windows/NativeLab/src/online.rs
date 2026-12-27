@@ -11,6 +11,7 @@ mod content;
 mod discovery;
 mod engine;
 mod likes;
+mod lx;
 mod local_auth;
 mod ops;
 mod pages;
@@ -26,8 +27,10 @@ mod session;
 mod snapshot;
 mod transport;
 mod updates;
+mod web_player;
 
 pub use artwork::CoverSize;
+pub(crate) use ops::LikeResult;
 pub use pages::DetailSnapshot;
 pub(crate) use priority::merge_active_order;
 pub use priority::sort_plugins_by_priority;
@@ -54,6 +57,8 @@ pub struct Plugin {
     pub membership: String,
     pub vip: bool,
     pub levels: Vec<QualityOption>,
+    pub(crate) player_origin: Option<String>,
+    fixed_quality: bool,
     pub avatar: String,
     pub description: String,
     pub icon: String,
@@ -89,6 +94,8 @@ impl Default for Plugin {
             membership: String::new(),
             vip: false,
             levels: Vec::new(),
+            player_origin: None,
+            fixed_quality: false,
             avatar: String::new(),
             description: String::new(),
             icon: String::new(),
@@ -322,6 +329,9 @@ impl Online {
         self.images.revision().hash(h);
         self.selected.hash(h);
         self.status.hash(h);
+        self.sign_in.as_ref().map(|v| (v.method, v.site_opened, &v.error, v.busy)).hash(h);
+        self.current_preview.hash(h);
+        self.lx_status.hash(h);
         self.hub.hash(h);
         self.explore_topic.hash(h);
         self.explore_seed.hash(h);
@@ -369,6 +379,7 @@ pub struct Playback {
     pub lrc: String,
     pub quality: String,
     pub is_preview: bool,
+    pub lx: bool,
 }
 
 #[derive(Default)]
@@ -389,6 +400,7 @@ pub struct Online {
     pub likes: likes::Likes,
     pub release: release::Release,
     pub status: String,
+    pub lx_status: String,
     pub plugins: Vec<Plugin>,
     pub catalog: Vec<Plugin>,
     pub accepted: bool,
@@ -420,6 +432,7 @@ pub struct Online {
     pub quality_options: Vec<QualityOption>,
     pub supports_quality_switch: bool,
     pub current_quality_id: String,
+    pub current_preview: bool,
     pub page_total: Option<usize>,
     quality_state: quality::QualityState,
     search_cache: cache::SearchCache,
@@ -485,4 +498,4 @@ fn array(v: &Value) -> impl Iterator<Item = &Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -416,7 +416,7 @@ impl Scene {
                     0.42,
                 )?;
             } else {
-                let liked = m.media.favorites.contains(&selected);
+                let liked = m.favorite_checked(selected);
                 circle_button(
                     p,
                     m,

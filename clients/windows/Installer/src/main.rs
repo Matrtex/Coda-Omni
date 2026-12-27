@@ -6,10 +6,13 @@ mod paths;
 mod payload;
 mod registration;
 mod shell;
+mod shutdown;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_migration;
+#[cfg(test)]
+mod tests_running;
 mod transaction;
 mod wizard;
 use anyhow::{bail, ensure, Context, Result};
@@ -98,6 +101,7 @@ fn run(options: Options) -> Result<ExitCode> {
     };
     let request = Request {
         target,
+        interactive: !options.silent,
         uninstall,
         restart: options.restart || (!options.silent && !uninstall),
         links: shell::Links {

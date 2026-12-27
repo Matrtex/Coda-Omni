@@ -206,23 +206,43 @@ pub fn is_locked(error: &anyhow::Error) -> bool {
         cause
             .downcast_ref::<std::io::Error>()
             .is_some_and(|e| matches!(e.raw_os_error(), Some(32 | 33)))
+            || cause
+                .downcast_ref::<windows::core::Error>()
+                .is_some_and(|e| matches!(e.code().0 as u32, 0x80070020 | 0x80070021))
     })
 }
 
 pub fn wait_for_exit_until(path: &Path, until: Instant) -> Result<()> {
-    // 应用内热更新会自行退出。仅检查对应文件能否独占打开，不枚举、终止或向其他进程发送消息。
+    reserve(path, until, false, None).map(drop)
+}
+
+// 同卷改名需允许删除共享，但在桥接及其他依赖就绪前不得再次映射主程序。
+pub fn reserve(
+    path: &Path,
+    until: Instant,
+    rename: bool,
+    expected: Option<&str>,
+) -> Result<Option<File>> {
+    let mut requests = crate::shutdown::ExitRequests::default();
     loop {
         use std::os::windows::fs::OpenOptionsExt;
         match File::options()
             .read(true)
             .write(true)
-            .share_mode(0)
+            .share_mode(if rename {
+                windows::Win32::Storage::FileSystem::FILE_SHARE_DELETE.0
+            } else {
+                0
+            })
             .custom_flags(windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(path)
         {
-            Ok(_) => return Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Ok(file) => return Ok(Some(file)),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) && Instant::now() < until => {
+                if let Some(digest) = expected {
+                    requests.request(path, digest);
+                }
                 thread::sleep(
                     until
                         .saturating_duration_since(Instant::now())
@@ -232,7 +252,7 @@ pub fn wait_for_exit_until(path: &Path, until: Instant) -> Result<()> {
             Err(e) => {
                 return Err(e).with_context(|| {
                     format!(
-                        "请退出 {} 后重试，文件被占用或不可写：{}",
+                        "请从托盘退出 {}，关闭占用程序后重试。文件被占用或不可写：{}",
                         crate::PRODUCT,
                         path.display()
                     )

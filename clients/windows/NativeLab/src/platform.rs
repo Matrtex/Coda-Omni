@@ -10,6 +10,7 @@ pub const TRAY: u32 = WM_APP + 5;
 pub const CLOSE: u32 = WM_APP + 6;
 pub const MENU: u32 = WM_APP + 7;
 pub const RESTORE_TRAY: u32 = WM_APP + 8;
+pub const DIALOG_EDIT_ID: i32 = 101;
 pub fn taskbar_created() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
@@ -21,26 +22,23 @@ pub mod cursor;
 mod picker;
 mod search;
 use picker::pick;
+use search::field_geometry;
+#[cfg(test)]
+use search::search_geometry;
 thread_local! {pub static STAGE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 thread_local! { static FIELD_LIGHT:std::cell::Cell<bool>=const{std::cell::Cell::new(true)}; }
+fn field_colors() -> (COLORREF, COLORREF) {
+    let palette = crate::wall::hub::SearchHubPalette::for_theme(FIELD_LIGHT.get());
+    let bgr = |rgb: u32| COLORREF(rgb.swap_bytes() >> 8);
+    (bgr(palette.text_primary.0), bgr(palette.input_bg.0))
+}
 pub unsafe fn edit_brush(w: WPARAM) -> LRESULT {
     let dc = HDC(w.0 as *mut _);
-    let (ink, bg) = if FIELD_LIGHT.get() {
-        (0x181514, 0xffffff)
-    } else {
-        (0xffffff, 0x181312)
-    };
-    SetTextColor(dc, COLORREF(ink));
-    SetBkColor(dc, COLORREF(bg));
-    SetDCBrushColor(dc, COLORREF(bg));
+    let (ink, bg) = field_colors();
+    SetTextColor(dc, ink);
+    SetBkColor(dc, bg);
+    SetDCBrushColor(dc, bg);
     LRESULT(GetStockObject(DC_BRUSH).0 as isize)
-}
-fn search_geometry(width: i32, dpi: i32, inset: i32) -> [i32; 4] {
-    let scale = dpi.max(96) as f32 / 96.;
-    let r = crate::wall::hub::search_input_rect((width - 2 * inset) as f32 / scale);
-    let [x, y, w, h] = [r.left, r.top + 5., r.right - r.left, r.bottom - r.top - 9.]
-        .map(|x| (x * scale).round() as i32);
-    [x + inset, y + inset, w, h]
 }
 unsafe fn margin(hwnd: HWND) -> i32 {
     if CUSTOM.get() && !IsZoomed(hwnd).as_bool() {
@@ -146,15 +144,9 @@ impl Host {
         self.field = None;
         let mut r = RECT::default();
         GetClientRect(self.hwnd, &mut r)?;
-        let scale = GetDpiForWindow(self.hwnd) as i32;
-        let width = 442 * scale / 96;
-        let h = 35 * scale / 96;
+        let scale = GetDpiForWindow(self.hwnd).max(96) as i32;
         FIELD_LIGHT.set(m.light);
-        let [x, y, width, h] = if kind == Edit::Search {
-            search_geometry(r.right, scale, margin(self.hwnd))
-        } else {
-            [(r.right - width) / 2, (r.bottom - h) / 2, width, h]
-        };
+        let [x, y, width, h] = field_geometry(kind, r, scale, margin(self.hwnd));
         let proxy;
         let initial = match kind {
             Edit::Search => &m.shell.query,
@@ -164,14 +156,10 @@ impl Host {
                 proxy = m.online.proxy.address();
                 &proxy
             }
-            Edit::Create | Edit::Note(_) => "",
+            Edit::Create | Edit::Note(_) | Edit::LxUrl => "",
         };
         // 无重定向窗口中的系统编辑框用分层子窗口呈现，保留系统选区和输入法。
-        let mut style = if kind == Edit::Search {
-            WINDOW_EX_STYLE::default()
-        } else {
-            WS_EX_CLIENTEDGE
-        };
+        let mut style = WINDOW_EX_STYLE::default();
         if CUSTOM.get() {
             style |= WS_EX_LAYERED;
         }
@@ -185,7 +173,7 @@ impl Host {
             width,
             h,
             Some(self.hwnd),
-            None,
+            (kind != Edit::Search).then_some(HMENU(DIALOG_EDIT_ID as usize as *mut _)),
             None,
             None,
         )?;
@@ -289,11 +277,29 @@ impl Host {
         } else if field.kind == Edit::Search {
             let (x, y) = point();
             return self.handle_search_click(x, y, m);
+        } else {
+            let (x, y) = point();
+            if m.hit(x, y) == Some(Action::Theme) {
+                return false;
+            }
+            // 原生文字区之外的圆角和留白也属于输入框，点击只恢复焦点。
+            let mut client = RECT::default();
+            if GetClientRect(hwnd, &mut client).is_ok() {
+                let dip = 96. / GetDpiForWindow(hwnd).max(96) as f32;
+                let inset = 2 * margin(hwnd);
+                let size = |px| (px - inset) as f32 * dip;
+                let pill = crate::panel::input_pill(size(client.right), size(client.bottom));
+                if crate::paint::inside(pill, x, y) {
+                    let _ = SetFocus(Some(field.hwnd));
+                    return true;
+                }
+            }
         }
         m.mosaic.set_draft_empty(None);
         m.mosaic.suggest.clear();
         self.field = None;
         m.shell.edit = None;
+        m.shell.edit_focused = false;
         let _ = SetFocus(Some(self.hwnd));
         true
     }
@@ -326,14 +332,21 @@ impl Host {
     }
     pub unsafe fn sync(&mut self, m: &mut Model) {
         STAGE.set(m.stage.open || m.shell.panel.is_some());
+        let open = |url: &str| {
+            let target = HSTRING::from(url);
+            ShellExecuteW(Some(self.hwnd), w!("open"), &target, None, None, SW_SHOWNORMAL).0 as isize > 32
+        };
         match m.shell.pending.take() {
-            Some(c @ (Cmd::Files | Cmd::Migrate | Cmd::Folder | Cmd::PluginFile)) => {
+            Some(c @ (Cmd::Files | Cmd::Migrate | Cmd::Folder | Cmd::PluginFile | Cmd::LxFile)) => {
                 match pick(self.hwnd, c) {
                     Ok(files) if c == Cmd::Migrate => {
                         if let Some(path) = files.into_iter().next() {
                             m.media.migrate_legacy(path);
                         }
                     }
+                    Ok(files) if c == Cmd::LxFile && files.iter().any(|p| {
+                        !p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("js"))
+                    }) => m.shell.notice("请选择 .js 格式的洛雪脚本"),
                     Ok(files) => m.import_paths(files),
                     Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => {
                         m.shell.notice("无法读取所选路径")
@@ -369,16 +382,16 @@ impl Host {
                     }
                 }
             }
+            Some(Cmd::OpenLoginSite) if m.shell.panel == Some(Panel::Qr) && !m.shell.leaving => {
+                m.online.open_login_site(open);
+            }
+            Some(Cmd::OpenPlayer(i)) => {
+                if !m.player_url(i).as_deref().is_some_and(open) {
+                    m.shell.notice("无法打开官方播放器，请检查插件状态和默认浏览器");
+                }
+            }
             Some(Cmd::ReleaseNotes) => {
-                let result = ShellExecuteW(
-                    Some(self.hwnd),
-                    w!("open"),
-                    w!("https://github.com/Matrtex/Coda-Omni/releases"),
-                    None,
-                    None,
-                    SW_SHOWNORMAL,
-                );
-                if result.0 as usize <= 32 {
+                if !open("https://github.com/Matrtex/Coda-Omni/releases") {
                     m.shell.notice("无法打开发行页面");
                 }
             }

@@ -47,6 +47,9 @@ pub(crate) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
     if !remote {
         return Some("本地播放".into());
     }
+    if m.online.current_preview {
+        return Some("试听".into());
+    }
     let current_id = match m.online.current_quality_id.trim() {
         "" => m.preferred_quality().trim(),
         id => id,
@@ -310,7 +313,7 @@ pub(super) fn render_left_column(
         }
     }
     if current {
-        let liked = m.media.favorites.contains(&id);
+        let liked = m.favorite_checked(id);
         let (heart_col, heart_a) = if liked {
             (0xfa2d48, 1.)
         } else if light {

@@ -225,6 +225,25 @@ impl Model {
     }
 }
 
+/// 与原生 EDIT 叠放时使用不透明底色，避免在文字区四周露出矩形接缝。
+pub(crate) fn draw_input_pill(
+    p: &Paint,
+    r: Rect,
+    pal: &SearchHubPalette,
+    focus: f32,
+    opaque: bool,
+) -> Result<()> {
+    let alpha = if opaque { 1. } else { pal.input_bg.1 + (1. - pal.input_bg.1) * focus };
+    p.fill(r, 20., pal.input_bg.0, alpha);
+    if let Some((col, a)) = pal.input_edge.filter(|_| focus < 1.) {
+        draw_stroke_rounded(p, r, 20., col, a * (1. - focus), 0.9)?;
+    }
+    if focus > 0. {
+        draw_stroke_rounded(p, r, 20., pal.focus_ring.0, pal.focus_ring.1 * focus, pal.focus_thickness)?;
+    }
+    Ok(())
+}
+
 pub(super) fn draw_stroke_rounded(
     p: &Paint,
     r: Rect,
@@ -317,25 +336,7 @@ impl crate::view::Scene {
         m.mosaic.clear_rect = show_clear.then_some(clear_rect);
 
         let focus = m.mosaic.reveal.focus;
-        self.p.fill(
-            box_rect,
-            20.,
-            pal.input_bg.0,
-            pal.input_bg.1 + (1. - pal.input_bg.1) * focus,
-        );
-        if let Some((col, a)) = pal.input_edge {
-            draw_stroke_rounded(&self.p, box_rect, 20., col, a * (1. - focus), 0.9)?;
-        }
-        if focus > 0. {
-            draw_stroke_rounded(
-                &self.p,
-                box_rect,
-                20.,
-                pal.focus_ring.0,
-                pal.focus_ring.1 * focus,
-                pal.focus_thickness,
-            )?;
-        }
+        draw_input_pill(&self.p, box_rect, &pal, focus, false)?;
         self.p.text(
             "\u{e721}",
             rect(box_rect.left, box_rect.top, 40., 40.),

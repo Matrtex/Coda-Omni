@@ -111,6 +111,7 @@ fn empty_first_packet_is_not_end_of_track() {
 #[test]
 fn render_only_counts_played_frames_clamps_nan_and_acks_reset() {
     let player = Player {
+        pending: None,
         shared: Arc::new(Controls::default()),
     };
     let state = &player.shared;

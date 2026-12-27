@@ -79,6 +79,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_ACTIVATE => {
             let mode = (wp.0 & 0xffff) as u32;
             window_loop::set_foreground(mode != WA_INACTIVE);
+            if mode != WA_INACTIVE && !IsIconic(hwnd).as_bool() {
+                if let Ok(edit) = GetDlgItem(Some(hwnd), platform::DIALOG_EDIT_ID) {
+                    let _ = SetFocus(Some(edit));
+                }
+            }
             if mode == WA_CLICKACTIVE {
                 signin::active::raise_any(true);
             } else if mode == WA_INACTIVE {
@@ -95,6 +100,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
         }
         WM_CTLCOLOREDIT => return platform::edit_brush(wp),
+        WM_COMMAND if matches!((wp.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
+            // 焦点通知可能在 WaitMessage 内同步到达，唤醒一次以同步焦点描边。
+            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        }
         WM_APPCOMMAND => {
             let command = (lp.0 >> 16) & 0xfff;
             let key = match command {
@@ -291,6 +300,8 @@ fn interactive(
                 }
                 if msg.hwnd == hwnd && msg.message == platform::MENU {
                     host.tray_event(msg.lParam.0 as u32, &mut m, &mut desktop);
+                    // 菜单有独立的 tick 循环，不能把停留时间再计入主窗口动画。
+                    last = Instant::now();
                     dirty = true;
                     continue;
                 }
@@ -341,7 +352,7 @@ fn interactive(
                 m.online.check_updates_if_due(shown);
                 watchdog::set_phase(watchdog::Phase::HostSync);
                 host.sync(&mut m);
-                dirty |= host.sync_search(&mut m);
+                dirty |= host.sync_field(&mut m);
                 watchdog::set_phase(watchdog::Phase::DesktopSync);
                 dirty |= desktop.sync(&mut m);
                 if !IsWindow(Some(hwnd)).as_bool() {

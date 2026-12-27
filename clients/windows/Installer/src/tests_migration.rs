@@ -43,6 +43,7 @@ fn locked_dll_blocks_before_moving_any_file() -> Result<()> {
             Some((&stage, &next)),
             false,
             None,
+            false,
             Instant::now() + wait,
         )
     });
@@ -51,7 +52,16 @@ fn locked_dll_blocks_before_moving_any_file() -> Result<()> {
     assert_eq!(fs::read(dir.join("coda_native.dll"))?, b"old-dll");
     assert_eq!(fs::read_dir(dir)?.count(), 2);
     let remove = transaction::run(|batch| {
-        swap_with(batch, dir, &old, None, false, None, Instant::now() + wait)
+        swap_with(
+            batch,
+            dir,
+            &old,
+            None,
+            false,
+            None,
+            false,
+            Instant::now() + wait,
+        )
     });
     assert!(remove.is_err());
     assert_eq!(fs::read(dir.join(APP))?, b"old-app");
@@ -64,7 +74,16 @@ fn locked_dll_blocks_before_moving_any_file() -> Result<()> {
         .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
         .open(dir.join(APP))?;
     let blocked = transaction::run(|batch| {
-        swap_with(batch, dir, &old, None, false, None, Instant::now() + wait)
+        swap_with(
+            batch,
+            dir,
+            &old,
+            None,
+            false,
+            None,
+            false,
+            Instant::now() + wait,
+        )
     });
     assert!(blocked.is_err());
     assert_eq!(fs::read_dir(dir)?.count(), 2);
@@ -109,6 +128,7 @@ fn upgrade_waits_for_releasing_lock_and_preserves_open_user_file() -> Result<()>
             Some((&stage, &next)),
             false,
             None,
+            false,
             Instant::now() + Duration::from_secs(2),
         )
     })?;
@@ -160,6 +180,7 @@ fn self_image_exclusion_and_case_rename_and_prune() -> Result<()> {
             Some((&stage, &next)),
             false,
             None,
+            false,
             Instant::now() + Duration::from_secs(1),
         )
     })?;
@@ -188,6 +209,7 @@ fn self_image_exclusion_and_case_rename_and_prune() -> Result<()> {
             None,
             false,
             Some(&self_path),
+            false,
             Instant::now() + Duration::from_millis(120),
         )
     })?;
@@ -217,6 +239,7 @@ fn rollback_uninstall_restores_removed_files_and_dirs() -> Result<()> {
             None,
             false,
             None,
+            false,
             Instant::now() + Duration::from_secs(1),
         )?;
         assert!(!dir.join(APP).exists());

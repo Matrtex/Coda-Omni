@@ -83,13 +83,14 @@ pub(super) struct Effects {
     glass_blend: OnceCell<ID3D11PixelShader>,
     chrome: OnceCell<ID3D11PixelShader>,
     premul_blend: OnceCell<ID3D11BlendState>,
+    layered: bool,
     wave: OnceCell<ID3D11PixelShader>,
     sampler: ID3D11SamplerState,
     constants: ID3D11Buffer,
 }
 
 impl Effects {
-    pub fn new(device: &ID3D11Device) -> Result<Self> {
+    pub fn new(device: &ID3D11Device, layered: bool) -> Result<Self> {
         unsafe {
             let desc = D3D11_SAMPLER_DESC {
                 Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -120,6 +121,7 @@ impl Effects {
             )?;
             Ok(Self {
                 device: device.clone(),
+                layered,
                 prepare: OnceCell::new(),
                 horizontal: OnceCell::new(),
                 vertical: OnceCell::new(),
@@ -192,6 +194,11 @@ impl Effects {
             BlendOpAlpha: D3D11_BLEND_OP_ADD,
             RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
         };
+        // 主窗口保留底图的 alpha，透明分层窗还要写入面板及阴影的覆盖率。
+        if self.layered {
+            blend_desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+            blend_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        }
         let mut state = None;
         unsafe {
             self.device.CreateBlendState(&blend_desc, Some(&mut state))?;

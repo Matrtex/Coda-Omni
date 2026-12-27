@@ -35,12 +35,16 @@ fn status(plugin: &Plugin) -> String {
         } else {
             format!("{who} · {}", plugin.membership)
         }
+    } else if plugin.methods().contains(&crate::signin::Method::Website) {
+        "应用未登录 · 官网登录仅在浏览器生效".into()
     } else if plugin.can_login {
         if plugin.methods().len() == 1 {
             plugin.auth_hint()
         } else {
             "未登录 · 点击登录同步歌单".into()
         }
+    } else if plugin.player_origin.is_some() {
+        "未登录 · 可在官方播放器中登录".into()
     } else {
         plugin.description.clone()
     }
@@ -48,7 +52,7 @@ fn status(plugin: &Plugin) -> String {
 
 impl Scene {
     pub(super) fn installed_group(&mut self, m: &mut Model, top: f32, w: f32) -> Result<f32> {
-        let count = m.online.plugins.len();
+        let count = m.online.plugins.iter().take_while(|p| !p.lx).count();
         let total_h = count as f32 * INSTALLED_ROW_H;
         let end = top + total_h;
         if end < 0. || top > self.h {

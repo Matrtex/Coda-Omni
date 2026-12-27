@@ -102,6 +102,7 @@ impl Model {
             self.shell.current = None;
         }
         for id in &ids {
+            self.cancel_like_write(*id);
             self.shell.remove_cover(id);
         }
         if self

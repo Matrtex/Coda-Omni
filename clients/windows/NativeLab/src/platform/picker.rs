@@ -8,7 +8,12 @@ pub(super) unsafe fn pick(hwnd: HWND, c: Cmd) -> Result<Vec<PathBuf>> {
     if matches!(c, Cmd::Folder | Cmd::Migrate) {
         options |= FOS_PICKFOLDERS;
     } else {
-        let spec = if c == Cmd::PluginFile {
+        let spec = if c == Cmd::LxFile {
+            Common::COMDLG_FILTERSPEC {
+                pszName: w!("洛雪自定义音源 (LX)"),
+                pszSpec: w!("*.js"),
+            }
+        } else if c == Cmd::PluginFile {
             Common::COMDLG_FILTERSPEC {
                 pszName: w!("音乐插件"),
                 pszSpec: w!("*.codaplugin;*.qplug;*.js"),
@@ -22,7 +27,7 @@ pub(super) unsafe fn pick(hwnd: HWND, c: Cmd) -> Result<Vec<PathBuf>> {
         picker.SetFileTypes(&[spec])?;
     }
     picker.SetOptions(options)?;
-    picker.Show(Some(hwnd))?;
+    crate::watchdog::with_modal_pump(hwnd, || picker.Show(Some(hwnd)))?;
     let files = picker.GetResults()?;
     let mut all = vec![];
     for i in 0..files.GetCount()? {

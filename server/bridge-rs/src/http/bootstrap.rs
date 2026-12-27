@@ -498,7 +498,10 @@ pub(crate) async fn connect_bootstrap_platforms(
         match st.plugin_manager.install_from_catalog(dl_url, sha, Some((&id, version))).await {
             Ok(rec) => {
                 super::plugins::invalidate_plugin(&st, &rec);
-                if rec.active { installed.push(rec.id); }
+                if rec.active {
+                    auth::restore_package(&st, &rec.id).await;
+                    installed.push(rec.id);
+                }
                 else { failed.push(json!({ "id": id, "error": rec.last_error.unwrap_or_else(|| "插件激活失败".into()) })); }
             }
             Err(e) => failed.push(json!({ "id": id, "error": e })),
@@ -508,7 +511,6 @@ pub(crate) async fn connect_bootstrap_platforms(
         failed.push(json!({ "id": id, "error": "当前目录中找不到此插件" }));
     }
 
-    auth::restore_saved_sessions(&st).await;
     ok(json!({
         "ok": failed.is_empty(),
         "stale": stale,
