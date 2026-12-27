@@ -101,9 +101,10 @@ fn lx_lifecycle_and_quality() {
     let song = o.songs[0].clone();
     o.play(song.clone(), "");
     drain(&mut o);
-    let playback = o.take_playback().expect("自动选档");
+    let mut playback = o.take_playback().expect("自动选档");
     assert!(playback.lx && playback.url.contains("/api/proxy/audio?ticket="));
     assert_eq!(playback.quality, "lossless");
+    o.activate_playback(&mut playback);
     o.refresh_qualities(song.clone());
     drain(&mut o);
     assert_eq!(o.qualities, ["lossless", "standard"]);

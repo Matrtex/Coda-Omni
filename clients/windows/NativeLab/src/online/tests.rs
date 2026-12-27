@@ -1,5 +1,5 @@
 // 在新建临时目录中启动真实 Bridge，仅安装本地自制的离线元数据插件。
-pub(super) mod platform_ui;
+pub(crate) mod platform_ui;
 pub(crate) mod lx;
 use super::*;
 use serde_json::json;
@@ -80,7 +80,7 @@ module.exports.activate = c => {
 }
 
 // 测试仅需两个不压缩的 ZIP 条目，避免把打包器引入客户端。
-fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(crate) fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     fn crc(data: &[u8]) -> u32 {
         let mut crc = u32::MAX;
         for &b in data {

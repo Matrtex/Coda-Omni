@@ -17,8 +17,7 @@ class CatalogAlignmentTest {
     private val catalog = """{"plugins":[{"id":"duo","version":"2.0.0","url":"/duo"}]}"""
     @Volatile private var reply = "{}"
 
-    init {
-        thread(isDaemon = true) {
+    private val serverThread = thread(isDaemon = true) {
             while (!server.isClosed) {
                 val socket = runCatching { server.accept() }.getOrNull() ?: break
                 socket.use {
@@ -42,10 +41,14 @@ class CatalogAlignmentTest {
                 }
             }
         }
+
+    private fun stopServer() {
+        server.close()
+        serverThread.join(2_000)
     }
 
     @After
-    fun close() = server.close()
+    fun close() = stopServer()
 
     @Test
     fun customCatalogUsesLastGoodDataOnlyOnFailure() = runBlocking {
@@ -69,7 +72,7 @@ class CatalogAlignmentTest {
         assertNull(empty.error)
         assertTrue(empty.items.isEmpty())
         assertTrue(empty.fetchedAt >= full.fetchedAt)
-        server.close()
+        stopServer()
         val offline = engine.fetchBootstrap(true)
         assertTrue(offline.stale)
         assertTrue(offline.feedback.contains("缓存"))
@@ -94,7 +97,7 @@ class CatalogAlignmentTest {
             val empty = discover()
             assertTrue(empty.items.isEmpty())
             assertNull(empty.error)
-            server.close()
+            stopServer()
             assertTrue(discover().stale)
         } finally {
             if (old == null) System.clearProperty(key) else System.setProperty(key, old)
@@ -134,7 +137,7 @@ class CatalogAlignmentTest {
         val stale = client.fetchBootstrap(true)
         assertTrue(stale.stale)
         assertFalse(stale.items.single().updateAvailable)
-        server.close()
+        stopServer()
         assertTrue(client.importLxScript("sample").message.contains("不可达"))
     }
 }

@@ -551,3 +551,7 @@ impl Media {
         self.changed();
     }
 }
+
+#[cfg(test)]
+#[path = "online/tests/playback.rs"]
+mod playback_ui_tests;

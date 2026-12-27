@@ -4,8 +4,6 @@ mod favorite;
 #[path = "login.rs"]
 mod login;
 use super::*;
-#[path = "playback.rs"]
-mod playback;
 use crate::{
     model::{Action, Model, Page},
     shell::{Cmd, Panel},
@@ -16,7 +14,7 @@ use windows::{
     Win32::{Foundation::HWND, System::Com::*, UI::WindowsAndMessaging::*},
 };
 
-fn run(test: impl FnOnce(HWND) -> WinResult<()>) -> WinResult<()> {
+pub(crate) fn run(test: impl FnOnce(HWND) -> WinResult<()>) -> WinResult<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let hwnd = CreateWindowExW(
@@ -40,7 +38,7 @@ fn run(test: impl FnOnce(HWND) -> WinResult<()>) -> WinResult<()> {
     }
 }
 
-fn capture(scene: &mut Scene, m: &mut Model, name: &str) -> WinResult<()> {
+pub(crate) fn capture(scene: &mut Scene, m: &mut Model, name: &str) -> WinResult<()> {
     let file = std::env::var_os("CODA_QA_FRAMES")
         .map(|p| PathBuf::from(p).join(format!("hub-{name}.bmp")));
     scene.frame(m, file.as_deref())
@@ -62,7 +60,7 @@ fn poll_until(m: &mut Model, done: impl Fn(&Online) -> bool) {
     }
 }
 
-fn tap(m: &mut Model, cmd: Cmd) {
+pub(crate) fn tap(m: &mut Model, cmd: Cmd) {
     let action = Action::Do(cmd);
     let &(r, _) = m
         .hotspots
@@ -76,7 +74,7 @@ fn tap(m: &mut Model, cmd: Cmd) {
     m.cursor = (-1., -1.);
 }
 
-fn model() -> (TempDir, Model) {
+pub(crate) fn model() -> (TempDir, Model) {
     let exe = PathBuf::from(std::env::var_os("TEST_LAB_BRIDGE").expect("需要配套 Bridge"));
     let temp =
         TempDir(std::env::temp_dir().join(format!("Coda-Hub-{}", challenge::nonce().unwrap())));

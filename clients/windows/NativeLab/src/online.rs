@@ -9,7 +9,7 @@ mod challenge;
 mod comments;
 mod content;
 mod discovery;
-mod engine;
+pub(crate) mod engine;
 mod likes;
 mod lx;
 mod local_auth;

@@ -496,7 +496,7 @@ impl Online {
         }
     }
 
-    pub(super) fn submit(
+    pub(crate) fn submit(
         &mut self,
         group: Group,
         work: impl FnOnce(&Task) -> Result<()> + Send + 'static,

@@ -1,6 +1,26 @@
 // 离线插件只返回虚构试听回执，实际播放器仅打开本地自制静音采样。
-use super::*;
-use crate::media::{audio_cache::cache_key, AudioCache, Track};
+use crate::{
+    media::{audio_cache::cache_key, AudioCache, Track},
+    model::{Action, Model},
+    online::{
+        engine,
+        tests::{
+            drain,
+            platform_ui::{capture, model, run, tap},
+            zip, TempDir,
+        },
+        Song,
+    },
+    shell::Cmd,
+    view::Scene,
+};
+use serde_json::json;
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use windows::core::Result as WinResult;
 
 fn silence(path: &std::path::Path) {
     let size = 30u32 * 16000;
@@ -45,15 +65,13 @@ module.exports.activate = c => c.sources.register({
     m.online.accept();
     m.online.import(file);
     drain(&mut m.online);
-    let song = Song {
-        source: "sample".into(),
-        id: "1".into(),
-        title: "安静的下午".into(),
-        artist: "离线测试".into(),
-        album: "静音采样".into(),
-        duration: 30.,
-        ..Default::default()
-    };
+    let mut song = Song::default();
+    song.source = "sample".into();
+    song.id = "1".into();
+    song.title = "安静的下午".into();
+    song.artist = "离线测试".into();
+    song.album = "静音采样".into();
+    song.duration = 30.;
     m.online.songs = vec![song.clone()];
     let i = m.prepare_remote(0, false).unwrap();
     (temp, m, song, i)
@@ -94,7 +112,7 @@ fn wait_started(m: &mut Model) {
 }
 
 #[test]
-#[ignore = "本机临时 Bridge、静音样本和隐藏窗口"]
+#[ignore = "需要配套 Bridge、Windows 音频设备、静音样本和隐藏窗口"]
 fn preview_reselect_keeps_playback_identity() -> WinResult<()> {
     run(|hwnd| {
         let (temp, mut m, song, i) = setup();
@@ -149,7 +167,7 @@ fn preview_reselect_keeps_playback_identity() -> WinResult<()> {
 }
 
 #[test]
-#[ignore = "本机临时 Bridge 与自制静音缓存"]
+#[ignore = "需要配套 Bridge、Windows 音频设备与自制静音缓存"]
 fn cache_hit_binds_source_for_dynamic_menu() {
     let (temp, mut m, song, i) = setup();
     let dir = temp.0.join("audio");
@@ -180,7 +198,7 @@ fn cache_hit_binds_source_for_dynamic_menu() {
 }
 
 #[test]
-#[ignore = "临时 Bridge、静音样本和真实取消队列"]
+#[ignore = "需要配套 Bridge、Windows 音频设备、静音样本和真实取消队列"]
 fn late_trial_and_menu_cannot_replace_new_song() {
     let (temp, mut m, song, i) = setup();
     start_preview(&temp, &mut m, &song, i);

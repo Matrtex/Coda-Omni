@@ -7,6 +7,13 @@ plugins {
 }
 
 val enableAbiSplits = project.findProperty("enableAbiSplits")?.toString()?.equals("true", ignoreCase = true) == true
+val robolectricSdk34 by configurations.creating { isTransitive = false }
+val robolectricSdk35 by configurations.creating { isTransitive = false }
+val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+val syncRobolectricSdks by tasks.registering(Sync::class) {
+    from(robolectricSdk34, robolectricSdk35)
+    into(robolectricDepsDir)
+}
 
 android {
     namespace = "dev.codaomni.android"
@@ -22,7 +29,14 @@ android {
     buildFeatures {
         compose = true
     }
-    testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all {
+            it.dependsOn(syncRobolectricSdks)
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.absolutePath)
+        }
+    }
     if (enableAbiSplits) {
         splits {
             abi {
@@ -71,6 +85,8 @@ dependencies {
     implementation(project(":shared"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    robolectricSdk34("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    robolectricSdk35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     testImplementation(platform("androidx.compose:compose-bom:2025.01.00"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.01.00"))
