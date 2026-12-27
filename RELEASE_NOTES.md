@@ -1,3 +1,25 @@
+## v0.1.18 (2026-12-28)
+
+### 简体中文
+
+- **Android 端全面对齐 Windows 原生体验** 完成插件与账号管理、播放解析、资料库与歌单、搜索发现、歌词评论与液态玻璃导航六批次对齐：新增洛雪脚本导入管理、多源账号隔离与前台插件更新检查；对齐插件音频解析、严格单源、安全音质切换与连续播放；支持同源分页浏览歌手/专辑/歌单详情、统一喜欢排序、离线歌单导入导出，并按音源声明云端红心写入能力；逐源呈现首页推荐与聚合搜索结果，稳定搜索联想、无限唱片墙与横屏选曲，首页横滑货架延伸至安全区边缘；对齐逐字与离线歌词，精简播放大屏并支持按来源分页评论；升级液态玻璃悬浮播放胶囊、全宽贴底导航与左上紧凑操作菜单，统一深浅色面板与队列对比度，完善折叠屏折痕避让与自适应多窗口布局，并补齐媒体缓存、加载反馈、省电与离线诊断能力。
+- **Windows 播放、音质与稳定性修复** 修复失焦帧等待误判窗口挂起问题，按托盘与系统模态循环的真实消息进度更新看门狗；手动切歌自动起播并保留过渡期及解码名额耗尽时的最后一次播放意图；随机播放「上一首」优先回溯实际播放历史并支持当前队列可逆回退；绑定播放实例的音质、试听状态与缓存恢复，修复暂停重选、缓存命中与迟到回执导致的音质或动态菜单异常，并在大屏与底栏清晰标注试听状态；统一托盘与播放页音质名称显示，不再暴露原始档位键。
+- **Windows 洛雪脚本、歌词与托盘体验** 接入洛雪脚本导入管理、隔离沙盒注册与音质回退；舞台歌词对齐左缘并按真实时间独立渲染伴唱，合并逐字歌词片头与普通轨署名并保留首句同步；透明桌面歌词支持整句双语译文、按字后背景亮度自适应选色、扫光跟至末字并移除扩散黑影；托盘菜单复用液态玻璃面板突出播控并消除透字；统一歌单输入框样式并保留托盘主题切换动画与输入状态；红心收藏按云端写入结果反馈且避开舞台歌词区域。
+- **Windows 独立授权窗口安全 UI 与离线安装器** 独立插件授权窗口补齐液态玻璃域名来源警示卡片、实时主题同步、DPI 缩放最小尺寸布局与 `Esc`/`Tab` 键盘导航，继续严格遵循零脚本注入、零网页 Cookie 读取的隔离边界；区分独立官网播放器入口与受控应用授权回调，校验并恢复插件会话，手动授权窗口独立保留密码安全提醒；离线安装器支持系统重定向快捷方式目录、兼容重复登记卸载器的旧清单，并在运行中重装时按文件变更协调播放器安全退出与原地重试。
+- **已知兼容性说明** Apple Music 外部插件的整曲播放与音质兼容修复计划安排在 `v0.1.18` 之后的下个版本；本版本中相关曲目仍可能仅返回试听片段。
+- **安装与升级** Android 手机请下载 `Coda-Omni-0.1.18-Android.apk`（固定发布签名，支持原位覆盖升级），Wear OS 请下载 `Coda-Omni-0.1.18-WearOS.apk`；Windows 首次安装或手动升级请下载 `Coda-Omni-0.1.18-Windows-x64-Full-Setup.exe`（支持原目录升级与差量热更新）；Linux 请下载 `Coda-Omni-0.1.18-Linux-amd64.deb`。
+
+### English
+
+- **Android parity with Windows native experience** Landed six alignment batches covering plugins/accounts, audio resolution, library/playlists, search/discovery, lyrics/comments and liquid glass navigation: added LX script management, multi-source account isolation and foreground plugin update checks; aligned plugin audio resolution, strict single-source playback, safe quality switching and continuous playback; added same-source paginated artist/album/playlist details, unified favorites sorting, offline playlist exchange and per-source cloud like capability flags; streamed per-source home recommendations and search results with stabilized suggestions, infinite album wall, landscape selection and safe-edge home shelves; aligned verbatim and offline lyrics, simplified Now Playing and added per-source paginated comments; refined the liquid glass floating mini-player capsule, full-width bottom navigation dock, compact top-left action menu, themed panel/queue contrast, foldable hinge-aware adaptive windows, media cache, power saving and diagnostics.
+- **Windows playback, quality and stability fixes** Fixed false hung-window detection during unfocused frame waits and aligned watchdog tracking with real tray/modal message loops; manual track stepping now auto-plays and preserves the latest playback intent across transitions and decoder-slot exhaustion; shuffle Previous retraces actual playback history first with reversible queue fallback; bound playback instance quality, preview state and cache restoration to prevent quality/menu loss on paused reselect, cache hits or late receipts, with explicit preview indicators on the stage and mini bar; unified quality display names across the tray and playback stage.
+- **Windows LX scripts, lyrics and tray polish** Added LX script import/management, sandbox registration and quality fallback; aligned stage lyrics to the left edge with independent real-time backing vocals and merged verbatim intro credits with plain-track credits; upgraded transparent desktop lyrics with full-line translations, per-glyph background-luminance contrast adaptation, full end-of-word sweep and cleaner outlines; rebuilt the tray menu on the liquid glass panel with prominent playback controls; unified playlist input styling while preserving tray theme animations and input state; aligned heart feedback with actual cloud-write results while keeping stage lyrics unobstructed.
+- **Windows safe auth window UI and offline installer** Added a liquid glass origin-warning card, live theme sync, DPI-aware minimum sizing/layout and `Esc`/`Tab` keyboard navigation to the isolated plugin authorization window while preserving strict no-script-injection and no-cookie-capture boundaries; separated standalone official web-player links from controlled app authorization callbacks with session verification/restoration and password warnings on manual auth; updated the offline installer for redirected shortcut folders, legacy duplicate uninstaller manifests and file-diff-aware graceful exit/retry during in-use reinstalls.
+- **Known compatibility note** Full-track playback and audio quality compatibility fixes for the Apple Music external plugin are planned for the next release after `v0.1.18`; playback in this release may still return preview clips only.
+- **Install and upgrade** For Android phones download `Coda-Omni-0.1.18-Android.apk` (signed with the persistent release key for in-place upgrades) and for Wear OS download `Coda-Omni-0.1.18-WearOS.apk`; for Windows download `Coda-Omni-0.1.18-Windows-x64-Full-Setup.exe` (supports in-place upgrades and delta updates); for Linux download `Coda-Omni-0.1.18-Linux-amd64.deb`.
+
+---
+
 ## v0.1.17 (2026-12-26)
 
 ### 简体中文
