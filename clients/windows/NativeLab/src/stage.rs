@@ -11,6 +11,7 @@ mod lyrics;
 #[cfg(test)]
 mod tests;
 mod theme;
+pub(crate) use theme::bright_surface;
 
 pub(crate) use controls::{localized_quality_label, play_mode_glyph, quality_badge_text};
 #[cfg(test)]

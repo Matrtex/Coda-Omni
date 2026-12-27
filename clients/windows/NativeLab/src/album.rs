@@ -444,7 +444,7 @@ impl Albums {
         self.loaded.get(&id).map(|e| &e.cover)
     }
     pub fn stage_light(&self, id: usize) -> bool {
-        self.stage_luminance(id) >= 0.62
+        crate::stage::bright_surface(self.stage_luminance(id))
     }
     pub fn stage_luminance(&self, id: usize) -> f32 {
         self.stage.luminance(id)

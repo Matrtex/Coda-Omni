@@ -1,6 +1,8 @@
 // 在预乘透明位图上用 DirectWrite 和 Direct2D 绘制逐字原文、整句译文与玻璃工具条。
 
 use super::layout::{DOUBLE_HEIGHT, SINGLE_HEIGHT};
+use super::contrast::{plate, Ink};
+mod sample;
 use crate::{
     glyphs,
     paint::{rgba, transform},
@@ -39,6 +41,9 @@ struct Bitmap {
     dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
+    bits: *const u32,
+    width: i32,
+    height: i32,
 }
 
 impl Bitmap {
@@ -64,7 +69,7 @@ impl Bitmap {
                 return Err(Error::from_thread());
             }
             let old = SelectObject(dc, bitmap.into());
-            Ok(Self { dc, bitmap, old })
+            Ok(Self { dc, bitmap, old, bits: ptr.cast(), width: w, height: h })
         }
     }
 }
@@ -172,6 +177,10 @@ pub(super) struct Canvas {
     translation: Label,
     icons: Vec<(ID2D1PathGeometry, f32)>,
     static_text: Option<ID2D1Bitmap>,
+    ink: [Ink; 2],
+    presented: bool,
+    #[cfg(test)]
+    pub test_source: Option<HDC>,
     pub dpi: u32,
     pub width: f32,
     pub height: f32,
@@ -224,6 +233,10 @@ impl Canvas {
                 buffer,
                 icons,
                 static_text: None,
+                ink: [Ink::default(); 2],
+                presented: false,
+                #[cfg(test)]
+                test_source: None,
                 dpi,
                 width: 0.,
                 height: 0.,
@@ -256,7 +269,7 @@ impl Canvas {
         };
         unsafe {
             self.target.BindDC(self.buffer.dc, &bounds)?;
-            self.static_text = Some(self.cache_text()?);
+            self.static_text = None;
         }
         Ok(true)
     }
@@ -345,7 +358,7 @@ impl Canvas {
                 return Ok(());
             }
             // 网易云风格一体化柔雾深色悬停底板：移除嵌套双层外框，内嵌集成顶栏按钮与柔和圆底反馈。
-            let backdrop = if f.light { 0x8e151822 } else { 0x9810131c };
+            let backdrop = plate(f.light);
             t.FillGeometry(&outer, &self.solid(backdrop, h)?, None);
             t.DrawGeometry(&outer, &self.solid(0x1cffffff, h)?, 0.75, None);
             let pen = self.solid(0xffffffff, 0.92 * h)?;
@@ -387,7 +400,16 @@ impl Canvas {
         Ok(())
     }
 
-    // 字体、底色与细轮廓只在换行时重新栅格化，逐帧只调整原文的扫光遮罩。
+    pub fn set_ink(&mut self, ink: [Ink; 2]) -> bool {
+        if self.ink == ink {
+            return false;
+        }
+        self.ink = ink;
+        self.static_text = None;
+        true
+    }
+
+    // 只在换行或换色时重建静态层，逐字推进仅移动扫光遮罩。
     fn cache_text(&self) -> Result<ID2D1Bitmap> {
         unsafe {
             let t = self.target.CreateCompatibleRenderTarget(
@@ -399,9 +421,9 @@ impl Canvas {
             t.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             t.BeginDraw();
             t.Clear(Some(&rgba(0, 0.)));
-            for (label, y, base, edge, opacity) in [
-                (&self.primary, PRIMARY_Y, 0xb0b3c1d7, 1.0, 0.60),
-                (&self.translation, TRANSLATION_Y, 0xfff0f6ff, 0.8, 0.50),
+            for (label, y, base, rim, edge, opacity) in [
+                (&self.primary, PRIMARY_Y, self.ink[0].pending, self.ink[0], 1.0, 0.60),
+                (&self.translation, TRANSLATION_Y, self.ink[1].sub, self.ink[1], 0.8, 0.50),
             ] {
                 if label.text.is_empty() {
                     continue;
@@ -409,7 +431,7 @@ impl Canvas {
                 let x = (self.width - label.width) * 0.5;
                 let y = y - label.height * 0.5;
                 // 对称贴边，保留白底可见的轮廓，避免小号译文的笔画间隙被投影填满。
-                let outline = self.solid(0xff202936, opacity)?;
+                let outline = self.solid(rim.edge, rim.outline(opacity))?;
                 for (dx, dy) in [(-edge, 0.), (edge, 0.), (0., -edge), (0., edge)] {
                     t.DrawTextLayout(
                         point(x + dx, y + dy),
@@ -448,6 +470,7 @@ impl Canvas {
             PRIMARY_Y - self.primary.height * 0.5,
         );
         let p = f.progress.clamp(0., 1.);
+        let ink = self.ink[0];
         if p <= 0. {
             return Ok(());
         }
@@ -458,7 +481,7 @@ impl Canvas {
                 t.DrawTextLayout(
                     at,
                     &self.primary.glyphs,
-                    &self.solid(0xffffffff, 1.)?,
+                    &self.solid(ink.sung, 1.)?,
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
                 return Ok(());
@@ -469,10 +492,10 @@ impl Canvas {
                 point(x - 19., at.Y),
                 point(x + 1., at.Y),
                 &[
-                    (0., 0xffffffff),
-                    (0.58, 0xff8ceaff),
-                    (0.90, 0xff48d9ff),
-                    (1., 0x0048d9ff),
+                    (0., ink.sung),
+                    (0.58, ink.glow),
+                    (0.90, ink.tip),
+                    (1., ink.tip & 0xffffff),
                 ],
             )?;
             t.DrawTextLayout(at, &self.primary.glyphs, &body, D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -480,7 +503,10 @@ impl Canvas {
         Ok(())
     }
 
-    pub fn present(&self, hwnd: HWND, pos: POINT, f: &Frame) -> Result<()> {
+    pub fn present(&mut self, hwnd: HWND, pos: POINT, f: &Frame) -> Result<()> {
+        if self.static_text.is_none() {
+            self.static_text = Some(self.cache_text()?);
+        }
         unsafe {
             self.target.BeginDraw();
             self.target.Clear(Some(&rgba(0, 0.)));
@@ -503,7 +529,9 @@ impl Canvas {
                 COLORREF(0),
                 Some(&blend),
                 ULW_ALPHA,
-            )
+            )?;
+            self.presented = true;
+            Ok(())
         }
     }
 }

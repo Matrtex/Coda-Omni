@@ -269,7 +269,7 @@ fn paused_bilingual_does_not_present_again_until_translation_toggle() -> Result<
         m.shell.prefs.show_lyrics = enabled;
         win.update(&m, false, 0, 0, false, false)?;
         let presented = win.clock;
-        assert_eq!(win.timer_ms, 0);
+        assert!(matches!(win.timer_ms, 32 | contrast::IDLE_MS));
         assert_eq!(win.canvas.as_ref().unwrap().height, if enabled { 124. } else { 98. });
         std::thread::sleep(Duration::from_millis(40));
         win.update(&m, false, 0, 0, false, false)?;
@@ -283,7 +283,7 @@ fn paused_bilingual_does_not_present_again_until_translation_toggle() -> Result<
     assert_eq!(win.timer_ms, 33);
     m.media.playing = false;
     win.update(&m, false, 0, 0, false, false)?;
-    assert_eq!(win.timer_ms, 0);
+    assert!(matches!(win.timer_ms, 32 | contrast::IDLE_MS));
     select_fixture(&mut m, "普通", "[00:00]白瓷杯");
     m.media.playing = true;
     win.update(&m, false, 0, 0, false, false)?;

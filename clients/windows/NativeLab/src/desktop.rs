@@ -1,5 +1,6 @@
 // 独立透明桌面歌词窗，跟随当前时间轴和主题，支持多屏拖动、迷你工具栏与锁定穿透。
 
+mod contrast;
 mod layout;
 mod render;
 
@@ -222,6 +223,7 @@ impl Desktop {
 struct Overlay {
     hwnd: HWND,
     canvas: Option<Canvas>,
+    contrast: contrast::Adaptive,
     placement: layout::Placement,
     file: Option<PathBuf>,
     anchor: POINT,
@@ -299,6 +301,7 @@ impl Overlay {
         Ok(Self {
             hwnd,
             canvas: None,
+            contrast: contrast::Adaptive::new(),
             placement: layout::Placement::default(),
             file,
             anchor,
@@ -469,6 +472,10 @@ impl Overlay {
             .as_ref()
             .is_none_or(|c| c.dpi != dpi || c.limit != limit);
         if reset {
+            if self.canvas.is_some() {
+                // 跨屏重建后旧字形掩码已失效，先提交新尺寸再取样。
+                self.contrast.defer();
+            }
             self.canvas = Some(Canvas::new(dpi, limit)?);
         }
         let line = current_line(m);
@@ -498,12 +505,32 @@ impl Overlay {
         } else {
             timer_interval_ms(hover_moving, active_lyrics, progress, target)
         };
-        self.set_timer(interval);
         let pos = clamp(self.anchor, canvas_size, work, dpi);
         let hovered = if !locked && self.hover { hover_btn } else { 0 };
         let unlock_alpha = if locked { self.dwell.alpha } else { 0. };
         let unlock_press = locked && down == UNLOCK_CMD;
+        let frame = Frame {
+            progress,
+            hover: self.opacity,
+            unlock_alpha,
+            unlock_hover: over_unlock,
+            unlock_press,
+            playing: m.playing(),
+            light: m.light,
+            pressed: down,
+            hovered,
+        };
+        let (recolored, interval) = self.contrast.update(
+            self.canvas.as_mut().ok_or_else(Error::empty)?,
+            bounds,
+            pos,
+            &frame,
+            moved || display_changed || changed || reset,
+            interval,
+        );
+        self.set_timer(interval);
         let state_changed = self.frame.light != m.light
+            || (self.opacity == 0. && self.frame.hover > 0.)
             || self.frame.playing != m.playing()
             || self.frame.pressed != down
             || self.frame.hovered != hovered
@@ -512,7 +539,7 @@ impl Overlay {
         let progress_q = quantize_progress(progress, canvas_size.cx as f32);
         let hover_q = quantize_hover(self.opacity);
         let unlock_q = quantize_hover(unlock_alpha);
-        let unchanged = !reset && !moved && !changed && !self.redraw && !state_changed;
+        let unchanged = !reset && !moved && !changed && !self.redraw && !state_changed && !recolored;
         if unchanged
             && self.last_progress_q == progress_q
             && self.last_hover_q == hover_q
@@ -531,18 +558,8 @@ impl Overlay {
         self.last_progress_q = progress_q;
         self.last_hover_q = hover_q;
         self.last_unlock_q = unlock_q;
-        self.frame = Frame {
-            progress,
-            hover: self.opacity,
-            unlock_alpha,
-            unlock_hover: over_unlock,
-            unlock_press,
-            playing: m.playing(),
-            light: m.light,
-            pressed: down,
-            hovered,
-        };
-        let canvas = self.canvas.as_ref().ok_or_else(Error::empty)?;
+        self.frame = frame;
+        let canvas = self.canvas.as_mut().ok_or_else(Error::empty)?;
         canvas.present(self.hwnd, pos, &self.frame)?;
         if reset || display_changed {
             unsafe {

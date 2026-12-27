@@ -1,6 +1,7 @@
 // 从实际提交给分层窗的位图验证逐字进度、译文静态层和高 DPI 下的裁切边界。
 use super::*;
 use crate::desktop::{layout, tests::bilingual, Overlay};
+mod adaptive;
 
 #[test]
 #[ignore = "需要 DirectWrite 和隐藏分层窗"]
@@ -80,11 +81,12 @@ fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result
     });
     crate::desktop::tests::select_fixture(&mut m, "茶具", &packet.to_string());
     let mut c = Canvas::new(96, 820.)?;
-    for mode in ["hover", "locked", "bilingual"] {
-        win.lock(mode == "locked");
+    let mut reference = Vec::new();
+    for mode in ["hover", "locked", "bilingual", "white", "switch"] {
+        win.lock(matches!(mode, "locked" | "white" | "switch"));
         win.frame.hover = if mode == "hover" { 1. } else { 0. };
         win.frame.playing = true;
-        m.shell.prefs.show_lyrics = mode == "bilingual";
+        m.shell.prefs.show_lyrics = matches!(mode, "bilingual" | "white" | "switch");
         let mut last: Option<(f32, Vec<u8>)> = None;
         let mut initial = Vec::new();
         let mut right = 0;
@@ -95,9 +97,17 @@ fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result
             let line = layout::current_line(&m);
             assert_eq!(
                 c.measure(line.text, line.translation)?,
-                last.is_none() && mode != "locked"
+                last.is_none() && matches!(mode, "hover" | "bilingual")
             );
+            if (mode == "white" && ms == 1000) || (mode == "switch" && matches!(ms, 1000 | 4750)) {
+                adaptive::solid(&mut c, if mode == "switch" && ms < 4500 { 0 } else { 0xffffff })?;
+            }
             let p = c.pixel_progress_for_span(line.span.unwrap());
+            if mode == "bilingual" {
+                reference.push((ms, p));
+            } else if matches!(mode, "white" | "switch") {
+                assert!(reference.contains(&(ms, p)), "换色改变了扫光位置");
+            }
             win.frame.progress = p;
             c.present(win.hwnd, POINT::default(), &win.frame)?;
             let frame = pixels(&c, &format!("{mode}-{ms}"));
@@ -105,12 +115,19 @@ fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result
             if ms == 1000 {
                 initial = frame[..split].to_vec();
             } else {
-                // 比较同一窗口的未唱帧，排除工具栏与译文，只统计蓝通道显著增亮的原文字形。
+                // 比较同一窗口的未唱帧，换色时单独检查进度，避免把整行换色算作扫光。
+                if mode == "switch" {
+                    assert!(p > last.as_ref().unwrap().0);
+                    last = Some((p, frame));
+                    continue;
+                }
                 let edge = frame[..split]
                     .chunks_exact(4)
                     .zip(initial.chunks_exact(4))
                     .enumerate()
-                    .filter(|(_, (now, base))| now[0].saturating_sub(base[0]) > 24)
+                    .filter(|(_, (now, base))| if mode == "white" {
+                        base[2].saturating_sub(now[2]) > 24
+                    } else { now[0].saturating_sub(base[0]) > 24 })
                     .map(|(i, _)| i % c.size.cx as usize)
                     .max()
                     .unwrap();
