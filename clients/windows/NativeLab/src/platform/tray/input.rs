@@ -48,9 +48,11 @@ pub(super) fn refresh_cover(
     track_id: Option<usize>,
 ) -> bool {
     let mut changed = false;
-    if track_id != renderer.cover_id() && track_id != *requested {
-        renderer.set_cover(None, None);
+    if track_id != *requested {
         *requested = None;
+    }
+    if renderer.cover_id().is_some() && track_id != renderer.cover_id() {
+        renderer.set_cover(None, None);
         changed = true;
     }
     if let Some(idx) = track_id {

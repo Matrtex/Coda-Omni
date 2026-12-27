@@ -1,4 +1,4 @@
-// 托盘弹层 Direct2D/DirectWrite 画布封装：预乘位图、矢量图标集、封面上传与文字测量。
+// 托盘弹层 Direct2D/DirectWrite 画布封装：预乘位图、矢量图标集、封面上传与文字排版。
 
 use super::layout::BoxF;
 use crate::{
@@ -54,7 +54,6 @@ pub struct Palette {
     pub divider: (u32, f32),
     pub hover: (u32, f32),
     pub input_bg: (u32, f32),
-    pub badge_bg: (u32, f32),
     pub cta_bg: (u32, f32),
     pub cta_fg: (u32, f32),
     pub focus_ring: (u32, f32),
@@ -63,26 +62,24 @@ pub struct Palette {
 pub fn palette(light: bool) -> Palette {
     if light {
         Palette {
-            text_primary: (0x141518, 0.95),
-            text_secondary: (0x1a1b1f, 0.62),
+            text_primary: crate::glass::ink(light, false),
+            text_secondary: crate::glass::ink(light, true),
             text_tertiary: (0x1a1b1f, 0.40),
             divider: (0x000000, 0.06),
             hover: (0x000000, 0.055),
             input_bg: (0x000000, 0.045),
-            badge_bg: (0x000000, 0.05),
             cta_bg: (0x141518, 1.0),
             cta_fg: (0xffffff, 1.0),
             focus_ring: (0x141518, 0.58),
         }
     } else {
         Palette {
-            text_primary: (0xffffff, 0.97),
-            text_secondary: (0xffffff, 0.62),
+            text_primary: crate::glass::ink(light, false),
+            text_secondary: crate::glass::ink(light, true),
             text_tertiary: (0xffffff, 0.36),
             divider: (0xffffff, 0.08),
             hover: (0xffffff, 0.075),
             input_bg: (0xffffff, 0.07),
-            badge_bg: (0xffffff, 0.09),
             cta_bg: (0xf4f5f8, 1.0),
             cta_fg: (0x0e0f12, 1.0),
             focus_ring: (0xffffff, 0.68),
@@ -92,10 +89,6 @@ pub fn palette(light: bool) -> Palette {
 
 pub fn pt(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
-}
-
-fn argb_color(argb: u32, mul: f32) -> D2D1_COLOR_F {
-    rgba(argb & 0xffffff, ((argb >> 24) as f32 / 255.0) * mul)
 }
 
 pub struct Bitmap {
@@ -156,15 +149,7 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn shape(&self, b: BoxF, radius: f32) -> Result<ID2D1Geometry> {
-        self.contours.get(
-            D2D_RECT_F {
-                left: b.left,
-                top: b.top,
-                right: b.right,
-                bottom: b.bottom,
-            },
-            radius,
-        )
+        self.contours.get(b.rect(), radius)
     }
 
     pub fn new(dpi: u32, win_w: f32, win_h: f32) -> Result<Self> {
@@ -241,39 +226,19 @@ impl Canvas {
         }
     }
 
-    pub fn solid(&self, rgb: u32, a: f32) -> Result<ID2D1SolidColorBrush> {
-        unsafe { self.target.CreateSolidColorBrush(&rgba(rgb, a), None) }
+    pub fn fill(&self, rect: D2D_RECT_F, radius: f32, rgb: u32, alpha: f32) -> Result<()> {
+        unsafe {
+            self.target.FillGeometry(
+                &self.contours.get(rect, radius)?,
+                &self.solid(rgb, alpha)?,
+                None,
+            );
+        }
+        Ok(())
     }
 
-    pub fn gradient(
-        &self,
-        from: Vector2,
-        to: Vector2,
-        stops: &[(f32, u32)],
-        mul: f32,
-    ) -> Result<ID2D1LinearGradientBrush> {
-        let list: Vec<_> = stops
-            .iter()
-            .map(|&(pos, argb)| D2D1_GRADIENT_STOP {
-                position: pos.clamp(0.0, 1.0),
-                color: argb_color(argb, mul),
-            })
-            .collect();
-        unsafe {
-            let collection = self.target.CreateGradientStopCollection(
-                &list,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )?;
-            self.target.CreateLinearGradientBrush(
-                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: from,
-                    endPoint: to,
-                },
-                None,
-                &collection,
-            )
-        }
+    pub fn solid(&self, rgb: u32, a: f32) -> Result<ID2D1SolidColorBrush> {
+        unsafe { self.target.CreateSolidColorBrush(&rgba(rgb, a), None) }
     }
 
     pub fn draw_icon(&self, key: &str, boxf: BoxF, size: f32, rgb: u32, a: f32) -> Result<()> {
@@ -303,7 +268,7 @@ impl Canvas {
         bold: bool,
         rgb: u32,
         a: f32,
-        center: bool,
+        trailing: bool,
     ) -> Result<()> {
         if text.is_empty() || boxf.width() <= 1.0 {
             return Ok(());
@@ -325,8 +290,8 @@ impl Canvas {
             )?;
             fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            if center {
-                fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            if trailing {
+                fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
             }
             let sign = self.factory.CreateEllipsisTrimmingSign(&fmt)?;
             fmt.SetTrimming(
@@ -349,30 +314,6 @@ impl Canvas {
             );
         }
         Ok(())
-    }
-
-    pub fn measure_width(&self, text: &str, size: f32) -> f32 {
-        if text.is_empty() {
-            return 0.0;
-        }
-        let res: Result<f32> = (|| unsafe {
-            let fmt = self.factory.CreateTextFormat(
-                w!("Microsoft YaHei UI"),
-                None,
-                DWRITE_FONT_WEIGHT_MEDIUM,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                size,
-                w!("zh-CN"),
-            )?;
-            fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let wide: Vec<u16> = text.encode_utf16().collect();
-            let layout = self.factory.CreateTextLayout(&wide, &fmt, 200.0, 24.0)?;
-            let mut metrics = DWRITE_TEXT_METRICS::default();
-            layout.GetMetrics(&mut metrics)?;
-            Ok(metrics.width.ceil())
-        })();
-        res.unwrap_or(text.chars().count() as f32 * size)
     }
 
     pub fn commit(&self, hwnd: HWND, pos: POINT) -> Result<()> {

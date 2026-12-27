@@ -170,6 +170,10 @@ impl Gpu {
         {
             return Err(E_INVALIDARG.into());
         }
+        Self::with_target(Some(hwnd), layout)
+    }
+
+    fn with_target(hwnd: Option<HWND>, layout: FrameLayout) -> Result<Self> {
         let create = |driver| Self::create(hwnd, layout, driver);
         if SOFTWARE.get() || std::env::var_os("CODA_LAB_WARP").is_some() {
             return create(D3D_DRIVER_TYPE_WARP);
@@ -177,7 +181,7 @@ impl Gpu {
         create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))
     }
 
-    fn create(hwnd: HWND, layout: FrameLayout, driver: D3D_DRIVER_TYPE) -> Result<Self> {
+    fn create(hwnd: Option<HWND>, layout: FrameLayout, driver: D3D_DRIVER_TYPE) -> Result<Self> {
         unsafe {
             let mut device = None;
             let mut commands = None;
@@ -216,7 +220,7 @@ impl Gpu {
 
             let dc = D2D1CreateDevice(&dxgi, None)?
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            let effects = Effects::new(&device)?;
+            let effects = Effects::new(&device, hwnd.is_none())?;
             let width = layout.content_w_px;
             let height = layout.content_h_px;
             let dpi = layout.dpi;
@@ -240,9 +244,11 @@ impl Gpu {
             };
             let (swap, composition) = if layout.framed {
                 let swap = factory.CreateSwapChainForComposition(&device, &desc, None)?;
-                let comp = composition::Composition::attach(&dxgi, hwnd, &swap)?;
-                (swap, Some(comp))
+                // 分层窗只取预乘位图，不把离屏交换链挂到桌面。
+                let comp = hwnd.map(|h| composition::Composition::attach(&dxgi, h, &swap)).transpose()?;
+                (swap, comp)
             } else {
+                let hwnd = hwnd.ok_or(E_INVALIDARG)?;
                 let swap = factory.CreateSwapChainForHwnd(&device, hwnd, &desc, None, None)?;
                 factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
                 (swap, None)
