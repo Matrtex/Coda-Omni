@@ -2,9 +2,9 @@
 
 use super::{
     lyrics_flow::{
-        karaoke_runs, quantize_scale, quantize_width, row_text_width_scaled, LyricsFlow,
-        PRIMARY_BASELINE, PRIMARY_FONT_SIZE, PRIMARY_LINE_HEIGHT, SUB_BASELINE, SUB_FONT_SIZE,
-        SUB_LINE_HEIGHT,
+        karaoke_runs, quantize_scale, quantize_width, row_scale, row_text_width, LyricsFlow,
+        PRIMARY_BASELINE, PRIMARY_FONT_SIZE, PRIMARY_LINE_HEIGHT, SCALE_UNITS, SUB_BASELINE,
+        SUB_FONT_SIZE, SUB_LINE_HEIGHT,
     },
     rgba, Paint, Rect,
 };
@@ -74,7 +74,7 @@ impl LyricsPaint {
                 return Ok(fmt.clone());
             }
         }
-        let s = scale_q as f32 / 50.0;
+        let s = scale_q as f32 / SCALE_UNITS;
         let created = if primary {
             create_wrapped_format(
                 factory,
@@ -105,7 +105,7 @@ impl LyricsPaint {
         scale_q: u16,
     ) -> Result<CachedWrapped> {
         let width = (quantize_width(max_width) as f32 * 0.5).max(1.0);
-        let s = scale_q as f32 / 50.0;
+        let s = scale_q as f32 / SCALE_UNITS;
         let line_height = if primary {
             PRIMARY_LINE_HEIGHT * s
         } else {
@@ -228,9 +228,10 @@ impl Paint {
         rows: impl Iterator<Item = (&'a str, Option<&'a str>, bool)>,
         line_count: usize,
     ) -> Result<Rc<LyricsFlow>> {
+        let scale = row_scale(scale, false);
         let width_q = quantize_width(column_width);
         let scale_q = quantize_scale(scale);
-        let s = scale_q as f32 / 50.0;
+        let s = scale_q as f32 / SCALE_UNITS;
         // 播放时只检查排版宽度、字号倍率与已交付的歌词版本，避免逐帧遍历整曲文本。
         let signature = (width_q, show_sub, revision, scale_q);
         if let Some(hit) = self
@@ -244,8 +245,9 @@ impl Paint {
         }
         let store_layouts = line_count <= WRAPPED_CACHE_LIMIT / 2;
         let mut heights = Vec::with_capacity(line_count);
-        for (line, sub, secondary) in rows {
-            let text_w = row_text_width_scaled(column_width, secondary, scale);
+        let text_w = row_text_width(column_width);
+        for (line, sub, backing) in rows {
+            let scale = row_scale(scale, backing);
             let primary_h = if line.is_empty() {
                 PRIMARY_LINE_HEIGHT * s
             } else {

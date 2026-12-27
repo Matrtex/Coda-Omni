@@ -167,14 +167,15 @@ fn yrc_verbatim_spans_distinguish_word_timed_from_plain_line_lrc() {
 }
 
 #[test]
-fn ttml_filters_backing_vocals_preserves_entities_and_secondary_voice() {
+fn ttml_separates_backing_vocals_preserves_entities_and_secondary_voice() {
     let raw = r#"<tt><body><p begin="0s" end="6000ms" ttm:agent="v2"><span begin="1s">A</span> <span begin="2s">B&amp;C</span><span ttm:role="x-bg"><span begin="3s">和声</span></span><span ttm:role="x-translation">译文</span><span ttm:role="x-roman">abc</span></p></body></tt>"#;
     let lines = lyrics::parse(raw);
-    assert_eq!(lines.rows, vec![(0., "A B&C".into())]);
-    assert_eq!(lines.ends, vec![6.]);
-    assert_eq!(lines.translations, vec!["译文"]);
-    assert_eq!(lines.romanizations, vec!["abc"]);
-    assert_eq!(lines.secondary, vec![true]);
+    assert_eq!(lines.rows, vec![(0., "A B&C".into()), (3., "和声".into())]);
+    assert_eq!(lines.ends, vec![6., 3.2]);
+    assert_eq!(lines.translations, vec!["译文", ""]);
+    assert_eq!(lines.romanizations, vec!["abc", ""]);
+    assert_eq!(lines.secondary, vec![true, true]);
+    assert_eq!(lines.backing, vec![1]);
     let unsafe_text =
         r#"<!DOCTYPE tt [<!ENTITY untrusted "外部">]><tt><p begin="1s">&untrusted;</p></tt>"#;
     assert!(lyrics::parse(unsafe_text).rows.is_empty());
@@ -218,4 +219,66 @@ fn stream_refuses_local_path_and_non_ticket_sources() {
         assert!(m.play_stream("abc", track, url, "").is_none());
     }
     assert!(m.tracks.is_empty() && !m.playing);
+}
+
+#[test]
+fn lyric_padding_is_not_a_word_and_never_shifts_visible_utf16_offsets() {
+    for raw in [
+        "[58000,2000](58000,100,0) (58100,100,0)　(58200,800,2)\u{200b} \u{a0}🚀(59000,500,0) A(59500,200,0) (59700,300,0)\t",
+        r#"<tt><p begin="58s" end="60s"><span begin="58s"> </span><span begin="58.1s">　</span><span begin="58.2s" end="59s">&#x200B;  🚀</span><span begin="59s" end="59.5s"> A </span><span begin="59.5s"> </span></p></tt>"#,
+    ] {
+        let timeline = lyrics::parse(raw);
+        assert_eq!(timeline.rows, [(58., "🚀 A".into())]);
+        assert_eq!(timeline.ends, [60.]);
+        assert!(timeline.backing.is_empty());
+        let mut m = Media::default();
+        m.words = timeline.words;
+        assert_eq!(m.word_progress(0, 58.15), Some(0.));
+        assert!(!m.sweeping(0,58.15));
+        assert_eq!(m.next_word_wake(0,58.15), Some(58.2));
+        let first = m.verbatim_span(0, 58.6).unwrap();
+        assert_eq!((first.utf16_start, first.utf16_len), (0, 2));
+        assert!((first.frac - 0.5).abs() < 0.001);
+        let second = m.verbatim_span(0, 59.25).unwrap();
+        assert_eq!((second.utf16_start, second.utf16_len), (2, 2));
+        assert_eq!(m.verbatim_span(0, 59.6).unwrap().utf16_start, 4);
+        assert!(!m.sweeping(0,59.6));
+    }
+    assert_eq!(
+        lyrics::parse("[00:02]\u{feff}\u{200b}　 A B").rows,
+        [(2., "A B".into())]
+    );
+}
+
+#[test]
+fn lyric_duet_and_backing_get_independent_timing_without_stealing_focus() {
+    let packet = serde_json::json!({
+        "main":r#"<tt><p begin="1s" end="5s" ttm:agent="v2">主<span ttm:role="x-bg"><span begin="2s" end="3s">伴</span><span begin="3s" end="4s">唱</span></span>句</p><p begin="5s" end="6s" ttm:agent="v20">（对唱）</p><p begin="6s" end="7s" ttm:role="x-bg">和声</p></tt>"#,
+        "translation":"[00:01]主译\n[00:02]不能占位\n[00:05]次译"
+    });
+    let t = lyrics::parse(&packet.to_string());
+    assert_eq!(
+        t.rows,
+        [
+            (1., "主句".into()),
+            (2., "伴唱".into()),
+            (5., "（对唱）".into()),
+            (6., "和声".into())
+        ]
+    );
+    assert_eq!(t.secondary, [true, true, false, false]);
+    assert_eq!(t.translations, ["主译", "", "次译", ""]);
+    assert_eq!(t.backing, [1, 3]);
+    let mut m = Media::default();
+    m.lyrics = t.rows;
+    m.words = t.words;
+    m.lyric_end = t.ends;
+    m.backing = t.backing;
+    assert_eq!(m.lyric_focus(1, 2.5), 0);
+    assert_eq!(m.lyric_focus(1, 4.8), 0);
+    assert_eq!(m.lyric_focus(3, 6.5), 3);
+    assert!(m.sweeping(0, 2.5));
+    assert!(!m.sweeping(0, 4.1));
+    let span = m.verbatim_span(1, 3.5).unwrap();
+    assert_eq!((span.utf16_start, span.utf16_len, span.frac), (1, 1, 0.5));
 }

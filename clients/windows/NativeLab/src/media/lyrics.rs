@@ -40,6 +40,7 @@ pub(super) struct Timeline {
     pub translations: Vec<String>,
     pub romanizations: Vec<String>,
     pub secondary: Vec<bool>,
+    pub backing: Vec<usize>,
 }
 
 pub(super) struct Word {
@@ -69,25 +70,40 @@ struct Line {
     translation: String,
     roman: String,
     secondary: bool,
+    backing: bool,
+}
+
+// 只在整行两端去除排版占位，保留词间空格和字素内部的连接符。
+fn padding(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\u{feff}' | '\u{200b}')
 }
 
 impl Line {
     fn compose_text(&mut self) {
         if self.parts.is_empty() {
+            self.text = self.text.trim_matches(padding).to_owned();
             return;
         }
-        if let Some((_, _, first)) = self.parts.first_mut() {
-            *first = first.trim_start().to_owned();
+        for (_, _, text) in &mut self.parts {
+            let n = text.len() - text.trim_start_matches(padding).len();
+            text.drain(..n);
+            if !text.is_empty() {
+                break;
+            }
         }
-        if let Some((_, _, last)) = self.parts.last_mut() {
-            last.truncate(last.trim_end().len());
+        for (_, _, text) in self.parts.iter_mut().rev() {
+            text.truncate(text.trim_end_matches(padding).len());
+            if !text.is_empty() {
+                break;
+            }
         }
-        self.parts.retain(|(_, _, s)| !s.is_empty());
         self.text.clear();
         for (_, end, s) in &self.parts {
             self.text.push_str(s);
             self.end = self.end.max(*end);
         }
+        // 空片不占 UTF-16 长度，后续片仍按原始绝对时刻起唱。
+        self.parts.retain(|(_, _, s)| !s.is_empty());
     }
 
     fn words(&self) -> Vec<Word> {
@@ -123,11 +139,16 @@ impl Timeline {
         if line.text.trim().is_empty() || line.text.chars().count() > MAX_CHARS {
             return;
         }
+        if line.backing {
+            self.backing.push(self.rows.len());
+        }
         self.words.push(line.words());
         self.rows.push((line.begin, line.text));
         self.ends.push(line.end);
-        self.translations.push(line.translation);
-        self.romanizations.push(line.roman);
+        self.translations
+            .push(line.translation.trim_matches(padding).to_owned());
+        self.romanizations
+            .push(line.roman.trim_matches(padding).to_owned());
         self.secondary.push(line.secondary);
     }
 
@@ -170,6 +191,7 @@ impl Timeline {
                 let to = self.rows.partition_point(|(ts, _)| *ts <= max);
                 if let Some(j) = (from..to)
                     .take(128)
+                    .filter(|j| self.backing.binary_search(j).is_ok() == line.backing)
                     .filter(|&j| target[j].is_empty() && (j < intro) == (credit || fallback))
                     .min_by(|&a, &b| {
                         (self.rows[a].0 - t)
@@ -186,6 +208,68 @@ impl Timeline {
 }
 
 impl Media {
+    pub fn is_backing(&self, i: usize) -> bool {
+        self.backing.binary_search(&i).is_ok()
+    }
+
+    pub fn backing_active(&self, i: usize, now: f64) -> bool {
+        self.is_backing(i)
+            && self.lyrics.get(i).is_some_and(|row| row.0 <= now)
+            && self.lyric_end.get(i).is_some_and(|&end| now < end)
+    }
+
+    // 叠唱时保留主句焦点，伴唱仍独立扫光。单独的伴唱可以正常获得焦点。
+    pub fn lyric_focus(&self, current: usize, now: f64) -> usize {
+        if self.is_backing(current) {
+            if let Some(i) = (0..current).rev().find(|&i| !self.is_backing(i)) {
+                if self
+                    .lyric_end
+                    .get(i)
+                    .is_some_and(|&end| now < end || self.lyric_end[current] <= end)
+                {
+                    return i;
+                }
+            }
+        }
+        current
+    }
+
+    pub fn active_backing(&self, now: f64) -> impl Iterator<Item = usize> + '_ {
+        self.backing
+            .iter()
+            .copied()
+            .take_while(move |&i| self.lyrics[i].0 <= now)
+            .filter(move |&i| now < self.lyric_end[i])
+    }
+
+    pub fn sweeping(&self, focus: usize, now: f64) -> bool {
+        std::iter::once(focus)
+            .chain(self.active_backing(now))
+            .any(|i| {
+                self.words.get(i).is_some_and(|words| {
+                    words
+                        .iter()
+                        .take_while(|w| w.begin <= now)
+                        .any(|w| now < w.end)
+                })
+            })
+    }
+
+    pub fn next_word_wake(&self, focus: usize, now: f64) -> Option<f64> {
+        std::iter::once(focus)
+            .chain(self.active_backing(now))
+            .flat_map(|i| {
+                let word = self
+                    .words
+                    .get(i)
+                    .and_then(|words| words.iter().find(|w| w.begin > now));
+                let end = self.lyric_end.get(i).copied().filter(|&end| end > now);
+                word.map(|w| w.begin).into_iter().chain(end)
+            })
+            .min_by(f64::total_cmp)
+    }
+
+    #[cfg(test)]
     pub fn has_word_timing(&self, i: usize) -> bool {
         self.words.get(i).is_some_and(|w| !w.is_empty())
     }
@@ -396,11 +480,13 @@ fn parse_lines(raw: &str) -> Vec<Line> {
                 };
                 if item.text.contains('<') {
                     timed::enhanced(&mut item);
+                } else {
+                    item.compose_text();
                 }
                 item
             })
             .collect();
     }
-    lines.sort_by(|a, b| a.begin.total_cmp(&b.begin));
+    lines.sort_by(|a, b| a.begin.total_cmp(&b.begin).then(a.backing.cmp(&b.backing)));
     lines
 }

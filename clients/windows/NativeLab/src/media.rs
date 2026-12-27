@@ -61,6 +61,7 @@ pub struct Media {
     pub translations: Vec<String>,
     pub romanizations: Vec<String>,
     pub secondary: Vec<bool>,
+    backing: Vec<usize>,
     pub revision: u64,
     pub status: String,
     pub importing: bool,
@@ -381,6 +382,7 @@ impl Media {
                     self.translations = lines.translations;
                     self.romanizations = lines.romanizations;
                     self.secondary = lines.secondary;
+                    self.backing = lines.backing;
                     return true;
                 }
                 self.start_lyrics();
@@ -474,6 +476,7 @@ impl Media {
         self.translations.clear();
         self.romanizations.clear();
         self.secondary.clear();
+        self.backing.clear();
     }
 
     fn reset_track(&mut self) {

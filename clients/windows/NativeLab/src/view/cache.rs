@@ -272,6 +272,10 @@ pub(crate) fn stage_idle_key(
         t.album.hash(&mut h);
     }
     m.active().hash(&mut h);
+    let now = m.smooth_time() + m.shell.prefs.offset as f64 * 0.5;
+    for index in m.media.active_backing(now) {
+        index.hash(&mut h);
+    }
     m.lyrics.offset.to_bits().hash(&mut h);
     m.lyrics.manual.hash(&mut h);
     m.media.lyrics_revision.hash(&mut h);

@@ -227,10 +227,16 @@ impl Model {
         }
     }
     pub fn active(&self) -> usize {
-        let time = self.smooth_time();
-        self.lines()
-            .partition_point(|(s, _)| *s <= time + self.shell.prefs.offset as f64 * 0.5)
-            .saturating_sub(1)
+        let now = self.smooth_time() + self.shell.prefs.offset as f64 * 0.5;
+        let current = self
+            .lines()
+            .partition_point(|(s, _)| *s <= now)
+            .saturating_sub(1);
+        if self.demo() {
+            current
+        } else {
+            self.media.lyric_focus(current, now)
+        }
     }
     pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
         self.hit_slot(x, y).map(|(_, a)| a)
@@ -376,24 +382,28 @@ impl Model {
         }
         self.lyrics.reset(self.active() as f32 * ROW);
     }
-    /// 仅当主舞台当前高亮句具备真实逐字时间轴且处于非手动浏览的播放态时返回 true。
+    /// 主唱或伴唱有正在扫光的音节才保持连续绘制。
     fn stage_verbatim_active(&self) -> bool {
         self.playing()
             && !self.demo()
             && !self.lyrics.manual
             && !self.lines().is_empty()
-            && self.media.has_word_timing(self.active())
+            && self.media.sweeping(
+                self.active(),
+                self.smooth_time() + self.shell.prefs.offset as f64 * 0.5,
+            )
     }
 
-    /// 普通行级歌词静置期间计算距离下一句切换的剩余时长，确保换句准时触发平滑滚动。
+    /// 静置时到下一句或下一音节再唤醒，包括主句中途进入的伴唱。
     pub fn next_lyric_wake(&self) -> Option<std::time::Duration> {
         if !self.stage.open || !self.playing() || self.lyrics.manual || self.lines().is_empty() {
             return None;
         }
-        let next_idx = self.active().saturating_add(1);
-        let (next_start, _) = self.lines().get(next_idx)?;
         let now = self.smooth_time() + self.shell.prefs.offset as f64 * 0.5;
-        let rem = *next_start - now;
+        let next = self.lines().partition_point(|(s, _)| *s <= now);
+        let row = self.lines().get(next).map(|r| r.0);
+        let word = self.media.next_word_wake(self.active(), now);
+        let rem = row.into_iter().chain(word).min_by(f64::total_cmp)? - now;
         (rem.is_finite() && rem > 0.0 && rem <= 0.15)
             .then(|| std::time::Duration::from_secs_f64(rem))
     }

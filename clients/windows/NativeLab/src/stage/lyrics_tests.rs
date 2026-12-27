@@ -5,7 +5,7 @@ use crate::{
     model::{Action, Model, ROW},
     paint::{
         lyrics_flow::{
-            compute_row_metrics, karaoke_runs, row_text_width, LyricsFlow, MAX_SCALE,
+            compute_row_metrics, karaoke_runs, row_scale, row_text_width, LyricsFlow, MAX_SCALE,
             PRIMARY_LINE_HEIGHT, SUB_GAP, SUB_LINE_HEIGHT,
         },
         rect, Paint, Rect,
@@ -65,8 +65,17 @@ fn wrapped_lyrics_flow_avoids_overlap_and_preserves_scroll_alignment() {
 
     // 局部排版框确保译文紧跟折行主歌词下方 5 DIP 且整体关于 0 垂直居中，命中区严丝合缝无重叠。
     let r1 = compute_row_metrics(PRIMARY_LINE_HEIGHT * 3.0, SUB_LINE_HEIGHT * 2.0);
-    let boxes = r1.local_boxes(41.0, row_text_width(520.0, true));
+    let boxes = r1.local_boxes(row_text_width(520.0));
     let sub = boxes.sub.expect("存在译文时必须生成副行矩形");
+    assert_eq!((boxes.primary.left, sub.left), (0., 0.));
+    for scale in [1., 1.08, 1.18] {
+        assert_eq!(row_scale(scale, true), row_scale(scale, false) * 0.85);
+        for backing in [true, false] {
+            let b = r1.local_boxes_scaled(row_text_width(520.), row_scale(scale, backing));
+            assert_eq!((b.primary.left, b.sub.unwrap().left), (0., 0.));
+            assert!(b.primary.right * MAX_SCALE <= 520.5);
+        }
+    }
     assert!((sub.top - boxes.primary.bottom - SUB_GAP).abs() < 1e-4);
     assert!((boxes.primary.top + sub.bottom).abs() < 1e-4);
 
@@ -166,7 +175,7 @@ fn warp_wrapped_lyrics_measure_cache_and_render_cjk_english_without_clip() -> Re
         )?;
         dc.SetTarget(&target);
         let paint = Paint::new(&dc)?;
-        let max_w = row_text_width(480.0, false);
+        let max_w = row_text_width(480.0);
 
         // 1. 中英超长歌词、无空格长词与长译文均自动折行，绝不横向溢出裁切。
         let short = paint.measure_lyric_wrapped("晚风吹过旧车站", max_w, true)?;
@@ -363,6 +372,78 @@ fn warp_wrapped_lyrics_measure_cache_and_render_cjk_english_without_clip() -> Re
             early > 0 && late > early * 3 / 2,
             "折行第二行逐字亮度应随游标跨行推进: early={early}, late={late}"
         );
+
+        // 同一合成文本依次聚焦主唱、对唱和伴唱，实测字面左缘、字宽与透明度。
+        let index = m.media.prepare_stream(
+            "fixture:voice",
+            Track {
+                path: Default::default(),
+                title: "合成".into(),
+                artist: String::new(),
+                album: String::new(),
+                duration: 10.,
+            },
+        );
+        m.media.current = index;
+        m.media.queue = vec![index];
+        m.media.apply_lyrics(r#"<tt>
+          <p begin="1s" end="2s" ttm:agent="v1">MMMMMM</p>
+          <p begin="2s" end="3s" ttm:agent="v2">MMMMMM</p>
+          <p begin="3s" end="4s" ttm:agent="v20">MMMMMM</p>
+          <p begin="4s" end="6s" ttm:role="x-bg"><span begin="4s" end="4.1s"> </span><span begin="4.1s" end="4.2s">　</span><span begin="4.2s" end="5s">MMMMMM</span></p>
+        </tt>"#);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while m.media.lyrics.len() != 4 && std::time::Instant::now() < deadline {
+            m.media.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(m.media.lyrics.len(), 4);
+        let mut sample = |t: f64| -> Result<(usize, usize, u8, u64)> {
+            m.media.position = t;
+            m.lyrics.reset(m.active() as f32 * ROW);
+            m.lyrics.manual = false;
+            paint.stage_palette(false)?;
+            dc.BeginDraw();
+            dc.Clear(None);
+            lyrics::render_right_column(
+                &paint,
+                &mut m,
+                &layout,
+                Theme::new(0.16),
+                Matrix3x2::identity(),
+                true,
+                840.,
+            )?;
+            dc.EndDraw(None, None)?;
+            staging.CopyFromBitmap(None, &target, None)?;
+            let map = staging.Map(D2D1_MAP_OPTIONS_READ)?;
+            let (mut left, mut right, mut peak, mut sum) = (1300, 0, 0, 0u64);
+            for y in layout.origin as u32 - 24..layout.origin as u32 + 24 {
+                let row =
+                    std::slice::from_raw_parts(map.bits.add((y * map.pitch) as usize), 1300 * 4);
+                for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
+                    if px[3] > 16 {
+                        left = left.min(x);
+                        right = right.max(x);
+                        peak = peak.max(px[3]);
+                        sum += px[3] as u64;
+                    }
+                }
+            }
+            staging.Unmap()?;
+            assert!(right > left);
+            Ok((left, right - left + 1, peak, sum))
+        };
+        let lead = sample(1.5)?;
+        assert_eq!(lead, sample(2.5)?);
+        assert_eq!(lead, sample(3.5)?);
+        let waiting = sample(4.1)?;
+        let mid = sample(4.6)?;
+        let sung = sample(5.1)?;
+        assert!(lead.0.abs_diff(sung.0) <= 1);
+        assert!((sung.1 as f32 / lead.1 as f32 - 0.85).abs() < 0.025);
+        assert!(sung.2 < lead.2 && sung.2 > lead.2 / 2);
+        assert!(waiting.3 < mid.3 && mid.3 < sung.3);
         Ok(())
     }
 }
