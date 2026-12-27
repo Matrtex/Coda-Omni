@@ -1,0 +1,117 @@
+// 从实际提交给分层窗的位图验证逐字进度、译文静态层和高 DPI 下的裁切边界。
+use super::*;
+use crate::desktop::{layout, tests::bilingual, Overlay};
+
+fn pixels(canvas: &Canvas, name: &str) -> Vec<u8> {
+    let mut bitmap = BITMAP::default();
+    let (w, h) = (canvas.size.cx, canvas.size.cy);
+    let mut bytes = Vec::new();
+    unsafe {
+        GdiFlush().ok().unwrap();
+        let len = size_of::<BITMAP>() as i32;
+        assert_eq!(
+            GetObjectW(
+                canvas.buffer.bitmap.into(),
+                len,
+                Some(std::ptr::addr_of_mut!(bitmap).cast())
+            ),
+            len
+        );
+        assert!(!bitmap.bmBits.is_null() && bitmap.bmWidthBytes >= w * 4 && bitmap.bmHeight >= h);
+        // 顶向下的预乘 BGRA 位图由画布持有，只复制实际窗口区域，剔除每行右侧的空余缓冲区。
+        for y in 0..h {
+            let row = bitmap
+                .bmBits
+                .cast::<u8>()
+                .add((y * bitmap.bmWidthBytes) as usize);
+            bytes.extend_from_slice(std::slice::from_raw_parts(row, w as usize * 4));
+        }
+    }
+    if let Some(dir) = std::env::var_os("CODA_QA_FRAMES") {
+        let file = format!("desktop-{name}-{}-{w}x{h}.bgra", canvas.dpi);
+        std::fs::write(std::path::PathBuf::from(dir).join(file), &bytes).unwrap();
+    }
+    bytes
+}
+
+#[test]
+#[ignore = "需要 DirectWrite 和隐藏分层窗"]
+fn bilingual_pixels_follow_only_the_primary_and_fit_the_monitor() -> Result<()> {
+    let mut win = Overlay::open(None)?;
+    let mut m = bilingual();
+    for dpi in [96, 120, 144, 192] {
+        let scale = dpi as f32 / 96.;
+        let mut c = Canvas::new(dpi, 820.)?;
+        let mut previous: Option<(f32, Vec<u8>)> = None;
+        for (time, name) in [(3.25, "start"), (4.75, "middle")] {
+            m.media.seek(time);
+            let line = layout::current_line(&m);
+            assert_eq!(c.measure(line.text, line.translation)?, previous.is_none());
+            assert_eq!((c.primary.size, c.translation.size), (30., 22.5));
+            assert_eq!(c.size.cy, (124. * scale).ceil() as i32);
+            win.frame.progress = c.pixel_progress_for_span(line.span.unwrap());
+            c.present(win.hwnd, POINT::default(), &win.frame)?;
+            let frame = pixels(&c, name);
+            let split = (83. * scale) as usize * c.size.cx as usize * 4;
+            let (primary, translation) = frame.split_at(split);
+            assert!(translation.chunks_exact(4).any(|p| p[3] > 240));
+            if let Some((progress, first)) = previous.take() {
+                assert!(win.frame.progress > progress);
+                assert!(primary != &first[..split], "原文高亮没有推进");
+                assert!(translation == &first[split..], "译文不应跟随原文逐字扫光");
+            }
+            previous = Some((win.frame.progress, frame));
+        }
+        let work = RECT {
+            left: -2000,
+            top: -200,
+            right: 0,
+            bottom: 900,
+        };
+        let anchor = POINT { x: -1000, y: 900 };
+        let mut placement = layout::Placement::default();
+        let top = layout::clamp(anchor, placement.size(&m, c.size, dpi), work, dpi).y;
+        m.media.seek(6.);
+        let gap = layout::current_line(&m);
+        assert!(c.measure(gap.text, gap.translation)?);
+        assert_eq!(c.size.cy, (98. * scale).ceil() as i32);
+        assert_eq!(
+            layout::clamp(anchor, placement.size(&m, c.size, dpi), work, dpi).y,
+            top
+        );
+        win.frame.progress = 1.;
+        c.present(win.hwnd, POINT::default(), &win.frame)?;
+        pixels(&c, "single");
+        m.shell.prefs.show_lyrics = false;
+        assert_eq!(placement.size(&m, c.size, dpi), c.size);
+        m.shell.prefs.show_lyrics = true;
+        m.media.seek(13.5);
+        let reverse = layout::current_line(&m);
+        assert!(c.measure(reverse.text, reverse.translation)?);
+        assert!(c.translation.width > c.primary.width);
+        win.frame.progress = c.pixel_progress_for_span(reverse.span.unwrap());
+        c.present(win.hwnd, POINT::default(), &win.frame)?;
+        pixels(&c, "reverse");
+
+        let narrow = RECT { left: -480, ..work };
+        let mut c = Canvas::new(dpi, layout::width_limit(narrow, dpi))?;
+        assert!(c.measure(
+            &"雨落在小小的茶壶盖上".repeat(8),
+            &"Rain on a lid\n".repeat(8)
+        )?);
+        assert_eq!((c.primary.size, c.translation.size), (24., 18.));
+        for label in [&c.primary, &c.translation] {
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            unsafe { label.glyphs.GetMetrics(&mut metrics)? };
+            assert_eq!(metrics.lineCount, 1);
+            assert!(metrics.width <= c.width - 39.);
+        }
+        let pos = layout::clamp(POINT { x: 0, y: 900 }, c.size, narrow, dpi);
+        assert!(pos.x >= narrow.left && pos.x + c.size.cx <= narrow.right);
+        assert!(pos.y + c.size.cy <= narrow.bottom);
+        win.frame.progress = 1.;
+        c.present(win.hwnd, pos, &win.frame)?;
+        pixels(&c, "long");
+    }
+    Ok(())
+}

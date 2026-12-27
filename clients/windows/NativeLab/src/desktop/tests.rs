@@ -2,8 +2,85 @@
 
 use super::*;
 
+fn select_fixture(m: &mut Model, key: &str, data: &str) {
+    let id = m.media.prepare_stream(
+        key,
+        crate::media::Track {
+            title: key.into(),
+            path: Default::default(),
+            artist: String::new(),
+            album: String::new(),
+            duration: 16.,
+        },
+    );
+    m.media.select(id);
+    assert_eq!(current(m).1, "");
+    m.media.apply_lyrics(data);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !m.media.lyrics_settled() {
+        m.media.poll();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+pub(super) fn bilingual() -> Model {
+    let mut m = Model::new();
+    let packet = serde_json::json!({
+        "main": concat!(
+            "[2000,4000](2000,1000,0)The (3000,1000,0)teapot (4000,1000,0)counts (5000,1000,0)raindrops\n",
+            "[6000,3000](6000,3000,0)One blue cup\n",
+            "[9000,3000](9000,3000,0)Two green cups\n",
+            "[12000,4000](12000,4000,0)雨停在第三只杯沿"),
+        "credits": [[0, "作词：纸茶壶"]],
+        "translation": "[00:02.24]茶壶数着一颗颗雨滴\n[00:07]未对齐\n[00:09]TWO  green cups\n[00:12]Rain stops at the rim of the third cup",
+        "romanization": "[00:06]wan"
+    });
+    select_fixture(&mut m, "茶壶", &packet.to_string());
+    m
+}
+
 #[test]
-fn follows_stage_offset_translation_toggle_and_romanization() {
+fn bilingual_follows_word_timing_scrub_cancel_seek_and_track_switch() {
+    let mut m = bilingual();
+    assert_eq!(current(&m).0, "作词：纸茶壶");
+    m.media.seek(1.999);
+    assert_eq!(current(&m).1, "");
+    m.media.seek(2.);
+    assert_eq!(current(&m).1, "茶壶数着一颗颗雨滴");
+    m.hotspots.push((crate::paint::rect(0., 0., 160., 20.), Action::Seek));
+    m.down(35., 10.);
+    let line = current_line(&m);
+    assert_eq!(line.text, "The teapot counts raindrops");
+    let word = line.span.unwrap();
+    assert_eq!((word.utf16_start, word.utf16_len, word.frac), (4, 7, 0.5));
+    m.pointer(65., 10.);
+    assert_eq!(current(&m).0, "One blue cup");
+    assert_eq!(current(&m).1, "");
+    m.pointer(95., 10.);
+    assert_eq!(current(&m).1, "");
+    m.pointer(135., 10.);
+    assert_eq!(current(&m).1, "Rain stops at the rim of the third cup");
+    m.up(135., 10., true);
+    assert_eq!(current(&m).1, "茶壶数着一颗颗雨滴");
+    m.down(15., 10.);
+    m.up(135., 10., false);
+    assert_eq!(m.media.position, 13.5);
+    assert_eq!(current(&m).0, "雨停在第三只杯沿");
+    m.media.seek(3.5);
+    assert_eq!(current_line(&m).span, Some(word));
+    assert_eq!(current(&m).1, "茶壶数着一颗颗雨滴");
+    let mut placement = layout::Placement::default();
+    let size = SIZE { cx: 400, cy: 98 };
+    assert_eq!(placement.size(&m, size, 96).cy, 124);
+    select_fixture(&mut m, "单行", "[00:00]The teapot counts raindrops");
+    assert_eq!(current(&m), ("The teapot counts raindrops", "", 1.));
+    assert_eq!(current_line(&m).span, None);
+    assert_eq!(placement.size(&m, size, 96), size);
+}
+
+#[test]
+fn follows_stage_offset_and_hides_duplicates_and_romanization_without_translation() {
     let mut m = Model::new();
     m.media.lyrics = vec![(2., "甲".into()), (5., "乙".into())];
     m.media.lyric_end = vec![5., 10.];
@@ -17,10 +94,10 @@ fn follows_stage_offset_translation_toggle_and_romanization() {
     // 普通行级 LRC（无逐字时间戳）整行点亮，不做虚假匀速扫光。
     assert_eq!(p, 1.0);
     m.media.translations[1] = "   ".into();
-    assert_eq!(current(&m).1, "yi");
-    m.media.romanizations[1] = "  \t ".into();
     assert_eq!(current(&m).1, "");
-    m.media.romanizations[1] = "yi".into();
+    m.media.translations[1] = " 乙 ".into();
+    assert_eq!(current(&m).1, "");
+    m.media.translations[1] = "第二句".into();
     m.shell.prefs.show_lyrics = false;
     assert_eq!(current(&m).1, "");
     m.shell.prefs.offset = -2;
@@ -150,6 +227,8 @@ fn toolbar_hit_test_maps_all_five_buttons_and_drag_surface() {
     // 按钮间距分隔线和主歌词区均归为拖动热区。
     assert_eq!(button_at(13.5, 22.0), 6);
     assert_eq!(button_at(0.0, 62.0), 6);
+    assert_eq!(button_at(0.0, 96.0), 6);
+    assert!(!unlock_button_at(0.0, 96.0));
     assert_eq!(button_at(-90.0, 22.0), 6);
 }
 
@@ -186,6 +265,28 @@ fn cursor_pos_failure_degrades_to_unhovered_without_error() {
     assert!(hover_from_cursor(Ok(POINT { x: 10, y: 20 }), 0, |_| true));
     assert!(!hover_from_cursor(Ok(POINT { x: 10, y: 20 }), 0, |_| false));
     assert!(hover_from_cursor(Ok(POINT { x: 10, y: 20 }), 6, |_| false));
+}
+
+#[test]
+#[ignore = "需要 Windows 分层窗和 DirectWrite，始终隐藏"]
+fn paused_bilingual_does_not_present_again_until_translation_toggle() -> Result<()> {
+    let mut m = bilingual();
+    m.media.seek(4.5);
+    let mut win = Overlay::open(None)?;
+    let (work, dpi) = monitor_work_and_dpi(win.anchor);
+    // 预建画布，跳过首次显示，只对隐藏的分层窗运行与播放时相同的更新逻辑。
+    win.canvas = Some(Canvas::new(dpi, layout::width_limit(work, dpi))?);
+    for enabled in [true, false, true] {
+        m.shell.prefs.show_lyrics = enabled;
+        win.update(&m, false, 0, 0, false, false)?;
+        let presented = win.clock;
+        assert_eq!(win.timer_ms, 0);
+        assert_eq!(win.canvas.as_ref().unwrap().height, if enabled { 124. } else { 98. });
+        std::thread::sleep(Duration::from_millis(40));
+        win.update(&m, false, 0, 0, false, false)?;
+        assert_eq!(win.clock, presented);
+    }
+    Ok(())
 }
 
 #[test]

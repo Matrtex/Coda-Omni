@@ -222,6 +222,7 @@ impl Desktop {
 struct Overlay {
     hwnd: HWND,
     canvas: Option<Canvas>,
+    placement: layout::Placement,
     file: Option<PathBuf>,
     anchor: POINT,
     hover: bool,
@@ -298,6 +299,7 @@ impl Overlay {
         Ok(Self {
             hwnd,
             canvas: None,
+            placement: layout::Placement::default(),
             file,
             anchor,
             hover: false,
@@ -453,7 +455,7 @@ impl Overlay {
         }
         let (work, mon_dpi) = monitor_work_and_dpi(self.anchor);
         let dpi = mon_dpi.max(96);
-        let limit = ((work.right - work.left) as f32 * 96. / dpi as f32 - 64.).clamp(232., 820.);
+        let limit = layout::width_limit(work, dpi);
         if display_changed {
             self.redraw = true;
             let cur_size = SIZE {
@@ -476,7 +478,7 @@ impl Overlay {
             let target = line
                 .span
                 .map_or(line.progress, |s| canvas.pixel_progress_for_span(s));
-            (changed, canvas.size, target)
+            (changed, self.placement.size(m, canvas.size, dpi), target)
         };
         let progress = next_progress(
             self.frame.progress,

@@ -1,5 +1,6 @@
-// 在预乘透明位图上用 DirectWrite 和 Direct2D 绘制原版双色桌面歌词与玻璃工具条。
+// 在预乘透明位图上用 DirectWrite 和 Direct2D 绘制逐字原文、整句译文与玻璃工具条。
 
+use super::layout::{DOUBLE_HEIGHT, SINGLE_HEIGHT};
 use crate::{
     glyphs,
     paint::{rgba, transform},
@@ -18,6 +19,13 @@ use windows::{
     },
 };
 use windows_numerics::Vector2;
+
+const PRIMARY_SIZE: f32 = 30.;
+const PRIMARY_Y: f32 = 60.;
+const TRANSLATION_Y: f32 = 96.;
+
+#[cfg(test)]
+mod tests;
 
 fn lerp_argb(a: u32, b: u32, t: f32) -> u32 {
     let t = t.clamp(0., 1.);
@@ -103,20 +111,16 @@ struct Label {
     glyphs: IDWriteTextLayout,
     width: f32,
     height: f32,
+    size: f32,
 }
 
 fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<Label> {
     unsafe {
         let family = w!("Microsoft YaHei UI");
-        let weight = if size > 20. {
-            DWRITE_FONT_WEIGHT_BOLD
-        } else {
-            DWRITE_FONT_WEIGHT_MEDIUM
-        };
         let fmt = factory.CreateTextFormat(
             family,
             None,
-            weight,
+            DWRITE_FONT_WEIGHT_BOLD,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             size,
@@ -125,23 +129,31 @@ fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<
         fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
         fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        // 显式换行符也会打断 NO_WRAP，逐个替换以保留逐字时间轴的 UTF-16 下标。
+        let units: Vec<_> = text.encode_utf16().map(|u| match u {
+            10..=13 | 0x85 | 0x2028 | 0x2029 => 32,
+            _ => u,
+        }).collect();
+        let height = (size * 1.6).ceil();
+        let glyphs = factory.CreateTextLayout(&units, &fmt, width, height)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        glyphs.GetMetrics(&mut metrics)?;
+        // 先按真实字宽适量缩小，达到可读下限再让 DirectWrite 在字形边界省略。
+        let fit = ((width - 2.) / metrics.widthIncludingTrailingWhitespace.max(1.)).min(1.);
+        let min_size = if size == PRIMARY_SIZE { 24. } else { 18. };
+        let size = (size * fit).max(min_size);
+        if fit < 1. {
+            glyphs.SetFontSize(size, DWRITE_TEXT_RANGE { startPosition: 0, length: units.len() as u32 })?;
+            glyphs.GetMetrics(&mut metrics)?;
+        }
         let sign = factory.CreateEllipsisTrimmingSign(&fmt)?;
-        fmt.SetTrimming(
+        glyphs.SetTrimming(
             &DWRITE_TRIMMING {
                 granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
                 ..Default::default()
             },
             &sign,
         )?;
-        let height = if size > 20. { 48. } else { 26. };
-        let glyphs = factory.CreateTextLayout(
-            &text.encode_utf16().collect::<Vec<_>>(),
-            &fmt,
-            width,
-            height,
-        )?;
-        let mut metrics = DWRITE_TEXT_METRICS::default();
-        glyphs.GetMetrics(&mut metrics)?;
         // 留出 2 DIP 字形外伸余量，避免 DirectWrite 对未超宽歌词误触发末尾省略号。
         let measured = metrics.widthIncludingTrailingWhitespace.max(metrics.width);
         let width = (measured + 2.0).ceil().min(width).max(1.);
@@ -151,6 +163,7 @@ fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<
             glyphs,
             width,
             height,
+            size,
         })
     }
 }
@@ -209,7 +222,7 @@ impl Canvas {
             })?;
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let scale = dpi as f32 / 96.;
-            let buffer = Bitmap::new((limit * scale).ceil() as i32, (124. * scale).ceil() as i32)?;
+            let buffer = Bitmap::new((limit * scale).ceil() as i32, (DOUBLE_HEIGHT * scale).ceil() as i32)?;
             let mut icons: Vec<(ID2D1PathGeometry, f32)> = [
                 ("prev", 13.),
                 ("play", 14.5),
@@ -231,8 +244,8 @@ impl Canvas {
             icons.push((glyphs::path(&d2d, UNLOCK_ICON_PATH)?, 13.5));
             Ok(Self {
                 contours: crate::paint::Contours::new(d2d),
-                primary: label(&factory, "", 30., limit)?,
-                translation: label(&factory, "", 15.5, limit)?,
+                primary: label(&factory, "", PRIMARY_SIZE, limit)?,
+                translation: label(&factory, "", PRIMARY_SIZE * 0.75, limit)?,
                 factory,
                 target,
                 buffer,
@@ -251,12 +264,13 @@ impl Canvas {
         if self.width > 0. && main == self.primary.text && aux == self.translation.text {
             return Ok(false);
         }
-        self.primary = label(&self.factory, main, 30., (self.limit - 40.).min(780.))?;
-        self.translation = label(&self.factory, aux, 15.5, (self.limit - 40.).min(760.))?;
+        let available = self.limit - 40.;
+        self.primary = label(&self.factory, main, PRIMARY_SIZE, available)?;
+        self.translation = label(&self.factory, aux, self.primary.size * 0.75, available)?;
         self.width = (self.primary.width.max(self.translation.width) + 52.)
             .ceil()
-            .clamp(232., self.limit);
-        self.height = if aux.is_empty() { 98. } else { 124. };
+            .clamp(232_f32.min(self.limit), self.limit);
+        self.height = if aux.is_empty() { SINGLE_HEIGHT } else { DOUBLE_HEIGHT };
         let scale = self.dpi as f32 / 96.;
         self.size = SIZE {
             cx: (self.width * scale).ceil() as i32,
@@ -414,8 +428,8 @@ impl Canvas {
             t.BeginDraw();
             t.Clear(Some(&rgba(0, 0.)));
             for (label, y, base, halo_r, halo_a, blur, depth, strength) in [
-                (&self.primary, 60., 0xb8c8d4e4, 1.3, 0.24_f32, 9.5, 1.6, 0.88_f32),
-                (&self.translation, 95., 0xe2f0f6ff, 1.05, 0.20_f32, 8.5, 1.4, 0.78_f32),
+                (&self.primary, PRIMARY_Y, 0xb8c8d4e4, 1.3, 0.24_f32, 9.5, 1.6, 0.88_f32),
+                (&self.translation, TRANSLATION_Y, 0xfff0f6ff, 1.35, 0.58_f32, 7., 1.3, 0.80_f32),
             ] {
                 if label.text.is_empty() {
                     continue;
@@ -472,7 +486,7 @@ impl Canvas {
         }
         let at = point(
             (self.width - self.primary.width) * 0.5,
-            60. - self.primary.height * 0.5,
+            PRIMARY_Y - self.primary.height * 0.5,
         );
         let p = f.progress.clamp(0., 1.);
         if p <= 0.002 {
