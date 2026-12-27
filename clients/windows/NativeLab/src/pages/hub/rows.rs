@@ -35,6 +35,8 @@ fn status(plugin: &Plugin) -> String {
         } else {
             format!("{who} · {}", plugin.membership)
         }
+    } else if plugin.methods().contains(&crate::signin::Method::Website) {
+        "应用未登录 · 官网登录仅在浏览器生效".into()
     } else if plugin.can_login {
         if plugin.methods().len() == 1 {
             plugin.auth_hint()

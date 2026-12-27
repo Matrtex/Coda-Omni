@@ -152,6 +152,23 @@ mod tests {
     use super::*;
     const PAGE: &str = "https://demo.invalid/auth";
     #[test]
+    fn cancelled_expired_and_mismatched_challenges_never_authorize() {
+        for case in ["cancel", "timeout", "state"] {
+            let mut c = Challenge::new(PAGE).unwrap();
+            let valid = format!("codaomni-auth://complete#state={}&credential=sample", c.state);
+            if case == "timeout" {
+                c.start -= Duration::from_secs(301);
+            }
+            let callback = match case {
+                "cancel" => valid.replace("credential=sample", "error=cancelled"),
+                "state" => valid.replace(&c.state, "other"),
+                _ => valid.clone(),
+            };
+            assert!(c.complete(PAGE, &callback, false).is_err());
+            assert!(c.complete(PAGE, &valid, false).is_err());
+        }
+    }
+    #[test]
     fn strict_origin_and_single_use() {
         assert_eq!(
             origin("https://DEMO.invalid:443/auth"),

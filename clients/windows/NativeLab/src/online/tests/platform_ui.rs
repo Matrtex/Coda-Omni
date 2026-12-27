@@ -1,6 +1,8 @@
 // 在独立目录加载合成插件，用实际窗口消息模型和 D2D 像素验证平台、音质与扫码流程。
 #[path = "favorite.rs"]
 mod favorite;
+#[path = "login.rs"]
+mod login;
 use super::*;
 use crate::{
     model::{Action, Model, Page},

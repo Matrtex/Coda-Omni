@@ -329,6 +329,7 @@ impl Online {
         self.images.revision().hash(h);
         self.selected.hash(h);
         self.status.hash(h);
+        self.sign_in.as_ref().map(|v| (v.method, v.site_opened, &v.error, v.busy)).hash(h);
         self.current_preview.hash(h);
         self.lx_status.hash(h);
         self.hub.hash(h);

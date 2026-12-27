@@ -97,6 +97,7 @@ impl Model {
                 for (_, action) in &self.hotspots {
                     if let Action::Do(
                         cmd @ (Cmd::LoginMethod(_)
+                        | Cmd::OpenLoginSite
                         | Cmd::CopyQr(_)
                         | Cmd::RefreshQr(_)
                         | Cmd::SetPrimarySource(_)

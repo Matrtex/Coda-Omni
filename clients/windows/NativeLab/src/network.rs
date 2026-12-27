@@ -162,6 +162,9 @@ impl Model {
                 }
                 self.online.toggle(i);
             }
+            OpenLoginSite if self.shell.panel == Some(Panel::Qr) && !self.shell.leaving => {
+                self.shell.pending = Some(c);
+            }
             Auth(i) => {
                 if self.online.plugins.get(i).is_some_and(|p| p.logged_in) {
                     self.online.logout(i);

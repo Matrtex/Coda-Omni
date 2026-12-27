@@ -2,6 +2,7 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Method {
     Web,
+    Website,
     Local,
     Account(usize, String),
     Qr(String, String),
@@ -16,6 +17,7 @@ impl Method {
             Self::Local => "本机快捷登录".into(),
             Self::Account(_, name) => name.clone(),
             Self::Web => "网页授权".into(),
+            Self::Website => "前往官网登录".into(),
             Self::Qr(_, label) if label.is_empty() => "扫码登录".into(),
             Self::Qr(_, label) => format!("扫码 · {label}"),
             Self::Sms => "短信验证".into(),

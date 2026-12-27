@@ -26,20 +26,32 @@ async fn restore(st: &BridgeState, package: Option<&str>) {
             .profile
             .is_some_and(|p| p["playback"]["webPlayer"].is_object());
         // 播放器声明不等于实现了会话恢复。旧插件可仅使用独立登录方法。
-        if player && st.plugin_manager.inspect_auth(&id).await["hasRestoreSession"] != true {
+        if saved.web_binding.is_none() && player && st.plugin_manager.inspect_auth(&id).await["hasRestoreSession"] != true {
             continue;
         }
         if !scope.current() {
             continue;
         }
         let creds = serde_json::to_value(&saved.credentials).unwrap_or_else(|_| json!({}));
+        if let Some((package, site)) = &saved.web_binding {
+            let inspect = st.plugin_manager.inspect_auth(&id).await;
+            if package != &rt.plugin_id
+                || super::web_grant::origin(&inspect).as_ref() != Some(site)
+                || !scope.current()
+                || !super::web_grant::valid(st, &id, &creds).await
+            {
+                st.auth_store.record_restore(&id, &scope, false);
+                continue;
+            }
+            if !scope.current() { continue; }
+        }
         let result = st
             .plugin_manager
             .invoke_capability(&id, "auth@1", "restoreSession", &[creds])
             .await;
         let restored = result.is_ok_and(|v| v != false && v["ok"] != false);
         // 旧版恢复成功时也解除本进程内的暂停，兼容回退至未声明播放器的包。
-        if player || restored {
+        if saved.web_binding.is_some() || player || restored {
             st.auth_store.record_restore(&id, &scope, restored);
         }
     }

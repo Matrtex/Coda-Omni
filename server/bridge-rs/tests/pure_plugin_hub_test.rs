@@ -22,6 +22,66 @@ fn build_zip(files: &[(&str, &str)]) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn web_grant_requires_validation_restoration_and_current_site() {
+    let dir = std::env::temp_dir().join(format!("coda-web-{}", uuid::Uuid::new_v4()));
+    let state = BridgeState::new(dir).unwrap();
+    let app = create_router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let manifest = json!({
+        "coda":1,"id":"sample","name":"测试","version":"1.0.0","main":"main.js",
+        "sources":[{"id":"demo","name":"离线测试"}]
+    }).to_string();
+    let script = r#"
+module.exports.activate = coda => coda.sources.register({
+  id: 'demo',
+  capabilities: {'auth@1': {
+    webLoginAuthorizeUrl:'https://login.example.test/approve',
+    validate: v => v.cookie === 'demo' || v.cookie === 'reject',
+    restoreSession: v => v.cookie === 'demo',
+    getProfile: () => ({id:'mock',nickname:'测试用户'}),
+    getMembership: () => ({label:'资料库'}),
+    logout: () => true
+  }}
+});
+"#;
+    let install = |js: &str| client.post(format!("{base}/plugins/install-zip"))
+        .body(build_zip(&[("plugin.json", &manifest), ("main.js", js)]));
+    let auth = format!("{base}/sources/demo/auth");
+    let status = || async {
+        client.get(format!("{auth}/state")).send().await.unwrap().json::<Value>().await.unwrap()
+    };
+    assert!(install(script).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["webAuthorizationReady"], true);
+    assert_eq!(status().await["loggedIn"], false);
+    let grant = |id: &str, value: &str| client.post(format!("{auth}/cookie")).json(&json!({
+        "pluginId":id, "authorizationUrl":"https://login.example.test/approve", "cookie":value
+    }));
+    for (package, value, code) in [("other","demo",409),("sample","bad",401),("sample","reject",401)] {
+        assert_eq!(grant(package,value).send().await.unwrap().status().as_u16(), code);
+        assert_eq!(status().await["loggedIn"], false);
+    }
+    assert!(grant("sample","demo").send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], true);
+    let expired = script.replace("validate: v =>", "validate: v => false &&");
+    assert!(install(&expired).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], false);
+    assert!(install(script).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], true);
+    let moved = script.replace("login.example.test","changed.example.test");
+    assert!(install(&moved).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], false);
+    assert_eq!(grant("sample","demo").send().await.unwrap().status().as_u16(),409);
+    assert!(install(script).send().await.unwrap().status().is_success());
+    assert!(client.post(format!("{auth}/logout")).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], false);
+    assert!(state.auth_store.list_ids().is_empty());
+    server.abort();
+}
+
+#[tokio::test]
 async fn web_player_rejects_stale_session_and_returns_only_declared_preview() {
     let dir = std::env::temp_dir().join(format!("coda-player-{}", uuid::Uuid::new_v4()));
     let state = BridgeState::new(dir.clone()).unwrap();

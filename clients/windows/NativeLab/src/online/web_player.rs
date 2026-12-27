@@ -1,6 +1,7 @@
 // 仅将已安装插件声明的 HTTPS 播放器原点与曲目的公开相对路径组合，交给系统浏览器。
-use super::{array, challenge, Online, Song};
+use super::{array, challenge, Online, Plugin, Song};
 use crate::model::Model;
+use crate::signin::Method;
 use serde_json::Value;
 
 pub(super) fn declared_origin(manifest: &Value, id: &str) -> Option<String> {
@@ -50,7 +51,48 @@ fn public_path(song: &Song) -> Option<&str> {
         .then_some(raw)
 }
 
+impl Plugin {
+    /// 官网只能指向已校验的播放器主机，拒绝带查询、跳转参数或片段的登录链接。
+    pub(super) fn login_site(&self) -> Option<&str> {
+        let origin = self.player_origin.as_deref()?;
+        let path = self.web_url.strip_prefix(origin)?.strip_prefix('/')?;
+        if !self.installed || path.len() > 512 || path.starts_with('/') {
+            return None;
+        }
+        path.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_'))
+            .then_some(self.web_url.as_str())
+    }
+}
+
 impl Online {
+    pub(crate) fn open_login_site(&mut self, open: impl FnOnce(&str) -> bool) {
+        let Some(view) = self.sign_in.as_mut() else {
+            return;
+        };
+        if view.method.and_then(|i| view.plugin.methods.get(i)) != Some(&Method::Website) {
+            return;
+        }
+        let mut matches = self
+            .plugins
+            .iter()
+            .filter(|p| p.id == view.plugin.id && p.enabled && !p.lx);
+        let target = matches
+            .next()
+            .filter(|p| self.ready && view.matches(p))
+            .and_then(Plugin::login_site)
+            .filter(|_| matches.next().is_none());
+        view.site_opened = false;
+        view.error = match target {
+            None => Some("登录入口已变化，请关闭弹窗后重新打开。".into()),
+            Some(url) if !open(url) => Some("无法打开官网，请检查系统默认浏览器。".into()),
+            Some(_) => {
+                view.site_opened = true;
+                None
+            }
+        };
+    }
+
     pub(super) fn player_target(&self, song: &Song) -> Option<String> {
         let mut sources = self
             .plugins

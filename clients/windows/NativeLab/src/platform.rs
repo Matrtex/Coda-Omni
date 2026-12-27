@@ -332,6 +332,10 @@ impl Host {
     }
     pub unsafe fn sync(&mut self, m: &mut Model) {
         STAGE.set(m.stage.open || m.shell.panel.is_some());
+        let open = |url: &str| {
+            let target = HSTRING::from(url);
+            ShellExecuteW(Some(self.hwnd), w!("open"), &target, None, None, SW_SHOWNORMAL).0 as isize > 32
+        };
         match m.shell.pending.take() {
             Some(c @ (Cmd::Files | Cmd::Migrate | Cmd::Folder | Cmd::PluginFile | Cmd::LxFile)) => {
                 match pick(self.hwnd, c) {
@@ -378,25 +382,16 @@ impl Host {
                     }
                 }
             }
+            Some(Cmd::OpenLoginSite) if m.shell.panel == Some(Panel::Qr) && !m.shell.leaving => {
+                m.online.open_login_site(open);
+            }
             Some(Cmd::OpenPlayer(i)) => {
-                let opened = m.player_url(i).is_some_and(|url| {
-                    let target = HSTRING::from(url);
-                    ShellExecuteW(Some(self.hwnd), w!("open"), &target, None, None, SW_SHOWNORMAL).0 as isize > 32
-                });
-                if !opened {
+                if !m.player_url(i).as_deref().is_some_and(open) {
                     m.shell.notice("无法打开官方播放器，请检查插件状态和默认浏览器");
                 }
             }
             Some(Cmd::ReleaseNotes) => {
-                let result = ShellExecuteW(
-                    Some(self.hwnd),
-                    w!("open"),
-                    w!("https://github.com/Matrtex/Coda-Omni/releases"),
-                    None,
-                    None,
-                    SW_SHOWNORMAL,
-                );
-                if result.0 as usize <= 32 {
+                if !open("https://github.com/Matrtex/Coda-Omni/releases") {
                     m.shell.notice("无法打开发行页面");
                 }
             }

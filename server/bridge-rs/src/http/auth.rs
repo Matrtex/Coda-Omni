@@ -88,6 +88,8 @@ async fn finalize_login_session(
 
 #[path = "restore.rs"]
 mod restore;
+#[path = "web_grant.rs"]
+mod web_grant;
 pub use restore::restore_saved_sessions;
 pub(super) use restore::restore_package;
 
@@ -123,7 +125,10 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
                     membership = m.or(membership);
                 }
             }
-        } else if st.auth_store.for_restore(source_id).is_none()
+        } else if !inspect["webLoginAuthorizeUrl"].is_string()
+            && !(inspect["webLoginUrl"].is_string()
+                && src.profile.as_ref().is_some_and(|p| p["playback"]["webPlayer"].is_object()))
+            && st.auth_store.for_restore(source_id).is_none()
             && inspect.get("hasProfile").and_then(|v| v.as_bool()).unwrap_or(false) {
             if let Ok(p) = st
                 .plugin_manager
@@ -161,6 +166,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         "localQuick": inspect.get("localQuick").and_then(|v| v.as_bool()).unwrap_or(false),
         "cookie": inspect.get("cookie").and_then(|v| v.as_bool()).unwrap_or(false),
         "webLogin": inspect.get("webLogin").and_then(|v| v.as_bool()).unwrap_or(false),
+        "webAuthorizationReady": web_grant::origin(&inspect).is_some(),
         "webLoginAuthorizeUrl": inspect.get("webLoginAuthorizeUrl").and_then(Value::as_str),
         "webLoginUrl": inspect.get("webLoginUrl").cloned().unwrap_or(Value::Null),
         "webLoginTitle": inspect.get("webLoginTitle").cloned().unwrap_or(Value::Null),
@@ -461,6 +467,10 @@ pub(crate) struct CookieLoginBody {
     credentials: Option<Value>,
     #[serde(rename = "methodId")]
     method_id: Option<String>,
+    #[serde(rename = "authorizationUrl")]
+    authorization_url: Option<String>,
+    #[serde(rename = "pluginId")]
+    plugin_id: Option<String>,
 }
 
 pub(crate) async fn cookie_login(
@@ -468,6 +478,9 @@ pub(crate) async fn cookie_login(
     Path(id): Path<String>,
     Json(body): Json<CookieLoginBody>,
 ) -> Response {
+    if body.authorization_url.is_some() {
+        return web_grant::complete(&st, &id, body).await;
+    }
     let mut creds = body.credentials.as_ref().map(extract_string_map).unwrap_or_default();
     if let Some(ref c) = body.cookie {
         let trimmed = c.trim();

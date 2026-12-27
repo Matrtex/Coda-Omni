@@ -450,6 +450,8 @@ pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static s
     match status {
         401 | 403 if path == "/api/health" => "本机插件服务验证未通过，请重启应用",
         401 | 403 if path.starts_with("/api/playback/") => "该曲目暂无法播放",
+        401 if path.ends_with("/auth/cookie") => "授权未通过或会话已失效，请重新登录",
+        409 if path.ends_with("/auth/cookie") => "插件或登录状态已变化，请重新授权",
         401 | 403 => "平台未授权，请先登录或检查权限",
         413 => "上传内容过大",
         429 => "请求频繁，请稍后重试",
