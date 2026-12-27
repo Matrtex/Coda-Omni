@@ -477,15 +477,17 @@ impl Tray {
                     return;
                 };
                 let _ = SetForegroundWindow(hwnd);
-                let item = TrackPopupMenu(
-                    menu,
-                    TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                    pt.x,
-                    pt.y,
-                    None,
-                    hwnd,
-                    None,
-                );
+                let item = crate::watchdog::with_modal_pump(hwnd, || {
+                    TrackPopupMenu(
+                        menu,
+                        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                        pt.x,
+                        pt.y,
+                        None,
+                        hwnd,
+                        None,
+                    )
+                });
                 let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
                 let _ = DestroyMenu(menu);
                 item.0 as usize

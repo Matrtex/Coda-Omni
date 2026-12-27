@@ -27,7 +27,7 @@ pub(super) unsafe fn pick(hwnd: HWND, c: Cmd) -> Result<Vec<PathBuf>> {
         picker.SetFileTypes(&[spec])?;
     }
     picker.SetOptions(options)?;
-    picker.Show(Some(hwnd))?;
+    crate::watchdog::with_modal_pump(hwnd, || picker.Show(Some(hwnd)))?;
     let files = picker.GetResults()?;
     let mut all = vec![];
     for i in 0..files.GetCount()? {

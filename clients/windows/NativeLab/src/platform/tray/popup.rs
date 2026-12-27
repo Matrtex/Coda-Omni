@@ -344,6 +344,8 @@ pub(super) unsafe fn show(
             PostQuitMessage(msg.wParam.0 as i32);
             break;
         }
+        // 自绘托盘拥有独立消息循环，沿用主循环成功取消息后的心跳规则。
+        crate::watchdog::heartbeat();
         if msg.hwnd == owner && msg.message == crate::platform::MENU {
             match classify_tray_message(msg.lParam.0 as u32, start.elapsed().as_millis()) {
                 TrayAction::Ignore => continue,

@@ -10,7 +10,10 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsHungAppWindow};
+use windows::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{IsHungAppWindow, KillTimer, SetTimer},
+};
 
 const STALL_THRESHOLDS_MS: [u64; 4] = [3_000, 8_000, 15_000, 30_000];
 const MAX_LOG_BYTES: u64 = 256 * 1024;
@@ -101,6 +104,48 @@ pub fn heartbeat() {
     HEARTBEAT_MS.store(now_ms(), Ordering::Relaxed);
 }
 
+// 系统模态循环会接管消息分派。只有 UI 线程真正分派定时消息才算进度，
+// 不在后台续命，也不让已退出的模态循环残留的 WM_TIMER 刷新心跳。
+const MODAL_TIMER: usize = 0x434f4441;
+thread_local! {
+    static MODAL_OWNER: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+}
+
+unsafe extern "system" fn modal_tick(hwnd: HWND, _: u32, id: usize, _: u32) {
+    if id == MODAL_TIMER
+        && MODAL_OWNER.get() == Some(hwnd)
+        && WNDPROC_DEPTH.load(Ordering::Acquire) == 0
+    {
+        heartbeat();
+    }
+}
+
+struct ModalTimer(HWND);
+
+impl Drop for ModalTimer {
+    fn drop(&mut self) {
+        MODAL_OWNER.set(None);
+        unsafe {
+            let _ = KillTimer(Some(self.0), MODAL_TIMER);
+        }
+        heartbeat();
+    }
+}
+
+pub fn with_modal_pump<T>(owner: HWND, show: impl FnOnce() -> T) -> T {
+    if owner.is_invalid() || MODAL_OWNER.get().is_some() {
+        return show();
+    }
+    let timer = unsafe { SetTimer(Some(owner), MODAL_TIMER, 500, Some(modal_tick)) };
+    if timer == 0 {
+        return show();
+    }
+    MODAL_OWNER.set(Some(owner));
+    let _guard = ModalTimer(owner);
+    heartbeat();
+    show()
+}
+
 #[inline]
 pub fn set_sleeping(sleeping: bool) {
     if !sleeping {
@@ -181,6 +226,7 @@ fn msg_name(msg: u32) -> &'static str {
         0x0084 => "WM_NCHITTEST",
         0x0100 => "WM_KEYDOWN",
         0x0113 => "WM_TIMER",
+        0x0121 => "WM_ENTERIDLE",
         0x0200 => "WM_MOUSEMOVE",
         0x0201 => "WM_LBUTTONDOWN",
         0x0202 => "WM_LBUTTONUP",
@@ -309,12 +355,15 @@ pub struct WatchdogGuard {
 
 impl WatchdogGuard {
     pub fn start(hwnd: HWND) -> Self {
+        Self::start_with_log(hwnd, log_path())
+    }
+
+    fn start_with_log(hwnd: HWND, path: Option<PathBuf>) -> Self {
         MAIN_HWND.store(hwnd.0 as isize, Ordering::Release);
         heartbeat();
         set_sleeping(false);
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let bg_stop = stop.clone();
-        let path = log_path();
         let pid = std::process::id();
         let handle = thread::Builder::new()
             .name("coda-hang-watchdog".into())
@@ -358,6 +407,10 @@ impl Drop for WatchdogGuard {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "watchdog_modal_tests.rs"]
+mod modal_tests;
 
 #[cfg(test)]
 mod tests {
