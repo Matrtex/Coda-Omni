@@ -124,16 +124,56 @@ mod tests {
         assert!(access::account(
             p,
             &summary(json!({"loggedIn":false,"supported":true,"cookie":true,
-                "webLoginHint":"已停用的旧登录方式","webLoginTokenLabel":"旧会话"}))
+                "webLoginHint":"仅使用已授权的会话","webLoginTokenLabel":"授权信息"}))
         ));
-        assert!(!p.can_login && !p.logged_in);
-        assert!(p.web_hint.is_empty() && p.web_token_label.is_empty());
+        assert!(p.can_login && !p.logged_in);
+        assert!(matches!(
+            p.methods.as_slice(),
+            [crate::signin::Method::Manual]
+        ));
+        assert_eq!(p.web_hint, "仅使用已授权的会话");
+        assert_eq!(p.web_token_label, "授权信息");
         assert!(access::account(
             p,
             &summary(json!({"loggedIn":true,"supported":true,
             "membership":{"label":"已登录"},"webLoginAuthorizeUrl":"https://account.example.test/auth"}))
         ));
         assert!(p.logged_in && p.can_login && !p.vip);
+    }
+
+    #[test]
+    fn adding_a_player_does_not_log_out_an_existing_library_session() {
+        let mut o = Online::default();
+        let mut old = super::super::Plugin {
+            id: "mock".into(),
+            package: "demo".into(),
+            version: "1".into(),
+            enabled: true,
+            installed: true,
+            ..Default::default()
+        };
+        let summary = json!({"platforms":[{"source":{"id":"mock","pluginId":"demo"},
+            "auth":{"loggedIn":true,"supported":true,"cookie":true,"updatedAt":1,
+                "hasLibrary":true,"profile":{"id":"user","nickname":"示例用户"}}}]});
+        assert!(access::account(&mut old, &summary));
+        let mut next = super::super::Plugin {
+            id: old.id.clone(),
+            package: old.package.clone(),
+            version: "2".into(),
+            enabled: true,
+            installed: true,
+            ..Default::default()
+        };
+        next.player_origin = declared_origin(&manifest(), "mock");
+        o.plugins.push(old);
+        o.replace_plugins(vec![next]);
+        o.replace_accounts(&json!({"platforms":[]}));
+        assert!(o.plugins[0].logged_in && o.plugins[0].owner == "user");
+        o.replace_accounts(&summary);
+        let p = &o.plugins[0];
+        assert!(p.logged_in && p.has_library && p.can_login && !p.vip);
+        assert_eq!(p.nickname, "示例用户");
+        assert!(o.take_invalidated_source().is_none());
     }
 
     #[test]

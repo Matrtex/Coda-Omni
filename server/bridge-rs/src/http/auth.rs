@@ -86,25 +86,10 @@ async fn finalize_login_session(
     (profile, membership)
 }
 
-/// 启动或插件安装后自动将已保存的平台凭据恢复到沙盒运行时。
-pub async fn restore_saved_sessions(st: &BridgeState) {
-    let ids = st.auth_store.list_ids();
-    for source_id in ids {
-        let scope = st.auth_store.scope(&source_id);
-        let Some(saved) = st.auth_store.for_restore(&source_id) else {
-            continue;
-        };
-        let Some(rt) = st.plugin_manager.get_source_runtime(&source_id) else {
-            continue;
-        };
-        let creds_val = serde_json::to_value(&saved.credentials).unwrap_or_else(|_| json!({}));
-        let result = st.plugin_manager.invoke_capability(&source_id, "auth@1", "restoreSession", &[creds_val]).await;
-        if rt.profile.is_some_and(|p| p["playback"]["webPlayer"].is_object()) {
-            let restored = result.is_ok_and(|v| v != false && v["ok"] != false);
-            st.auth_store.record_restore(&source_id, &scope, restored);
-        }
-    }
-}
+#[path = "restore.rs"]
+mod restore;
+pub use restore::restore_saved_sessions;
+pub(super) use restore::restore_package;
 
 async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) -> Value {
     let source_id = src.id.as_str();

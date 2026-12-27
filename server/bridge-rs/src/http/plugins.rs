@@ -64,7 +64,7 @@ pub(crate) async fn install_plugin_zip(
     match st.plugin_manager.install_from_zip(&body, q.sha256.as_deref()).await {
         Ok(plugin) => {
             invalidate_plugin(&st, &plugin);
-            auth::restore_saved_sessions(&st).await;
+            auth::restore_package(&st, &plugin.id).await;
             ok(json!({ "plugin": plugin }))
         }
         Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
@@ -88,7 +88,7 @@ pub(crate) async fn install_plugin_url(
     {
         Ok(plugin) => {
             invalidate_plugin(&st, &plugin);
-            auth::restore_saved_sessions(&st).await;
+            auth::restore_package(&st, &plugin.id).await;
             ok(json!({ "plugin": plugin }))
         }
         Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
@@ -120,7 +120,7 @@ pub(crate) async fn install_plugin_dir(
     {
         Ok(plugin) => {
             invalidate_plugin(&st, &plugin);
-            auth::restore_saved_sessions(&st).await;
+            auth::restore_package(&st, &plugin.id).await;
             ok(json!({ "plugin": plugin }))
         }
         Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
@@ -141,7 +141,7 @@ pub(crate) async fn set_plugin_mode(
         Ok(plugin) => {
             invalidate_plugin(&st, &plugin);
             if body.mode != PluginEnableMode::Disabled {
-                auth::restore_saved_sessions(&st).await;
+                auth::restore_package(&st, &plugin.id).await;
             }
             ok(json!({ "plugin": plugin }))
         }

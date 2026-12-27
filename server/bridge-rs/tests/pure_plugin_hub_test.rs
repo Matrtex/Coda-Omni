@@ -84,8 +84,27 @@ module.exports.activate = coda => coda.sources.register({
             assert_eq!(response["audio"]["quality"], "preview");
         }
     }
-    state.auth_store.save("demo", Default::default(), None, None);
+    // 同一进程回退至旧包后，成功恢复应解除暂停，不能要求用户重新登录。
+    let legacy = manifest.replace("webPlayer", "unused").replace("1.3.0", "1.2.2");
+    let valid = script.replace("throw Error('旧授权已失效');", "return true;");
+    let install = |m: &str, js: &str| client.post(format!("{base}/plugins/install-zip"))
+        .body(build_zip(&[("plugin.json", m), ("main.js", js)]));
+    assert!(install(&legacy, &valid).send().await.unwrap().status().is_success());
     assert!(state.auth_store.get("demo").is_some());
+    // 仅首次恢复成功。更新其他包不应再调用本来源的恢复方法。
+    let once = script.replace("throw Error('旧授权已失效');",
+        "if (globalThis.seen) return false; globalThis.seen = true; return true;");
+    assert!(install(&manifest, &once).send().await.unwrap().status().is_success());
+    assert!(state.auth_store.get("demo").is_some());
+    let other = manifest.replace("demo", "other");
+    let independent = script.replace("demo", "other").replace("restoreSession", "credentialLogin");
+    state.auth_store.save("other", Default::default(), None, None);
+    assert!(install(&other, &independent).send().await.unwrap().status().is_success());
+    assert!(state.auth_store.get("demo").is_some() && state.auth_store.get("other").is_some());
+    let rejected = script.replace("throw Error('旧授权已失效');", "return {ok:false};");
+    assert!(install(&manifest, &rejected).send().await.unwrap().status().is_success());
+    assert!(state.auth_store.get("demo").is_none());
+    assert!(state.auth_store.get("other").is_some());
     server.abort();
 }
 

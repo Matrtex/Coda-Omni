@@ -101,7 +101,7 @@ impl Online {
             // 保留身份用于恢复后比对。停用时不展示旧头像和账户信息。
             p.owner.clone_from(&old.owner);
             p.epoch.clone_from(&old.epoch);
-            if !old.enabled || !p.enabled || old.player_origin != p.player_origin {
+            if !old.enabled || !p.enabled {
                 continue;
             }
             p.logged_in = old.logged_in;
