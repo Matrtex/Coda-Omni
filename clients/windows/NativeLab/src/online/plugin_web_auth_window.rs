@@ -92,7 +92,6 @@ struct Session {
     challenge: Challenge,
     capture: Option<CookieCapture>,
     result: RefCell<Option<Result<String>>>,
-    light: bool,
     probe: bool,
     cookie_checking: Cell<bool>,
     last_cookie_check: Cell<Instant>,
@@ -110,9 +109,19 @@ impl Session {
             .map_or(site == self.challenge.site, |capture| capture.allows(site))
     }
 
+    unsafe fn show_site(&self, hwnd: HWND, site: &str, state: &str) -> WinResult<()> {
+        if self.main.hwnd == hwnd {
+            self.main.status(site, state)
+        } else if let Some(p) = { self.popup.borrow().clone() }.filter(|p| p.hwnd == hwnd) {
+            p.status(site, state)
+        } else {
+            Ok(())
+        }
+    }
+
     fn mode_label(&self) -> &'static str {
         if self.capture.is_some() {
-            "官方登录"
+            "插件登录"
         } else {
             "插件授权"
         }
@@ -132,13 +141,9 @@ unsafe fn pump(
     exited: Arc<AtomicBool>,
 ) -> Result<String> {
     let cookie_mode = capture.is_some();
-    let title = format!(
-        "{}  ·  {}",
-        challenge.site,
-        if cookie_mode { "官方登录" } else { "插件授权" }
-    );
+    let notice = if cookie_mode { pane::LOGIN } else { pane::GRANT };
     // 独立 STA 线程窗口不跨线程绑定主窗 owner HWND，避免隐式 AttachThreadInput 死锁。
-    let main = Pane::new(&title, None, false, light, probe).map_err(|_| INIT)?;
+    let main = Pane::new(&challenge.site, notice, None, false, light, probe).map_err(|_| INIT)?;
     let _guard = (!probe).then(|| active::register(source_id, main.hwnd));
     let launch = capture
         .as_ref()
@@ -149,7 +154,6 @@ unsafe fn pump(
         challenge,
         capture,
         result: RefCell::new(None),
-        light,
         probe,
         cookie_checking: Cell::new(false),
         last_cookie_check: Cell::new(Instant::now()),
@@ -220,6 +224,10 @@ unsafe fn pump(
             if msg.message == WM_QUIT {
                 return Err(CANCEL);
             }
+            let popup = session.popup.borrow().clone();
+            if session.main.input(&msg) || popup.is_some_and(|p| p.input(&msg)) {
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -268,7 +276,7 @@ unsafe fn start_controller(
             let init = || -> WinResult<()> {
                 status?;
                 let controller = controller.ok_or_else(|| Error::from(E_FAIL))?;
-                pane.controller.replace(Some(controller.clone()));
+                pane.attach(&controller)?;
                 controller.cast::<ICoreWebView2Controller4>()?.SetAllowExternalDrop(false)?;
                 let view = controller.CoreWebView2()?;
                 let mut private = BOOL::default();
@@ -406,7 +414,7 @@ unsafe fn navigation_policy(
                 s.finish(Err("已阻止跳出插件登录页"));
                 return Ok(());
             }
-            SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  正在连接")))?;
+            s.show_site(hwnd, &site, "正在连接")?;
             a.SetCancel(false)
         })), &mut tok,
     )?;
@@ -421,10 +429,7 @@ unsafe fn navigation_policy(
                 s.finish(Err("加载授权页失败，请检查网络后重试"));
             } else if let Some(sender) = sender {
                 if let Some(site) = navigation(&text(|p| sender.Source(p))?) {
-                    let _ = SetWindowTextW(
-                        hwnd,
-                        &HSTRING::from(format!("{site}  ·  {}", s.mode_label())),
-                    );
+                    let _ = s.show_site(hwnd, &site, s.mode_label());
                 }
             }
             Ok(())
@@ -452,10 +457,7 @@ unsafe fn navigation_policy(
             if let Some(s) = weak.upgrade() {
                 if let Some(sender) = sender {
                     if let Some(site) = navigation(&text(|p| sender.Source(p))?) {
-                        SetWindowTextW(
-                            hwnd,
-                            &HSTRING::from(format!("{site}  ·  {}", s.mode_label())),
-                        )?;
+                        s.show_site(hwnd, &site, s.mode_label())?;
                     }
                 }
             }
@@ -489,7 +491,7 @@ unsafe fn navigation_policy(
             if uri != "about:blank" && navigation(&uri).is_none() {
                 return Ok(());
             }
-            let pane = Pane::new("验证账号  ·  正在连接", Some(s.main.hwnd), true, s.light, s.probe)?;
+            let pane = Pane::new("等待站点地址", s.main.notice, Some(s.main.hwnd), true, s.main.light(), s.probe)?;
             active::set_popup(s.main.hwnd, Some(pane.hwnd));
             s.popup.replace(Some(pane.clone()));
             let deferred = Popup { deferral: a.GetDeferral()?, args: a };

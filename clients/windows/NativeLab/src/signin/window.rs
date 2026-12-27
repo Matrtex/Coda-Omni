@@ -4,7 +4,8 @@ mod layout;
 mod paint;
 use super::{active, Choice, Input, ManualOptions, Method, Result};
 use layout::*;
-use paint::Canvas;
+pub(crate) use layout::{px, work_area};
+pub(crate) use paint::Canvas;
 use std::{
     cell::{Cell, RefCell},
     sync::mpsc,

@@ -202,11 +202,11 @@ impl Layout {
     }
 }
 
-pub(super) fn px(dip: i32, dpi: u32) -> i32 {
+pub(crate) fn px(dip: i32, dpi: u32) -> i32 {
     (dip * dpi as i32 + 48) / 96
 }
 
-pub(super) unsafe fn work_area() -> WinResult<(RECT, u32)> {
+pub(crate) unsafe fn work_area() -> WinResult<(RECT, u32)> {
     let mut point = POINT::default();
     GetCursorPos(&mut point)?;
     let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);

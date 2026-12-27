@@ -145,6 +145,8 @@ impl Scene {
             "前置授权窗口".to_owned()
         } else if busy {
             "正在启动授权窗口…".to_owned()
+        } else if error.is_some() {
+            "重试授权".to_owned()
         } else if !view.plugin.login_label.is_empty() {
             view.plugin.login_label.clone()
         } else {

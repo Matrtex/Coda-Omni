@@ -127,7 +127,7 @@ pub(crate) struct ManualOptions {
 
 pub(crate) mod active;
 mod window;
-pub(crate) use window::choose;
+pub(crate) use window::{choose, px, work_area, Canvas};
 
 #[cfg(test)]
 mod tests {
