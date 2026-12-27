@@ -19,12 +19,20 @@ TRUSTED_CERT_SHA256: dict[str, str] = {
     'wear': '156b8a6db74a77309f65e786040766edd7c8fb1b479c07dc6acc5dc0c50df2e5',
 }
 
-_SIGNER_INDEX_RE = re.compile(r'^\s*Signer\s+#(\d+)\b', re.IGNORECASE)
-_SIGNER_SHA256_RE = re.compile(
-    r'^\s*Signer\s+#(\d+)\s+certificate\s+SHA-256\s+digest:\s*([0-9a-fA-F]+)\s*$',
+_LEGACY_SIGNER_LINE_RE = re.compile(
+    r'^\s*Signer\s+#(?P<index>\d+)\s+certificate\s+'
+    r'(?P<field>DN|SHA-256 digest|SHA-1 digest|MD5 digest):\s*(?P<value>.*?)\s*$',
     re.IGNORECASE,
 )
-_ANY_CERT_SHA256_RE = re.compile(r'certificate\s+SHA-256\s+digest:', re.IGNORECASE)
+_SCHEME_SIGNER_LINE_RE = re.compile(
+    r'^\s*(?P<scheme>V(?:1|2|3|3\.1))\s+Signer(?::|\s+#(?P<index>\d+):?)\s+certificate\s+'
+    r'(?P<field>DN|SHA-256 digest|SHA-1 digest|MD5 digest):\s*(?P<value>.*?)\s*$',
+    re.IGNORECASE,
+)
+_SUSPICIOUS_CERT_LINE_RE = re.compile(
+    r'(?:certificate|signer|stamp|lineage|sha-?256\s+digest|does\s+not\s+verify)',
+    re.IGNORECASE,
+)
 _HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
 
 
@@ -86,37 +94,67 @@ def find_apksigner(explicit: str | None = None) -> Path:
 
 
 def parse_single_signer_sha256(output: str) -> str:
-    """解析 apksigner verify --print-certs 输出，仅允许存在且仅存在 1 个有效签名证书 SHA-256。"""
-    signer_indices: set[int] = set()
-    digests_by_signer: dict[int, list[str]] = {}
-    all_sha256_lines = 0
+    """解析 apksigner verify --print-certs 输出，兼容新旧格式且仅允许存在唯一有效签名证书 SHA-256。"""
+    seen_fields_by_scheme: dict[str, set[str]] = {}
+    digests_by_scheme: dict[str, str] = {}
+    dns_by_scheme: dict[str, str] = {}
 
     for raw_line in output.splitlines():
         line = raw_line.strip()
         if not line:
             continue
-        idx_match = _SIGNER_INDEX_RE.match(line)
-        if idx_match:
-            signer_indices.add(int(idx_match.group(1)))
-        if _ANY_CERT_SHA256_RE.search(line):
-            all_sha256_lines += 1
-            sha_match = _SIGNER_SHA256_RE.match(line)
-            if not sha_match:
-                raise ApkSignatureError(f'检测到非预期证书摘要行（可能包含多余签名或源戳）: {line}')
-            idx = int(sha_match.group(1))
-            digest = sha_match.group(2).lower()
+
+        legacy_match = _LEGACY_SIGNER_LINE_RE.match(line)
+        scheme_match = None if legacy_match else _SCHEME_SIGNER_LINE_RE.match(line)
+        if not legacy_match and not scheme_match:
+            if _SUSPICIOUS_CERT_LINE_RE.search(line):
+                raise ApkSignatureError(f'检测到非预期证书或签名者输出（可能包含多签、源戳或证书轮换）: {line}')
+            continue
+
+        if legacy_match:
+            scheme = 'LEGACY'
+            index = int(legacy_match.group('index'))
+            field = legacy_match.group('field').lower()
+            value = legacy_match.group('value').strip()
+        else:
+            assert scheme_match is not None
+            scheme = scheme_match.group('scheme').upper()
+            raw_index = scheme_match.group('index')
+            index = int(raw_index) if raw_index is not None else 1
+            field = scheme_match.group('field').lower()
+            value = scheme_match.group('value').strip()
+
+        if index != 1:
+            raise ApkSignatureError(f'检测到多余或异常签名者序号 ({scheme} #{index}): {line}')
+
+        fields = seen_fields_by_scheme.setdefault(scheme, set())
+        if field in fields:
+            raise ApkSignatureError(f'检测到同一签名方案内重复字段（可能存在多个签名者）: {line}')
+        fields.add(field)
+
+        if field == 'sha-256 digest':
+            digest = value.lower()
             if not _HEX64_RE.fullmatch(digest):
                 raise ApkSignatureError(f'证书 SHA-256 格式无效: {digest}')
-            digests_by_signer.setdefault(idx, []).append(digest)
+            digests_by_scheme[scheme] = digest
+        elif field == 'dn':
+            dns_by_scheme[scheme] = value
 
-    if not signer_indices or all_sha256_lines == 0:
+    if not seen_fields_by_scheme or not digests_by_scheme:
         raise ApkSignatureError('未在 apksigner 输出中发现有效签名证书（缺失签名）')
-    if signer_indices != {1} or len(digests_by_signer) != 1 or 1 not in digests_by_signer:
-        raise ApkSignatureError(f'检测到异常或多余签名者集合: {sorted(signer_indices)}')
-    if len(digests_by_signer[1]) != 1 or all_sha256_lines != 1:
-        raise ApkSignatureError(f'检测到重复或多余证书 SHA-256 摘要行（共 {all_sha256_lines} 条）')
+    if 'LEGACY' in seen_fields_by_scheme and len(seen_fields_by_scheme) > 1:
+        raise ApkSignatureError(f'检测到混杂的新旧格式异常签名输出: {sorted(seen_fields_by_scheme)}')
+    if set(seen_fields_by_scheme.keys()) != set(digests_by_scheme.keys()):
+        missing = sorted(set(seen_fields_by_scheme.keys()) - set(digests_by_scheme.keys()))
+        raise ApkSignatureError(f'检测到缺少 SHA-256 摘要的不完整签名者信息: {missing}')
 
-    return digests_by_signer[1][0]
+    unique_digests = set(digests_by_scheme.values())
+    if len(unique_digests) != 1:
+        raise ApkSignatureError(f'检测到多个不同签名证书 SHA-256: {sorted(unique_digests)}')
+    if len(set(dns_by_scheme.values())) > 1:
+        raise ApkSignatureError('检测到多个不同签名证书 DN，拒绝继续发布')
+
+    return next(iter(unique_digests))
 
 
 def verify_apk(

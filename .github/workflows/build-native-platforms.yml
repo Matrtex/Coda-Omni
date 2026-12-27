@@ -148,3 +148,56 @@ jobs:
       - name: 运行共享单测并编译 Android & Wear OS Debug 包
         working-directory: clients/android
         run: gradle :shared:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
+
+      - name: 运行 APK 签名门禁单测并用 CI 同版本 apksigner 实测正反例
+        run: |
+          set -euo pipefail
+          python3 -m unittest -v tools/test_verify_apk_signature.py
+          APP_APK="$(find clients/android/app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          WEAR_APK="$(find clients/android/wear/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          test -f "$APP_APK"
+          test -f "$WEAR_APK"
+          APKSIGNER="$(python3 -c 'import sys; sys.path.insert(0, "tools"); import verify_apk_signature as v; print(v.find_apksigner())')"
+          echo "CI apksigner: $APKSIGNER"
+          echo "=== Android Debug APK 原始 apksigner --print-certs 输出 ==="
+          "$APKSIGNER" verify --print-certs "$APP_APK"
+          echo "=== WearOS Debug APK 原始 apksigner --print-certs 输出 ==="
+          "$APKSIGNER" verify --print-certs "$WEAR_APK"
+          APP_DEBUG_CERT="$("$APKSIGNER" verify --print-certs "$APP_APK" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)"
+          WEAR_DEBUG_CERT="$("$APKSIGNER" verify --print-certs "$WEAR_APK" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)"
+          [[ "$APP_DEBUG_CERT" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$WEAR_DEBUG_CERT" =~ ^[0-9a-f]{64}$ ]]
+          echo "=== 反例实测 1：默认正式发布基线必须拒绝 Debug APK ==="
+          if python3 tools/verify_apk_signature.py --android "$APP_APK" --wear "$WEAR_APK"; then
+            echo "错误：正式发布基线不应放行 Debug 签名 APK" >&2
+            exit 1
+          fi
+          echo "=== 反例实测 2：单端证书指纹错配必须拒绝 ==="
+          if python3 tools/verify_apk_signature.py \
+            --android "$APP_APK" \
+            --wear "$WEAR_APK" \
+            --expected-android-sha256 "$APP_DEBUG_CERT" \
+            --expected-wear-sha256 "0000000000000000000000000000000000000000000000000000000000000000"; then
+            echo "错误：WearOS 指纹不匹配时不应放行" >&2
+            exit 1
+          fi
+          echo "=== 反例实测 3：篡改 APK 内容导致 apksigner 验签失败必须拒绝 ==="
+          TAMPERED_APK="$(mktemp "${RUNNER_TEMP}/tampered-XXXXXX.apk")"
+          cp "$APP_APK" "$TAMPERED_APK"
+          printf 'tamper' >> "$TAMPERED_APK"
+          if python3 tools/verify_apk_signature.py \
+            --android "$TAMPERED_APK" \
+            --wear "$WEAR_APK" \
+            --expected-android-sha256 "$APP_DEBUG_CERT" \
+            --expected-wear-sha256 "$WEAR_DEBUG_CERT"; then
+            rm -f "$TAMPERED_APK"
+            echo "错误：被篡改的 APK 不应通过签名门禁" >&2
+            exit 1
+          fi
+          rm -f "$TAMPERED_APK"
+          echo "=== 正例实测：使用 CI 同版本 apksigner 与真实 Debug 证书指纹应通过双端核验 ==="
+          python3 tools/verify_apk_signature.py \
+            --android "$APP_APK" \
+            --wear "$WEAR_APK" \
+            --expected-android-sha256 "$APP_DEBUG_CERT" \
+            --expected-wear-sha256 "$WEAR_DEBUG_CERT"
