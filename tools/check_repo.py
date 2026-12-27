@@ -70,17 +70,24 @@ FORBIDDEN_WEBVIEW_PATTERNS = [
     (re.compile(r'\bWeb\s*\(\s*\{'), '鸿蒙 ArkUI Web 套壳组件'),
 ]
 
-# 只有列出的隔离授权弹窗可以使用对应控件，继续禁止注入脚本、提取 Cookie 和开放原生对象。
+# 只有列出的隔离授权弹窗可以使用对应控件，继续禁止注入脚本、任意读取 Cookie 和开放原生对象。
 AUTH_DIALOGS = {
     'clients/windows/NativeLab/src/online/plugin_web_auth_window.rs': 'WebView2 套壳控件',
+    'clients/windows/NativeLab/src/online/plugin_web_auth_window/capture.rs': 'WebView2 套壳控件',
+    'clients/windows/NativeLab/src/online/plugin_web_auth_window/pane.rs': 'WebView2 套壳控件',
     'clients/windows/CodaOmni.Windows/Views/Dialogs/PluginWebAuthWindow.cs': 'WebView2 套壳控件',
     'clients/android/app/src/main/kotlin/dev/codaomni/android/ui/components/PluginWebAuthDialog.kt':
         'Android WebView 套壳控件',
 }
+# 只有已声明 webLoginCookie 的隔离捕获实现可以调用 WebView2 Cookie 查询，仍按名称过滤。
+AUTH_COOKIE_CAPTURE = {
+    'clients/windows/NativeLab/src/online/plugin_web_auth_window/capture.rs',
+}
 AUTH_UNSAFE_ACCESS = re.compile(
     r'\b(?:ExecuteScript(?:Async)?|AddScriptToExecuteOnDocumentCreated(?:Async)?|AddHostObjectToScript|'
-    r'GetCookies(?:Async)?|getCookie|evaluateJavascript|addJavascriptInterface|loadDataWithBaseURL)\s*\('
+    r'getCookie|evaluateJavascript|addJavascriptInterface|loadDataWithBaseURL)\s*\('
 )
+AUTH_UNSAFE_COOKIE = re.compile(r'\bGetCookies(?:Async)?\s*\(')
 
 # 主仓库严禁内置任何商业音乐平台接口域名（所有商业平台适配器须拆至外部独立插件包按需下载）
 FORBIDDEN_COMMERCIAL_HOSTS = (
@@ -301,7 +308,13 @@ def check_source_files(errors: list[str]) -> int:
                         continue
                     allowed_control = AUTH_DIALOGS.get(rel)
                     if allowed_control and AUTH_UNSAFE_ACCESS.search(stripped):
-                        errors.append(f'授权弹窗禁止脚本注入、读取 Cookie 或开放原生对象: {rel}:{idx}')
+                        errors.append(f'授权弹窗禁止脚本注入或开放原生对象: {rel}:{idx}')
+                    if (
+                        allowed_control
+                        and rel not in AUTH_COOKIE_CAPTURE
+                        and AUTH_UNSAFE_COOKIE.search(stripped)
+                    ):
+                        errors.append(f'授权弹窗禁止读取 Cookie: {rel}:{idx}')
                     for pattern, label in FORBIDDEN_WEBVIEW_PATTERNS:
                         if label != allowed_control and pattern.search(stripped):
                             errors.append(f'检测到违规 WebView 套壳（{label}）: {rel}:{idx}')

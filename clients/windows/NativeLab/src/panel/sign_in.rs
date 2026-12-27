@@ -77,6 +77,9 @@ impl Scene {
                     "使用平台应用扫码登录".to_owned()
                 }
             }
+            Some(Method::Web) if view.plugin.captures_cookie() => {
+                "官方网页登录 · 自动获取令牌".to_owned()
+            }
             Some(Method::Web) => "官方网页授权 · 自动获取令牌".to_owned(),
             Some(Method::Local) => "本机桌面客户端快捷登录".to_owned(),
             _ => "选择登录方式".to_owned(),
@@ -150,7 +153,11 @@ impl Scene {
         let card = rect(body.left, body.top + 2., w, 108.);
         p.fill(card, 16., c, 0.048);
         p.text(
-            "插件授权站点",
+            if view.plugin.captures_cookie() {
+                "官方登录站点"
+            } else {
+                "插件授权站点"
+            },
             rect(card.left + 14., card.top + 12., w - 28., 18.),
             11.5,
             Bold,
@@ -170,7 +177,11 @@ impl Scene {
             0.95,
         )?;
         p.wrapped(
-            "仅在官方页面完成登录并同意授权，验证通过后将自动捕获令牌并返回。",
+            if view.plugin.captures_cookie() {
+                "请在隔离窗口完成官方登录，登录成功后自动读取插件声明的会话凭据并返回。"
+            } else {
+                "仅在官方页面完成登录并同意授权，验证通过后将自动捕获令牌并返回。"
+            },
             rect(card.left + 14., card.top + 56., w - 28., 44.),
             11.8,
             c,

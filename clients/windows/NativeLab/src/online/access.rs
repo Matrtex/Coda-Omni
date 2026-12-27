@@ -89,6 +89,7 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     p.logged_in = false;
     p.has_library = false;
     p.entry.clear();
+    p.web_capture = None;
     p.web_url.clear();
     p.web_title.clear();
     p.web_hint.clear();
@@ -142,6 +143,10 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     let entry = string(&a["webLoginAuthorizeUrl"]);
     if web::origin(&entry).is_some() {
         p.entry = entry;
+        p.methods.push(Method::Web);
+    } else if let Some(capture) = web::CookieCapture::parse(&a["webLoginCookie"]) {
+        p.entry = capture.login_url.clone();
+        p.web_capture = Some(capture);
         p.methods.push(Method::Web);
     }
     let web_url = string(&a["webLoginUrl"]);
@@ -211,6 +216,7 @@ pub(super) fn verify(task: &Task, expected: &Plugin) -> Result<()> {
     if !account(&mut now, &root)
         || !now.can_login
         || now.entry != expected.entry
+        || now.web_capture != expected.web_capture
         || now.web_url != expected.web_url
         || now.methods != expected.methods
         || now.logged_in != expected.logged_in
@@ -369,7 +375,13 @@ fn authorize(
             task.deliver(|o| o.status = "请在独立授权窗口确认登录".into())
                 .map_err(str::to_owned)?;
             let credential = SecretText::new(
-                web::authorize(&plugin.id, &plugin.entry, light, || task.active())
+                web::authorize(
+                    &plugin.id,
+                    &plugin.entry,
+                    plugin.web_capture.clone(),
+                    light,
+                    || task.active(),
+                )
                     .map_err(str::to_owned)?,
             );
             post(
@@ -445,6 +457,7 @@ impl SignIn {
             && self.plugin.version == p.version
             && self.plugin.methods == p.methods
             && self.plugin.entry == p.entry
+            && self.plugin.web_capture == p.web_capture
             && self.plugin.web_url == p.web_url
     }
 }

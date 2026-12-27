@@ -61,6 +61,7 @@ pub struct Plugin {
     methods: Vec<crate::signin::Method>,
     package: String,
     entry: String,
+    web_capture: Option<plugin_web_auth_window::CookieCapture>,
     pub(crate) web_url: String,
     pub(crate) web_title: String,
     pub(crate) web_hint: String,
@@ -96,6 +97,7 @@ impl Default for Plugin {
             methods: Vec::new(),
             package: String::new(),
             entry: String::new(),
+            web_capture: None,
             web_url: String::new(),
             web_title: String::new(),
             web_hint: String::new(),
@@ -115,6 +117,10 @@ impl Plugin {
     }
     pub fn methods(&self) -> &[crate::signin::Method] {
         &self.methods
+    }
+
+    pub fn captures_cookie(&self) -> bool {
+        self.web_capture.is_some()
     }
 
     pub fn auth_hint(&self) -> String {

@@ -171,6 +171,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         "cookie": inspect.get("cookie").and_then(|v| v.as_bool()).unwrap_or(false),
         "webLogin": inspect.get("webLogin").and_then(|v| v.as_bool()).unwrap_or(false),
         "webLoginAuthorizeUrl": inspect.get("webLoginAuthorizeUrl").and_then(Value::as_str),
+        "webLoginCookie": inspect.get("webLoginCookie").cloned().unwrap_or(Value::Null),
         "webLoginUrl": inspect.get("webLoginUrl").cloned().unwrap_or(Value::Null),
         "webLoginTitle": inspect.get("webLoginTitle").cloned().unwrap_or(Value::Null),
         "webLoginHint": inspect.get("webLoginHint").cloned().unwrap_or(Value::Null),
@@ -496,7 +497,9 @@ pub(crate) async fn cookie_login(
     let Some(has_validate) = inspect.get("hasValidate").and_then(Value::as_bool) else {
         return err_resp(StatusCode::BAD_REQUEST, "无法读取插件认证能力，请稍后再试");
     };
-    if inspect["webLoginAuthorizeUrl"].is_string() && (!has_validate || inspect["hasRestoreSession"] != true) {
+    if (inspect["webLoginAuthorizeUrl"].is_string() || inspect["webLoginCookie"].is_object())
+        && (!has_validate || inspect["hasRestoreSession"] != true)
+    {
         return err_resp(StatusCode::BAD_REQUEST, "插件缺少网页授权校验或会话恢复方法");
     }
     if has_validate {

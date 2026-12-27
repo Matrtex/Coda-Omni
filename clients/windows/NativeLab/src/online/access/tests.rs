@@ -140,3 +140,44 @@ fn web_login_opens_in_panel_before_launching_and_preserves_manual_fallback() {
     assert_eq!(view.plugin.methods(), &[Method::Web, Method::Manual]);
     assert!(!o.preparing_qr());
 }
+
+#[test]
+fn cookie_capture_declares_web_login_and_keeps_manual_fallback() {
+    let mut p = plugin();
+    assert!(account(
+        &mut p,
+        &summary(json!({
+            "loggedIn": false,
+            "supported": true,
+            "cookie": true,
+            "webLoginUrl": "https://login.example.test/sign-in",
+            "webLoginCookie": {
+                "loginUrl": "https://login.example.test/sign-in",
+                "cookieUrl": "https://login.example.test/",
+                "cookieNames": ["session-token"],
+                "allowedOrigins": ["https://auth.example.test"]
+            },
+            "loginButtonLabel": "登录测试平台"
+        }))
+    ));
+    assert_eq!(p.entry, "https://login.example.test/sign-in");
+    assert!(p.captures_cookie());
+    assert_eq!(p.methods, [Method::Web, Method::Manual]);
+    assert_eq!(p.login_label, "登录测试平台");
+
+    assert!(account(
+        &mut p,
+        &summary(json!({
+            "loggedIn": false,
+            "supported": true,
+            "cookie": true,
+            "webLoginCookie": {
+                "loginUrl": "http://invalid.example.test/sign-in",
+                "cookieUrl": "https://login.example.test/",
+                "cookieNames": ["session-token"]
+            }
+        }))
+    ));
+    assert!(!p.captures_cookie());
+    assert!(!p.methods.contains(&Method::Web));
+}

@@ -5,6 +5,10 @@ use super::{
     Result,
 };
 use crate::signin::active;
+mod capture;
+mod pane;
+pub(super) use capture::CookieCapture;
+use pane::Pane;
 use std::{
     cell::{Cell, RefCell},
     fs,
@@ -14,6 +18,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    time::{Duration, Instant},
 };
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
@@ -31,15 +36,17 @@ const CANCEL: &str = "已取消授权";
 pub fn authorize(
     source_id: &str,
     entry: &str,
+    capture: Option<CookieCapture>,
     light: bool,
     active_fn: impl Fn() -> bool,
 ) -> Result<String> {
-    run(source_id, entry, light, active_fn, false)
+    run(source_id, entry, capture, light, active_fn, false)
 }
 
 fn run(
     source_id: &str,
     entry: &str,
+    capture: Option<CookieCapture>,
     light: bool,
     active_fn: impl Fn() -> bool,
     probe: bool,
@@ -51,7 +58,17 @@ fn run(
     let result = unsafe {
         match CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() {
             Ok(()) => {
-                let r = pump(source_id, entry, challenge, &root, light, active_fn, probe, exited.clone());
+                let r = pump(
+                    source_id,
+                    entry,
+                    challenge,
+                    capture,
+                    &root,
+                    light,
+                    active_fn,
+                    probe,
+                    exited.clone(),
+                );
                 CoUninitialize();
                 r
             }
@@ -69,146 +86,35 @@ fn run(
     result
 }
 
-unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let pane = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Pane).as_ref();
-    match msg {
-        active::WM_RAISE => {
-            active::handle_raise_on_owner_thread(hwnd, w.0 != 0);
-            if let Some(p) = pane {
-                p.focus_webview();
-            }
-            return LRESULT(0);
-        }
-        WM_SIZE => {
-            if let Some(p) = pane {
-                let _ = p.layout();
-            }
-        }
-        WM_ACTIVATE if (w.0 & 0xffff) != WA_INACTIVE as usize => {
-            if let Some(p) = pane {
-                p.focus_webview();
-            }
-        }
-        WM_DPICHANGED if l.0 != 0 => {
-            let r = *(l.0 as *const RECT);
-            let _ = SetWindowPos(
-                hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-            if let Some(p) = pane {
-                let _ = p.layout();
-            }
-            return LRESULT(0);
-        }
-        _ => {}
-    }
-    DefWindowProcW(hwnd, msg, w, l)
-}
-
-struct Pane {
-    hwnd: HWND,
-    controller: RefCell<Option<ICoreWebView2Controller>>,
-    bounds: Cell<RECT>,
-}
-impl Drop for Pane {
-    fn drop(&mut self) {
-        unsafe {
-            // 必须先清空 GWLP_USERDATA，防止 controller.Close() 期间重入 window_proc 借用正在析构的 Pane。
-            if IsWindow(Some(self.hwnd)).as_bool() {
-                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
-            }
-            if let Some(controller) = self.controller.take() {
-                let _ = controller.Close();
-            }
-            if IsWindow(Some(self.hwnd)).as_bool() {
-                let _ = DestroyWindow(self.hwnd);
-            }
-        }
-    }
-}
-impl Pane {
-    unsafe fn new(
-        title: &str,
-        owner: Option<HWND>,
-        is_popup: bool,
-        light: bool,
-        probe: bool,
-    ) -> WinResult<Rc<Self>> {
-        let instance = GetModuleHandleW(None)?;
-        let class = if crate::product::LAB {
-            w!("CodaNativeLabPluginWebAuthWindow")
-        } else {
-            w!("CodaOmniPluginWebAuthWindow")
-        };
-        let desc = WNDCLASSW {
-            hInstance: instance.into(),
-            lpszClassName: class,
-            hIcon: crate::platform::app_icon()?,
-            lpfnWndProc: Some(window_proc),
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            ..Default::default()
-        };
-        RegisterClassW(&desc);
-        let mut area = RECT::default();
-        SystemParametersInfoW(
-            SPI_GETWORKAREA, 0, Some((&mut area as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
-        )?;
-        let width = (area.right - area.left).min(if is_popup { 540 } else { 680 });
-        let height = (area.bottom - area.top).min(760);
-        let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE::default(), class, &HSTRING::from(title),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            area.left + (area.right - area.left - width) / 2,
-            area.top + (area.bottom - area.top - height) / 2,
-            width, height, owner, None, Some(instance.into()), None,
-        )?;
-        crate::window_rect::apply_dwm_chrome(hwnd, !light, false);
-        let pane = Rc::new(Self {
-            hwnd,
-            controller: RefCell::new(None),
-            bounds: Cell::new(RECT::default()),
-        });
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::as_ptr(&pane) as isize);
-        if !probe {
-            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-            let _ = BringWindowToTop(hwnd);
-            let _ = SetForegroundWindow(hwnd);
-        }
-        Ok(pane)
-    }
-
-    unsafe fn focus_webview(&self) {
-        if let Some(controller) = self.controller.borrow().clone() {
-            let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-        }
-    }
-
-    unsafe fn layout(&self) -> WinResult<()> {
-        if let Some(controller) = self.controller.borrow().clone() {
-            let mut rect = RECT::default();
-            GetClientRect(self.hwnd, &mut rect)?;
-            if rect != self.bounds.get() && rect.right > 0 && rect.bottom > 0 {
-                self.bounds.set(rect);
-                controller.SetBounds(rect)?;
-            }
-        }
-        Ok(())
-    }
-}
-
 struct Session {
     main: Rc<Pane>,
     popup: RefCell<Option<Rc<Pane>>>,
     challenge: Challenge,
+    capture: Option<CookieCapture>,
     result: RefCell<Option<Result<String>>>,
     light: bool,
     probe: bool,
+    cookie_checking: Cell<bool>,
+    last_cookie_check: Cell<Instant>,
 }
 impl Session {
     fn finish(&self, result: Result<String>) {
         if self.result.borrow().is_none() {
             self.result.replace(Some(result));
+        }
+    }
+
+    fn allows_site(&self, site: &str) -> bool {
+        self.capture
+            .as_ref()
+            .map_or(site == self.challenge.site, |capture| capture.allows(site))
+    }
+
+    fn mode_label(&self) -> &'static str {
+        if self.capture.is_some() {
+            "官方登录"
+        } else {
+            "插件授权"
         }
     }
 }
@@ -218,19 +124,35 @@ unsafe fn pump(
     source_id: &str,
     entry: &str,
     challenge: Challenge,
+    capture: Option<CookieCapture>,
     root: &Path,
     light: bool,
     active_fn: impl Fn() -> bool,
     probe: bool,
     exited: Arc<AtomicBool>,
 ) -> Result<String> {
-    let title = format!("{}  ·  插件授权", challenge.site);
+    let cookie_mode = capture.is_some();
+    let title = format!(
+        "{}  ·  {}",
+        challenge.site,
+        if cookie_mode { "官方登录" } else { "插件授权" }
+    );
     // 独立 STA 线程窗口不跨线程绑定主窗 owner HWND，避免隐式 AttachThreadInput 死锁。
     let main = Pane::new(&title, None, false, light, probe).map_err(|_| INIT)?;
     let _guard = (!probe).then(|| active::register(source_id, main.hwnd));
-    let launch = challenge.launch(entry);
+    let launch = capture
+        .as_ref()
+        .map_or_else(|| challenge.launch(entry), |capture| capture.login_url.clone());
     let session = Rc::new(Session {
-        main, popup: RefCell::new(None), challenge, result: RefCell::new(None), light, probe,
+        main,
+        popup: RefCell::new(None),
+        challenge,
+        capture,
+        result: RefCell::new(None),
+        light,
+        probe,
+        cookie_checking: Cell::new(false),
+        last_cookie_check: Cell::new(Instant::now()),
     });
     let path = root.to_path_buf();
     let weak = Rc::downgrade(&session);
@@ -302,6 +224,12 @@ unsafe fn pump(
             DispatchMessageW(&msg);
         }
         MsgWaitForMultipleObjectsEx(None, 80, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if session.capture.is_some()
+            && session.last_cookie_check.get().elapsed() >= Duration::from_millis(400)
+        {
+            session.last_cookie_check.set(Instant::now());
+            capture::poll(&session);
+        }
     }
 }
 
@@ -456,6 +384,10 @@ unsafe fn navigation_policy(
             let (Some(s), Some(sender)) = (weak.upgrade(), sender) else { return Ok(()); };
             let uri = text(|p| a.Uri(p))?;
             if main && uri.get(..14).is_some_and(|p| p.eq_ignore_ascii_case("codaomni-auth:")) {
+                if s.capture.is_some() {
+                    s.finish(Err("已阻止不安全的授权回调"));
+                    return Ok(());
+                }
                 let mut redirected = BOOL::default();
                 a.IsRedirected(&mut redirected)?;
                 let current = text(|p| sender.Source(p))?;
@@ -470,8 +402,8 @@ unsafe fn navigation_policy(
                 s.finish(Err("已阻止不安全的授权地址"));
                 return Ok(());
             };
-            if main && site != s.challenge.site {
-                s.finish(Err("已阻止跳出插件授权页"));
+            if main && !s.allows_site(&site) {
+                s.finish(Err("已阻止跳出插件登录页"));
                 return Ok(());
             }
             SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  正在连接")))?;
@@ -489,7 +421,10 @@ unsafe fn navigation_policy(
                 s.finish(Err("加载授权页失败，请检查网络后重试"));
             } else if let Some(sender) = sender {
                 if let Some(site) = navigation(&text(|p| sender.Source(p))?) {
-                    let _ = SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  插件授权")));
+                    let _ = SetWindowTextW(
+                        hwnd,
+                        &HSTRING::from(format!("{site}  ·  {}", s.mode_label())),
+                    );
                 }
             }
             Ok(())
@@ -511,11 +446,17 @@ unsafe fn navigation_policy(
             Ok(())
         })), &mut tok,
     )?;
+    let weak = Rc::downgrade(session);
     view.add_SourceChanged(
         &SourceChangedEventHandler::create(Box::new(move |sender, _| {
-            if let Some(sender) = sender {
-                if let Some(site) = navigation(&text(|p| sender.Source(p))?) {
-                    SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  插件授权")))?;
+            if let Some(s) = weak.upgrade() {
+                if let Some(sender) = sender {
+                    if let Some(site) = navigation(&text(|p| sender.Source(p))?) {
+                        SetWindowTextW(
+                            hwnd,
+                            &HSTRING::from(format!("{site}  ·  {}", s.mode_label())),
+                        )?;
+                    }
                 }
             }
             Ok(())
@@ -528,19 +469,20 @@ unsafe fn navigation_policy(
             let Some(a) = args else { return Ok(()); };
             a.SetHandled(true)?;
             let (Some(s), Some(sender)) = (weak.upgrade(), sender) else { return Ok(()); };
-            if !main
-                || s.popup.borrow().is_some()
-                || navigation(&text(|p| sender.Source(p))?).as_ref() != Some(&s.challenge.site)
-            {
+            let Some(source) = navigation(&text(|p| sender.Source(p))?) else {
+                return Ok(());
+            };
+            if !main || s.popup.borrow().is_some() || !s.allows_site(&source) {
                 return Ok(());
             }
             let frame = a.cast::<ICoreWebView2NewWindowRequestedEventArgs3>()?
                 .OriginalSourceFrameInfo()?.cast::<ICoreWebView2FrameInfo2>()?;
             let mut kind = COREWEBVIEW2_FRAME_KIND::default();
             frame.FrameKind(&mut kind)?;
-            if kind != COREWEBVIEW2_FRAME_KIND_MAIN_FRAME
-                || navigation(&text(|p| frame.Source(p))?).as_ref() != Some(&s.challenge.site)
-            {
+            let Some(frame_source) = navigation(&text(|p| frame.Source(p))?) else {
+                return Ok(());
+            };
+            if kind != COREWEBVIEW2_FRAME_KIND_MAIN_FRAME || !s.allows_site(&frame_source) {
                 return Ok(());
             }
             let uri = text(|p| a.Uri(p))?;
@@ -581,7 +523,14 @@ mod tests {
     #[ignore = "需要系统授权运行时，在隐藏窗口校验临时隐私会话，不导航"]
     fn in_private_blank_session() {
         let begin = std::time::Instant::now();
-        let result = run("demo", "https://example.invalid/auth", false, || begin.elapsed().as_secs() < 20, true);
+        let result = run(
+            "demo",
+            "https://example.invalid/auth",
+            None,
+            false,
+            || begin.elapsed().as_secs() < 20,
+            true,
+        );
         assert_eq!(result, Ok(String::new()));
     }
 }

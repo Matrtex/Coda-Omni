@@ -92,6 +92,10 @@ async function buildAuthState(
   const rt = pluginManager.getSourceRuntime(sourceId);
   const auth = rt?.capabilities?.['auth@1'] as Record<string, unknown> | undefined;
   const authorizeUrl = typeof auth?.webLoginAuthorizeUrl === 'string' ? auth.webLoginAuthorizeUrl.trim() : '';
+  const webLoginCookie =
+    auth?.webLoginCookie && typeof auth.webLoginCookie === 'object' && !Array.isArray(auth.webLoginCookie)
+      ? auth.webLoginCookie
+      : null;
   const saved = authStore.get(sourceId);
   const hasProfile = typeof auth?.getProfile === 'function';
   let profile: unknown = saved?.profile ?? null;
@@ -120,8 +124,9 @@ async function buildAuthState(
     password: typeof auth?.passwordLogin === 'function',
     localQuick: typeof auth?.detectLocalAccounts === 'function' && typeof auth?.localQuickLogin === 'function',
     cookie: typeof auth?.restoreSession === 'function' || typeof auth?.credentialLogin === 'function',
-    webLogin: Boolean(authorizeUrl || auth?.webLoginUrl),
+    webLogin: Boolean(authorizeUrl || auth?.webLoginUrl || webLoginCookie),
     webLoginAuthorizeUrl: authorizeUrl || null,
+    webLoginCookie,
     webLoginUrl: (auth?.webLoginUrl as string | undefined) ?? null,
     webLoginTitle: (auth?.webLoginTitle as string | undefined) ?? null,
     webLoginHint: (auth?.webLoginHint as string | undefined) ?? null,
@@ -328,8 +333,8 @@ export async function tryHandleAuthRoutes(
     // 先校验再写入沙盒。未提供校验方法的旧插件仍可恢复会话，校验异常不能视作成功。
     const auth = pluginManager.getSourceRuntime(id)?.capabilities['auth@1'];
     if (
-      typeof auth?.webLoginAuthorizeUrl === 'string' &&
-      auth.webLoginAuthorizeUrl.trim() &&
+      ((typeof auth?.webLoginAuthorizeUrl === 'string' && auth.webLoginAuthorizeUrl.trim()) ||
+        (auth?.webLoginCookie && typeof auth.webLoginCookie === 'object' && !Array.isArray(auth.webLoginCookie))) &&
       (typeof auth.validate !== 'function' || typeof auth.restoreSession !== 'function')
     ) {
       sendJson(res, 400, { error: '插件缺少网页授权校验或会话恢复方法' });

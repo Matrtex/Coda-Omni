@@ -44,3 +44,24 @@ const auth = {
 4. Web 授权页先按运营方预设的精确来源列表校验 `origin`，再调用 `window.opener.postMessage({ type: 'codaomni-auth', state, credential }, origin)`。取消时使用 `error: 'cancelled'` 替换凭据字段。宿主验证来源、窗口引用和状态后关闭弹窗，禁止通配目标来源。
 5. 结果仅消费一次。`credential` 是至多 8192 字节的 UTF-8 字符串，不含控制字符、首尾空白。沿用现有 `auth/cookie` 接口的 `cookie` 字段传递不透明授权结果，插件必须实现 `validate` 和 `restoreSession`。校验须明确返回布尔值 `true`。验证失败或恢复异常时不保存登录状态。
 6. 在验证身份、同步资料库与播放时分别检查服务权限。某个平台只有网页登录页或不允许内嵌认证时，继续使用它支持的官方扫码、系统认证或手动方式，不应通过登录页提取用户会话。
+
+### 4.1 可选的隔离登录 Cookie 捕获
+
+宿主也可以在插件声明 `webLoginCookie` 时，直接在独立临时 WebView2 中打开平台官方登录页，并在登录完成后读取插件明确列出的 Cookie。该方式不依赖 MusicKit，也不要求插件提供授权回调页；它只适用于登录页本身无法通过回调返回会话凭据的插件。
+
+```js
+const auth = {
+  webLoginUrl: 'https://example.org/login',
+  webLoginCookie: {
+    loginUrl: 'https://example.org/login',
+    cookieUrl: 'https://example.org/',
+    cookieNames: ['media-user-token'],
+    allowedOrigins: ['https://accounts.example.org'],
+  },
+};
+```
+
+- `loginUrl` 和 `cookieUrl` 必须是绝对 HTTPS 地址；`allowedOrigins` 用于允许登录流程中的受信任跳转来源，最多 16 个，每个必须是 HTTPS 来源。
+- `cookieNames` 最多 4 个，只允许 ASCII 字母、数字、`_`、`-`、`.`；宿主只会在 `cookieUrl` 对应的隔离会话中查找这些名称，命中后以 `name=value` 形式交给现有 `auth/cookie` 校验。
+- 窗口使用独立的临时用户数据目录，不读取用户日常浏览器资料，不注入脚本，不读取未声明的 Cookie，不把凭据写入日志。登录页的来源限制为 `loginUrl`、`cookieUrl` 和 `allowedOrigins` 的精确来源。
+- 同时声明 `webLoginAuthorizeUrl` 与 `webLoginCookie` 时优先使用既有授权回调流程。两种方式都要求插件实现 `validate` 与 `restoreSession`。
