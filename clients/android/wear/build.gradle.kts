@@ -13,8 +13,8 @@ android {
         applicationId = "dev.codaomni.wear"
         minSdk = 30
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.1.19"
+        versionCode = 20
+        versionName = "0.1.20"
     }
     buildFeatures {
         compose = true

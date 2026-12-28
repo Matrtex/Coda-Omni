@@ -49,7 +49,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
         return sendJson(res, 200, {
           ok: true,
           name: 'Coda-Omni Bridge',
-          version: '0.1.19',
+          version: '0.1.20',
           pluginOnlyMode: true,
           builtinPlatformCount: 0,
           pluginCount: pluginManager.listPlugins().length,

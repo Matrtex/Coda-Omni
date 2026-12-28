@@ -1,3 +1,25 @@
+## v0.1.20 (2026-12-28)
+
+### 简体中文
+
+- **全端通用 / 核心与 Bridge（#68）** 完善通用无损原生契约与安全加固：音频 Blob 存储支持 512 MiB 单文件与 1 GiB 全局 `staging + ready` 配额及确定性孤儿回收，插件目录 `variants` 强制严格 64 位十六进制 SHA-256 匹配并在不匹配时安全回退纯 JS 包，两步 2FA 登录严格校验 `ok == true` 杜绝脏会话落库，`native-addon` 启用三元组磁盘包哈希实时核验与失配自动撤销，并放宽动态音质探测超时；同步增强插件更新与网络韧性，支持多源国内 CDN 加速镜像回退、禁止对含 query / userinfo / fragment 的 URL 派生镜像、`is_overseas_host` 补齐 `jsdelivr.net` 与尾点域名归一化、代际单飞自动刷新系统代理、代理前公网 DNS 预检与受控 loopback 直连。已约定安全边界：① 外部原生扩展模块须经用户显式授权且随插件包哈希变更自动失效重置；② 代理与插件更新请求坚持公网 DNS 预检与内网/回环地址 fail-closed 拦截，持续严守主仓库零商业平台硬编码红线。
+- **Windows 桌面端（#68）** 升级左侧鱼眼透明桌面歌词：新增 3 套精调配色预设一键切换（暖金护眼 / 纯净月白 / 清透青金）、8 档迟滞自适应紧凑柔晕、切行阻尼弹性放大、外缘 `0.42×` 离线缓存失焦柔化、普通逐行 LRC `sung_cursor` 覆盖扫过兜底与 `D2DERR_RECREATE_TARGET` 渲染重建重试（保持静息零重绘与低 GPU 占用）；优化通用邮箱 / 密码 / 2FA 登录弹窗，按插件通用元数据按需收起 `+86` 区号框（保留国内手机号区号登录并在输入 `@` 时自动切换），新增 `native-addon` 未授权前置拦截提示；新增插件源本地地址拦截引导；优化歌手详情页头图 9 段 S-curve 缓动垂直渐变与浅色模式局部标题暗雾，消除底部过渡割裂感。
+- **Android 移动端（含 Wear OS）（#68）** 补齐插件更新多源 CDN 镜像回退、拒绝 `file://` 与缺失或畸形 SHA-256、缓存读取统一校验、30x 逐跳重定向校验以及点分与十六进制 IPv4-mapped IPv6 地址拦截；界面 UI 本版无独立改动，留待下一版本统一调整。
+- **Linux 桌面端（#68）** 暂未专项优化；本版仅同步 SSRF 异常脱敏引导文案。
+- **Web / 小程序（#68）** 暂未专项优化；本版仅同步 Node Bridge 安全校验与 Web SSRF 异常脱敏引导文案。
+- **安装与升级** Android 手机请下载 `Coda-Omni-0.1.20-Android.apk`（固定发布签名，支持原位覆盖升级），Wear OS 请下载 `Coda-Omni-0.1.20-WearOS.apk`；Windows 首次安装或手动升级请下载 `Coda-Omni-0.1.20-Windows-x64-Full-Setup.exe`（`v0.1.19` 已支持自动更新提示与原目录覆盖升级，也可直接运行完整安装包）；Linux 请下载 `Coda-Omni-0.1.20-Linux-amd64.deb`。
+
+### English
+
+- **Cross-platform / Core & Bridge (#68)** Hardened generic lossless native contracts and security: raised audio blob limits to 512 MiB single / 1 GiB total (`staging + ready`) with deterministic orphan reclamation, enforced strict 64-hex SHA-256 `variants` matching with safe pure-JS fallback, required explicit `ok == true` for two-step 2FA login, added live on-disk triple-hash verification and automatic revocation on mismatch for `native-addon`, and relaxed dynamic quality probing timeouts; strengthened plugin updates and networking with multi-mirror CDN fallback, blocking mirror derivation for URLs with query/userinfo/fragment, adding `jsdelivr.net` and trailing-dot normalization to `is_overseas_host`, generation-coalesced system proxy auto-refresh, pre-proxy DNS validation and controlled loopback direct routing. Security boundaries: (1) external native addons require explicit user approval and automatically reset when package hashes change; (2) proxy and plugin update requests enforce public DNS preflight with fail-closed loopback/private-address guards while keeping zero built-in commercial platform code.
+- **Windows Desktop (#68)** Polished left-fisheye transparent desktop lyrics with 3 switchable color presets, 8-step hysteresis adaptive compact shadow halo, damped spring line-change scale pop, `0.42×` cached outer-row soft blur, plain-LRC `sung_cursor` sweep fallback and `D2DERR_RECREATE_TARGET` recovery (preserving zero-redraw idle); improved the generic password/2FA sign-in dialog to hide `+86` on demand for email/account plugins (while preserving phone+country-code login and auto-hiding when `@` is typed) and surface an upfront notice when `native-addon` approval is required; added local plugin-source guardrails; smoothed artist hero bottom transitions with a 9-stop S-curve gradient and localized light-mode header scrim.
+- **Android Mobile & Wear OS (#68)** Added multi-mirror CDN plugin update fallback, rejected `file://` and missing/malformed SHA-256 digests, unified cached artifact verification, enforced per-hop 30x redirect checks and blocked dotted/hex IPv4-mapped IPv6 addresses; no standalone UI changes in this release (scheduled for the next release).
+- **Linux Desktop (#68)** No dedicated feature work in this release; synced sanitized SSRF guidance messages.
+- **Web / Miniapps (#68)** No dedicated feature work in this release; synced Node Bridge security checks and sanitized Web SSRF guidance messages.
+- **Install and upgrade** For Android phones download `Coda-Omni-0.1.20-Android.apk` (persistent release signature for in-place upgrades) and for Wear OS download `Coda-Omni-0.1.20-WearOS.apk`; for Windows download `Coda-Omni-0.1.20-Windows-x64-Full-Setup.exe` (`v0.1.19` users receive in-app update prompts, or run the full installer directly); for Linux download `Coda-Omni-0.1.20-Linux-amd64.deb`.
+
+---
+
 ## v0.1.19 (2026-12-28)
 
 ### 简体中文
