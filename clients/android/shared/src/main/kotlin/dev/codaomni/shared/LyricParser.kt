@@ -1,16 +1,24 @@
-// Android 共享多格式歌词解析引擎（LRC / YRC / QRC / KRC / AMLL TTML 逐字、两阶段双轨对齐、二分游标）。
+// Android 共享多格式歌词解析引擎（LRC / YRC / QRC / KRC / AMLL TTML 逐字、偏移与单调规整、KRC 内嵌双语、两阶段对齐）。
 
 package dev.codaomni.shared
 
+import org.json.JSONObject
+import java.util.Base64
 import kotlin.math.abs
 
 object LyricParser {
+    private const val MAX_OFFSET_MS = 600_000L
+    private const val MAX_KRC_LANGUAGE_LEN = 512 * 1024
     private val lrcTimeRegex = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+    private val offsetTagRegex = Regex("""^\s*\[offset:\s*([+-]?\d+)\s*]\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+    private val krcLanguageRegex = Regex("""^\s*\[language:([^\]]+)]\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+    private val qrcXmlAttrRegex = Regex("""LyricContent\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
     private val yrcLineRegex = Regex("""^\[(\d+),(\d+)](.*)$""")
     private val yrcWordRegex = Regex("""\((\d{1,10}),(\d{1,10}),-?\d+\)""")
     private val qrcWordRegex = Regex("""\((\d{1,10}),(\d{1,10})\)""")
     private val krcWordRegex = Regex("""<(\d{1,10}),(\d{1,10}),-?\d+>""")
     private val metaRegex = Regex("""^\s*(作词|作曲|编曲|词|曲|制作人|混音|母带|出品|版权|Lyrics|Composed|Arranged)\s*[:：]""", RegexOption.IGNORE_CASE)
+    private val multiSpaceRegex = Regex("""[\s\u3000\u00a0]+""")
 
     fun parseLrc(
         rawLrc: String,
@@ -40,28 +48,114 @@ object LyricParser {
     fun parseAutoDetect(raw: String): List<LyricLineModel> {
         val trimmed = raw.trim().removePrefix("\uFEFF")
         if (trimmed.isEmpty()) return emptyList()
-        if (trimmed.startsWith("<") && (trimmed.contains("<tt") || trimmed.contains("<p "))) {
-            return parseTtml(trimmed)
+        val source = unwrapQrcXml(trimmed)
+        if (source.startsWith("<") && (source.contains("<tt") || source.contains("<p "))) {
+            return parseTtml(source)
         }
-        if (trimmed.contains(',')) {
-            val ranged = parseRanges(trimmed)
+        if (source.contains(',')) {
+            val ranged = parseRanges(source)
             if (ranged.isNotEmpty()) return ranged
         }
-        return parseRawLrc(trimmed)
+        return parseRawLrc(source)
     }
 
     fun parseYrc(yrcText: String) = parseRanges(yrcText, yrcWordRegex)
-    fun parseQrc(qrcText: String) = parseRanges(qrcText, qrcWordRegex)
+    fun parseQrc(qrcText: String) = parseRanges(unwrapQrcXml(qrcText), qrcWordRegex)
     fun parseKrc(krcText: String) = parseRanges(krcText, krcWordRegex)
+
+    internal fun parseOffsetMs(raw: String): Long {
+        val m = offsetTagRegex.find(raw) ?: return 0L
+        return (m.groupValues[1].toLongOrNull() ?: 0L).coerceIn(-MAX_OFFSET_MS, MAX_OFFSET_MS)
+    }
+
+    private fun applyOffsetMs(ms: Long, offsetMs: Long): Long =
+        if (offsetMs == 0L) ms.coerceAtLeast(0L) else (ms - offsetMs).coerceAtLeast(0L)
+
+    private fun unwrapQrcXml(raw: String): String {
+        if (!raw.contains("LyricContent=")) return raw
+        val m = qrcXmlAttrRegex.find(raw) ?: return raw
+        val inner = m.groupValues[1].ifEmpty { m.groupValues[2] }
+        return decodeXml(inner)
+    }
+
+    internal fun isRedundantTranslation(mainText: String, translation: String): Boolean {
+        val m = multiSpaceRegex.replace(mainText, " ").trim().lowercase()
+        val t = multiSpaceRegex.replace(translation, " ").trim().lowercase()
+        return m.isNotEmpty() && m == t
+    }
+
+    /** 保持字序不变，修正异常倒挂起始时刻与重叠结束时刻，确保游标单调平滑推进。 */
+    internal fun normalizeWordTimeline(words: MutableList<LyricWordModel>) {
+        if (words.isEmpty()) return
+        val firstStart = words[0].startMs.coerceAtLeast(0L)
+        words[0] = words[0].copy(startMs = firstStart, endMs = maxOf(words[0].endMs, firstStart + 1L))
+        for (i in 1 until words.size) {
+            val prev = words[i - 1]
+            val cur = words[i]
+            val rawStart = cur.startMs.coerceAtLeast(0L)
+            val fixedStart = if (rawStart < prev.startMs) {
+                prev.endMs
+            } else {
+                if (prev.endMs > rawStart && rawStart > prev.startMs) {
+                    words[i - 1] = prev.copy(endMs = rawStart)
+                }
+                rawStart
+            }
+            words[i] = cur.copy(startMs = fixedStart, endMs = maxOf(cur.endMs, fixedStart + 1L))
+        }
+    }
+
+    private fun extractKrcLanguageTracks(raw: String): Pair<List<String>, List<String>>? {
+        val encoded = krcLanguageRegex.find(raw)?.groupValues?.get(1)?.replace(Regex("""\s+"""), "")
+            ?.takeIf { it.isNotEmpty() && it.length <= MAX_KRC_LANGUAGE_LEN } ?: return null
+        return runCatching {
+            val json = JSONObject(String(Base64.getDecoder().decode(encoded), Charsets.UTF_8))
+            val content = json.optJSONArray("content") ?: return null
+            val translations = mutableListOf<String>()
+            val romanizations = mutableListOf<String>()
+            for (i in 0 until content.length()) {
+                val entry = content.optJSONObject(i) ?: continue
+                val type = entry.optInt("type", -1)
+                val rows = entry.optJSONArray("lyricContent") ?: continue
+                if (type == 1 && translations.isEmpty()) {
+                    for (r in 0 until rows.length()) {
+                        val arr = rows.optJSONArray(r)
+                        val joined = buildString {
+                            if (arr != null) for (c in 0 until arr.length()) append(arr.optString(c, ""))
+                        }.trim()
+                        translations += if (joined == "//") "" else decodeXml(joined)
+                    }
+                } else if (type == 0 && romanizations.isEmpty()) {
+                    for (r in 0 until rows.length()) {
+                        val arr = rows.optJSONArray(r)
+                        val parts = buildList {
+                            if (arr != null) {
+                                for (c in 0 until arr.length()) {
+                                    val s = decodeXml(arr.optString(c, "")).trim()
+                                    if (s.isNotEmpty()) add(s)
+                                }
+                            }
+                        }
+                        val joined = parts.joinToString(" ")
+                        romanizations += if (joined == "//") "" else joined
+                    }
+                }
+            }
+            if (translations.isEmpty() && romanizations.isEmpty()) null else translations to romanizations
+        }.getOrNull()
+    }
 
     // 只把完整的数字标签当作边界，保留正文中的括号、比较符和没有分词的行。
     private fun parseRanges(raw: String, required: Regex? = null): List<LyricLineModel> {
+        val offsetMs = parseOffsetMs(raw)
+        val krcLang = if (required == null || required == krcWordRegex) extractKrcLanguageTracks(raw) else null
         val result = mutableListOf<LyricLineModel>()
         for (line in raw.lineSequence()) {
             val header = yrcLineRegex.matchEntire(line.trim()) ?: continue
-            val start = header.groupValues[1].toLongOrNull() ?: continue
+            val rawStart = header.groupValues[1].toLongOrNull() ?: continue
             val duration = header.groupValues[2].toLongOrNull() ?: continue
-            if (start !in 0..604_800_000L || duration !in 0..604_800_000L) continue
+            if (rawStart !in 0..604_800_000L || duration !in 0..604_800_000L) continue
+            val start = applyOffsetMs(rawStart, offsetMs)
             val body = header.groupValues[3]
             val pattern = required ?: listOf(krcWordRegex, yrcWordRegex, qrcWordRegex).firstOrNull {
                 it.containsMatchIn(body)
@@ -70,7 +164,8 @@ object LyricParser {
             val words = mutableListOf<LyricWordModel>()
             var previous = 0
             for ((index, tag) in tags.withIndex()) {
-                val begin = tag.groupValues[1].toLong() + if (pattern == krcWordRegex) start else 0L
+                val rawBegin = tag.groupValues[1].toLong() + if (pattern == krcWordRegex) rawStart else 0L
+                val begin = applyOffsetMs(rawBegin, offsetMs)
                 val until = begin + tag.groupValues[2].toLong().coerceAtLeast(1L)
                 val after = tag.range.last + 1
                 val text = if (pattern == qrcWordRegex) {
@@ -90,8 +185,14 @@ object LyricParser {
             }
             val text = if (tags.isEmpty()) decodeXml(body).trim() else normalizeTrimmedWords(words)
             if (text.isNotEmpty()) {
+                normalizeWordTimeline(words)
                 val end = maxOf(start + maxOf(duration, 1L), words.lastOrNull()?.endMs ?: start)
-                result += LyricLineModel(start, end, text, words)
+                val idx = result.size
+                val embeddedTrans = krcLang?.first?.getOrNull(idx)?.takeIf {
+                    it.isNotBlank() && !isRedundantTranslation(text, it)
+                }
+                val embeddedRoman = krcLang?.second?.getOrNull(idx)?.takeIf { it.isNotBlank() }
+                result += LyricLineModel(start, end, text, words, translation = embeddedTrans, romanization = embeddedRoman)
             }
         }
         if (required != null && result.none { it.words.isNotEmpty() }) return emptyList()
@@ -145,7 +246,9 @@ object LyricParser {
             for (i in result.indices) {
                 if (usedMain[i]) continue
                 if (result[i].startMs == auxItem.startMs) {
-                    result[i] = if (isTranslation) result[i].copy(translation = auxItem.text) else result[i].copy(romanization = auxItem.text)
+                    if (!isTranslation || !isRedundantTranslation(result[i].text, auxItem.text)) {
+                        result[i] = if (isTranslation) result[i].copy(translation = auxItem.text) else result[i].copy(romanization = auxItem.text)
+                    }
                     usedMain[i] = true
                     usedAux[j] = true
                     break
@@ -189,10 +292,12 @@ object LyricParser {
                 }
             }
             if (bestIdx >= 0) {
-                result[bestIdx] = if (isTranslation) {
-                    result[bestIdx].copy(translation = auxItem.text)
-                } else {
-                    result[bestIdx].copy(romanization = auxItem.text)
+                if (!isTranslation || !isRedundantTranslation(result[bestIdx].text, auxItem.text)) {
+                    result[bestIdx] = if (isTranslation) {
+                        result[bestIdx].copy(translation = auxItem.text)
+                    } else {
+                        result[bestIdx].copy(romanization = auxItem.text)
+                    }
                 }
                 usedMain[bestIdx] = true
                 usedAux[j] = true
@@ -203,6 +308,7 @@ object LyricParser {
 
     private fun parseRawLrc(raw: String): List<LyricLineModel> {
         if (raw.isBlank()) return emptyList()
+        val offsetMs = parseOffsetMs(raw)
         val timeline = mutableListOf<Pair<Long, String>>()
         for (line in raw.lineSequence()) {
             val matches = lrcTimeRegex.findAll(line).toList()
@@ -217,7 +323,7 @@ object LyricParser {
                     2 -> frac.toLong() * 10L
                     else -> frac.take(3).toLong()
                 }
-                timeline.add((min * 60_000L + sec * 1000L + fracMs) to text)
+                timeline.add(applyOffsetMs(min * 60_000L + sec * 1000L + fracMs, offsetMs) to text)
             }
         }
         timeline.sortBy { it.first }
@@ -232,15 +338,15 @@ object LyricParser {
                     break
                 }
             }
-            enhancedLine(startMs, endMs, text).takeIf { it.text.isNotBlank() }?.let(result::add)
+            enhancedLine(startMs, endMs, text, offsetMs).takeIf { it.text.isNotBlank() }?.let(result::add)
         }
         return result
     }
 
     private val relativeTag = Regex("""<(\d+),(\d+)>""")
-    private val absoluteTag = Regex("""<(\d{1,3}:\d{1,2}(?:\.\d{1,3})?)>""")
+    private val absoluteTag = Regex("""<(\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?)>""")
 
-    private fun enhancedLine(start: Long, end: Long, text: String): LyricLineModel {
+    private fun enhancedLine(start: Long, end: Long, text: String, offsetMs: Long): LyricLineModel {
         val words = mutableListOf<LyricWordModel>()
         var previous = 0
         var time = start
@@ -256,7 +362,8 @@ object LyricParser {
             }
         } else {
             for (tag in absoluteTag.findAll(text)) {
-                val next = timestamp(tag.groupValues[1]) ?: continue
+                val parsed = timestamp(tag.groupValues[1]) ?: continue
+                val next = applyOffsetMs(parsed, offsetMs)
                 if (next < time) continue
                 append(tag.range.first, time, next)
                 previous = tag.range.last + 1
@@ -266,17 +373,31 @@ object LyricParser {
         if (previous == 0) return LyricLineModel(start, end, text)
         append(text.length, time, maxOf(time + 200, end))
         val plain = normalizeTrimmedWords(words)
+        normalizeWordTimeline(words)
         return LyricLineModel(start, words.lastOrNull()?.endMs ?: end, plain, words = words)
     }
 
-    private fun decodeXml(text: String): String = text
-        .replace("&nbsp;", " ")
-        .replace("&apos;", "'")
-        .replace("&#39;", "'")
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
+    private val hexEntityRegex = Regex("""&#x([0-9a-fA-F]+);""")
+    private val decEntityRegex = Regex("""&#(\d+);""")
+
+    private fun decodeXml(text: String): String {
+        if ('&' !in text) return text
+        var out = text
+            .replace("&nbsp;", " ")
+            .replace("&apos;", "'")
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+        out = hexEntityRegex.replace(out) { m ->
+            val cp = m.groupValues[1].toIntOrNull(16)
+            if (cp != null && cp in 1..0x10FFFF) String(Character.toChars(cp)) else m.value
+        }
+        out = decEntityRegex.replace(out) { m ->
+            val cp = m.groupValues[1].toIntOrNull()
+            if (cp != null && cp in 1..0x10FFFF) String(Character.toChars(cp)) else m.value
+        }
+        return out.replace("&amp;", "&")
+    }
 
     fun findActiveIndex(lines: List<LyricLineModel>, positionMs: Long, offsetMs: Long = 0L): Int =
         findCursor(lines, positionMs, offsetMs).lineIndex
