@@ -4,6 +4,7 @@ mod contrast;
 mod fisheye;
 mod input;
 mod layout;
+mod menu;
 mod render;
 
 use crate::{
@@ -13,8 +14,8 @@ use crate::{
 use layout::{
     anchor_from_rect, button, clamp, clamp_anchor_to_work, current_line, hover_from_cursor,
     locked_timer_interval_ms, monitor_work_and_dpi, next_progress, pt_in_rect, quantize_hover,
-    quantize_progress, timer_interval_ms, LockedDwell, DRAG_CMD, FIT_LEFT_CMD, TOGGLE_STYLE_CMD,
-    UNLOCK_CMD,
+    quantize_progress, timer_interval_ms, LockedDwell, CONTEXT_MENU_CMD, DRAG_CMD, FIT_LEFT_CMD,
+    TOGGLE_STYLE_CMD, UNLOCK_CMD,
 };
 #[cfg(test)]
 use layout::{
@@ -114,6 +115,11 @@ impl Desktop {
             FIT_LEFT_CMD => {
                 if let Some(w) = self.window.as_mut() {
                     w.fit_fisheye_left_half(m);
+                }
+            }
+            CONTEXT_MENU_CMD => {
+                if self.handle_context_menu(m) {
+                    return Ok(true);
                 }
             }
             _ => {}
@@ -515,6 +521,7 @@ impl Overlay {
             bounds,
             pos,
             &frame,
+            m.shell.prefs.desktop_color_preset,
             moved || display_changed || changed || reset,
             interval,
         );

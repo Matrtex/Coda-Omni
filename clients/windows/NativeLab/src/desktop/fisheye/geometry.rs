@@ -124,7 +124,7 @@ impl FisheyeMetrics {
     }
 }
 
-/// 单行歌词在鱼眼圆柱透视中的二维仿射与透明度参数。
+/// 单行歌词在鱼眼圆柱透视中的二维仿射、透明度与外缘失焦柔化参数。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowTransform {
     pub dx: f32,
@@ -134,7 +134,24 @@ pub struct RowTransform {
     /// 旋转弧度：中心以上为负（向右上轻翘），中心为 0，中心以下为正（向右下轻倾）。
     pub tilt_rad: f32,
     pub opacity: f32,
+    /// 距离中心越远越柔和的轻量失焦半径（DIP）：中心行严格 0.0，外缘逐级递增至约 2.0。
+    pub blur: f32,
     pub visible: bool,
+}
+
+/// 计算距离中心 `distance` 行的轻量外缘失焦柔化半径（DIP）：中心行 0.0，|offset| >= 1 由近及远递增。
+pub fn row_blur_dip(distance: f32, visible_half_rows: usize) -> f32 {
+    if !distance.is_finite() {
+        return 0.0;
+    }
+    let dist = distance.abs();
+    if dist <= 0.65 {
+        return 0.0;
+    }
+    let half_f = visible_half_rows.clamp(MIN_VISIBLE_HALF_ROWS, MAX_VISIBLE_HALF_ROWS) as f32;
+    let ramp = ((dist - 0.65) / 0.35).clamp(0.0, 1.0);
+    let edge_t = ((dist - 0.65) / (half_f - 0.65).max(1.0)).clamp(0.0, 1.0);
+    (0.28 + 1.72 * edge_t.powf(1.15)) * ramp
 }
 
 /// 使用默认 5 行圆柱半径计算距离视觉中心 `distance` 行的鱼眼变换。
@@ -186,6 +203,7 @@ fn row_transform_with_params(
             scale_y: 0.56,
             tilt_rad: 0.0,
             opacity: 0.0,
+            blur: 2.0,
             visible: false,
         };
     }
@@ -214,21 +232,26 @@ fn row_transform_with_params(
     let base_scale = (1.0 / (1.0 + 0.62 * u.powf(1.10))).clamp(0.56, 1.0);
     let active_weight = (1.0 - dist).clamp(0.0, 1.0);
     let pop_factor = if is_active {
-        pop_scale.clamp(0.85, 1.25)
+        pop_scale.clamp(0.82, 1.26)
     } else {
         1.0 + (ACTIVE_REST_SCALE - 1.0) * active_weight * active_weight * 0.35
     };
     let scale_x = base_scale * pop_factor;
     let scale_y = scale_x * (0.86 + 0.14 * cos_t);
 
-    // 中心行完全清晰，上下行沿滚动带柔和淡出并在视口外缘平滑归零。
-    let base_alpha = (-1.65 * u.powf(1.22)).exp();
+    // 中心行完全清晰，紧邻近行保持更高可读透明度下限，外缘沿滚动带平滑淡出归零。
+    let base_alpha = (-1.38 * u.powf(1.22)).exp();
     let edge = ((visible_distance - dist) / 0.85).clamp(0.0, 1.0);
     let smooth_edge = edge * edge * (3.0 - 2.0 * edge);
     let opacity = if dist < 0.001 {
         1.0
     } else {
         (base_alpha * smooth_edge).clamp(0.0, 1.0)
+    };
+    let blur = if is_active && dist < 0.65 {
+        0.0
+    } else {
+        row_blur_dip(distance, visible_half_rows)
     };
 
     RowTransform {
@@ -238,6 +261,7 @@ fn row_transform_with_params(
         scale_y,
         tilt_rad,
         opacity,
+        blur,
         visible: opacity > 0.005,
     }
 }
@@ -281,8 +305,8 @@ impl Spring {
             value: ACTIVE_REST_SCALE,
             velocity: 0.0,
             target: ACTIVE_REST_SCALE,
-            omega: 20.0,
-            zeta: 0.58,
+            omega: 15.0,
+            zeta: 0.48,
         }
     }
 
@@ -297,8 +321,8 @@ impl Spring {
     }
 
     pub fn trigger_pop(&mut self) {
-        self.value = 0.94;
-        self.velocity = 3.2;
+        self.value = 0.88;
+        self.velocity = 3.6;
         self.target = ACTIVE_REST_SCALE;
     }
 

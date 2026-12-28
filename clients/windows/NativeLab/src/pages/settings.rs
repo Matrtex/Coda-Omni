@@ -1,5 +1,7 @@
 // 设置页分组水卡视图：常规与播放、网络与代理、关于与更新及原生偏好与资料管理。
 use super::*;
+#[cfg(test)]
+use super::settings_extra::{desktop_preset_desc, desktop_style_desc};
 use crate::proxy::{pill_width, right_pills};
 
 pub(super) const CARD_RADIUS: f32 = 18.;
@@ -60,14 +62,6 @@ fn update_notes_text(notes: &str) -> &str {
         notes
     } else {
         "本地播放无需联网。在线音乐平台由你在插件中心按需安装和管理。"
-    }
-}
-
-fn desktop_style_desc(style: crate::shell::DesktopLyricsStyle) -> &'static str {
-    use crate::shell::DesktopLyricsStyle::*;
-    match style {
-        Classic => "居中单/双行逐字高亮与自适应对比度，支持拖拽与锁定穿透",
-        LeftFisheye => "左侧对齐的圆柱透视堆叠与弹性切行，长句自动智能分词断行",
     }
 }
 
@@ -183,7 +177,7 @@ impl Scene {
 
         self.draw_section_title(m, top, "常规与播放")?;
         let card_top = top + SECTION_HEAD_H;
-        let card_h = stacked_card_height(5);
+        let card_h = stacked_card_height(6);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + SECTION_GAP);
         }
@@ -263,19 +257,7 @@ impl Scene {
         )?;
 
         self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 3));
-        use crate::shell::DesktopLyricsStyle::{Classic, LeftFisheye};
-        let style = m.shell.prefs.desktop_style;
-        self.settings_pills_row(
-            m,
-            (ix, ir, stacked_row_y(card_top, 4), ROW_H),
-            "桌面歌词样式",
-            desktop_style_desc(style),
-            (28., 24.),
-            [
-                ("经典居中", Cmd::DesktopStyle(Classic), style == Classic),
-                ("左侧鱼眼", Cmd::DesktopStyle(LeftFisheye), style == LeftFisheye),
-            ],
-        )?;
+        self.settings_desktop_lyrics_rows(m, card_top, ix, iw, ir)?;
 
         Ok(card_top + card_h + SECTION_GAP)
     }

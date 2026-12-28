@@ -88,6 +88,7 @@ fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
     take(&map, "pinned", &mut prefs.pinned);
     take(&map, "desktop", &mut prefs.desktop);
     take(&map, "desktop_style", &mut prefs.desktop_style);
+    take(&map, "desktop_color_preset", &mut prefs.desktop_color_preset);
     take(&map, "desktop_font_scale", &mut prefs.desktop_font_scale);
     take(&map, "desktop_fisheye_size", &mut prefs.desktop_fisheye_size);
     take(&map, "hotkeys", &mut prefs.hotkeys);
@@ -221,12 +222,13 @@ mod tests {
 
     #[test]
     fn tolerant_preferences_preserves_or_falls_back_desktop_style_on_mixed_corruption() {
-        use crate::shell::DesktopLyricsStyle;
+        use crate::shell::{DesktopLyricsPreset, DesktopLyricsStyle};
 
-        // 其他字段损坏时，有效的 desktop_style、字号与鱼眼尺寸必须被逐字段回退路径完整保留。
+        // 其他字段损坏时，有效的 desktop_style、配色预设、字号与鱼眼尺寸必须被逐字段回退路径完整保留。
         let mixed_valid_style = br#"{
             "desktop": true,
             "desktop_style": "left_fisheye",
+            "desktop_color_preset": "clear_cyan",
             "desktop_font_scale": 1.25,
             "desktop_fisheye_size": [480, 340],
             "tray": "not_a_bool",
@@ -235,15 +237,17 @@ mod tests {
         let parsed = parse_preferences_tolerant(mixed_valid_style);
         assert!(parsed.desktop);
         assert_eq!(parsed.desktop_style, DesktopLyricsStyle::LeftFisheye);
+        assert_eq!(parsed.desktop_color_preset, DesktopLyricsPreset::ClearCyan);
         assert!((parsed.desktop_font_scale - 1.25).abs() < 1e-5);
         assert_eq!(parsed.desktop_fisheye_size, Some((480, 340)));
         assert!(!parsed.tray);
 
-        // desktop_style/字号/尺寸越界或损坏时安全回退并钳制，且不影响其他合法字段。
+        // desktop_style/配色预设/字号/尺寸越界或损坏时安全回退并钳制，且不影响其他合法字段。
         let corrupted_style = br#"{
             "dark": false,
             "desktop": true,
             "desktop_style": "nonexistent_style",
+            "desktop_color_preset": "neon_rainbow",
             "desktop_font_scale": 9.5,
             "desktop_fisheye_size": [100, 9999],
             "source": "itunes"
@@ -253,6 +257,7 @@ mod tests {
         assert!(fallback.desktop);
         assert_eq!(fallback.source, "itunes");
         assert_eq!(fallback.desktop_style, DesktopLyricsStyle::Classic);
+        assert_eq!(fallback.desktop_color_preset, DesktopLyricsPreset::WarmGold);
         assert!((fallback.desktop_font_scale - 1.60).abs() < 1e-5);
         assert_eq!(fallback.desktop_fisheye_size, Some((260, 2400)));
     }

@@ -1,6 +1,7 @@
 // 左侧鱼眼桌面歌词单通道 Direct2D/DirectWrite 渲染器，支持动态尺寸/字号自适应与零额外 GPU pass。
 
 use super::{
+    blur::{draw_defocused_row, SoftGlyphCache},
     geometry::{
         resolve_fisheye_dimensions, row_matrix, row_transform_for_metrics, FisheyeMetrics,
         TOOLBAR_HEIGHT,
@@ -36,10 +37,10 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 const LAYOUT_CACHE_LIMIT: usize = 40;
 
-struct LeftLabel {
-    glyphs: IDWriteTextLayout,
-    width: f32,
-    height: f32,
+pub(super) struct LeftLabel {
+    pub(super) glyphs: IDWriteTextLayout,
+    pub(super) width: f32,
+    pub(super) height: f32,
 }
 
 fn create_min_format(factory: &IDWriteFactory, min_size: f32) -> Result<IDWriteTextFormat> {
@@ -131,6 +132,7 @@ pub(crate) struct FisheyeCanvas {
     icons: Vec<(ID2D1PathGeometry, f32)>,
     cache: HashMap<(usize, String), LeftLabel>,
     cache_revision: u64,
+    soft_cache: SoftGlyphCache,
     sub_cache: Option<(String, LeftLabel)>,
     pub(super) ink: [Ink; 2],
     pub(super) presented: bool,
@@ -184,6 +186,7 @@ impl FisheyeCanvas {
                 icons,
                 cache: HashMap::with_capacity(12),
                 cache_revision: 0,
+                soft_cache: SoftGlyphCache::default(),
                 sub_cache: None,
                 ink: [Ink::default(); 2],
                 presented: false,
@@ -233,8 +236,13 @@ impl FisheyeCanvas {
         }
         self.metrics = next;
         self.cache.clear();
+        self.soft_cache.clear();
         self.sub_cache = None;
         Ok(true)
+    }
+
+    pub(super) fn invalidate_soft_cache(&mut self) {
+        self.soft_cache.clear();
     }
 
     /// 测量文本在当前自适应最低字号下的真实无折行宽度，用于识别仍超宽片段并触发二次断行。
@@ -370,6 +378,7 @@ impl FisheyeCanvas {
     fn draw_row(
         &self,
         label: &LeftLabel,
+        soft: Option<&ID2D1Bitmap>,
         anchor_x: f32,
         anchor_y: f32,
         distance: f32,
@@ -389,18 +398,26 @@ impl FisheyeCanvas {
         let opts = D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
         unsafe {
             t.SetTransform(&mat);
-            // 复用桌面歌词共用的极轻柔和投影，彻底去掉硬描边与旋转缩放边缘锯齿。
-            draw_soft_shadow(t, &label.glyphs, origin, ink.is_on_dark_bg(), xf.opacity, font_ratio)?;
-            // 单次绘制主体字形（含逐字扫光单通道渐变），避免叠绘半透明边缘引发重影锯齿。
+            // 复用桌面歌词共用的背景杂乱度自适应紧凑柔影，彻底去掉硬描边与旋转缩放边缘锯齿。
+            draw_soft_shadow(
+                t,
+                &label.glyphs,
+                origin,
+                ink.is_on_dark_bg(),
+                xf.opacity,
+                font_ratio,
+                ink.shadow_boost_norm(),
+            )?;
+            // 单次绘制主体字形（含逐字扫光单通道渐变），非当前行按距离叠加轻量缓存低分柔化。
             if is_active {
                 let p = progress.clamp(0.0, 1.0);
+                let pending_a = (ink.pending_opacity() * xf.opacity).clamp(0.0, 1.0);
                 if p >= 1.0 {
                     let sung = self.solid(ink.sung, xf.opacity)?;
                     t.DrawTextLayout(origin, &label.glyphs, &sung, opts);
                 } else if p > 0.0 {
                     let x = label.width * p;
                     let band = 18.0 * font_ratio;
-                    let unsung_a = (0.78 * xf.opacity).clamp(0.0, 1.0);
                     let sweep = self.gradient(
                         point(x - band, origin.Y),
                         point(x + 2.0, origin.Y),
@@ -408,17 +425,16 @@ impl FisheyeCanvas {
                             (0.0, ink.sung, xf.opacity),
                             (0.55, ink.glow, xf.opacity),
                             (0.84, ink.tip, xf.opacity),
-                            (1.0, ink.pending, unsung_a),
+                            (1.0, ink.pending, pending_a),
                         ],
                     )?;
                     t.DrawTextLayout(origin, &label.glyphs, &sweep, opts);
                 } else {
-                    let pending = self.solid(ink.pending, (0.82 * xf.opacity).clamp(0.0, 1.0))?;
+                    let pending = self.solid(ink.pending, pending_a)?;
                     t.DrawTextLayout(origin, &label.glyphs, &pending, opts);
                 }
             } else {
-                let base = self.solid(ink.pending, xf.opacity)?;
-                t.DrawTextLayout(origin, &label.glyphs, &base, opts);
+                draw_defocused_row(t, label, soft, ink.inactive, xf.opacity, xf.blur)?;
             }
             t.SetTransform(&Matrix3x2::identity());
         }
@@ -432,8 +448,24 @@ impl FisheyeCanvas {
         f: &Frame,
         snap: &FisheyeSnapshot,
     ) -> Result<()> {
+        self.soft_cache.sync_key(snap.revision, self.ink[0].inactive);
         for row in &snap.rows {
             self.ensure_label(snap.revision, row.index, &row.text)?;
+            let is_active = Some(row.index) == snap.active_index;
+            let dist = row.index as f32 - snap.scroll_pos;
+            if !is_active && dist.abs() > 0.65 {
+                let key = (row.index, row.text.clone());
+                if let Some(label) = self.cache.get(&key) {
+                    let _ = self.soft_cache.ensure(
+                        &self.target,
+                        &self.factory,
+                        row.index,
+                        &row.text,
+                        label,
+                        self.ink[0],
+                    );
+                }
+            }
         }
         if !snap.active_translation.is_empty() {
             let _ = self.ensure_sub(&snap.active_translation)?;
@@ -476,8 +508,12 @@ impl FisheyeCanvas {
                         if let Some(label) = self.cache.get(&key) {
                             let dist = row.index as f32 - snap.scroll_pos;
                             let is_active = Some(row.index) == snap.active_index;
+                            let soft = (!is_active)
+                                .then(|| self.soft_cache.get(row.index, &row.text))
+                                .flatten();
                             self.draw_row(
                                 label,
+                                soft,
                                 m.left_margin,
                                 m.center_y,
                                 dist,
@@ -503,10 +539,14 @@ impl FisheyeCanvas {
                                     &sub.glyphs,
                                     origin,
                                     self.ink[1].is_on_dark_bg(),
-                                    0.85 * xf.opacity,
+                                    0.88 * xf.opacity,
                                     0.85,
+                                    self.ink[1].shadow_boost_norm(),
                                 )?;
-                                let fill = self.solid(self.ink[1].sub, 0.88 * xf.opacity)?;
+                                let fill = self.solid(
+                                    self.ink[1].sub,
+                                    (self.ink[1].sub_opacity() * xf.opacity).clamp(0.0, 1.0),
+                                )?;
                                 self.target.DrawTextLayout(
                                     origin,
                                     &sub.glyphs,

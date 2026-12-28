@@ -74,7 +74,7 @@ fn bilingual_follows_word_timing_scrub_cancel_seek_and_track_switch() {
     let size = SIZE { cx: 400, cy: 98 };
     assert_eq!(placement.size(&m, size, 96).cy, 124);
     select_fixture(&mut m, "单行", "[00:00]The teapot counts raindrops");
-    assert_eq!(current(&m), ("The teapot counts raindrops", "", 1.));
+    assert_eq!(current(&m), ("The teapot counts raindrops", "", 0.));
     assert_eq!(current_line(&m).span, None);
     assert_eq!(placement.size(&m, size, 96), size);
 }
@@ -91,8 +91,8 @@ fn follows_stage_offset_and_hides_duplicates_and_romanization_without_translatio
     m.shell.prefs.show_lyrics = true;
     let (text, translation, p) = current(&m);
     assert_eq!((text, translation), ("乙", "第二句"));
-    // 普通行级 LRC（无逐字时间戳）整行点亮，不做虚假匀速扫光。
-    assert_eq!(p, 1.0);
+    // 普通行级 LRC（无逐字时间戳）使用 sung_cursor 恢复平滑进度覆盖（0.6s / 1.2s = 0.5）。
+    assert!((p - 0.5).abs() < 1e-5, "实际进度={p}");
     m.media.translations[1] = "   ".into();
     assert_eq!(current(&m).1, "");
     m.media.translations[1] = " 乙 ".into();
@@ -105,15 +105,20 @@ fn follows_stage_offset_and_hides_duplicates_and_romanization_without_translatio
 }
 
 #[test]
-fn plain_line_lrc_highlights_whole_line_without_fake_sweep() {
+fn plain_line_lrc_sweeps_smoothly_with_sung_cursor_and_clamps_to_full() {
     let mut m = Model::new();
     m.media.lyrics = vec![(2., "一二三四".into()), (6., "五六七八".into())];
     m.media.lyric_end = vec![0., 6.];
+    m.media.position = 2.0;
+    let start = current_line(&m);
+    assert_eq!((start.text, start.span, start.progress), ("一二三四", None, 0.0));
     m.media.position = 2.68;
-    let line = current_line(&m);
-    assert_eq!(line.text, "一二三四");
-    assert_eq!(line.span, None);
-    assert_eq!(line.progress, 1.0);
+    let mid = current_line(&m);
+    assert_eq!((mid.text, mid.span), ("一二三四", None));
+    assert!((mid.progress - 0.5).abs() < 1e-5, "中段覆盖进度应约为 0.5，实际={}", mid.progress);
+    m.media.position = 4.5;
+    let done = current_line(&m);
+    assert_eq!(done.progress, 1.0);
 }
 
 #[test]
@@ -300,6 +305,13 @@ fn paused_bilingual_does_not_present_again_until_translation_toggle() -> Result<
     assert!(matches!(win.timer_ms, 32 | contrast::IDLE_MS));
     select_fixture(&mut m, "普通", "[00:00]白瓷杯");
     m.media.playing = true;
+    m.media.position = 0.6;
+    win.update(&m, false, 0, 0, false, false, false)?;
+    assert!((0.1..0.9).contains(&win.frame.progress));
+    assert_eq!(win.timer_ms, 33);
+    // 唱完整句估算时长后收敛到 1.0 并降频为 120ms 静息等待，不重复重绘。
+    std::thread::sleep(Duration::from_millis(40));
+    m.media.position = 3.0;
     win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.frame.progress, 1.);
     assert_eq!(win.timer_ms, 120);

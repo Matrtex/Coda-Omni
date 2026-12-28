@@ -122,13 +122,19 @@ fn adaptive_ink_tracks_local_pixels_and_excludes_own_frame() -> Result<()> {
                     eprintln!("{name} sung/sub/pending/glow/tip = {ratios:.2?}");
                     assert!(ratios.iter().all(|r| *r >= 3.));
                     assert!(ratios[0] >= 4.5 && ratios[1] >= 4.5);
-                    // 从实际预乘字面核对主色和译色，允许一个量化单位的差异。
-                    for rgb in [palette.sung, palette.sub] {
-                        assert!(frame.chunks_exact(4).any(|px| px
-                            .iter()
-                            .zip(rgb.to_le_bytes())
-                            .all(|(a, b)| a.abs_diff(b) <= 1)));
-                    }
+                    // 从实际预乘字面核对主色（100% 不透明，误差 <=1）与译色（带 94%~95% 预设透明度并叠加字底柔影/悬停底板）。
+                    assert!(frame.chunks_exact(4).any(|px| px
+                        .iter()
+                        .zip(palette.sung.to_le_bytes())
+                        .all(|(a, b)| a.abs_diff(b) <= 1)));
+                    let sub_rgb = palette.sub.to_le_bytes();
+                    let tol = if name == "hover" { 24 } else { 18 };
+                    assert!(frame.chunks_exact(4).any(|px| {
+                        px[3] >= palette.sub_alpha.saturating_sub(2)
+                            && px[0].abs_diff(sub_rgb[0]) <= tol
+                            && px[1].abs_diff(sub_rgb[1]) <= tol
+                            && px[2].abs_diff(sub_rgb[2]) <= tol
+                    }));
                 }
             }
         }
