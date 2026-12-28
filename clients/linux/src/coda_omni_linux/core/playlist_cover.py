@@ -16,7 +16,7 @@ PLAYLIST_COVER_TOTAL_MAX_BYTES = 4 * 1024 * 1024
 _MAX_PNG_UNCOMPRESSED = 2 * 1024 * 1024
 
 _ALLOWED_MIMES = {'image/jpeg', 'image/png', 'image/webp'}
-_FORBIDDEN_PNG_CHUNKS = {b'eXIf', b'tEXt', b'zTXt', b'iTXt', b'tIME', b'pCAL', b'sCAL'}
+_FORBIDDEN_PNG_CHUNKS = {b'eXIf', b'iCCP', b'tEXt', b'zTXt', b'iTXt', b'tIME', b'pCAL', b'sCAL'}
 _BASE64_RE = re.compile(r'^[A-Za-z0-9+/]+={0,2}$')
 
 
@@ -170,12 +170,37 @@ def _verify_clean_png(data: bytes, expected_w: int, expected_h: int) -> None:
         raise ValueError('PNG 交错类型非法')
 
 
+def _build_jpeg_huff(counts: list[int], syms: bytes) -> tuple[int, dict[tuple[int, int], int]]:
+    code = 0
+    idx = 0
+    max_b = 0
+    tbl: dict[tuple[int, int], int] = {}
+    for bl in range(1, 17):
+        cnt = counts[bl - 1]
+        if cnt:
+            max_b = bl
+        for _ in range(cnt):
+            tbl[(bl, code)] = syms[idx]
+            idx += 1
+            code += 1
+        code <<= 1
+    if code > (1 << 17):
+        raise ValueError('JPEG Huffman 码表溢出')
+    return max_b, tbl
+
+
 def _verify_clean_jpeg(data: bytes, expected_w: int, expected_h: int) -> None:
     if len(data) < 32 or data[0] != 0xFF or data[1] != 0xD8:
         raise ValueError('JPEG 封面头部非法')
     i = 2
     n = len(data)
-    seen_dqt = seen_dht = seen_sof = seen_sos = seen_eoi = False
+    dqt: set[int] = set()
+    dc_huff: dict[int, tuple[int, dict[tuple[int, int], int]]] = {}
+    ac_huff: dict[int, tuple[int, dict[tuple[int, int], int]]] = {}
+    comps: list[tuple[int, int, int, int]] = []
+    dri = 0
+    sof_marker = 0
+    seen_sos = seen_eoi = False
     while i < n:
         if data[i] != 0xFF:
             raise ValueError('JPEG 标记对齐损坏')
@@ -195,57 +220,177 @@ def _verify_clean_jpeg(data: bytes, expected_w: int, expected_h: int) -> None:
         seg_len = int.from_bytes(data[i : i + 2], 'big')
         if seg_len < 2 or i + seg_len > n:
             raise ValueError('JPEG 段内容截断')
+        s0, s1 = i + 2, i + seg_len
         if marker in (0xE1, 0xEC, 0xED, 0xFE):
             raise ValueError('歌单封面包含禁止保留的 JPEG 隐私元数据段（EXIF/XMP/IPTC/COM）')
         if 0xE2 <= marker <= 0xEF:
-            head = data[i + 2 : min(i + seg_len, i + 66)].lower()
-            if any(tok in head for tok in (b'exif', b'xap', b'gps', b'photoshop')):
+            head = data[s0 : min(s1, s0 + 64)].lower()
+            if any(tok in head for tok in (b'exif', b'xap', b'gps', b'photoshop', b'icc_profile')):
                 raise ValueError('歌单封面包含禁止保留的 JPEG 元数据')
         elif marker == 0xDB:
-            seen_dqt = True
+            p = s0
+            while p < s1:
+                pq, tq = data[p] >> 4, data[p] & 0x0F
+                p += 1
+                if pq not in (0, 1) or tq > 3:
+                    raise ValueError('JPEG DQT 参数非法')
+                sz = 64 if pq == 0 else 128
+                if p + sz > s1:
+                    raise ValueError('JPEG DQT 表截断')
+                dqt.add(tq)
+                p += sz
         elif marker == 0xC4:
-            seen_dht = True
+            p = s0
+            while p < s1:
+                if p + 17 > s1:
+                    raise ValueError('JPEG DHT 表截断')
+                tc, th = data[p] >> 4, data[p] & 0x0F
+                p += 1
+                if tc not in (0, 1) or th > 3:
+                    raise ValueError('JPEG DHT 标识非法')
+                counts = list(data[p : p + 16])
+                p += 16
+                total = sum(counts)
+                if total > 256 or p + total > s1:
+                    raise ValueError('JPEG DHT 符号表溢出')
+                (dc_huff if tc == 0 else ac_huff)[th] = _build_jpeg_huff(counts, data[p : p + total])
+                p += total
+        elif marker == 0xDD:
+            if seg_len != 4:
+                raise ValueError('JPEG DRI 段非法')
+            dri = int.from_bytes(data[s0 : s0 + 2], 'big')
         elif marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7):
             if seg_len < 8:
                 raise ValueError('JPEG SOF 过短')
-            h = int.from_bytes(data[i + 3 : i + 5], 'big')
-            w = int.from_bytes(data[i + 5 : i + 7], 'big')
-            if w != expected_w or h != expected_h:
-                raise ValueError('JPEG SOF 尺寸与声明不符')
-            seen_sof = True
+            prec = data[s0]
+            h = int.from_bytes(data[s0 + 1 : s0 + 3], 'big')
+            w = int.from_bytes(data[s0 + 3 : s0 + 5], 'big')
+            nf = data[s0 + 5]
+            if prec != 8 or w != expected_w or h != expected_h or nf not in (1, 3) or seg_len != 8 + nf * 3:
+                raise ValueError('JPEG SOF 参数或尺寸非法')
+            comps = []
+            for k in range(nf):
+                cid, hv, tq = data[s0 + 6 + k * 3], data[s0 + 7 + k * 3], data[s0 + 8 + k * 3]
+                hs, vs = hv >> 4, hv & 0x0F
+                if not (1 <= hs <= 4 and 1 <= vs <= 4) or tq > 3:
+                    raise ValueError('JPEG SOF 分量采样参数非法')
+                comps.append((cid, hs, vs, tq))
+            sof_marker = marker
         elif marker == 0xDA:
-            if not seen_sof or not seen_dqt:
+            if not sof_marker or not comps or any(c[3] not in dqt for c in comps):
                 raise ValueError('JPEG 缺少帧头或量化表')
             seen_sos = True
-            i += seg_len
-            scan_bytes = 0
-            while i < n:
-                b = data[i]
-                i += 1
-                if b != 0xFF:
-                    scan_bytes += 1
-                    continue
-                while i < n and data[i] == 0xFF:
+            if sof_marker not in (0xC0, 0xC1):
+                i = s1
+                while i < n:
+                    if data[i] != 0xFF:
+                        i += 1
+                        continue
+                    while i < n and data[i] == 0xFF:
+                        i += 1
+                    if i >= n:
+                        raise ValueError('JPEG 熵流意外截断')
+                    nxt = data[i]
                     i += 1
-                if i >= n:
-                    raise ValueError('JPEG 熵流意外截断')
-                nxt = data[i]
-                i += 1
-                if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
-                    scan_bytes += 1
-                    continue
-                if nxt == 0xD9:
-                    seen_eoi = True
+                    if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
+                        continue
+                    if nxt == 0xD9:
+                        seen_eoi = True
+                        break
+                    i -= 2
                     break
-                i -= 2
-                break
-            if scan_bytes == 0:
-                raise ValueError('JPEG 图像扫描体为空')
-            if seen_eoi:
-                break
+                if seen_eoi:
+                    break
+                continue
+            ns = data[s0]
+            if not (1 <= ns <= len(comps)) or seg_len != 6 + ns * 2:
+                raise ValueError('JPEG SOS 扫描头非法')
+            scan_comps = []
+            for k in range(ns):
+                cs, td_ta = data[s0 + 1 + k * 2], data[s0 + 2 + k * 2]
+                td, ta = td_ta >> 4, td_ta & 0x0F
+                matched = [c for c in comps if c[0] == cs]
+                if not matched or td not in dc_huff or ta not in ac_huff:
+                    raise ValueError('JPEG SOS 分量或 Huffman 表缺失')
+                scan_comps.append((1 if ns == 1 else matched[0][1] * matched[0][2], dc_huff[td], ac_huff[ta]))
+            if data[s0 + 1 + ns * 2] != 0 or data[s0 + 2 + ns * 2] != 63 or data[s0 + 3 + ns * 2] != 0:
+                raise ValueError('JPEG baseline SOS 谱参数非法')
+            pos, bit_buf, bit_cnt = s1, 0, 0
+
+            def next_bit() -> int:
+                nonlocal pos, bit_buf, bit_cnt
+                if bit_cnt == 0:
+                    if pos >= n:
+                        raise ValueError('JPEG 熵流意外截断')
+                    b = data[pos]
+                    pos += 1
+                    if b == 0xFF:
+                        if pos >= n:
+                            raise ValueError('JPEG 熵流填充字节截断')
+                        if data[pos] == 0x00:
+                            pos += 1
+                        else:
+                            raise ValueError('JPEG 熵流提前遇到标记或像素体损坏')
+                    bit_buf, bit_cnt = b, 8
+                bit_cnt -= 1
+                return (bit_buf >> bit_cnt) & 1
+
+            def decode_h(ht: tuple[int, dict[tuple[int, int], int]]) -> int:
+                max_b, tbl = ht
+                code = 0
+                for bl in range(1, max_b + 1):
+                    code = (code << 1) | next_bit()
+                    sym = tbl.get((bl, code))
+                    if sym is not None:
+                        return sym
+                raise ValueError('JPEG Huffman 熵流编码损坏')
+
+            max_h = 1 if ns == 1 else max(c[1] for c in comps)
+            max_v = 1 if ns == 1 else max(c[2] for c in comps)
+            total_mcus = ((expected_w + 8 * max_h - 1) // (8 * max_h)) * ((expected_h + 8 * max_v - 1) // (8 * max_v))
+            rst_idx = 0
+            for mcu in range(total_mcus):
+                for bcnt, dct, act in scan_comps:
+                    for _ in range(bcnt):
+                        dc_len = decode_h(dct)
+                        if dc_len > 11:
+                            raise ValueError('JPEG DC 幅度越界')
+                        for _ in range(dc_len):
+                            next_bit()
+                        k = 1
+                        while k < 64:
+                            rs = decode_h(act)
+                            r, s = rs >> 4, rs & 0x0F
+                            if s == 0:
+                                if r == 0:
+                                    break
+                                if r == 15:
+                                    k += 16
+                                    if k > 64:
+                                        raise ValueError('JPEG AC ZRL 越界')
+                                    continue
+                                raise ValueError('JPEG AC 保留符号非法')
+                            if s > 10:
+                                raise ValueError('JPEG AC 幅度越界')
+                            k += r
+                            if k >= 64:
+                                raise ValueError('JPEG AC 系数索引越界')
+                            for _ in range(s):
+                                next_bit()
+                            k += 1
+                if dri and (mcu + 1) % dri == 0 and (mcu + 1) < total_mcus:
+                    bit_cnt = 0
+                    while pos < n and data[pos] == 0xFF:
+                        pos += 1
+                    if pos >= n or data[pos] != (0xD0 + (rst_idx & 7)):
+                        raise ValueError('JPEG DRI 重启标记缺失或不匹配')
+                    pos += 1
+                    rst_idx += 1
+            bit_cnt = 0
+            i = pos
             continue
-        i += seg_len
-    if not (seen_sof and seen_dqt and seen_dht and seen_sos and seen_eoi and i == n):
+        i = s1
+    if not (sof_marker and seen_sos and seen_eoi and i == n):
         raise ValueError('JPEG 封面截断、缺少 EOI 或存在尾随数据')
 
 
@@ -279,8 +424,8 @@ def _verify_clean_webp(data: bytes, expected_w: int, expected_h: int) -> None:
 def _verify_pil_full_decode(data: bytes, mime: str, expected_w: int, expected_h: int) -> None:
     try:
         from PIL import Image, ImageFile
-    except ImportError:
-        return
+    except ImportError as exc:
+        raise ValueError('缺少 Pillow 图像解码器，拒绝仅凭结构接受歌单封面') from exc
     prev_max = Image.MAX_IMAGE_PIXELS
     prev_trunc = ImageFile.LOAD_TRUNCATED_IMAGES
     try:

@@ -41,3 +41,21 @@
 - **中风险（五端显式 v1 严格性对齐）**：全五端统一要求显式 v1 必须提供非负整数 `exportedAt`、拒绝 `1.0` 等浮点字面量版本号与字段（含 JS 原始文本扫描 `assertStrictIntegerJsonFields`）、严格拒绝非 `song | cloud | local` 或非字符串 `song.kind`，同步扩展 `invalid-cases.json` 6 项协议负例。
 
 **验证**　全部门禁、专项测试与五端往返通过：`tools/check_repo.py`（936 文件）；`npm run check`（Core 14/14、Bridge 8/8、Web 14/14 含配额回滚 + Vite 构建）；`tools/test_miniapps.mjs`（2/2）；Linux Python 单测（20/20）；Windows NativeLab Rust 单测（`media::` + `pages::carousel` + `sidebar::` 共 99/99 含全量回滚与 33 项负例）；Windows WPF C# 回归（972/972 含 CoverFlow STA 封面刷新与 33 项负例）；Android Gradle（`:shared:testDebugUnitTest`、`:app:testDebugUnitTest`、`:wear:compileDebugKotlin` 全通过）；五端双向往返校验 `tools/verify_playlist_exchange.py`（核心样例 + TS↔Python + 8 项原生单/全量产物全通过）。
+
+## 复审收尾加固 · 五端封面解码 fail-closed、ICC 拦截与 Web 新建失败止损
+
+**基线**　基于 `6f1a1b92` 修复复审最后收尾项。
+
+**已处理**
+- **五端封面解码严格 fail-closed 与结构有效/像素损坏拦截**：
+  - Core TS 新增 `core/src/models/playlist-cover-jpeg.ts` 实现纯 TS 零依赖 baseline JPEG Huffman MCU 熵流完整校验，并在 `playlist-cover-decode.ts` 对无原生像素解码器的 WebP / 非 baseline JPEG 默认 fail-closed 明确拒绝（仅在 Web 浏览器先经过真实像素解码校验链路后放行）。
+  - Web `clients/web/src/services/playlistCover.ts` 的 `verifyImportedCoversInBrowser` 在无 `createImageBitmap` 时先回退 `HTMLImageElement` 真实解码，两者皆不可用或解码失败时 fail-closed 明确抛错拒绝；补测 `clients/web/test/playlistExchange.test.ts` 验证缺解码器与解码失败拒绝路径。
+  - Linux `clients/linux/src/coda_omni_linux/core/playlist_cover.py` 增加 baseline JPEG Huffman MCU 熵流校验且在缺少 Pillow（`ImportError`）时 fail-closed 抛出 `ValueError`；补测 `test_missing_pillow_fails_closed_without_mutating_existing`。
+  - Android `clients/android/shared/src/main/kotlin/dev/codaomni/shared/PlaylistCover.kt` 增加 baseline JPEG Huffman MCU 熵流校验，纯 JVM `ImageIO.read` 返回 `null` 或抛异常时 fail-closed 明确拒绝；补测 `failClosedWhenDecoderReturnsNullOrCorruptPixelBatchPreservesLibrary`。
+  - Windows NativeLab（`playlist_cover_jpeg.rs`）与 WPF（`PlaylistCoverJpegValidator.cs`）同步补齐 baseline JPEG Huffman MCU 熵流严格校验（覆盖 libjpeg/WIC 对截断熵流静默容错的缺口）。
+  - `core/fixtures/playlist-exchange/invalid-cases.json` 扩展至 37 项，新增结构有效但像素损坏的 `cover-image-jpeg-corrupt-entropy`、`cover-image-webp-corrupt-bitstream` 以及 `cover-image-png-with-iccp-metadata`、`cover-image-jpeg-with-app2-icc-metadata`。
+- **Web 新建失败止损与五端 ICC 元数据拦截**：
+  - `useLibraryStore.ts` / `AppContext.tsx` 使 `createLocalPlaylist` 在持久化失败时返回 `null`、`addSongToLocalPlaylist` 返回 `boolean`；`TrackList.tsx`、`LibraryPage.tsx` 与 `PlatformAccountsSection.tsx` 在新建/加歌失败时中止后续加歌且不清空草稿或关闭弹窗。
+  - Android 及全五端同步拦截 PNG `iCCP` 与 JPEG `APP2 ICC_PROFILE`。
+
+**验证**　全部增量门禁与五端回归通过：`tools/check_repo.py`（939 文件）；`npm run check`（Core 14/14、Bridge 8/8、Web 15/15 + Vite 构建）；`tools/test_miniapps.mjs`（2/2）；Linux Python 单测（21/21）；Windows NativeLab Rust `playlist_json_tests`（7/7 含全部 37 项负例）；Windows WPF C# 回归（976/976 含全部 37 项负例）；Android Gradle（`:shared:testDebugUnitTest` `LocalPlaylistsTest` 9/9 + `:app:testDebugUnitTest` `PlaylistStoreTest`）；跨端往返 `tools/verify_playlist_exchange.py` 全通过。

@@ -1,6 +1,6 @@
 // 歌单自选封面完整资源受限解码与隐私元数据拦截（纯 TS 零依赖，兼容 Node 与浏览器同步校验）。
 
-const FORBIDDEN_PNG_CHUNKS = new Set(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME', 'pCAL', 'sCAL']);
+const FORBIDDEN_PNG_CHUNKS = new Set(['eXIf', 'iCCP', 'tEXt', 'zTXt', 'iTXt', 'tIME', 'pCAL', 'sCAL']);
 const MAX_PNG_UNCOMPRESSED_BYTES = 2 * 1024 * 1024;
 
 const CRC32_TABLE = (() => {
@@ -320,107 +320,15 @@ export function verifyCleanPng(bytes: Uint8Array, expectedW: number, expectedH: 
   verifyPngScanlines(inflated, expectedW, expectedH, bitDepth, colorType, interlace);
 }
 
-/** 完整校验 JPEG 封面结构、隐私元数据段（EXIF/XMP/IPTC/COM）、熵流与 EOI 完整性。 */
-export function verifyCleanJpeg(bytes: Uint8Array, expectedW: number, expectedH: number): void {
-  if (bytes.length < 32 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
-    throw new Error('JPEG 封面头部非法');
-  }
-  let i = 2;
-  let seenDqt = false;
-  let seenDht = false;
-  let seenSof = false;
-  let seenSos = false;
-  let seenEoi = false;
-  let sofComponents = 0;
+export { verifyCleanJpeg } from './playlist-cover-jpeg.js';
 
-  while (i < bytes.length) {
-    if (bytes[i] !== 0xff) throw new Error('JPEG 标记对齐损坏');
-    while (i < bytes.length && bytes[i] === 0xff) i += 1;
-    if (i >= bytes.length) throw new Error('JPEG 标记截断');
-    const marker = bytes[i++]!;
-    if (marker === 0xd9) {
-      seenEoi = true;
-      break;
-    }
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-    if (i + 2 > bytes.length) throw new Error('JPEG 段长度截断');
-    const segLen = u16be(bytes, i);
-    if (segLen < 2 || i + segLen > bytes.length) throw new Error('JPEG 段内容截断');
-    const segStart = i + 2;
-    const segEnd = i + segLen;
-
-    if (marker === 0xe1 || marker === 0xec || marker === 0xed || marker === 0xfe) {
-      throw new Error('歌单封面包含禁止保留的 JPEG 隐私元数据段（EXIF/XMP/IPTC/COM）');
-    }
-    if (marker >= 0xe2 && marker <= 0xef) {
-      const ascii = String.fromCharCode(...bytes.subarray(segStart, Math.min(segEnd, segStart + 64))).toLowerCase();
-      if (ascii.includes('exif') || ascii.includes('xap') || ascii.includes('gps') || ascii.includes('photoshop')) {
-        throw new Error('歌单封面包含禁止保留的 JPEG 元数据');
-      }
-    } else if (marker === 0xdb) {
-      seenDqt = true;
-    } else if (marker === 0xc4) {
-      let p = segStart;
-      while (p < segEnd) {
-        if (p + 17 > segEnd) throw new Error('JPEG DHT 表截断');
-        let symCount = 0;
-        for (let k = 1; k <= 16; k += 1) symCount += bytes[p + k]!;
-        p += 17 + symCount;
-        if (p > segEnd) throw new Error('JPEG DHT 符号表溢出');
-      }
-      seenDht = true;
-    } else if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7)) {
-      if (segLen < 8) throw new Error('JPEG SOF 段过短');
-      const precision = bytes[segStart]!;
-      const h = u16be(bytes, segStart + 1);
-      const w = u16be(bytes, segStart + 3);
-      sofComponents = bytes[segStart + 5]!;
-      if (precision !== 8 || w !== expectedW || h !== expectedH || (sofComponents !== 1 && sofComponents !== 3)) {
-        throw new Error('JPEG SOF 参数或尺寸非法');
-      }
-      if (segLen !== 8 + sofComponents * 3) throw new Error('JPEG SOF 通道数与段长不匹配');
-      seenSof = true;
-    } else if (marker === 0xda) {
-      if (!seenSof || !seenDqt) throw new Error('JPEG 缺少必要编码表或帧头');
-      const ns = bytes[segStart]!;
-      if (ns < 1 || ns > sofComponents || segLen !== 6 + ns * 2) throw new Error('JPEG SOS 扫描头非法');
-      seenSos = true;
-      i = segEnd;
-      let scanBytes = 0;
-      while (i < bytes.length) {
-        const b = bytes[i++]!;
-        if (b !== 0xff) {
-          scanBytes += 1;
-          continue;
-        }
-        while (i < bytes.length && bytes[i] === 0xff) i += 1;
-        if (i >= bytes.length) throw new Error('JPEG 熵流意外截断');
-        const next = bytes[i++]!;
-        if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) {
-          scanBytes += 1;
-          continue;
-        }
-        if (next === 0xd9) {
-          seenEoi = true;
-          break;
-        }
-        // 多扫描（如渐进式 JPEG）允许进入下一个标记段
-        i -= 2;
-        break;
-      }
-      if (scanBytes === 0) throw new Error('JPEG 图像扫描体为空');
-      if (seenEoi) break;
-      continue;
-    }
-    i = segEnd;
-  }
-  if (!seenSof || !seenDqt || !seenDht || !seenSos || !seenEoi || i !== bytes.length) {
-    throw new Error('JPEG 封面图像体截断、缺少 EOI 或存在尾随数据');
-  }
-}
-
-/** 校验 WebP 容器结构、拦截 EXIF/XMP/ICCP 元数据块并检查实际比特流负载。 */
-export function verifyCleanWebp(bytes: Uint8Array, expectedW: number, expectedH: number): void {
+/** 校验 WebP 容器结构并拦截 EXIF/XMP/ICCP 元数据；无真实像素解码器时 fail-closed 明确拒绝。 */
+export function verifyCleanWebp(
+  bytes: Uint8Array,
+  expectedW: number,
+  expectedH: number,
+  deferPlatformDecode = false
+): void {
   if (bytes.length < 30) throw new Error('WebP 封面过短');
   const riffSize = u32le(bytes, 4);
   if (riffSize + 8 !== bytes.length) throw new Error('WebP RIFF 容器长度不匹配或已截断');
@@ -451,4 +359,7 @@ export function verifyCleanWebp(bytes: Uint8Array, expectedW: number, expectedH:
     offset = paddedEnd;
   }
   if (!hasBitstream || offset !== bytes.length) throw new Error('WebP 封面缺少有效图像流或容器损坏');
+  if (!deferPlatformDecode) {
+    throw new Error('当前纯 JS 校验环境缺少 WebP 完整像素解码器，拒绝仅凭容器结构接受 WebP 封面');
+  }
 }

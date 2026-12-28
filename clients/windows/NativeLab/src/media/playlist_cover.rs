@@ -176,57 +176,10 @@ pub fn probe_image_dimensions(bytes: &[u8], mime_type: &str) -> Option<(u32, u32
     }
 }
 
-fn verify_no_privacy_metadata(bytes: &[u8], mime: &str) -> Result<(), String> {
+fn verify_no_privacy_metadata(bytes: &[u8], mime: &str, expected_w: u32, expected_h: u32) -> Result<(), String> {
     match mime {
         "image/png" => super::playlist_cover_png::verify_clean_png_strict(bytes),
-        "image/jpeg" => {
-            if bytes.len() < 32 || bytes[0] != 0xff || bytes[1] != 0xd8 {
-                return Err("JPEG 封面头部非法".into());
-            }
-            let (mut i, mut seen_eoi) = (2usize, false);
-            while i < bytes.len() {
-                if bytes[i] != 0xff { return Err("JPEG 标记对齐损坏".into()); }
-                while i < bytes.len() && bytes[i] == 0xff { i += 1; }
-                if i >= bytes.len() { return Err("JPEG 标记截断".into()); }
-                let marker = bytes[i];
-                i += 1;
-                if marker == 0xd9 { seen_eoi = true; break; }
-                if marker == 0x01 || (0xd0..=0xd7).contains(&marker) { continue; }
-                if i + 2 > bytes.len() { return Err("JPEG 段长度截断".into()); }
-                let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
-                if seg_len < 2 || i + seg_len > bytes.len() { return Err("JPEG 段内容截断".into()); }
-                if matches!(marker, 0xe1 | 0xec | 0xed | 0xfe) {
-                    return Err("歌单封面包含禁止保留的 JPEG 隐私元数据段（EXIF/XMP/IPTC/COM）".into());
-                }
-                if (0xe2..=0xef).contains(&marker) {
-                    let lower = String::from_utf8_lossy(&bytes[i + 2..(i + seg_len).min(i + 66)]).to_ascii_lowercase();
-                    if lower.contains("exif") || lower.contains("xap") || lower.contains("gps") || lower.contains("photoshop") {
-                        return Err("歌单封面包含禁止保留的 JPEG 元数据".into());
-                    }
-                }
-                if marker == 0xda {
-                    i += seg_len;
-                    while i < bytes.len() {
-                        if bytes[i] != 0xff { i += 1; continue; }
-                        while i < bytes.len() && bytes[i] == 0xff { i += 1; }
-                        if i >= bytes.len() { return Err("JPEG 熵流意外截断".into()); }
-                        let next = bytes[i];
-                        i += 1;
-                        if next == 0x00 || (0xd0..=0xd7).contains(&next) { continue; }
-                        if next == 0xd9 { seen_eoi = true; break; }
-                        i -= 2;
-                        break;
-                    }
-                    if seen_eoi { break; }
-                    continue;
-                }
-                i += seg_len;
-            }
-            if !seen_eoi || i != bytes.len() {
-                return Err("JPEG 封面截断、缺少 EOI 或存在尾随数据".into());
-            }
-            Ok(())
-        }
+        "image/jpeg" => super::playlist_cover_jpeg::verify_clean_jpeg_strict(bytes, expected_w, expected_h),
         "image/webp" => {
             if bytes.len() < 30 { return Err("WebP 封面过短".into()); }
             let riff_size = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
@@ -310,7 +263,7 @@ pub fn validate_cover_struct(cover: &PlaylistCoverImage) -> Result<usize, String
             cover.width, cover.height, pw, ph
         ));
     }
-    verify_no_privacy_metadata(&bytes, &mime)?;
+    verify_no_privacy_metadata(&bytes, &mime, cover.width, cover.height)?;
     verify_full_decode_wic(&bytes, &mime, cover.width, cover.height)?;
     Ok(bytes.len())
 }

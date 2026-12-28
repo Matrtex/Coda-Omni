@@ -176,6 +176,25 @@ class TestLinuxPlaylistExchange(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_playlist_exchange(json.dumps(over_budget))
 
+    def test_missing_pillow_fails_closed_without_mutating_existing(self) -> None:
+        import builtins
+        from unittest import mock
+
+        existing = decode_playlist_exchange(read_fixture('v1-single-mixed.json'))
+        snapshot = list(existing)
+        raw_cover = read_fixture('v1-custom-cover.json')
+        real_import = builtins.__import__
+
+        def blocked_pil_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == 'PIL' or name.startswith('PIL.'):
+                raise ImportError('simulated missing Pillow')
+            return real_import(name, globals, locals, fromlist, level)
+
+        with mock.patch('builtins.__import__', side_effect=blocked_pil_import):
+            with self.assertRaisesRegex(ValueError, 'Pillow'):
+                decode_playlist_exchange(raw_cover)
+        self.assertEqual(existing, snapshot)
+
 
 if __name__ == '__main__':
     unittest.main()

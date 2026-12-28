@@ -22,7 +22,7 @@ object PlaylistCoverValidator {
     private const val MAX_PNG_UNCOMPRESSED = 2 * 1024 * 1024
 
     private val ALLOWED_MIMES = setOf("image/jpeg", "image/png", "image/webp")
-    private val FORBIDDEN_PNG_CHUNKS = setOf("eXIf", "tEXt", "zTXt", "iTXt", "tIME", "pCAL", "sCAL")
+    private val FORBIDDEN_PNG_CHUNKS = setOf("eXIf", "iCCP", "tEXt", "zTXt", "iTXt", "tIME", "pCAL", "sCAL")
     private val BASE64_REGEX = Regex("^[A-Za-z0-9+/]+={0,2}$")
 
     fun decodeBase64Strict(raw: String): ByteArray {
@@ -183,12 +183,36 @@ object PlaylistCoverValidator {
         }
     }
 
+    private class JpegHuffTable(val maxBits: Int, val codes: HashMap<Int, Int>)
+
+    private fun buildJpegHuffTable(bytes: ByteArray, countsOff: Int, symsOff: Int): JpegHuffTable {
+        val codes = HashMap<Int, Int>(256)
+        var code = 0
+        var idx = 0
+        var maxBits = 0
+        for (bl in 1..16) {
+            val cnt = u8(bytes, countsOff + bl - 1)
+            if (cnt > 0) maxBits = bl
+            repeat(cnt) {
+                codes[(bl shl 16) or code] = u8(bytes, symsOff + idx)
+                idx++
+                code++
+            }
+            code = code shl 1
+        }
+        require(code <= (1 shl 17)) { "JPEG Huffman 码表溢出" }
+        return JpegHuffTable(maxBits, codes)
+    }
+
     private fun verifyCleanJpeg(bytes: ByteArray, expectedW: Int, expectedH: Int) {
         require(bytes.size >= 32 && u8(bytes, 0) == 0xFF && u8(bytes, 1) == 0xD8) { "JPEG 封面头部非法" }
         var i = 2
-        var seenDqt = false
-        var seenDht = false
-        var seenSof = false
+        val dqt = HashSet<Int>()
+        val dcHuff = HashMap<Int, JpegHuffTable>()
+        val acHuff = HashMap<Int, JpegHuffTable>()
+        val comps = ArrayList<IntArray>(3) // [id, h, v, tq]
+        var dri = 0
+        var sofMarker = 0
         var seenSos = false
         var seenEoi = false
         while (i < bytes.size) {
@@ -201,45 +225,175 @@ object PlaylistCoverValidator {
             require(i + 2 <= bytes.size) { "JPEG 段长度截断" }
             val segLen = u16BE(bytes, i)
             require(segLen >= 2 && i + segLen <= bytes.size) { "JPEG 段内容截断" }
+            val s0 = i + 2
+            val s1 = i + segLen
             if (marker == 0xE1 || marker == 0xEC || marker == 0xED || marker == 0xFE) {
                 throw IllegalArgumentException("歌单封面包含禁止保留的 JPEG 隐私元数据段（EXIF/XMP/IPTC/COM）")
             }
             if (marker in 0xE2..0xEF) {
-                val head = String(bytes, i + 2, minOf(64, segLen - 2), Charsets.ISO_8859_1).lowercase(Locale.US)
-                require("exif" !in head && "xap" !in head && "gps" !in head && "photoshop" !in head) {
+                val head = String(bytes, s0, minOf(64, segLen - 2), Charsets.ISO_8859_1).lowercase(Locale.US)
+                require("exif" !in head && "xap" !in head && "gps" !in head && "photoshop" !in head && "icc_profile" !in head) {
                     "歌单封面包含禁止保留的 JPEG 元数据"
                 }
             } else if (marker == 0xDB) {
-                seenDqt = true
+                var p = s0
+                while (p < s1) {
+                    val pq = u8(bytes, p) ushr 4
+                    val tq = u8(bytes, p) and 0x0F
+                    p++
+                    require((pq == 0 || pq == 1) && tq <= 3) { "JPEG DQT 参数非法" }
+                    val sz = if (pq == 0) 64 else 128
+                    require(p + sz <= s1) { "JPEG DQT 表截断" }
+                    dqt.add(tq)
+                    p += sz
+                }
             } else if (marker == 0xC4) {
-                seenDht = true
+                var p = s0
+                while (p < s1) {
+                    require(p + 17 <= s1) { "JPEG DHT 表截断" }
+                    val tc = u8(bytes, p) ushr 4
+                    val th = u8(bytes, p) and 0x0F
+                    p++
+                    require((tc == 0 || tc == 1) && th <= 3) { "JPEG DHT 标识非法" }
+                    var total = 0
+                    for (k in 0 until 16) total += u8(bytes, p + k)
+                    require(total <= 256 && p + 16 + total <= s1) { "JPEG DHT 符号表溢出" }
+                    val tbl = buildJpegHuffTable(bytes, p, p + 16)
+                    if (tc == 0) dcHuff[th] = tbl else acHuff[th] = tbl
+                    p += 16 + total
+                }
+            } else if (marker == 0xDD) {
+                require(segLen == 4) { "JPEG DRI 段非法" }
+                dri = u16BE(bytes, s0)
             } else if (marker in 0xC0..0xC3 || marker in 0xC5..0xC7) {
-                require(segLen >= 8 && u16BE(bytes, i + 3) == expectedH && u16BE(bytes, i + 5) == expectedW) {
-                    "JPEG SOF 参数或尺寸不符"
+                require(segLen >= 8) { "JPEG SOF 过短" }
+                val prec = u8(bytes, s0)
+                val h = u16BE(bytes, s0 + 1)
+                val w = u16BE(bytes, s0 + 3)
+                val nf = u8(bytes, s0 + 5)
+                require(prec == 8 && w == expectedW && h == expectedH && (nf == 1 || nf == 3) && segLen == 8 + nf * 3) {
+                    "JPEG SOF 参数或尺寸非法"
                 }
-                seenSof = true
+                comps.clear()
+                for (k in 0 until nf) {
+                    val cid = u8(bytes, s0 + 6 + k * 3)
+                    val hv = u8(bytes, s0 + 7 + k * 3)
+                    val tq = u8(bytes, s0 + 8 + k * 3)
+                    val hs = hv ushr 4
+                    val vs = hv and 0x0F
+                    require(hs in 1..4 && vs in 1..4 && tq <= 3) { "JPEG SOF 分量采样参数非法" }
+                    comps.add(intArrayOf(cid, hs, vs, tq))
+                }
+                sofMarker = marker
             } else if (marker == 0xDA) {
-                require(seenSof && seenDqt) { "JPEG 缺少帧头或量化表" }
+                require(sofMarker != 0 && comps.isNotEmpty() && comps.all { it[3] in dqt }) { "JPEG 缺少帧头或量化表" }
                 seenSos = true
-                i += segLen
-                var scanBytes = 0
-                while (i < bytes.size) {
-                    if (u8(bytes, i++) != 0xFF) { scanBytes++; continue }
-                    while (i < bytes.size && u8(bytes, i) == 0xFF) i++
-                    require(i < bytes.size) { "JPEG 熵流意外截断" }
-                    val next = u8(bytes, i++)
-                    if (next == 0x00 || next in 0xD0..0xD7) { scanBytes++; continue }
-                    if (next == 0xD9) { seenEoi = true; break }
-                    i -= 2
-                    break
+                if (sofMarker != 0xC0 && sofMarker != 0xC1) {
+                    i = s1
+                    while (i < bytes.size) {
+                        if (u8(bytes, i++) != 0xFF) continue
+                        while (i < bytes.size && u8(bytes, i) == 0xFF) i++
+                        require(i < bytes.size) { "JPEG 熵流意外截断" }
+                        val nxt = u8(bytes, i++)
+                        if (nxt == 0x00 || nxt in 0xD0..0xD7) continue
+                        if (nxt == 0xD9) { seenEoi = true; break }
+                        i -= 2
+                        break
+                    }
+                    if (seenEoi) break
+                    continue
                 }
-                require(scanBytes > 0) { "JPEG 扫描体为空" }
-                if (seenEoi) break
+                val ns = u8(bytes, s0)
+                require(ns in 1..comps.size && segLen == 6 + ns * 2) { "JPEG SOS 扫描头非法" }
+                val scanBlocks = IntArray(ns)
+                val scanDc = ArrayList<JpegHuffTable>(ns)
+                val scanAc = ArrayList<JpegHuffTable>(ns)
+                for (k in 0 until ns) {
+                    val cs = u8(bytes, s0 + 1 + k * 2)
+                    val tdTa = u8(bytes, s0 + 2 + k * 2)
+                    val comp = comps.firstOrNull { it[0] == cs } ?: error("JPEG SOS 分量缺失")
+                    scanDc.add(dcHuff[tdTa ushr 4] ?: error("JPEG SOS DC 表缺失"))
+                    scanAc.add(acHuff[tdTa and 0x0F] ?: error("JPEG SOS AC 表缺失"))
+                    scanBlocks[k] = if (ns == 1) 1 else comp[1] * comp[2]
+                }
+                require(u8(bytes, s0 + 1 + ns * 2) == 0 && u8(bytes, s0 + 2 + ns * 2) == 63 && u8(bytes, s0 + 3 + ns * 2) == 0) {
+                    "JPEG baseline SOS 谱参数非法"
+                }
+                var pos = s1
+                var bitBuf = 0
+                var bitCnt = 0
+                fun nextBit(): Int {
+                    if (bitCnt == 0) {
+                        require(pos < bytes.size) { "JPEG 熵流意外截断" }
+                        val b = u8(bytes, pos++)
+                        if (b == 0xFF) {
+                            require(pos < bytes.size) { "JPEG 熵流填充字节截断" }
+                            if (u8(bytes, pos) == 0x00) pos++ else throw IllegalArgumentException("JPEG 熵流提前遇到标记或像素体损坏")
+                        }
+                        bitBuf = b
+                        bitCnt = 8
+                    }
+                    bitCnt--
+                    return (bitBuf ushr bitCnt) and 1
+                }
+                fun decodeHuff(tbl: JpegHuffTable): Int {
+                    var code = 0
+                    for (bl in 1..tbl.maxBits) {
+                        code = (code shl 1) or nextBit()
+                        val sym = tbl.codes[(bl shl 16) or code]
+                        if (sym != null) return sym
+                    }
+                    throw IllegalArgumentException("JPEG Huffman 熵流编码损坏")
+                }
+                val maxH = if (ns == 1) 1 else comps.maxOf { it[1] }
+                val maxV = if (ns == 1) 1 else comps.maxOf { it[2] }
+                val totalMcus = ((expectedW + 8 * maxH - 1) / (8 * maxH)) * ((expectedH + 8 * maxV - 1) / (8 * maxV))
+                var rstIdx = 0
+                for (mcu in 0 until totalMcus) {
+                    for (c in 0 until ns) {
+                        val dct = scanDc[c]
+                        val act = scanAc[c]
+                        repeat(scanBlocks[c]) {
+                            val dcLen = decodeHuff(dct)
+                            require(dcLen <= 11) { "JPEG DC 幅度越界" }
+                            repeat(dcLen) { nextBit() }
+                            var k = 1
+                            while (k < 64) {
+                                val rs = decodeHuff(act)
+                                val r = rs ushr 4
+                                val s = rs and 0x0F
+                                if (s == 0) {
+                                    if (r == 0) break
+                                    if (r == 15) {
+                                        k += 16
+                                        require(k <= 64) { "JPEG AC ZRL 越界" }
+                                        continue
+                                    }
+                                    throw IllegalArgumentException("JPEG AC 保留符号非法")
+                                }
+                                require(s <= 10) { "JPEG AC 幅度越界" }
+                                k += r
+                                require(k < 64) { "JPEG AC 系数索引越界" }
+                                repeat(s) { nextBit() }
+                                k++
+                            }
+                        }
+                    }
+                    if (dri > 0 && (mcu + 1) % dri == 0 && mcu + 1 < totalMcus) {
+                        bitCnt = 0
+                        while (pos < bytes.size && u8(bytes, pos) == 0xFF) pos++
+                        require(pos < bytes.size && u8(bytes, pos) == 0xD0 + (rstIdx and 7)) { "JPEG DRI 重启标记缺失或不匹配" }
+                        pos++
+                        rstIdx++
+                    }
+                }
+                bitCnt = 0
+                i = pos
                 continue
             }
-            i += segLen
+            i = s1
         }
-        require(seenSof && seenDqt && seenDht && seenSos && seenEoi && i == bytes.size) {
+        require(sofMarker != 0 && seenSos && seenEoi && i == bytes.size) {
             "JPEG 封面截断、缺少 EOI 或存在尾随数据"
         }
     }
@@ -292,18 +446,20 @@ object PlaylistCoverValidator {
         } catch (_: ClassNotFoundException) {
             // 纯 JVM 环境继续走 ImageIO。
         }
-        runCatching {
+        // 纯 JVM 环境回退 javax.imageio.ImageIO 完整解码，严格 fail-closed：缺失解码器、返回 null 或抛错一律拒绝。
+        val img = try {
             val imageIo = Class.forName("javax.imageio.ImageIO")
             val readMethod = imageIo.getMethod("read", java.io.InputStream::class.java)
-            val img = readMethod.invoke(null, ByteArrayInputStream(bytes))
-            if (img != null) {
-                val w = img.javaClass.getMethod("getWidth").invoke(img) as Int
-                val h = img.javaClass.getMethod("getHeight").invoke(img) as Int
-                require(w == expectedW && h == expectedH) { "歌单封面 JVM 解码尺寸与声明不符" }
-            }
-        }.onFailure { err ->
-            if (err is IllegalArgumentException) throw err
+            readMethod.invoke(null, ByteArrayInputStream(bytes))
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            throw IllegalArgumentException("歌单封面图像体损坏，ImageIO 完整解码失败", e.targetException)
+        } catch (e: Throwable) {
+            throw IllegalArgumentException("当前运行环境缺少图像像素解码器，拒绝仅凭结构接受封面", e)
         }
+        require(img != null) { "歌单封面解码器返回空结果或当前运行环境不支持该格式完整解码" }
+        val w = img.javaClass.getMethod("getWidth").invoke(img) as Int
+        val h = img.javaClass.getMethod("getHeight").invoke(img) as Int
+        require(w == expectedW && h == expectedH) { "歌单封面 JVM 解码尺寸与声明不符" }
     }
 
     fun validate(cover: PlaylistCoverImage): Pair<PlaylistCoverImage, Int> {

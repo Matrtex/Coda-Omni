@@ -44,16 +44,19 @@ export interface AppContextValue extends NavigationContextValue, Omit<PlaybackCo
   isSongLiked: (song: Song) => boolean;
   toggleLikeSong: (song: Song) => void;
   localPlaylists: LocalPlaylist[];
-  createLocalPlaylist: (title: string, description?: string, coverImage?: PlaylistCoverImage | null) => LocalPlaylist;
+  createLocalPlaylist: (title: string, description?: string, coverImage?: PlaylistCoverImage | null) => LocalPlaylist | null;
   setLocalPlaylistCover: (id: string, coverImage: PlaylistCoverImage | null) => void;
   renameLocalPlaylist: (id: string, title: string) => boolean;
   deleteLocalPlaylist: (id: string) => void;
-  addSongToLocalPlaylist: (playlistId: string, song: Song) => void;
+  addSongToLocalPlaylist: (playlistId: string, song: Song) => boolean;
   removeSongFromLocalPlaylist: (playlistId: string, songKey: string) => void;
   reorderLocalPlaylistTracks: (playlistId: string, fromIndex: number, toIndex: number) => void;
   exportPlaylistJson: (playlistId: string) => string;
   exportAllPlaylistsJson: () => string;
-  importPlaylistsJson: (rawText: string) => {
+  importPlaylistsJson: (
+    rawText: string,
+    options?: { coverPixelVerified?: boolean }
+  ) => {
     addedPlaylists: number;
     mergedPlaylists: number;
     addedSongs: number;

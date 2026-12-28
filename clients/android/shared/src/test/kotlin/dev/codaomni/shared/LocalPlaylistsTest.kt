@@ -226,6 +226,49 @@ class LocalPlaylistsTest {
     }
 
     @Test
+    fun failClosedWhenDecoderReturnsNullOrCorruptPixelBatchPreservesLibrary() {
+        val existing = PlaylistJson.decode(readFixture("v1-single-mixed.json"))
+        // 构造结构有效但纯 JVM ImageIO.read 返回 null 的 WebP 封面，以及混入坏像素熵流 JPEG 的整批导入
+        val invalid = JSONObject(readFixture("invalid-cases.json")).getJSONArray("cases")
+        val targetCases = setOf(
+            "cover-image-jpeg-corrupt-entropy",
+            "cover-image-webp-corrupt-bitstream",
+            "cover-image-png-with-iccp-metadata",
+            "cover-image-jpeg-with-app2-icc-metadata",
+        )
+        var verified = 0
+        for (i in 0 until invalid.length()) {
+            val item = invalid.getJSONObject(i)
+            val name = item.getString("name")
+            if (name !in targetCases) continue
+            val failed = runCatching { PlaylistJson.decode(item.getString("raw")) }.isFailure
+            assertTrue("应 fail-closed 拒绝并保留原库: $name", failed)
+            verified++
+        }
+        assertEquals(targetCases.size, verified)
+        // 验证纯 JVM ImageIO.read 返回 null 时即使结构完全合法的 WebP 也不回退接受
+        val validWebpHeaderPayload = ByteArray(40)
+        // RIFF(32)WEBP VP8 (20) + 10B VP8 keyframe hdr (16x16) + 10B zeros
+        "RIFF".toByteArray().copyInto(validWebpHeaderPayload, 0)
+        validWebpHeaderPayload[4] = 32
+        "WEBP".toByteArray().copyInto(validWebpHeaderPayload, 8)
+        "VP8 ".toByteArray().copyInto(validWebpHeaderPayload, 12)
+        validWebpHeaderPayload[16] = 20
+        validWebpHeaderPayload[20] = 0x70; validWebpHeaderPayload[21] = 0x01; validWebpHeaderPayload[22] = 0x00
+        validWebpHeaderPayload[23] = 0x9D.toByte(); validWebpHeaderPayload[24] = 0x01; validWebpHeaderPayload[25] = 0x2A
+        validWebpHeaderPayload[26] = 16; validWebpHeaderPayload[28] = 16
+        val webpCover = PlaylistCoverImage(
+            mimeType = "image/webp",
+            width = 16,
+            height = 16,
+            dataBase64 = java.util.Base64.getEncoder().encodeToString(validWebpHeaderPayload),
+        )
+        assertTrue(runCatching { PlaylistCoverValidator.validate(webpCover) }.isFailure)
+        assertEquals(1, existing.size)
+        assertEquals("pl-mixed-001", existing.first().id)
+    }
+
+    @Test
     fun crossPlatformHandoffRoundTripHook() {
         val inPath = System.getenv("CODA_ROUNDTRIP_IN")
         val raw = if (!inPath.isNullOrBlank()) File(inPath).readText(Charsets.UTF_8) else readFixture("v1-single-mixed.json")

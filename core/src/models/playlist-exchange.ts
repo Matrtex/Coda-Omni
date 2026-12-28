@@ -337,7 +337,11 @@ function parseSongObject(raw: unknown): Song {
   return song;
 }
 
-function parsePlaylistArray(rows: unknown[], fallbackNow: number): LocalPlaylist[] {
+function parsePlaylistArray(
+  rows: unknown[],
+  fallbackNow: number,
+  deferPlatformCoverDecode = false
+): LocalPlaylist[] {
   if (rows.length === 0) return [];
   const first = rows[0];
   if (!first || typeof first !== 'object' || Array.isArray(first)) throw new Error('列表元素必须为对象');
@@ -380,7 +384,9 @@ function parsePlaylistArray(rows: unknown[], fallbackNow: number): LocalPlaylist
     const coverUrl = sanitizePortableCoverUrl(obj.coverUrl);
     let coverImage: PlaylistCoverImage | undefined;
     if ('coverImage' in obj && obj.coverImage !== undefined && obj.coverImage !== null) {
-      const validated = validatePlaylistCoverImage(obj.coverImage);
+      const validated = validatePlaylistCoverImage(obj.coverImage, {
+        deferPlatformDecode: deferPlatformCoverDecode,
+      });
       totalCoverBytes += validated.byteLength;
       if (totalCoverBytes > PLAYLIST_COVER_TOTAL_MAX_BYTES) {
         throw new Error(`歌单内嵌封面总大小超出限制（最大 ${PLAYLIST_COVER_TOTAL_MAX_BYTES / (1024 * 1024)} MiB）`);
@@ -397,13 +403,18 @@ function parsePlaylistArray(rows: unknown[], fallbackNow: number): LocalPlaylist
 }
 
 /** 解码统一 v1 或旧版 WPF/Web/Android/单歌单/单曲 JSON；有任何版本标记时严格校验根 kind 与版本。 */
-export function decodePlaylistExchange(raw: string, now = Date.now()): LocalPlaylist[] {
+export function decodePlaylistExchange(
+  raw: string,
+  now = Date.now(),
+  options?: { deferPlatformCoverDecode?: boolean }
+): LocalPlaylist[] {
   const stripped = checkPlaylistRawLimits(raw);
   assertStrictIntegerJsonFields(stripped);
   const root: unknown = JSON.parse(quoteLargeIntegerIdFields(stripped));
   const fallbackNow = Math.round(now);
+  const deferCover = options?.deferPlatformCoverDecode === true;
 
-  if (Array.isArray(root)) return parsePlaylistArray(root, fallbackNow);
+  if (Array.isArray(root)) return parsePlaylistArray(root, fallbackNow, deferCover);
   if (!root || typeof root !== 'object') throw new Error('需要歌单或歌曲 JSON 对象/数组');
   const obj = normalizeObjectKeys(root as Record<string, unknown>);
 
@@ -436,22 +447,22 @@ export function decodePlaylistExchange(raw: string, now = Date.now()): LocalPlay
     if (obj.kind === 'playlist' && obj.playlists.length !== 1) {
       throw new Error('单歌单导出文件必须仅包含 1 个歌单');
     }
-    return parsePlaylistArray(obj.playlists, fallbackNow);
+    return parsePlaylistArray(obj.playlists, fallbackNow, deferCover);
   }
 
   if ('version' in obj) {
     if (obj.version !== 1 || !Array.isArray(obj.playlists)) {
       throw new Error(`不支持的快照版本: ${String(obj.version)}`);
     }
-    return parsePlaylistArray(obj.playlists, fallbackNow);
+    return parsePlaylistArray(obj.playlists, fallbackNow, deferCover);
   }
 
-  if (Array.isArray(obj.localPlaylists)) return parsePlaylistArray(obj.localPlaylists, fallbackNow);
-  if (Array.isArray(obj.playlists)) return parsePlaylistArray(obj.playlists, fallbackNow);
+  if (Array.isArray(obj.localPlaylists)) return parsePlaylistArray(obj.localPlaylists, fallbackNow, deferCover);
+  if (Array.isArray(obj.playlists)) return parsePlaylistArray(obj.playlists, fallbackNow, deferCover);
   if (Array.isArray(obj.songs) && !('title' in obj) && !('name' in obj)) {
-    return parsePlaylistArray(obj.songs, fallbackNow);
+    return parsePlaylistArray(obj.songs, fallbackNow, deferCover);
   }
-  return parsePlaylistArray([obj], fallbackNow);
+  return parsePlaylistArray([obj], fallbackNow, deferCover);
 }
 
 /** 按 id 优先、忽略大小写标题兜底执行冲突合并，保留原序与原标题并按 songKey 去重。 */

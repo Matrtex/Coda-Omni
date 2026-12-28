@@ -249,7 +249,7 @@ pub(crate) fn verify_clean_png_strict(bytes: &[u8]) -> Result<(), String> {
         if crc32(&bytes[off + 4..off + 8 + len]) != expected_crc {
             return Err("PNG 封面数据块 CRC32 校验失败".into());
         }
-        if matches!(ctype, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt" | b"tIME" | b"pCAL" | b"sCAL") {
+        if matches!(ctype, b"eXIf" | b"iCCP" | b"tEXt" | b"zTXt" | b"iTXt" | b"tIME" | b"pCAL" | b"sCAL") {
             return Err("歌单封面包含禁止保留的 PNG 隐私元数据块".into());
         }
         if ctype == b"IHDR" {

@@ -66,6 +66,7 @@ export const PlatformAccountsSection: React.FC = () => {
           `${pl.title} · ${item.source.shortName}`,
           pl.description || `同步自 ${item.source.name}`
         );
+        if (!created) break;
         playlistsCreated += 1;
         try {
           const detail = await bridgeApi.invokeSource<{ songs?: typeof lib.likedSongs }>(

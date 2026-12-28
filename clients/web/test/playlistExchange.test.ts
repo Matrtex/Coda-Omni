@@ -14,6 +14,7 @@ import {
   mergeLocalPlaylists,
 } from '@coda-omni/core';
 import { buildPlaylistJsonFilename } from '../src/services/playlistFile.js';
+import { verifyImportedCoversInBrowser } from '../src/services/playlistCover.js';
 import { commitLocalPlaylistsPersistence } from '../src/services/playlistStorage.js';
 
 function resolveFixturesDir(): string {
@@ -124,4 +125,43 @@ test('Web 端本地持久化配额超限或写失败时完整回滚内存并保�
   assert.equal(succeeded.ok, true);
   assert.equal(succeeded.playlists.length, 2);
   assert.equal(JSON.parse(store.get('coda-omni:playlists:v1')!).length, 2);
+});
+
+test('Web 端导入封面校验在缺少图像解码器或解码失败时严格 fail-closed 拒绝', async () => {
+  const customLists = decodePlaylistExchange(fs.readFileSync(path.join(FIXTURES_DIR, 'v1-custom-cover.json'), 'utf-8'));
+  const origCreate = (globalThis as Record<string, unknown>).createImageBitmap;
+  const origImage = (globalThis as Record<string, unknown>).Image;
+  try {
+    // 1. 无 createImageBitmap 且无 Image 时必须 fail-closed 拒绝
+    delete (globalThis as Record<string, unknown>).createImageBitmap;
+    delete (globalThis as Record<string, unknown>).Image;
+    await assert.rejects(() => verifyImportedCoversInBrowser(customLists), /缺少图像像素解码器/);
+
+    // 2. 无封面歌单不需要图像解码器，正常放行
+    const noCoverLists = decodePlaylistExchange(fs.readFileSync(path.join(FIXTURES_DIR, 'v1-single-mixed.json'), 'utf-8'));
+    await verifyImportedCoversInBrowser(noCoverLists);
+
+    // 3. createImageBitmap 解码失败时整批拒绝
+    (globalThis as Record<string, unknown>).createImageBitmap = async () => {
+      throw new Error('decode failed');
+    };
+    await assert.rejects(() => verifyImportedCoversInBrowser(customLists), /解码失败/);
+
+    // 4. createImageBitmap 解码尺寸匹配时放行
+    let closed = false;
+    (globalThis as Record<string, unknown>).createImageBitmap = async () => ({
+      width: 64,
+      height: 64,
+      close: () => {
+        closed = true;
+      },
+    });
+    await verifyImportedCoversInBrowser(customLists);
+    assert.equal(closed, true);
+  } finally {
+    if (origCreate === undefined) delete (globalThis as Record<string, unknown>).createImageBitmap;
+    else (globalThis as Record<string, unknown>).createImageBitmap = origCreate;
+    if (origImage === undefined) delete (globalThis as Record<string, unknown>).Image;
+    else (globalThis as Record<string, unknown>).Image = origImage;
+  }
 });

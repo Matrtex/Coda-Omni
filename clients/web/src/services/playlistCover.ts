@@ -8,12 +8,12 @@ import {
 } from '@coda-omni/core';
 import type { LocalPlaylist, PlaylistCoverImage } from '@coda-omni/core';
 
-/** 在浏览器环境中对外部导入歌单的每个自选封面执行真实解码器核验（防损坏像素体），失败整批拒绝。 */
+/** 在浏览器环境中对外部导入歌单的每个自选封面执行真实解码器核验（fail-closed，缺失或失败整批拒绝）。 */
 export async function verifyImportedCoversInBrowser(playlists: LocalPlaylist[]): Promise<void> {
-  if (typeof window === 'undefined') return;
-  for (const pl of playlists) {
-    if (!pl.coverImage) continue;
-    const { cover } = validatePlaylistCoverImage(pl.coverImage);
+  const withCovers = playlists.filter((pl) => pl.coverImage !== undefined && pl.coverImage !== null);
+  if (withCovers.length === 0) return;
+  for (const pl of withCovers) {
+    const { cover } = validatePlaylistCoverImage(pl.coverImage, { deferPlatformDecode: true });
     const bin = atob(cover.dataBase64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
@@ -34,7 +34,34 @@ export async function verifyImportedCoversInBrowser(playlists: LocalPlaylist[]):
       } finally {
         bmp.close();
       }
+      continue;
     }
+    if (typeof Image === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      await new Promise<void>((resolve, reject) => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          if (
+            img.naturalWidth !== cover.width ||
+            img.naturalHeight !== cover.height ||
+            img.naturalWidth > PLAYLIST_COVER_MAX_DIMENSION ||
+            img.naturalHeight > PLAYLIST_COVER_MAX_DIMENSION
+          ) {
+            reject(new Error(`歌单「${pl.title}」的封面实际像素尺寸与声明不符`));
+            return;
+          }
+          resolve();
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error(`歌单「${pl.title}」的封面图片解码失败或已损坏`));
+        };
+        img.src = url;
+      });
+      continue;
+    }
+    throw new Error(`当前运行环境缺少图像像素解码器，无法校验歌单「${pl.title}」的封面完整性`);
   }
 }
 

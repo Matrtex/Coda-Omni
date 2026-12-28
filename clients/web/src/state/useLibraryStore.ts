@@ -151,8 +151,8 @@ export function useLibraryStore(notify: (message: string) => void) {
         songs: [],
       };
       const next = [created, ...localPlaylistsRef.current];
-      commitPlaylists(next, `已创建歌单「${created.title}」`);
-      return created;
+      const ok = commitPlaylists(next, `已创建歌单「${created.title}」`);
+      return ok ? created : null;
     },
     [commitPlaylists]
   );
@@ -242,8 +242,10 @@ export function useLibraryStore(notify: (message: string) => void) {
   }, []);
 
   const importPlaylistsJson = useCallback(
-    (rawText: string) => {
-      const incoming = decodePlaylistExchange(rawText);
+    (rawText: string, options?: { coverPixelVerified?: boolean }) => {
+      const incoming = decodePlaylistExchange(rawText, Date.now(), {
+        deferPlatformCoverDecode: options?.coverPixelVerified === true,
+      });
       if (incoming.length === 0) {
         notify('文件中没有可导入的本地歌单');
         return { addedPlaylists: 0, mergedPlaylists: 0, addedSongs: 0 };
@@ -268,7 +270,7 @@ export function useLibraryStore(notify: (message: string) => void) {
   );
 
   const addSongToLocalPlaylist = useCallback(
-    (playlistId: string, song: Song) => {
+    (playlistId: string, song: Song): boolean => {
       const key = getSongKey(song);
       let changed = false;
       const next = localPlaylistsRef.current.map((pl) => {
@@ -282,7 +284,8 @@ export function useLibraryStore(notify: (message: string) => void) {
           songs: [song, ...pl.songs],
         };
       });
-      if (changed) commitPlaylists(next, `已收藏「${song.title}」到歌单`);
+      if (!changed) return true;
+      return commitPlaylists(next, `已收藏「${song.title}」到歌单`);
     },
     [commitPlaylists]
   );

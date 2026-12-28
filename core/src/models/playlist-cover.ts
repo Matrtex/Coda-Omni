@@ -140,7 +140,10 @@ export function probeImageDimensions(
 }
 
 /** 严格校验 coverImage 字段并返回规范副本与解码字节数；不合法时直接抛出错误，绝不静默丢图。 */
-export function validatePlaylistCoverImage(raw: unknown): {
+export function validatePlaylistCoverImage(
+  raw: unknown,
+  options?: { deferPlatformDecode?: boolean }
+): {
   cover: PlaylistCoverImage;
   byteLength: number;
 } {
@@ -192,9 +195,10 @@ export function validatePlaylistCoverImage(raw: unknown): {
   if (probed.width > PLAYLIST_COVER_MAX_DIMENSION || probed.height > PLAYLIST_COVER_MAX_DIMENSION) {
     throw new Error(`歌单封面实际尺寸超出 ${PLAYLIST_COVER_MAX_DIMENSION}x${PLAYLIST_COVER_MAX_DIMENSION} 上限`);
   }
+  const defer = options?.deferPlatformDecode === true;
   if (mimeType === 'image/png') verifyCleanPng(bytes, width, height);
-  else if (mimeType === 'image/jpeg') verifyCleanJpeg(bytes, width, height);
-  else verifyCleanWebp(bytes, width, height);
+  else if (mimeType === 'image/jpeg') verifyCleanJpeg(bytes, width, height, defer);
+  else verifyCleanWebp(bytes, width, height, defer);
   return {
     cover: { mimeType, width, height, dataBase64 },
     byteLength: bytes.length,

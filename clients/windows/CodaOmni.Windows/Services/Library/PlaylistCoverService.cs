@@ -155,7 +155,7 @@ public static class PlaylistCoverService
             if (ComputeCrc32(bytes, off + 4, 4 + len) != expectedCrc)
                 throw new InvalidDataException("PNG 封面数据块 CRC32 校验失败");
             var ctype = System.Text.Encoding.ASCII.GetString(bytes, off + 4, 4);
-            if (ctype is "eXIf" or "tEXt" or "zTXt" or "iTXt" or "tIME" or "pCAL" or "sCAL")
+            if (ctype is "eXIf" or "iCCP" or "tEXt" or "zTXt" or "iTXt" or "tIME" or "pCAL" or "sCAL")
                 throw new InvalidDataException($"歌单封面包含禁止保留的 PNG 隐私元数据块: {ctype}");
             if (ctype == "IHDR")
             {
@@ -230,7 +230,7 @@ public static class PlaylistCoverService
         }
     }
 
-    private static void VerifyNoPrivacyMetadata(byte[] bytes, string mimeType)
+    private static void VerifyNoPrivacyMetadata(byte[] bytes, string mimeType, int expectedW, int expectedH)
     {
         if (mimeType == "image/png")
         {
@@ -239,51 +239,7 @@ public static class PlaylistCoverService
         }
         if (mimeType == "image/jpeg")
         {
-            if (bytes.Length < 32 || bytes[0] != 0xFF || bytes[1] != 0xD8)
-                throw new InvalidDataException("JPEG 封面头部非法");
-            var i = 2;
-            var seenEoi = false;
-            while (i < bytes.Length)
-            {
-                if (bytes[i] != 0xFF) throw new InvalidDataException("JPEG 标记对齐损坏");
-                while (i < bytes.Length && bytes[i] == 0xFF) i++;
-                if (i >= bytes.Length) throw new InvalidDataException("JPEG 标记截断");
-                var marker = bytes[i++];
-                if (marker == 0xD9) { seenEoi = true; break; }
-                if (marker == 0x01 || marker is >= 0xD0 and <= 0xD7) continue;
-                if (i + 2 > bytes.Length) throw new InvalidDataException("JPEG 段长度截断");
-                var segLen = ReadU16BE(bytes, i);
-                if (segLen < 2 || i + segLen > bytes.Length) throw new InvalidDataException("JPEG 段内容截断");
-                if (marker is 0xE1 or 0xEC or 0xED or 0xFE)
-                    throw new InvalidDataException("歌单封面包含禁止保留的 JPEG 隐私元数据段（EXIF/XMP/IPTC/COM）");
-                if (marker is >= 0xE2 and <= 0xEF)
-                {
-                    var head = System.Text.Encoding.Latin1.GetString(bytes, i + 2, Math.Min(64, segLen - 2)).ToLowerInvariant();
-                    if (head.Contains("exif", StringComparison.Ordinal) || head.Contains("xap", StringComparison.Ordinal)
-                        || head.Contains("gps", StringComparison.Ordinal) || head.Contains("photoshop", StringComparison.Ordinal))
-                        throw new InvalidDataException("歌单封面包含禁止保留的 JPEG 元数据");
-                }
-                if (marker == 0xDA)
-                {
-                    i += segLen;
-                    while (i < bytes.Length)
-                    {
-                        if (bytes[i++] != 0xFF) continue;
-                        while (i < bytes.Length && bytes[i] == 0xFF) i++;
-                        if (i >= bytes.Length) throw new InvalidDataException("JPEG 熵流意外截断");
-                        var next = bytes[i++];
-                        if (next == 0x00 || next is >= 0xD0 and <= 0xD7) continue;
-                        if (next == 0xD9) { seenEoi = true; break; }
-                        i -= 2;
-                        break;
-                    }
-                    if (seenEoi) break;
-                    continue;
-                }
-                i += segLen;
-            }
-            if (!seenEoi || i != bytes.Length)
-                throw new InvalidDataException("JPEG 封面截断、缺少 EOI 或存在尾随数据");
+            PlaylistCoverJpegValidator.VerifyCleanJpegStrict(bytes, expectedW, expectedH);
             return;
         }
         if (mimeType == "image/webp")
@@ -347,7 +303,7 @@ public static class PlaylistCoverService
             ?? throw new InvalidDataException("歌单封面图片数据损坏或与声明的 mimeType 不符");
         if (probed.Width != cover.Width || probed.Height != cover.Height)
             throw new InvalidDataException($"歌单封面声明尺寸 ({cover.Width}x{cover.Height}) 与实际尺寸 ({probed.Width}x{probed.Height}) 不符");
-        VerifyNoPrivacyMetadata(bytes, mime);
+        VerifyNoPrivacyMetadata(bytes, mime, cover.Width, cover.Height);
         VerifyFullDecodeWic(bytes, mime, cover.Width, cover.Height);
         return (new PlaylistCoverImage
         {

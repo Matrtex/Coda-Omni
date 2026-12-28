@@ -205,7 +205,8 @@ export const TrackList: React.FC<TrackListProps> = ({
                 onClick={() => {
                   if (!newListName.trim()) return;
                   const pl = createLocalPlaylist(newListName.trim());
-                  addSongToLocalPlaylist(pl.id, pickerSong);
+                  if (!pl) return;
+                  if (!addSongToLocalPlaylist(pl.id, pickerSong)) return;
                   setNewListName('');
                   setPickerSong(null);
                 }}
@@ -226,7 +227,7 @@ export const TrackList: React.FC<TrackListProps> = ({
                     className="nav-item"
                     style={{ justifyContent: 'space-between', background: 'var(--bg-surface)' }}
                     onClick={() => {
-                      addSongToLocalPlaylist(pl.id, pickerSong);
+                      if (!addSongToLocalPlaylist(pl.id, pickerSong)) return;
                       setPickerSong(null);
                     }}
                   >

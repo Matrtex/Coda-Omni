@@ -56,9 +56,9 @@ export const LibraryPage: React.FC = () => {
     try {
       const buf = await file.arrayBuffer();
       const text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
-      const preview = decodePlaylistExchange(text);
+      const preview = decodePlaylistExchange(text, Date.now(), { deferPlatformCoverDecode: true });
       await verifyImportedCoversInBrowser(preview);
-      importPlaylistsJson(text);
+      importPlaylistsJson(text, { coverPixelVerified: true });
     } catch (err) {
       notify(err instanceof Error ? `导入失败：${err.message}` : '无法导入，请检查歌单 JSON 格式与 UTF-8 编码');
     }
@@ -220,7 +220,8 @@ export const LibraryPage: React.FC = () => {
               iconPosition="start"
               onClick={() => {
                 if (!newName.trim()) return;
-                createLocalPlaylist(newName.trim(), undefined, draftCover);
+                const created = createLocalPlaylist(newName.trim(), undefined, draftCover);
+                if (!created) return;
                 setNewName('');
                 setDraftCover(null);
               }}
