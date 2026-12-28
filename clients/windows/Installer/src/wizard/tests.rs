@@ -16,7 +16,7 @@ impl Drop for HiddenDialog {
 }
 
 use crate::{
-    health::{InstallHealth, RepairReason},
+    health::{allows_relocation, InstallHealth, LocationIssue, RepairReason},
     registration::Digests,
 };
 
@@ -34,10 +34,7 @@ fn fixture(uninstall: bool, old: Option<&str>, health: InstallHealth) -> Wizard 
             },
         },
     });
-    let fresh_like = matches!(
-        health,
-        InstallHealth::Fresh | InstallHealth::StaleRegistration
-    );
+    let fresh_like = allows_relocation(health);
     Wizard::new(
         Request {
             target,
@@ -99,14 +96,30 @@ fn native_dialog_states() -> Result<()> {
             Some("0.1.17"),
             InstallHealth::NeedsRepair(RepairReason::ManifestMismatch),
         ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::RelocateRequired(LocationIssue::ReparsePoint),
+        ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::RelocateRequired(LocationIssue::NotDirectory),
+        ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::RelocateRequired(LocationIssue::SameNameDirectory),
+        ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::RelocateRequired(LocationIssue::PermissionDenied),
+        ),
         (true, Some("0.0.1"), InstallHealth::Healthy),
     ] {
         let wizard = fixture(uninstall, old, health);
-        let editable = !uninstall
-            && matches!(
-                health,
-                InstallHealth::Fresh | InstallHealth::StaleRegistration
-            );
+        let editable = !uninstall && allows_relocation(health);
         unsafe {
             let window = create(&wizard)?;
             let win = window.0;
@@ -130,10 +143,7 @@ fn native_dialog_states() -> Result<()> {
             assert_eq!(IsDlgButtonChecked(win, MENU), BST_CHECKED.0);
             assert_eq!(
                 IsDlgButtonChecked(win, DESKTOP) == BST_CHECKED.0,
-                matches!(
-                    health,
-                    InstallHealth::Fresh | InstallHealth::StaleRegistration
-                )
+                allows_relocation(health)
             );
             assert_eq!(IsDlgButtonChecked(win, START) == BST_CHECKED.0, !uninstall);
             assert!(rect(win, LOGO)?.right < rect(win, HEADING)?.left);

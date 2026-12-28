@@ -2,6 +2,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     collections::HashMap,
+    fmt,
     fs::{self, File, OpenOptions},
     io::ErrorKind,
     os::windows::fs::{MetadataExt, OpenOptionsExt},
@@ -106,18 +107,85 @@ pub fn same(a: &Path, b: &Path) -> bool {
             .to_uppercase()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PathHazard {
+    ReparsePoint,
+    NotDirectory,
+    SameNameDirectory,
+    PermissionDenied,
+}
+
+#[derive(Debug)]
+pub struct PathHazardError {
+    pub hazard: PathHazard,
+    pub path: PathBuf,
+}
+
+impl fmt::Display for PathHazardError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.hazard {
+            PathHazard::ReparsePoint => write!(
+                f,
+                "路径包含符号链接或联接点（重解析点），出于安全限制禁止访问：{}",
+                self.path.display()
+            ),
+            PathHazard::NotDirectory => write!(
+                f,
+                "目标路径被普通文件占用而非目录：{}",
+                self.path.display()
+            ),
+            PathHazard::SameNameDirectory => write!(
+                f,
+                "目标文件位置存在同名目录：{}",
+                self.path.display()
+            ),
+            PathHazard::PermissionDenied => write!(
+                f,
+                "路径权限不足，无法访问：{}",
+                self.path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PathHazardError {}
+
+pub fn path_hazard(error: &anyhow::Error) -> Option<PathHazard> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<PathHazardError>().map(|e| e.hazard))
+}
+
+fn hazard_err(hazard: PathHazard, path: &Path) -> anyhow::Error {
+    PathHazardError {
+        hazard,
+        path: path.to_path_buf(),
+    }
+    .into()
+}
+
+fn classify_denied(path: &Path, expect_directory: bool) -> PathHazard {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 => {
+            PathHazard::ReparsePoint
+        }
+        Ok(meta) if !expect_directory && meta.is_dir() => PathHazard::SameNameDirectory,
+        Ok(meta) if expect_directory && !meta.is_dir() => PathHazard::NotDirectory,
+        _ => PathHazard::PermissionDenied,
+    }
+}
+
 fn plain(file: &File, path: &Path, directory: bool) -> Result<()> {
     let meta = file.metadata()?;
-    ensure!(
-        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0
-            && (if directory {
-                meta.is_dir()
-            } else {
-                meta.is_file()
-            }),
-        "遇到重解析点或类型异常的路径：{}",
-        path.display()
-    );
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        return Err(hazard_err(PathHazard::ReparsePoint, path));
+    }
+    if directory && !meta.is_dir() {
+        return Err(hazard_err(PathHazard::NotDirectory, path));
+    }
+    if !directory && !meta.is_file() {
+        return Err(hazard_err(PathHazard::SameNameDirectory, path));
+    }
     Ok(())
 }
 
@@ -158,6 +226,9 @@ impl Directories {
                     self.created.push(dir.to_owned());
                     open()?
                 }
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+                    return Err(hazard_err(classify_denied(dir, true), dir));
+                }
                 Err(e) => bail!("无法打开目录 {}：{e}", dir.display()),
             };
             plain(&handle, dir, true)?;
@@ -178,6 +249,9 @@ impl Directories {
         {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+                return Err(hazard_err(classify_denied(path, false), path));
+            }
             Err(e) => return Err(e).with_context(|| format!("无法读取 {}", path.display())),
         };
         plain(&handle, path, false)?;

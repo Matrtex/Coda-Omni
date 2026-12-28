@@ -247,13 +247,7 @@ fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<()
             crate::diag_log::log_warn("update", "install aborted: update task cancelled");
             return Err(FAILED);
         }
-        if !folder.join("coda-manifest.json").is_file() {
-            crate::diag_log::log_warn(
-                "update",
-                "install blocked: missing coda-manifest.json in install dir",
-            );
-            return Err(NO_MANIFEST);
-        }
+        check_install_manifest(folder)?;
         let mut arg = std::ffi::OsString::from("/DIR=");
         arg.push(folder);
         std::process::Command::new(path)
@@ -271,6 +265,40 @@ fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<()
         return Ok(());
     }
     Err("下载超时，请重新检查更新")
+}
+
+pub(super) fn check_install_manifest(folder: &Path) -> Result<()> {
+    let manifest_path = folder.join("coda-manifest.json");
+    match fs::symlink_metadata(&manifest_path) {
+        Ok(meta) if meta.file_attributes() & 0x400 == 0 && meta.file_type().is_file() => Ok(()),
+        Ok(meta) => {
+            let kind = if meta.file_attributes() & 0x400 != 0 {
+                "reparse_point"
+            } else if meta.is_dir() {
+                "directory"
+            } else {
+                "non_regular_file"
+            };
+            crate::diag_log::log_warn("update", &format!("install blocked: manifest kind={kind}"));
+            Err(FAILED)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::diag_log::log_warn("update", "install blocked: missing coda-manifest.json");
+            Err(NO_MANIFEST)
+        }
+        Err(e) => {
+            let tag = if e.kind() == std::io::ErrorKind::PermissionDenied {
+                "permission_denied"
+            } else {
+                "metadata_error"
+            };
+            crate::diag_log::log_warn(
+                "update",
+                &format!("install blocked: manifest {tag} os={:?}", e.raw_os_error()),
+            );
+            Err(FAILED)
+        }
+    }
 }
 
 impl Release {

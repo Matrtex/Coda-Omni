@@ -1,6 +1,6 @@
 // 控制安装、旧版迁移和按清单卸载，系统注册始终在文件事务的最后一步提交。
 use crate::{
-    health::{diagnose, inspect, resolve_target, InstallHealth},
+    health::{allows_relocation, diagnose, inspect, location_prompt, resolve_target, InstallHealth},
     manifest::{hash, version, Manifest},
     paths::{local, same, APP, MANIFEST, UNINSTALL},
     payload::{Payload, Progress},
@@ -8,7 +8,7 @@ use crate::{
     shell::{self, Apartment, Exclusive, Links},
     transaction::{self, is_locked, wait_for_exit_until, Batch, LOCK_WAIT},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::{
     collections::{BTreeMap, HashMap},
     env, fs,
@@ -291,15 +291,17 @@ pub(crate) fn install_files(
     let mut payload = Payload::open(package)?;
     let deadline = Instant::now() + LOCK_WAIT;
     let inspection = inspect(batch, current, Some(deadline))?;
-    let fresh_like = matches!(
-        inspection.health,
-        InstallHealth::Fresh | InstallHealth::StaleRegistration
-    );
+    if let InstallHealth::RelocateRequired(issue) = inspection.health {
+        if current.is_some_and(|e| !e.path.as_os_str().is_empty() && same(&e.path, dir)) {
+            bail!("{}", location_prompt(issue));
+        }
+    }
+    let fresh_like = allows_relocation(inspection.health);
     if fresh_like && batch.dirs.pin(dir, false)? {
-        let prompt = if inspection.health == InstallHealth::StaleRegistration {
-            "目标目录包含非本产品文件，请选择空目录或新建目录。"
-        } else {
+        let prompt = if inspection.health == InstallHealth::Fresh {
             "首次安装请选择空目录或新建目录。"
+        } else {
+            "目标目录包含非本产品文件，请选择空目录或新建目录。"
         };
         ensure!(fs::read_dir(dir)?.next().is_none(), "{prompt}");
     }
@@ -308,7 +310,7 @@ pub(crate) fn install_files(
         .flatten();
     let stage = payload.extract(batch, dir, base, progress)?;
     if let Some(entry) = current {
-        if inspection.health != InstallHealth::StaleRegistration {
+        if !fresh_like {
             if let Ok(old_ver) = version(&entry.version) {
                 ensure!(
                     old_ver <= version(&stage.manifest.version)?,
@@ -318,7 +320,9 @@ pub(crate) fn install_files(
         }
     }
     let (mode, old) = match inspection.health {
-        InstallHealth::Fresh | InstallHealth::StaleRegistration => (SwapMode::Strict, Files::new()),
+        InstallHealth::Fresh
+        | InstallHealth::StaleRegistration
+        | InstallHealth::RelocateRequired(_) => (SwapMode::Strict, Files::new()),
         InstallHealth::Legacy => (SwapMode::Legacy, Files::new()),
         InstallHealth::Healthy => (SwapMode::Strict, inspection.owned),
         InstallHealth::NeedsRepair(_) => (SwapMode::Repair, inspection.owned),
@@ -371,7 +375,12 @@ fn install(
     let staged = install_files(batch, package, request, current, progress)?;
     progress(94, "正在设置快捷方式和卸载信息…");
     if let Some(entry) = current {
-        if staged.health == InstallHealth::StaleRegistration && !same(&entry.path, dir) {
+        if matches!(
+            staged.health,
+            InstallHealth::StaleRegistration | InstallHealth::RelocateRequired(_)
+        ) && !entry.path.as_os_str().is_empty()
+            && !same(&entry.path, dir)
+        {
             shell::update(batch, &entry.path, None)?;
         }
     }
@@ -410,7 +419,11 @@ fn uninstall(
 pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
     let _exclusive = Exclusive::acquire()?;
     let _com = Apartment::init()?;
-    let current = registration::installed()?;
+    let current = if request.uninstall {
+        registration::installed_strict()?
+    } else {
+        registration::installed_for_install()?
+    };
     let health = diagnose(current.as_ref())?;
     request.target = if request.uninstall {
         let entry = current.as_ref().context("没有找到当前用户的安装记录。")?;
@@ -429,7 +442,7 @@ pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
         )?
     };
     let dir = &request.target;
-    transaction::run(|batch| {
+    let warnings = transaction::run_with_warnings(|batch| {
         if request.uninstall {
             let entry = current.as_ref().context("没有找到当前用户的安装记录。")?;
             uninstall(batch, &request, entry, progress)
@@ -443,11 +456,14 @@ pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
             )
         }
     })?;
+    for warning in &warnings {
+        eprintln!("{}: {warning}", crate::PRODUCT);
+    }
     if request.restart && !request.uninstall {
         let app = dir.join(APP);
         {
             let mut batch = Batch::default();
-            let entry = registration::installed()?.context("找不到新版本的安装记录")?;
+            let entry = registration::installed_strict()?.context("找不到新版本的安装记录")?;
             let files = owned(&mut batch, &entry)?;
             let handle = batch.dirs.required(&app)?;
             ensure!(hash(&handle)? == files[APP], "主程序校验失败，已取消启动");
@@ -459,6 +475,10 @@ pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
                 .context("安装已完成，但无法启动应用")?;
         }
     }
-    progress(100, "操作已完成。");
+    if warnings.is_empty() {
+        progress(100, "操作已完成。");
+    } else {
+        progress(100, "操作已完成（部分临时文件将在后续自动清理）。");
+    }
     Ok(())
 }

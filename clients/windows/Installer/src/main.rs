@@ -11,6 +11,8 @@ mod shutdown;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_audit;
+#[cfg(test)]
 mod tests_migration;
 #[cfg(test)]
 mod tests_repair;
@@ -93,7 +95,11 @@ fn run(options: Options) -> Result<ExitCode> {
         payload::Payload::open(&exe)?;
     }
     let _apartment = shell::Apartment::init()?;
-    let current = registration::installed()?;
+    let current = if uninstall {
+        registration::installed_strict()?
+    } else {
+        registration::installed_for_install()?
+    };
     let health = health::diagnose(current.as_ref())?;
     let target = if uninstall {
         match options.dir {
@@ -107,10 +113,7 @@ fn run(options: Options) -> Result<ExitCode> {
     } else {
         health::resolve_target(options.dir, current.as_ref(), health, shell::default_dir)?
     };
-    let fresh_like = matches!(
-        health,
-        health::InstallHealth::Fresh | health::InstallHealth::StaleRegistration
-    );
+    let fresh_like = health::allows_relocation(health);
     let request = Request {
         target,
         interactive: !options.silent,

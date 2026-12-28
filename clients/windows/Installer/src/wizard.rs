@@ -139,11 +139,7 @@ impl Wizard {
     }
 
     fn lock_location(&self) -> bool {
-        self.request.uninstall
-            || !matches!(
-                self.health,
-                InstallHealth::Fresh | InstallHealth::StaleRegistration
-            )
+        self.request.uninstall || !crate::health::allows_relocation(self.health)
     }
 
     unsafe fn caption(&self, win: HWND, uninstall: bool) {
@@ -167,6 +163,14 @@ impl Wizard {
                     "I",
                     format!(
                         "版本 {version}   ·   原安装目录已失效或不含本程序，将重新安装并保留个人数据"
+                    ),
+                ),
+                InstallHealth::RelocateRequired(issue) => (
+                    "重新安装",
+                    "I",
+                    format!(
+                        "版本 {version}   ·   {}",
+                        crate::health::location_prompt(issue)
                     ),
                 ),
                 InstallHealth::Legacy => {

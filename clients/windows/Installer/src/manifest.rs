@@ -33,7 +33,7 @@ pub fn version(s: &str) -> Result<[u16; 3]> {
     Ok(numbers)
 }
 
-fn valid_digest(value: &str) -> bool {
+pub(crate) fn valid_digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

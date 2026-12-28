@@ -1,18 +1,7 @@
 // 隔离模拟更高版本、离线、错包缺摘要、无人点击提示、取消、防重与防并发的自动更新回归测试。
 use super::*;
-use crate::{
-    model::Model,
-    shell::{Cmd, Panel},
-};
-use std::{
-    io::{BufRead, BufReader, Write},
-    net::TcpListener,
-    sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, Mutex,
-    },
-    thread,
-};
+use crate::{model::Model, shell::{Cmd, Panel}};
+use std::{io::{BufRead, BufReader, Write}, net::TcpListener, sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc, Mutex}, thread};
 
 const DEMO_SHA: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -584,9 +573,28 @@ fn open_panel_receiving_newer_version_does_not_reprompt_and_retract_clears_badge
     });
     assert!(m.online.check_app_update_if_due_at(true, Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1), false));
     drain_model(&mut m);
-    assert!(!m.online.release.has_offer());
-    assert_eq!(m.online.release.action(), "检查更新");
-    assert!(m.online.release.message.is_empty());
-    assert_eq!(m.shell.panel, None);
+    assert!(!m.online.release.has_offer() && m.online.release.action() == "检查更新");
+    assert!(m.online.release.message.is_empty() && m.shell.panel.is_none());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn check_install_manifest_distinguishes_missing_dir_and_reparse() {
+    let root = temp_root("manifest-meta");
+    let (manifest, target) = (root.join("coda-manifest.json"), root.join("real-target"));
+    fs::create_dir_all(&target).unwrap();
+    assert_eq!(check_install_manifest(&root), Err(NO_MANIFEST));
+    fs::write(&manifest, b"{}").unwrap();
+    assert_eq!(check_install_manifest(&root), Ok(()));
+    fs::remove_file(&manifest).unwrap();
+    fs::create_dir(&manifest).unwrap();
+    assert_eq!(check_install_manifest(&root), Err(FAILED));
+    fs::remove_dir(&manifest).unwrap();
+    let out = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"]).arg(&manifest).arg(&target).output();
+    if out.as_ref().is_ok_and(|o| o.status.success()) {
+        assert_eq!(check_install_manifest(&root), Err(FAILED));
+        let _ = fs::remove_dir(&manifest);
+    }
     let _ = fs::remove_dir_all(root);
 }
