@@ -1,14 +1,19 @@
 // 桌面歌词三套配色预设持久化、鱼眼切行弹性放大、外缘失焦柔化分级与纯行级 LRC sung_cursor 覆盖单测。
 
 use super::{
-    blur::blur_blend_weights,
+    blur::{blur_blend_weights, SoftCacheStamp, SOFT_CACHE_LIMIT},
     geometry::{
         row_blur_dip, row_transform_for_metrics, FisheyeMetrics, Spring, ACTIVE_REST_SCALE,
     },
+    timeline::Segment,
     FisheyeState,
 };
 use crate::{
-    desktop::menu::{action_for_id, MenuAction},
+    desktop::{
+        layout::current_line,
+        menu::{action_for_id, MenuAction},
+        tests::select_fixture,
+    },
     model::Model,
     shell::{Cmd, DesktopLyricsPreset, DesktopLyricsStyle, Prefs},
 };
@@ -141,6 +146,134 @@ fn fisheye_plain_lrc_restores_smooth_sung_cursor_coverage_like_salon() {
     m.media.position = 17.5;
     let s_done = state.sync(&m, t0 + Duration::from_millis(100));
     assert_eq!(s_done.active_progress, 1.0);
+}
+
+#[test]
+fn spring_guards_non_finite_targets_values_and_dt() {
+    let mut s = Spring::scroll(2.0);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        s.set_target(bad);
+        assert_eq!(s.target, 2.0, "非有限目标不得污染弹簧目标");
+        s.snap(bad);
+        assert_eq!((s.value, s.target), (2.0, 2.0));
+    }
+
+    // 非有限 dt 回落 0.016 正常步进而不产生 NaN。
+    s.set_target(5.0);
+    assert!(s.step(f32::NAN));
+    assert!(s.value.is_finite() && s.velocity.is_finite() && s.value > 2.0);
+    assert!(s.step(f32::INFINITY));
+    assert!(s.value.is_finite() && s.velocity.is_finite());
+
+    // 内部状态若被非有限值污染，立即 snap 到有限 target 并停止重绘。
+    s.value = f32::NAN;
+    s.velocity = f32::INFINITY;
+    assert!(!s.step(0.016));
+    assert_eq!((s.value, s.target, s.velocity), (5.0, 5.0, 0.0));
+    assert!(!s.moving());
+}
+
+#[test]
+fn soft_glyph_cache_stamp_tracks_dpi_scale_and_device_generation() {
+    let base = SoftCacheStamp::from_state(1, 0xffeef2f8, 96, 27.5, 0);
+    assert_ne!(base, SoftCacheStamp::from_state(2, 0xffeef2f8, 96, 27.5, 0));
+    assert_ne!(base, SoftCacheStamp::from_state(1, 0xfff2f5fa, 96, 27.5, 0));
+    assert_ne!(base, SoftCacheStamp::from_state(1, 0xffeef2f8, 144, 27.5, 0));
+    assert_ne!(base, SoftCacheStamp::from_state(1, 0xffeef2f8, 96, 33.0, 0));
+    assert_ne!(base, SoftCacheStamp::from_state(1, 0xffeef2f8, 96, 27.5, 1));
+    assert_eq!(SoftCacheStamp::from_state(1, 0xffeef2f8, 96, f32::NAN, 0).scale_q, 0);
+    assert_eq!(SOFT_CACHE_LIMIT, 40);
+}
+
+#[test]
+fn plain_lrc_edge_cases_pause_switch_seek_last_line_interlude_zero_dur_and_verbatim_exclusivity() {
+    let mut m = Model::new();
+    m.media.lyrics = vec![
+        (5.0, "第一句测试".into()),
+        (9.0, "".into()),
+        (12.0, "末行无结束时间戳".into()),
+    ];
+    m.media.lyric_end = vec![9.0, 12.0];
+    m.media.lyrics_revision = 1;
+    m.media.playing = false;
+
+    let mut state = FisheyeState::default();
+    let t0 = Instant::now();
+
+    // 1. 前奏（早于首句）进度保持 0.0；暂停态时间静止时进度严格不推进且不启动动画。
+    m.media.position = 2.0;
+    assert_eq!(current_line(&m).progress, 0.0);
+    assert_eq!(state.sync(&m, t0).active_progress, 0.0);
+
+    m.media.position = 5.85;
+    let p_pause_1 = current_line(&m).progress;
+    let f_pause_1 = state.sync(&m, t0 + Duration::from_millis(16));
+    assert!((0.3..0.7).contains(&p_pause_1));
+    assert!(!f_pause_1.animating);
+    let p_pause_2 = current_line(&m).progress;
+    let f_pause_2 = state.sync(&m, t0 + Duration::from_millis(500));
+    assert_eq!(p_pause_1, p_pause_2);
+    assert_eq!(f_pause_1.active_progress, f_pause_2.active_progress);
+    assert!(!f_pause_2.animating);
+
+    // 2. 前后 seek：向前推进、向后回退都能立即同步覆盖进度。
+    m.media.playing = true;
+    m.media.position = 6.5;
+    let fwd = current_line(&m).progress;
+    let fwd_f = state.sync(&m, t0 + Duration::from_millis(520)).active_progress;
+    assert!(fwd > p_pause_1 && fwd_f > f_pause_1.active_progress);
+    m.media.position = 5.2;
+    let back = current_line(&m).progress;
+    let back_f = state.sync(&m, t0 + Duration::from_millis(540)).active_progress;
+    assert!(back < p_pause_1 && back_f < f_pause_1.active_progress);
+
+    // 3. 空行间奏与末行无下时间戳：空行安全跳过/不崩，末行按字数估算平滑覆满至 1.0。
+    m.media.position = 10.5;
+    let interlude = state.sync(&m, t0 + Duration::from_millis(560));
+    assert_eq!(interlude.active_progress, 1.0);
+    m.media.position = 13.36;
+    let last_classic = current_line(&m);
+    let last_fisheye = state.sync(&m, t0 + Duration::from_millis(580));
+    assert_eq!(last_classic.text, "末行无结束时间戳");
+    assert!((0.3..0.75).contains(&last_classic.progress));
+    assert!((0.3..0.75).contains(&last_fisheye.active_progress));
+    m.media.position = 20.0;
+    assert_eq!(current_line(&m).progress, 1.0);
+    assert_eq!(state.sync(&m, t0 + Duration::from_millis(600)).active_progress, 1.0);
+
+    // 4. 零时长行安全兜底（不出现 NaN / 除零）。
+    let zero_seg = Segment {
+        source_line: 0,
+        text: "零时长".into(),
+        translation: String::new(),
+        begin: 10.0,
+        end: 10.0,
+        words: Vec::new(),
+    };
+    let z_mid = zero_seg.fallback_progress(10.15);
+    assert!(z_mid.is_finite() && (0.0..=1.0).contains(&z_mid));
+    assert_eq!(zero_seg.fallback_progress(15.0), 1.0);
+
+    // 5. 切歌 + 逐字与普通 LRC 互斥：带真实逐字时间轴时严格按音节等待，不走 sung_cursor 抢跑。
+    let verbatim_packet = serde_json::json!({
+        "main": "[1000,4000](1800,1000,0)慢(2800,1000,0)拍"
+    });
+    select_fixture(&mut m, "逐字歌", &verbatim_packet.to_string());
+    m.media.seek(1.4);
+    let v_classic = current_line(&m);
+    let v_fisheye = state.sync(&m, t0 + Duration::from_millis(650));
+    assert!(v_classic.span.is_some() && v_fisheye.active_span.is_some());
+    assert_eq!(v_classic.progress, 0.0, "逐字歌词起唱前不得被 sung_cursor 提前扫亮");
+    assert_eq!(v_fisheye.active_progress, 0.0);
+
+    // 切回普通行级 LRC 歌后，立即恢复 sung_cursor 平滑覆盖。
+    select_fixture(&mut m, "普通新歌", "[00:00]全新普通一句\n[00:05]第二句");
+    m.media.seek(1.02);
+    let plain_classic = current_line(&m);
+    let plain_fisheye = state.sync(&m, t0 + Duration::from_millis(700));
+    assert!(plain_classic.span.is_none() && plain_fisheye.active_span.is_none());
+    assert!((0.35..0.65).contains(&plain_classic.progress));
+    assert!((0.35..0.65).contains(&plain_fisheye.active_progress));
 }
 
 #[test]

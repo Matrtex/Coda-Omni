@@ -119,14 +119,48 @@ impl Default for Ink {
     }
 }
 
-/// 将背景亮度标准差 `spread` 量化映射为 0..=255 的紧凑柔影增强系数，避免壁纸细微噪点触发无意义重绘。
+const SHADOW_SPREAD_MIN: f32 = 0.06;
+const SHADOW_SPREAD_SPAN: f32 = 0.24;
+const SHADOW_STEPS: f32 = 8.0;
+const SHADOW_HYSTERESIS: f32 = 0.01;
+
+fn shadow_step_to_u8(step: i32) -> u8 {
+    let clamped = step.clamp(0, SHADOW_STEPS as i32) as f32;
+    ((clamped / SHADOW_STEPS) * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// 将背景亮度标准差 `spread` 量化映射为 8 档（0..=255）紧凑柔影增强系数，无迟滞初值入口。
+#[cfg(test)]
 pub(super) fn spread_to_shadow_boost(spread: f32) -> u8 {
+    spread_to_shadow_boost_hysteresis(spread, None)
+}
+
+/// 带约 0.01 迟滞死区的 8 档柔影量化，防止 `spread` 在档位临界徘徊时触发约 1Hz 抖动跳档。
+pub(super) fn spread_to_shadow_boost_hysteresis(spread: f32, previous_boost: Option<u8>) -> u8 {
     if !spread.is_finite() {
         return 0;
     }
-    let norm = ((spread - 0.06) / 0.24).clamp(0.0, 1.0);
-    let bucket = (norm * 8.0).round() / 8.0;
-    (bucket * 255.0).round().clamp(0.0, 255.0) as u8
+    let step_w = SHADOW_SPREAD_SPAN / SHADOW_STEPS;
+    if let Some(prev_u8) = previous_boost {
+        let prev = ((prev_u8 as f32 / 255.0) * SHADOW_STEPS)
+            .round()
+            .clamp(0.0, SHADOW_STEPS) as i32;
+        let low = if prev > 0 {
+            SHADOW_SPREAD_MIN + (prev as f32 - 0.5) * step_w - SHADOW_HYSTERESIS
+        } else {
+            f32::NEG_INFINITY
+        };
+        let high = if prev < SHADOW_STEPS as i32 {
+            SHADOW_SPREAD_MIN + (prev as f32 + 0.5) * step_w + SHADOW_HYSTERESIS
+        } else {
+            f32::INFINITY
+        };
+        if spread >= low && spread <= high {
+            return shadow_step_to_u8(prev);
+        }
+    }
+    let norm = ((spread - SHADOW_SPREAD_MIN) / SHADOW_SPREAD_SPAN).clamp(0.0, 1.0);
+    shadow_step_to_u8((norm * SHADOW_STEPS).round() as i32)
 }
 
 impl Ink {
@@ -235,7 +269,9 @@ impl Surface {
         if is_bright {
             DARK
         } else {
-            Ink::for_preset(preset).with_shadow_boost(spread_to_shadow_boost(spread))
+            let prev_boost = previous.is_on_dark_bg().then_some(previous.shadow_boost);
+            Ink::for_preset(preset)
+                .with_shadow_boost(spread_to_shadow_boost_hysteresis(spread, prev_boost))
         }
     }
 

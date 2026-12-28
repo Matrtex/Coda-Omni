@@ -311,10 +311,15 @@ impl Spring {
     }
 
     pub fn set_target(&mut self, target: f32) {
-        self.target = target;
+        if target.is_finite() {
+            self.target = target;
+        }
     }
 
     pub fn snap(&mut self, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
         self.value = value;
         self.target = value;
         self.velocity = 0.0;
@@ -327,16 +332,30 @@ impl Spring {
     }
 
     pub fn moving(&self) -> bool {
+        if !self.value.is_finite() || !self.velocity.is_finite() || !self.target.is_finite() {
+            return false;
+        }
         (self.value - self.target).abs() >= SPRING_POS_EPS || self.velocity.abs() >= SPRING_VEL_EPS
     }
 
     pub fn step(&mut self, dt: f32) -> bool {
+        if !self.target.is_finite() {
+            self.target = if self.value.is_finite() { self.value } else { 0.0 };
+        }
+        if !self.value.is_finite() || !self.velocity.is_finite() {
+            self.snap(self.target);
+            return false;
+        }
         if !self.moving() {
             self.value = self.target;
             self.velocity = 0.0;
             return false;
         }
-        let dt = dt.clamp(0.001, 0.05);
+        let dt = if dt.is_finite() {
+            dt.clamp(0.001, 0.05)
+        } else {
+            0.016
+        };
         let sub_steps = ((dt / 0.008).ceil() as u32).clamp(1, 8);
         let h = dt / sub_steps as f32;
         let k = self.omega * self.omega;
@@ -345,6 +364,10 @@ impl Spring {
             let accel = -k * (self.value - self.target) - c * self.velocity;
             self.velocity += accel * h;
             self.value += self.velocity * h;
+            if !self.value.is_finite() || !self.velocity.is_finite() {
+                self.snap(self.target);
+                return false;
+            }
         }
         if !self.moving() {
             self.value = self.target;

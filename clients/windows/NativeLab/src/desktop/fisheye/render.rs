@@ -1,7 +1,7 @@
 // 左侧鱼眼桌面歌词单通道 Direct2D/DirectWrite 渲染器，支持动态尺寸/字号自适应与零额外 GPU pass。
 
 use super::{
-    blur::{draw_defocused_row, SoftGlyphCache},
+    blur::{create_bound_dc_target, draw_defocused_row, SoftCacheStamp, SoftGlyphCache},
     geometry::{
         resolve_fisheye_dimensions, row_matrix, row_transform_for_metrics, FisheyeMetrics,
         TOOLBAR_HEIGHT,
@@ -12,8 +12,8 @@ use crate::{
     desktop::{
         contrast::Ink,
         render::{
-            color, configure_smooth_text, create_toolbar_icons, draw_soft_shadow,
-            draw_toolbar_chrome, point, Bitmap, Frame,
+            color, create_toolbar_icons, draw_soft_shadow, draw_toolbar_chrome, point, Bitmap,
+            Frame,
         },
     },
     media::VerbatimSpan,
@@ -27,7 +27,6 @@ use windows::{
         Graphics::{
             Direct2D::{Common::*, *},
             DirectWrite::*,
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
             Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
         },
         UI::WindowsAndMessaging::*,
@@ -124,10 +123,12 @@ fn create_left_label(
 }
 
 pub(crate) struct FisheyeCanvas {
+    d2d: ID2D1Factory,
     contours: crate::paint::Contours,
     factory: IDWriteFactory,
     min_fmt: IDWriteTextFormat,
     target: ID2D1DCRenderTarget,
+    device_generation: u64,
     pub(super) buffer: Bitmap,
     icons: Vec<(ID2D1PathGeometry, f32)>,
     cache: HashMap<(usize, String), LeftLabel>,
@@ -159,29 +160,16 @@ impl FisheyeCanvas {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let min_fmt = create_min_format(&factory, metrics.min_font)?;
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let target = d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: dpi as f32,
-                dpiY: dpi as f32,
-                ..Default::default()
-            })?;
-            configure_smooth_text(&factory, &target);
             let buffer = Bitmap::new(size.cx, size.cy)?;
-            let bounds = RECT {
-                right: size.cx,
-                bottom: size.cy,
-                ..Default::default()
-            };
-            target.BindDC(buffer.dc, &bounds)?;
+            let target = create_bound_dc_target(&d2d, &factory, dpi, &buffer)?;
             let icons = create_toolbar_icons(&d2d)?;
             Ok(Self {
-                contours: crate::paint::Contours::new(d2d),
+                contours: crate::paint::Contours::new(d2d.clone()),
+                d2d,
                 factory,
                 min_fmt,
                 target,
+                device_generation: 0,
                 buffer,
                 icons,
                 cache: HashMap::with_capacity(12),
@@ -243,6 +231,15 @@ impl FisheyeCanvas {
 
     pub(super) fn invalidate_soft_cache(&mut self) {
         self.soft_cache.clear();
+    }
+
+    fn recreate_target(&mut self) -> Result<()> {
+        unsafe {
+            self.target = create_bound_dc_target(&self.d2d, &self.factory, self.dpi, &self.buffer)?;
+        }
+        self.device_generation = self.device_generation.wrapping_add(1);
+        self.soft_cache.clear();
+        Ok(())
     }
 
     /// 测量文本在当前自适应最低字号下的真实无折行宽度，用于识别仍超宽片段并触发二次断行。
@@ -448,24 +445,8 @@ impl FisheyeCanvas {
         f: &Frame,
         snap: &FisheyeSnapshot,
     ) -> Result<()> {
-        self.soft_cache.sync_key(snap.revision, self.ink[0].inactive);
         for row in &snap.rows {
             self.ensure_label(snap.revision, row.index, &row.text)?;
-            let is_active = Some(row.index) == snap.active_index;
-            let dist = row.index as f32 - snap.scroll_pos;
-            if !is_active && dist.abs() > 0.65 {
-                let key = (row.index, row.text.clone());
-                if let Some(label) = self.cache.get(&key) {
-                    let _ = self.soft_cache.ensure(
-                        &self.target,
-                        &self.factory,
-                        row.index,
-                        &row.text,
-                        label,
-                        self.ink[0],
-                    );
-                }
-            }
         }
         if !snap.active_translation.is_empty() {
             let _ = self.ensure_sub(&snap.active_translation)?;
@@ -487,82 +468,113 @@ impl FisheyeCanvas {
             bottom: m.height - 4.0,
         };
         unsafe {
-            self.target.BeginDraw();
-            self.target.SetTransform(&Matrix3x2::identity());
-            self.target.Clear(Some(&rgba(0, 0.0)));
-            let draw_result = (|| -> Result<()> {
-                draw_toolbar_chrome(
-                    &self.target,
-                    &self.contours,
-                    &self.icons,
-                    m.width,
-                    m.height,
-                    f,
-                )?;
-                self.target
-                    .PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                let inner = (|| -> Result<()> {
-                    for idx in order {
-                        let row = &snap.rows[idx];
-                        let key = (row.index, row.text.clone());
-                        if let Some(label) = self.cache.get(&key) {
-                            let dist = row.index as f32 - snap.scroll_pos;
-                            let is_active = Some(row.index) == snap.active_index;
-                            let soft = (!is_active)
-                                .then(|| self.soft_cache.get(row.index, &row.text))
-                                .flatten();
-                            self.draw_row(
+            for attempt in 0..2 {
+                let stamp = SoftCacheStamp::from_state(
+                    snap.revision,
+                    self.ink[0].inactive,
+                    self.dpi,
+                    self.metrics.base_font,
+                    self.device_generation,
+                );
+                self.soft_cache.sync_key(stamp);
+                for row in &snap.rows {
+                    let is_active = Some(row.index) == snap.active_index;
+                    if !is_active && (row.index as f32 - snap.scroll_pos).abs() > 0.65 {
+                        if let Some(label) = self.cache.get(&(row.index, row.text.clone())) {
+                            let _ = self.soft_cache.ensure(
+                                &self.target,
+                                &self.factory,
+                                row.index,
+                                &row.text,
                                 label,
-                                soft,
-                                m.left_margin,
-                                m.center_y,
-                                dist,
-                                is_active,
-                                snap.pop_scale,
-                                f.progress,
-                            )?;
+                                self.ink[0],
+                            );
                         }
                     }
-                    if !snap.active_translation.is_empty() {
-                        if let Some((_, sub)) = &self.sub_cache {
-                            let active_d = snap
-                                .active_index
-                                .map_or(0.0, |i| i as f32 - snap.scroll_pos);
-                            let xf =
-                                row_transform_for_metrics(active_d, true, snap.pop_scale, &m);
-                            if xf.visible {
-                                let sub_y = m.center_y + xf.dy + m.base_font * 0.90;
-                                let sub_x = m.left_margin + xf.dx;
-                                let origin = point(sub_x, sub_y - sub.height * 0.5);
-                                draw_soft_shadow(
-                                    &self.target,
-                                    &sub.glyphs,
-                                    origin,
-                                    self.ink[1].is_on_dark_bg(),
-                                    0.88 * xf.opacity,
-                                    0.85,
-                                    self.ink[1].shadow_boost_norm(),
+                }
+                self.target.BeginDraw();
+                self.target.SetTransform(&Matrix3x2::identity());
+                self.target.Clear(Some(&rgba(0, 0.0)));
+                let draw_result = (|| -> Result<()> {
+                    draw_toolbar_chrome(
+                        &self.target,
+                        &self.contours,
+                        &self.icons,
+                        m.width,
+                        m.height,
+                        f,
+                    )?;
+                    self.target
+                        .PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    let inner = (|| -> Result<()> {
+                        for &idx in &order {
+                            let row = &snap.rows[idx];
+                            if let Some(label) = self.cache.get(&(row.index, row.text.clone())) {
+                                let dist = row.index as f32 - snap.scroll_pos;
+                                let is_active = Some(row.index) == snap.active_index;
+                                let soft = (!is_active)
+                                    .then(|| self.soft_cache.get(row.index, &row.text))
+                                    .flatten();
+                                self.draw_row(
+                                    label,
+                                    soft,
+                                    m.left_margin,
+                                    m.center_y,
+                                    dist,
+                                    is_active,
+                                    snap.pop_scale,
+                                    f.progress,
                                 )?;
-                                let fill = self.solid(
-                                    self.ink[1].sub,
-                                    (self.ink[1].sub_opacity() * xf.opacity).clamp(0.0, 1.0),
-                                )?;
-                                self.target.DrawTextLayout(
-                                    origin,
-                                    &sub.glyphs,
-                                    &fill,
-                                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                                );
                             }
                         }
-                    }
-                    Ok(())
+                        if !snap.active_translation.is_empty() {
+                            if let Some((_, sub)) = &self.sub_cache {
+                                let active_d = snap
+                                    .active_index
+                                    .map_or(0.0, |i| i as f32 - snap.scroll_pos);
+                                let xf =
+                                    row_transform_for_metrics(active_d, true, snap.pop_scale, &m);
+                                if xf.visible {
+                                    let sub_y = m.center_y + xf.dy + m.base_font * 0.90;
+                                    let origin = point(m.left_margin + xf.dx, sub_y - sub.height * 0.5);
+                                    draw_soft_shadow(
+                                        &self.target,
+                                        &sub.glyphs,
+                                        origin,
+                                        self.ink[1].is_on_dark_bg(),
+                                        0.88 * xf.opacity,
+                                        0.85,
+                                        self.ink[1].shadow_boost_norm(),
+                                    )?;
+                                    let fill = self.solid(
+                                        self.ink[1].sub,
+                                        (self.ink[1].sub_opacity() * xf.opacity).clamp(0.0, 1.0),
+                                    )?;
+                                    self.target.DrawTextLayout(
+                                        origin,
+                                        &sub.glyphs,
+                                        &fill,
+                                        D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                                    );
+                                }
+                            }
+                        }
+                        Ok(())
+                    })();
+                    self.target.PopAxisAlignedClip();
+                    inner
                 })();
-                self.target.PopAxisAlignedClip();
-                inner
-            })();
-            self.target.EndDraw(None, None)?;
-            draw_result?;
+                let end = self.target.EndDraw(None, None);
+                if let Err(err) = end {
+                    if attempt == 0 && err.code() == D2DERR_RECREATE_TARGET {
+                        self.recreate_target()?;
+                        continue;
+                    }
+                    return Err(err);
+                }
+                draw_result?;
+                break;
+            }
 
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,

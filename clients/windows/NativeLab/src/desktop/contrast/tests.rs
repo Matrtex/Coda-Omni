@@ -149,3 +149,34 @@ fn three_color_presets_and_spread_adaptive_shadow_preserve_bright_threshold() {
         assert_eq!(on_bright, DARK);
     }
 }
+
+#[test]
+fn shadow_boost_hysteresis_prevents_boundary_oscillation_and_guards_non_finite() {
+    use crate::shell::DesktopLyricsPreset::WarmGold;
+
+    // 非有限值安全回落 0。
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(spread_to_shadow_boost(bad), 0);
+        assert_eq!(spread_to_shadow_boost_hysteresis(bad, Some(128)), 0);
+    }
+
+    // 第 3 档中心 spread=0.15 -> boost=96，上边界 0.165，迟滞 ±0.01 -> 上跳阈值 0.175、回退阈值 0.155。
+    let step3 = spread_to_shadow_boost(0.15);
+    assert_eq!(step3, 96);
+    assert_eq!(spread_to_shadow_boost_hysteresis(0.173, Some(step3)), step3);
+    let step4 = spread_to_shadow_boost_hysteresis(0.177, Some(step3));
+    assert_eq!(step4, 128);
+    // 升至第 4 档后，在原边界 0.165 附近回摆至 0.157 不得回弹到第 3 档。
+    assert_eq!(spread_to_shadow_boost_hysteresis(0.157, Some(step4)), step4);
+    assert_eq!(spread_to_shadow_boost_hysteresis(0.153, Some(step4)), step3);
+
+    // 端到端通过 Surface::ink_for_preset 验证 1Hz 临界防抖。
+    let base = Surface { mean: 0.25, spread: 0.15 }.ink_for_preset(0.0, false, WarmGold, WARM_GOLD);
+    assert_eq!(base.shadow_boost, step3);
+    let jitter_up = Surface { mean: 0.25, spread: 0.173 }.ink_for_preset(0.0, false, WarmGold, base);
+    assert_eq!(jitter_up.shadow_boost, step3);
+    let crossed = Surface { mean: 0.25, spread: 0.178 }.ink_for_preset(0.0, false, WarmGold, jitter_up);
+    assert_eq!(crossed.shadow_boost, step4);
+    let jitter_down = Surface { mean: 0.25, spread: 0.158 }.ink_for_preset(0.0, false, WarmGold, crossed);
+    assert_eq!(jitter_down.shadow_boost, step4);
+}

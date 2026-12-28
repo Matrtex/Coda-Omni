@@ -4,22 +4,52 @@ use super::render::LeftLabel;
 use crate::{
     desktop::{
         contrast::Ink,
-        render::{color, configure_smooth_text, point},
+        render::{color, configure_smooth_text, point, Bitmap},
     },
     paint::rgba,
 };
 use std::collections::HashMap;
 use windows::{
     core::Result,
-    Win32::Graphics::{
-        Direct2D::{Common::*, *},
-        DirectWrite::*,
+    Win32::{
+        Foundation::RECT,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            DirectWrite::*,
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        },
     },
 };
 
-const SOFT_CACHE_LIMIT: usize = 40;
+pub(super) const SOFT_CACHE_LIMIT: usize = 40;
 const SOFT_BITMAP_PAD: f32 = 4.0;
 const SOFT_BITMAP_SCALE: f32 = 0.42;
+
+/// 重建并绑定 Direct2D DC 渲染目标（供初始化与 D2DERR_RECREATE_TARGET 恢复共用）。
+pub(super) unsafe fn create_bound_dc_target(
+    d2d: &ID2D1Factory,
+    factory: &IDWriteFactory,
+    dpi: u32,
+    buffer: &Bitmap,
+) -> Result<ID2D1DCRenderTarget> {
+    let target = d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: dpi as f32,
+        dpiY: dpi as f32,
+        ..Default::default()
+    })?;
+    configure_smooth_text(factory, &target);
+    let bounds = RECT {
+        right: buffer.width,
+        bottom: buffer.height,
+        ..Default::default()
+    };
+    target.BindDC(buffer.dc, &bounds)?;
+    Ok(target)
+}
 
 /// 按外缘失焦半径（0.0..=2.0 DIP）计算（清晰矢量权重, 柔化位图权重, 远缘额外柔晕权重）。
 pub(super) fn blur_blend_weights(blur_dip: f32) -> (f32, f32, f32) {
@@ -33,10 +63,42 @@ pub(super) fn blur_blend_weights(blur_dip: f32) -> (f32, f32, f32) {
     (sharp, soft, extra)
 }
 
+/// 柔化位图缓存失效键：纳入词库修订、非当前行色、DPI、缩放字号与设备重建代数。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct SoftCacheStamp {
+    pub revision: u64,
+    pub ink_color: u32,
+    pub dpi: u32,
+    pub scale_q: u16,
+    pub device_generation: u64,
+}
+
+impl SoftCacheStamp {
+    pub(super) fn from_state(
+        revision: u64,
+        ink_color: u32,
+        dpi: u32,
+        base_font: f32,
+        device_generation: u64,
+    ) -> Self {
+        let scale_q = if base_font.is_finite() {
+            (base_font * 10.0).round().clamp(0.0, u16::MAX as f32) as u16
+        } else {
+            0
+        };
+        Self {
+            revision,
+            ink_color,
+            dpi,
+            scale_q,
+            device_generation,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SoftGlyphCache {
-    revision: u64,
-    ink_color: u32,
+    stamp: SoftCacheStamp,
     entries: HashMap<(usize, String), ID2D1Bitmap>,
 }
 
@@ -45,13 +107,10 @@ impl SoftGlyphCache {
         self.entries.clear();
     }
 
-    pub(super) fn sync_key(&mut self, revision: u64, ink_color: u32) {
-        if self.revision != revision || self.ink_color != ink_color {
+    pub(super) fn sync_key(&mut self, stamp: SoftCacheStamp) {
+        if self.stamp != stamp {
             self.entries.clear();
-            self.revision = revision;
-            self.ink_color = ink_color;
-        } else if self.entries.len() > SOFT_CACHE_LIMIT {
-            self.entries.clear();
+            self.stamp = stamp;
         }
     }
 
@@ -71,6 +130,9 @@ impl SoftGlyphCache {
         let key = (index, text.to_owned());
         if self.entries.contains_key(&key) {
             return Ok(());
+        }
+        if self.entries.len() >= SOFT_CACHE_LIMIT {
+            self.entries.clear();
         }
         let bmp = rasterize_soft_glyph(target, factory, label, ink.inactive)?;
         self.entries.insert(key, bmp);
