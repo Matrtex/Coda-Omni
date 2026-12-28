@@ -1,0 +1,59 @@
+{
+  "schema": "coda-omni.playlist-exchange",
+  "schemaVersion": 1,
+  "kind": "playlists",
+  "exportedAt": 1735344500000,
+  "playlists": [
+    {
+      "id": "pl-mixed-001",
+      "title": "夜航混合歌单",
+      "description": "跨来源混合顺序样例",
+      "coverUrl": "https://example.invalid/covers/night-flight.jpg",
+      "createdAt": 1735340000000,
+      "updatedAt": 1735343000000,
+      "songs": [
+        {
+          "id": "1001",
+          "sourceId": "source-alpha",
+          "title": "同名曲目",
+          "artists": [
+            {
+              "id": "ar-a1",
+              "name": "歌手甲"
+            }
+          ],
+          "artistText": "歌手甲",
+          "album": {
+            "id": "al-a1",
+            "name": "星图"
+          },
+          "albumName": "星图",
+          "durationMs": 243000,
+          "coverUrl": "https://example.invalid/covers/a1.jpg",
+          "kind": "song"
+        },
+        {
+          "id": "2002",
+          "sourceId": "source-gamma",
+          "title": "海岸风声",
+          "artists": [
+            {
+              "name": "歌手丙"
+            }
+          ],
+          "artistText": "歌手丙",
+          "durationMs": 215000,
+          "kind": "song"
+        }
+      ]
+    },
+    {
+      "id": "pl-empty-002",
+      "title": "待整理空歌单",
+      "description": "",
+      "createdAt": 1735344100000,
+      "updatedAt": 1735344100000,
+      "songs": []
+    }
+  ]
+}

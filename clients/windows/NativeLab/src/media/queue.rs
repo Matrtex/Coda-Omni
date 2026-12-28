@@ -41,9 +41,35 @@ pub struct ListeningRecord {
     pub completed: bool,
 }
 
+#[derive(Clone, Debug, Default)]
 pub struct Playlist {
+    pub id: String,
     pub name: String,
+    pub description: String,
+    pub cover_url: String,
+    pub cover_image: Option<super::playlist_cover::PlaylistCoverImage>,
+    pub created_at: u64,
+    pub updated_at: u64,
     pub tracks: Vec<usize>,
+}
+
+impl Playlist {
+    pub fn new(name: String, tracks: Vec<usize>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let now = super::favorites::now_ms();
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        Self {
+            id: format!("win-pl-{now}-{seq}"),
+            name,
+            description: String::new(),
+            cover_url: String::new(),
+            cover_image: None,
+            created_at: now,
+            updated_at: now,
+            tracks,
+        }
+    }
 }
 
 pub(super) fn playlist_name(value: &str) -> Option<String> {
@@ -87,7 +113,7 @@ impl Media {
         self.changed();
     }
 
-    fn bump_lists(&mut self) {
+    pub(super) fn bump_lists(&mut self) {
         self.list_revision = self.list_revision.wrapping_add(1);
     }
 
@@ -465,10 +491,7 @@ impl Media {
         if self.playlists.iter().any(|p| p.name == name) {
             return None;
         }
-        self.playlists.push(Playlist {
-            name,
-            tracks: Vec::new(),
-        });
+        self.playlists.push(Playlist::new(name, Vec::new()));
         self.bump_lists();
         self.changed();
         Some(self.playlists.len() - 1)
@@ -480,6 +503,7 @@ impl Media {
         };
         if p < self.playlists.len() && !self.playlists.iter().any(|list| list.name == name) {
             self.playlists[p].name = name;
+            self.playlists[p].updated_at = super::favorites::now_ms();
             self.bump_lists();
             self.changed();
         }

@@ -487,6 +487,7 @@ mod tests {
         m.media.playlists.push(Playlist {
             name: "周杰伦精选".into(),
             tracks: vec![0],
+            ..Default::default()
         });
 
         let items = collect_suggestions(&m, "周杰伦");
@@ -544,6 +545,7 @@ mod tests {
         m.media.playlists.push(Playlist {
             name: "通勤歌单".into(),
             tracks: vec![],
+            ..Default::default()
         });
         m.mosaic.suggest.on_focus();
         refresh_suggestions(&mut m, false);

@@ -80,6 +80,24 @@
                                 Click="OnSyncLikedClick" Content="{Binding SyncLikedLabel}"
                                 ToolTip="立即刷新当前平台的云端喜欢，保留本机收藏" />
                     </Grid>
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
+                            Visibility="{Binding IsLocalPlaylistHeaderVisibility}"
+                            Click="OnPickCurrentPlaylistCoverClick" Content="{Binding LocalPlaylistCoverButtonLabel}"
+                            ToolTip="选择本地图片作为离线歌单封面（1:1 居中裁剪并去除元数据）" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
+                            Visibility="{Binding HasLocalPlaylistCoverVisibility}"
+                            Click="OnClearCurrentPlaylistCoverClick" Content="移除封面"
+                            ToolTip="移除自选封面并恢复默认封面" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
+                            Visibility="{Binding IsLocalPlaylistHeaderVisibility}"
+                            Click="OnExportCurrentPlaylistClick" Content="导出 JSON"
+                            ToolTip="导出当前自建歌单为全端统一 JSON 文件" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
+                            Click="OnImportPlaylistsClick" Content="导入歌单 JSON"
+                            ToolTip="导入全端统一或旧版歌单 JSON 并冲突合并" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
+                            Click="OnExportAllPlaylistsClick" Content="导出全部歌单"
+                            ToolTip="导出全部本地自建歌单为统一 JSON 文件" />
                 </StackPanel>
             </StackPanel>
         </Grid>

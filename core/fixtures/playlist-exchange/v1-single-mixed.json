@@ -1,0 +1,77 @@
+{
+  "schema": "coda-omni.playlist-exchange",
+  "schemaVersion": 1,
+  "kind": "playlist",
+  "exportedAt": 1735344000000,
+  "playlists": [
+    {
+      "id": "pl-mixed-001",
+      "title": "夜航混合歌单",
+      "description": "跨来源混合顺序样例",
+      "coverUrl": "https://example.invalid/covers/night-flight.jpg",
+      "createdAt": 1735340000000,
+      "updatedAt": 1735343000000,
+      "songs": [
+        {
+          "id": "1001",
+          "sourceId": "source-alpha",
+          "title": "同名曲目",
+          "artists": [
+            {
+              "id": "ar-a1",
+              "name": "歌手甲"
+            }
+          ],
+          "artistText": "歌手甲",
+          "album": {
+            "id": "al-a1",
+            "name": "星图"
+          },
+          "albumName": "星图",
+          "durationMs": 243000,
+          "coverUrl": "https://example.invalid/covers/a1.jpg",
+          "kind": "song",
+          "data": {
+            "mid": "alpha-mid-1001"
+          }
+        },
+        {
+          "id": "1001",
+          "sourceId": "source-beta",
+          "title": "同名曲目",
+          "artists": [
+            {
+              "id": "ar-b1",
+              "name": "歌手乙"
+            }
+          ],
+          "artistText": "歌手乙",
+          "album": {
+            "name": "港湾"
+          },
+          "albumName": "港湾",
+          "durationMs": 198000,
+          "coverUrl": "https://example.invalid/covers/b1.jpg",
+          "kind": "song"
+        },
+        {
+          "id": "local-track-7",
+          "sourceId": "local",
+          "title": "离线吉他小样",
+          "artists": [
+            {
+              "name": "本地录制"
+            }
+          ],
+          "artistText": "本地录制",
+          "album": {
+            "name": "本地离线曲库"
+          },
+          "albumName": "本地离线曲库",
+          "durationMs": 162000,
+          "kind": "local"
+        }
+      ]
+    }
+  ]
+}

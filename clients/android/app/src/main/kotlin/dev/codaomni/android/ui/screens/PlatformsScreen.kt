@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -124,10 +125,17 @@ fun PlatformsScreen(
         item(key = "local-playlists") {
             val store = dev.codaomni.android.LocalActions.current?.store
             if (store != null) {
+                val label = if (store.corrupted) {
+                    "自建歌单 · 本地歌单损坏，点击备份原件并恢复"
+                } else {
+                    "自建歌单 · ${store.lists.size}    新建 / 导入 / 导出"
+                }
                 Text(
-                    "自建歌单 · ${store.lists.size}    新建 / 导入 / 导出",
-                    Modifier.fillMaxWidth().clickable(enabled = store.ready) { store.open = true }.padding(vertical = 14.dp),
-                    color = spec.activeAccent,
+                    label,
+                    Modifier.fillMaxWidth().clickable(enabled = store.ready || store.corrupted) {
+                        store.open = true
+                    }.padding(vertical = 14.dp),
+                    color = if (store.corrupted) MaterialTheme.colorScheme.error else spec.activeAccent,
                     fontWeight = FontWeight.SemiBold,
                 )
             }

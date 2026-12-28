@@ -373,6 +373,57 @@ impl Paint {
         Ok(())
     }
 
+    pub fn draw_cover_image(
+        &self,
+        cover: &crate::media::playlist_cover::PlaylistCoverImage,
+        r: Rect,
+        radius: f32,
+        opacity: f32,
+    ) -> Result<bool> {
+        let Some(bitmap) = self.custom_cover_bitmap(cover) else {
+            return Ok(false);
+        };
+        self.draw_bitmap(&bitmap, r, radius, opacity)?;
+        Ok(true)
+    }
+
+    fn draw_bitmap(&self, bitmap: &ID2D1Bitmap1, r: Rect, radius: f32, opacity: f32) -> Result<()> {
+        unsafe {
+            if radius > 0. {
+                let w = (r.right - r.left).max(0.);
+                let h = (r.bottom - r.top).max(0.);
+                if w > 0.01 && h > 0.01 {
+                    let shape = self.contours.get_origin(w, h, radius)?;
+                    let bm: &ID2D1Bitmap = bitmap;
+                    let sz = bitmap.GetSize();
+                    self.image_brush.SetBitmap(Some(bm));
+                    self.image_brush.SetOpacity(opacity);
+                    self.image_brush.SetTransform(&Matrix3x2 {
+                        M11: w / sz.width.max(1.),
+                        M22: h / sz.height.max(1.),
+                        ..Default::default()
+                    });
+                    let mut old = Matrix3x2::default();
+                    self.dc.GetTransform(&mut old);
+                    self.dc.SetTransform(&(transform(1., r.left, r.top) * old));
+                    self.dc.FillGeometry(&shape, &self.image_brush, None);
+                    self.dc.SetTransform(&old);
+                    self.image_brush.SetBitmap(None);
+                }
+            } else {
+                self.dc.DrawBitmap(
+                    bitmap,
+                    Some(&r),
+                    opacity,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    None,
+                    None,
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn image(
         &self,
         id: usize,
@@ -421,40 +472,7 @@ impl Paint {
                 std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
             }
         };
-        unsafe {
-            if radius > 0. {
-                let w = (r.right - r.left).max(0.);
-                let h = (r.bottom - r.top).max(0.);
-                if w > 0.01 && h > 0.01 {
-                    let shape = self.contours.get_origin(w, h, radius)?;
-                    let bm: &ID2D1Bitmap = bitmap;
-                    let sz = bitmap.GetSize();
-                    self.image_brush.SetBitmap(Some(bm));
-                    self.image_brush.SetOpacity(opacity);
-                    self.image_brush.SetTransform(&Matrix3x2 {
-                        M11: w / sz.width.max(1.),
-                        M22: h / sz.height.max(1.),
-                        ..Default::default()
-                    });
-                    let mut old = Matrix3x2::default();
-                    self.dc.GetTransform(&mut old);
-                    self.dc.SetTransform(&(transform(1., r.left, r.top) * old));
-                    self.dc.FillGeometry(&shape, &self.image_brush, None);
-                    self.dc.SetTransform(&old);
-                    self.image_brush.SetBitmap(None);
-                }
-            } else {
-                self.dc.DrawBitmap(
-                    bitmap,
-                    Some(&r),
-                    opacity,
-                    D2D1_INTERPOLATION_MODE_LINEAR,
-                    None,
-                    None,
-                );
-            }
-        }
-        Ok(())
+        self.draw_bitmap(bitmap, r, radius, opacity)
     }
 
     pub fn note_push_layer(&self) {

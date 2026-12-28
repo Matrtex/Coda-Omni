@@ -21,7 +21,7 @@ public partial class CoverFlowPageView : UserControl
         public string Id { get; init; } = string.Empty;
         public string Title { get; init; } = string.Empty;
         public string Subtitle { get; init; } = string.Empty;
-        public string? CoverUrl { get; init; }
+        public string? CoverUrl { get; set; }
         public List<SongItem> Songs { get; set; } = new();
         public UserPlaylistItem? SourcePlaylist { get; init; }
         public AlbumItem? SourceAlbum { get; init; }
@@ -113,17 +113,57 @@ public partial class CoverFlowPageView : UserControl
                  or nameof(MainViewModel.HasHomeContentVisibility))
         {
             if (!IsVisible) return;
-            if (_items.Count == 0)
-            {
-                RebuildDeck();
-            }
+            if (_items.Count == 0) RebuildDeck();
             UpdateMetaOverlay();
+        }
+        else if (e.PropertyName is nameof(MainViewModel.UserPlaylists) or nameof(MainViewModel.LibraryCoverUrl))
+        {
+            RefreshLocalPlaylistCovers();
         }
         else if (e.PropertyName == nameof(MainViewModel.IsLightTheme) && IsVisible)
         {
             RefreshFallbackSlotMaterials();
         }
     }
+
+    /// 本地歌单增删改或自选封面变更时，立即刷新已加载 3D 卡组与槽位材质（未见时等待下次可见重建）。
+    public int RefreshLocalPlaylistCovers()
+    {
+        if (Vm is null) return 0;
+        var currentPlaylists = Vm.UserPlaylists.Take(8).ToList();
+        var deckPlaylists = _items.Where(i => i.Id.StartsWith("upl-", StringComparison.Ordinal)).ToList();
+        if (deckPlaylists.Count != currentPlaylists.Count
+            || deckPlaylists.Zip(currentPlaylists).Any(p => p.First.Id != $"upl-{p.Second.PlaylistKey}" || p.First.Title != p.Second.Name))
+        {
+            if (IsVisible) RebuildDeck();
+            return currentPlaylists.Count;
+        }
+        var updated = 0;
+        for (var i = 0; i < _items.Count; i++)
+        {
+            var item = _items[i];
+            if (item.SourcePlaylist is not { } pl) continue;
+            var nextUrl = pl.DisplayCoverUrl ?? pl.Songs.FirstOrDefault()?.CoverUrl;
+            if (string.Equals(item.CoverUrl, nextUrl, StringComparison.Ordinal)) continue;
+            if (!string.IsNullOrEmpty(item.CoverUrl) && item.CoverUrl.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+            {
+                _materialCache.Remove(item.CoverUrl);
+            }
+            item.CoverUrl = nextUrl;
+            updated++;
+            foreach (var slot in _slots)
+            {
+                if (slot.BoundItemIndex == i)
+                {
+                    slot.LoadedCoverUrl = null;
+                    BindSlotArtwork(slot, item, i);
+                }
+            }
+        }
+        if (updated > 0 && IsVisible) UpdateMetaOverlay();
+        return updated;
+    }
+    internal string? GetDeckCoverUrl(string playlistKey) => _items.FirstOrDefault(i => i.Id == $"upl-{playlistKey}")?.CoverUrl;
 
     /// 供主窗口键盘左右方向键调用。
     public void StepSelection(int delta)
@@ -213,7 +253,7 @@ public partial class CoverFlowPageView : UserControl
                 Id = $"upl-{pl.PlaylistKey}",
                 Title = pl.Name,
                 Subtitle = pl.SubtitleLine,
-                CoverUrl = pl.CoverUrl ?? pl.Songs.FirstOrDefault()?.CoverUrl,
+                CoverUrl = pl.DisplayCoverUrl ?? pl.Songs.FirstOrDefault()?.CoverUrl,
                 Songs = pl.Songs.ToList(),
                 SourcePlaylist = pl,
                 FallbackGlyph = "♫",

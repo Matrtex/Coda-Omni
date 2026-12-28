@@ -97,6 +97,10 @@ public static class ArtworkImageHelper
         {
             trimmed = $"https:{trimmed}";
         }
+        if (trimmed.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
         if (trimmed.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
         {
             return trimmed;
@@ -244,6 +248,20 @@ public static class ArtworkImageHelper
     // 使用 ArrayPool 流式读取原图并立即拷贝像素生成独立冻结 BitmapSource：彻底消除 BitmapImage 强引用 MemoryStream 与 LOH byte[] 碎片。
     private static async Task<(byte[]? Buffer, int Length, bool Pooled)> ReadSourcePooledAsync(string url)
     {
+        if (url.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+        {
+            var idx = url.IndexOf(";base64,", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return (null, 0, false);
+            try
+            {
+                var bytes = Convert.FromBase64String(url[(idx + 8)..]);
+                return bytes.Length is > 0 and <= MaxSourceBytes ? (bytes, bytes.Length, false) : (null, 0, false);
+            }
+            catch
+            {
+                return (null, 0, false);
+            }
+        }
         if (url.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(url, UriKind.Absolute, out var file))
         {
             var info = new FileInfo(file.LocalPath);

@@ -1,0 +1,46 @@
+[
+  {
+    "Id": "pl-leak-bigint-001",
+    "Name": "敏感泄漏与大整数旧格式",
+    "IsCloud": false,
+    "CoverUrl": "https://user:pass@example.invalid/covers/leaked-userinfo.jpg",
+    "Songs": [
+      {
+        "Id": 9007199254740993,
+        "SourceId": "source-alpha",
+        "Title": "大整数无引号旧曲",
+        "ArtistText": "歌手甲",
+        "CoverUrl": "https://example.invalid/covers/signed.jpg?X-Amz-Signature=deadbeef99&vkey=secretvkey&w=300",
+        "Data": {
+          "safeTag": "keep-me",
+          "nested": {
+            "winPath": "C:\\Users\\alice\\Music\\private.flac",
+            "unixPath": "/home/alice/Music/private.mp3",
+            "signedLink": "https://cdn.example.invalid/img.jpg?sig=abcdef123456",
+            "userinfoLink": "https://admin:hunter2@cdn.example.invalid/a.jpg",
+            "jwtToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturePayloadXYZ",
+            "proxyPath": "/api/proxy/audio?ticket=0123456789abcdef0123456789abcdef",
+            "keepNested": "ok-nested"
+          },
+          "items": [
+            "safe-item",
+            "D:\\Secret\\audio.wav",
+            "https://cdn.example.invalid/track.mp3?token=leak999",
+            "/storage/emulated/0/Music/a.flac"
+          ],
+          "emptyAfterStrip": {
+            "localPath": "/tmp/hidden.flac",
+            "authKey": "ak-secret"
+          }
+        }
+      },
+      {
+        "Id": 18446744073709551615,
+        "SourceId": "source-beta",
+        "Title": "无符号上限旧曲",
+        "ArtistText": "歌手乙",
+        "CoverUrl": "https://example.invalid/covers/clean.jpg?param=300y300"
+      }
+    ]
+  }
+]

@@ -13,6 +13,7 @@ import { PlatformOnboardingCard } from '../components/common/PlatformOnboardingC
 import { HomeCollectionView, type HomeCollectionKind } from '../components/home/HomeCollectionView';
 import { AppleSongMatrix, HorizontalShelf } from '../components/home/HomeShelves';
 import { useHomeFeed } from '../components/home/useHomeFeed';
+import { resolveLocalPlaylistCover } from '../services/playlistCover';
 
 const EDITORIAL_EYEBROWS = ['每日精选', '编辑推荐', '私人漫游', '沉浸声景', '新辑速递', '器乐精选'];
 
@@ -67,7 +68,7 @@ export const HomePage: React.FC = () => {
       sourceId: 'local',
       title: pl.title,
       copywriter: pl.description || `${pl.songs.length} 首曲目`,
-      coverUrl: pl.coverUrl || pl.songs[0]?.coverUrl,
+      coverUrl: resolveLocalPlaylistCover(pl),
       trackCount: pl.songs.length,
     }));
   }, [blocks, localPlaylists]);

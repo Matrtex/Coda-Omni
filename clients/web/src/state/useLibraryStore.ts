@@ -1,10 +1,27 @@
 // 本地音乐资料库、偏好设置持久化、听歌日志与开放跨端同步 Hook。
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_PREFERENCES, getSongKey } from '@coda-omni/core';
-import type { ListeningRecord, LocalPlaylist, Song, SyncSnapshot, UserPreferences } from '@coda-omni/core';
+import {
+  DEFAULT_PREFERENCES,
+  decodePlaylistExchange,
+  encodeAllPlaylistsExchange,
+  encodeSinglePlaylistExchange,
+  getSongKey,
+  mergeLocalPlaylists,
+  moveListItem,
+  validatePlaylistCoverImage,
+} from '@coda-omni/core';
+import type {
+  ListeningRecord,
+  LocalPlaylist,
+  PlaylistCoverImage,
+  Song,
+  SyncSnapshot,
+  UserPreferences,
+} from '@coda-omni/core';
 import { bridgeApi } from '../services/bridgeApi';
 import { parseLocalFiles } from '../services/localAudio';
+import { commitLocalPlaylistsPersistence } from '../services/playlistStorage';
 
 const STORAGE_KEYS = {
   liked: 'coda-omni:liked:v1',
@@ -43,16 +60,36 @@ export function useLibraryStore(notify: (message: string) => void) {
   }));
   const [localTracks, setLocalTracks] = useState<Song[]>([]);
 
+  const localPlaylistsRef = useRef<LocalPlaylist[]>(localPlaylists);
+  localPlaylistsRef.current = localPlaylists;
   const localAudioUrlsRef = useRef(new Map<string, string>());
   const localLrcMapRef = useRef(new Map<string, string>());
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.liked, JSON.stringify(likedSongs));
-  }, [likedSongs]);
+  const commitPlaylists = useCallback(
+    (next: LocalPlaylist[], successMessage?: string): boolean => {
+      const prev = localPlaylistsRef.current;
+      const outcome = commitLocalPlaylistsPersistence(localStorage, STORAGE_KEYS.playlists, prev, next);
+      if (!outcome.ok) {
+        localPlaylistsRef.current = prev;
+        setLocalPlaylists(prev);
+        notify(outcome.error ?? '保存歌单到本地存储失败，已保留原歌单数据');
+        return false;
+      }
+      localPlaylistsRef.current = next;
+      setLocalPlaylists(next);
+      if (successMessage) notify(successMessage);
+      return true;
+    },
+    [notify]
+  );
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(localPlaylists));
-  }, [localPlaylists]);
+    try {
+      localStorage.setItem(STORAGE_KEYS.liked, JSON.stringify(likedSongs));
+    } catch {
+      notify('保存「我喜欢」到本地存储失败');
+    }
+  }, [likedSongs, notify]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history.slice(0, 1000)));
@@ -102,59 +139,192 @@ export function useLibraryStore(notify: (message: string) => void) {
   );
 
   const createLocalPlaylist = useCallback(
-    (title: string, description?: string) => {
+    (
+      title: string,
+      description?: string,
+      coverImage?: PlaylistCoverImage | null,
+      initialSongs?: Song[],
+      silent?: boolean
+    ): LocalPlaylist | null => {
+      const cleanCover = coverImage
+        ? validatePlaylistCoverImage(coverImage, { deferPlatformDecode: true }).cover
+        : undefined;
+      const dedupedSongs: Song[] = [];
+      const seen = new Set<string>();
+      for (const s of initialSongs || []) {
+        const k = getSongKey(s);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        dedupedSongs.push(s);
+      }
       const created: LocalPlaylist = {
         id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: title.trim() || '新建歌单',
         description,
+        coverUrl: !cleanCover ? dedupedSongs[0]?.coverUrl : undefined,
+        coverImage: cleanCover,
         createdAt: Date.now(),
         updatedAt: Date.now(),
-        songs: [],
+        songs: dedupedSongs,
       };
-      setLocalPlaylists((prev) => [created, ...prev]);
-      notify(`已创建歌单「${created.title}」`);
-      return created;
+      const next = [created, ...localPlaylistsRef.current];
+      const msg = silent
+        ? undefined
+        : dedupedSongs.length > 0
+          ? `已创建歌单「${created.title}」并加入 ${dedupedSongs.length} 首曲目`
+          : `已创建歌单「${created.title}」`;
+      const ok = commitPlaylists(next, msg);
+      return ok ? created : null;
     },
-    [notify]
+    [commitPlaylists]
+  );
+
+  const setLocalPlaylistCover = useCallback(
+    (id: string, coverImage: PlaylistCoverImage | null) => {
+      const validated = coverImage
+        ? validatePlaylistCoverImage(coverImage, { deferPlatformDecode: true }).cover
+        : undefined;
+      const next = localPlaylistsRef.current.map((pl) => {
+        if (pl.id !== id) return pl;
+        const updated = { ...pl, updatedAt: Date.now() };
+        if (validated) {
+          updated.coverImage = validated;
+        } else {
+          delete updated.coverImage;
+        }
+        return updated;
+      });
+      commitPlaylists(
+        next,
+        validated ? '已更新歌单封面（仅离线保存）' : '已移除自选封面，恢复默认封面'
+      );
+    },
+    [commitPlaylists]
   );
 
   const deleteLocalPlaylist = useCallback(
     (id: string) => {
-      setLocalPlaylists((prev) => prev.filter((p) => p.id !== id));
-      notify('已删除歌单');
+      const next = localPlaylistsRef.current.filter((p) => p.id !== id);
+      commitPlaylists(next, '已删除歌单');
     },
-    [notify]
+    [commitPlaylists]
+  );
+
+  const renameLocalPlaylist = useCallback(
+    (id: string, rawTitle: string) => {
+      const nextTitle = rawTitle.trim();
+      if (!nextTitle || nextTitle.length > 100) {
+        notify('歌单名称不能为空且不超过 100 字');
+        return false;
+      }
+      const prev = localPlaylistsRef.current;
+      if (prev.some((p) => p.id !== id && p.title.trim().toLowerCase() === nextTitle.toLowerCase())) {
+        notify('已存在同名歌单');
+        return false;
+      }
+      const next = prev.map((p) => (p.id === id ? { ...p, title: nextTitle, updatedAt: Date.now() } : p));
+      return commitPlaylists(next, `已重命名为「${nextTitle}」`);
+    },
+    [commitPlaylists, notify]
+  );
+
+  const reorderLocalPlaylistTracks = useCallback(
+    (playlistId: string, fromIndex: number, toIndex: number) => {
+      const next = localPlaylistsRef.current.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        if (
+          fromIndex === toIndex ||
+          fromIndex < 0 ||
+          toIndex < 0 ||
+          fromIndex >= pl.songs.length ||
+          toIndex >= pl.songs.length
+        ) {
+          return pl;
+        }
+        return {
+          ...pl,
+          updatedAt: Date.now(),
+          songs: moveListItem(pl.songs, fromIndex, toIndex),
+        };
+      });
+      commitPlaylists(next);
+    },
+    [commitPlaylists]
+  );
+
+  const exportPlaylistJson = useCallback(
+    (playlistId: string): string => {
+      const target = localPlaylistsRef.current.find((p) => p.id === playlistId);
+      if (!target) throw new Error('未找到对应的本地歌单');
+      return encodeSinglePlaylistExchange(target, Date.now(), { deferPlatformCoverDecode: true });
+    },
+    []
+  );
+
+  const exportAllPlaylistsJson = useCallback((): string => {
+    return encodeAllPlaylistsExchange(localPlaylistsRef.current, Date.now(), { deferPlatformCoverDecode: true });
+  }, []);
+
+  const importPlaylistsJson = useCallback(
+    (rawText: string, options?: { coverPixelVerified?: boolean }) => {
+      const incoming = decodePlaylistExchange(rawText, Date.now(), {
+        deferPlatformCoverDecode: options?.coverPixelVerified === true,
+      });
+      if (incoming.length === 0) {
+        notify('文件中没有可导入的本地歌单');
+        return { addedPlaylists: 0, mergedPlaylists: 0, addedSongs: 0 };
+      }
+      const merged = mergeLocalPlaylists(localPlaylistsRef.current, incoming);
+      if (merged.addedPlaylists === 0 && merged.mergedPlaylists === 0) {
+        notify('歌单内容已全部存在，没有新增项');
+        return { addedPlaylists: 0, mergedPlaylists: 0, addedSongs: 0 };
+      }
+      const ok = commitPlaylists(
+        merged.playlists,
+        `已导入歌单：新增 ${merged.addedPlaylists} 个、合并 ${merged.mergedPlaylists} 个、新增 ${merged.addedSongs} 首曲目`
+      );
+      if (!ok) return { addedPlaylists: 0, mergedPlaylists: 0, addedSongs: 0 };
+      return {
+        addedPlaylists: merged.addedPlaylists,
+        mergedPlaylists: merged.mergedPlaylists,
+        addedSongs: merged.addedSongs,
+      };
+    },
+    [commitPlaylists, notify]
   );
 
   const addSongToLocalPlaylist = useCallback(
-    (playlistId: string, song: Song) => {
+    (playlistId: string, song: Song): boolean => {
       const key = getSongKey(song);
-      setLocalPlaylists((prev) =>
-        prev.map((pl) => {
-          if (pl.id !== playlistId) return pl;
-          if (pl.songs.some((s) => getSongKey(s) === key)) return pl;
-          return {
-            ...pl,
-            coverUrl: pl.coverUrl || song.coverUrl,
-            updatedAt: Date.now(),
-            songs: [song, ...pl.songs],
-          };
-        })
-      );
-      notify(`已收藏「${song.title}」到歌单`);
+      let changed = false;
+      const next = localPlaylistsRef.current.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        if (pl.songs.some((s) => getSongKey(s) === key)) return pl;
+        changed = true;
+        return {
+          ...pl,
+          coverUrl: pl.coverUrl || song.coverUrl,
+          updatedAt: Date.now(),
+          songs: [song, ...pl.songs],
+        };
+      });
+      if (!changed) return true;
+      return commitPlaylists(next, `已收藏「${song.title}」到歌单`);
     },
-    [notify]
+    [commitPlaylists]
   );
 
-  const removeSongFromLocalPlaylist = useCallback((playlistId: string, songKey: string) => {
-    setLocalPlaylists((prev) =>
-      prev.map((pl) =>
+  const removeSongFromLocalPlaylist = useCallback(
+    (playlistId: string, songKey: string) => {
+      const next = localPlaylistsRef.current.map((pl) =>
         pl.id === playlistId
           ? { ...pl, updatedAt: Date.now(), songs: pl.songs.filter((s) => getSongKey(s) !== songKey) }
           : pl
-      )
-    );
-  }, []);
+      );
+      commitPlaylists(next);
+    },
+    [commitPlaylists]
+  );
 
   const importLocalAudioFiles = useCallback(
     async (files: FileList | File[]) => {
@@ -186,7 +356,8 @@ export function useLibraryStore(notify: (message: string) => void) {
       updatedAt: Date.now(),
       deviceId: getOrCreateDeviceId(),
       likedSongs,
-      playlists: localPlaylists,
+      // 自选封面默认仅离线保存，不随 Bridge 跨端快照上传到服务器。
+      playlists: localPlaylists.map(({ coverImage: _offlineCover, ...rest }) => rest),
       history: history.slice(0, 500),
       preferences,
       pluginSources: pluginRepos,
@@ -197,10 +368,18 @@ export function useLibraryStore(notify: (message: string) => void) {
 
   const applySnapshot = useCallback((snap: SyncSnapshot) => {
     if (Array.isArray(snap.likedSongs)) setLikedSongs(snap.likedSongs);
-    if (Array.isArray(snap.playlists)) setLocalPlaylists(snap.playlists);
+    if (Array.isArray(snap.playlists)) {
+      const prev = localPlaylistsRef.current;
+      const prevCovers = new Map(prev.filter((p) => p.coverImage).map((p) => [p.id, p.coverImage!]));
+      const next = snap.playlists.map((pl) => {
+        const existingCover = pl.coverImage ?? prevCovers.get(pl.id);
+        return existingCover ? { ...pl, coverImage: existingCover } : pl;
+      });
+      commitPlaylists(next);
+    }
     if (Array.isArray(snap.history)) setHistory(snap.history);
     if (snap.preferences) setPreferences((prev) => ({ ...prev, ...snap.preferences }));
-  }, []);
+  }, [commitPlaylists]);
 
   const syncToBridge = useCallback(
     async (pluginRepos: string[], currentSong: Song | null, positionMs: number) => {
@@ -236,9 +415,15 @@ export function useLibraryStore(notify: (message: string) => void) {
     toggleLikeSong,
     localPlaylists,
     createLocalPlaylist,
+    setLocalPlaylistCover,
+    renameLocalPlaylist,
     deleteLocalPlaylist,
     addSongToLocalPlaylist,
     removeSongFromLocalPlaylist,
+    reorderLocalPlaylistTracks,
+    exportPlaylistJson,
+    exportAllPlaylistsJson,
+    importPlaylistsJson,
     localTracks,
     importLocalAudioFiles,
     localAudioUrlsRef,

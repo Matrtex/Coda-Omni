@@ -105,6 +105,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: 安装 Linux 端图像解码校验依赖 (Pillow)
+        run: python -m pip install --disable-pip-version-check pillow
+
       - name: 校验 Linux 端字节码语法与核心单测
         env:
           PYTHONPATH: clients/linux/src

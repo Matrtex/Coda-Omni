@@ -8,6 +8,7 @@ import {
   buildProxiedImageUrl,
   type PlatformAuthSummaryItem,
 } from '../../services/bridgeApi';
+import { formatPlatformSyncNotice, syncPlatformPlaylistsAtomic } from '../../services/playlistStorage';
 import { PlatformLogo } from '../common/CodaIcons';
 import { GlassButton, GlassCard } from '../common/LiquidGlassUI';
 import { PlatformAuthModal } from './PlatformAuthModal';
@@ -21,7 +22,6 @@ export const PlatformAccountsSection: React.FC = () => {
     isSongLiked,
     toggleLikeSong,
     createLocalPlaylist,
-    addSongToLocalPlaylist,
     notify,
     setSelectedSourceId,
     setActiveTab,
@@ -60,28 +60,19 @@ export const PlatformAccountsSection: React.FC = () => {
           likedImported += 1;
         }
       }
-      let playlistsCreated = 0;
-      for (const pl of (lib.playlists || []).slice(0, 8)) {
-        const created = createLocalPlaylist(
-          `${pl.title} · ${item.source.shortName}`,
-          pl.description || `同步自 ${item.source.name}`
-        );
-        playlistsCreated += 1;
-        try {
-          const detail = await bridgeApi.invokeSource<{ songs?: typeof lib.likedSongs }>(
+      const summary = await syncPlatformPlaylistsAtomic(
+        lib.playlists || [],
+        item.source,
+        (pl) =>
+          bridgeApi.invokeSource<{ songs?: typeof lib.likedSongs }>(
             item.source.id,
             'catalog@1',
             'getPlaylistDetail',
             [pl]
-          );
-          for (const track of (detail?.songs || []).slice(0, 80)) {
-            addSongToLocalPlaylist(created.id, { ...track, sourceId: track.sourceId || item.source.id });
-          }
-        } catch {
-          // 忽略无法展开详情的歌单
-        }
-      }
-      notify(`已同步「${item.source.name}」：新增喜欢 ${likedImported} 首，歌单 ${playlistsCreated} 个`);
+          ),
+        (title, desc, tracks) => createLocalPlaylist(title, desc, null, tracks, true)
+      );
+      notify(formatPlatformSyncNotice(item.source.name, likedImported, summary));
     } catch (err) {
       notify(`同步资料库失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {

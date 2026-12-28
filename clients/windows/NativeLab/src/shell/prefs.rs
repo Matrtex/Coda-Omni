@@ -185,6 +185,41 @@ impl Model {
                 self.shell.notice("已清空音频缓存");
                 true
             }
+            Cmd::ImportPlaylists
+            | Cmd::ExportAllPlaylists
+            | Cmd::ExportPlaylist(_)
+            | Cmd::PickDraftCover
+            | Cmd::PickPlaylistCover(_) => {
+                self.shell.pending = Some(c);
+                true
+            }
+            Cmd::ClearDraftCover => {
+                self.shell.draft_playlist_cover = None;
+                self.shell.bump_ui_rev();
+                self.shell.notice("已移除新建歌单封面，恢复默认");
+                true
+            }
+            Cmd::ClearPlaylistCover(i) => {
+                match self.media.set_playlist_cover(i, None) {
+                    Ok(()) => {
+                        self.shell.cached = None;
+                        self.shell.bump_ui_rev();
+                        self.shell.notice("已移除自选封面，恢复默认封面");
+                    }
+                    Err(err) => self.shell.notice(err),
+                }
+                true
+            }
+            Cmd::MovePlaylistTrack(pl, from, delta) => {
+                if let Some(to) = from.checked_add_signed(delta as isize) {
+                    if self.media.move_playlist_track(pl, from, to) {
+                        self.shell.cached = None;
+                        self.shell.bump_ui_rev();
+                    }
+                }
+                self.hide_panel();
+                true
+            }
             _ => false,
         }
     }

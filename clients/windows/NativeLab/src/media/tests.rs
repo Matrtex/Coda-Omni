@@ -19,10 +19,10 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-struct Fixture(PathBuf);
+pub(super) struct Fixture(pub(super) PathBuf);
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let folder = std::env::temp_dir().join(format!(
             "coda-lab-media-{}-{}",
@@ -64,7 +64,7 @@ impl Drop for Fixture {
     }
 }
 
-fn wait(media: &mut Media, done: impl Fn(&Media) -> bool) {
+pub(super) fn wait(media: &mut Media, done: impl Fn(&Media) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         media.poll();

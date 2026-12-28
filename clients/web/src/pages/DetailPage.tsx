@@ -1,13 +1,15 @@
 // 歌单 / 专辑 / 歌手详情页：封面动态取色头图融合液态玻璃动作按钮与排序透镜。
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, Play, Search as SearchIcon, Shuffle } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, Download, ImageOff, ImagePlus, Pencil, Play, Search as SearchIcon, Shuffle } from 'lucide-react';
 import { DEFAULT_PALETTE, formatArtists, formatDuration, getSongKey } from '@coda-omni/core';
 import type { Album, ArtworkPalette, Song } from '@coda-omni/core';
 import { useApp, type DetailRoute } from '../state/AppContext';
 import { bridgeApi, buildProxiedImageUrl } from '../services/bridgeApi';
 import { extractArtworkPalette } from '../services/artworkColor';
 import { generateCoverDataUri } from '../services/localAudio';
+import { processLocalCoverImageFile, resolveLocalPlaylistCover } from '../services/playlistCover';
+import { buildPlaylistJsonFilename, downloadPlaylistJsonFile } from '../services/playlistFile';
 import { TrackList } from '../components/common/TrackList';
 import { MediaCard } from '../components/common/MediaCard';
 import { GlassButton, GlassCard, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
@@ -15,7 +17,25 @@ import { GlassButton, GlassCard, LiquidSegmentTabs } from '../components/common/
 type SortKey = 'default' | 'title' | 'artist' | 'duration';
 
 export const DetailPage: React.FC<{ route: DetailRoute }> = ({ route }) => {
-  const { closeDetail, openDetail, playTracks, localPlaylists, removeSongFromLocalPlaylist } = useApp();
+  const {
+    closeDetail,
+    openDetail,
+    playTracks,
+    localPlaylists,
+    renameLocalPlaylist,
+    setLocalPlaylistCover,
+    removeSongFromLocalPlaylist,
+    reorderLocalPlaylistTracks,
+    exportPlaylistJson,
+    notify,
+  } = useApp();
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const coverInputRef = useRef<HTMLInputElement>(null);
+  const activeLocalPlaylist =
+    route.kind === 'playlist' && route.localPlaylistId
+      ? localPlaylists.find((p) => p.id === route.localPlaylistId)
+      : undefined;
   const [songs, setSongs] = useState<Song[]>([]);
   const [artistAlbums, setArtistAlbums] = useState<Album[]>([]);
   const [description, setDescription] = useState<string>('');
@@ -37,7 +57,7 @@ export const DetailPage: React.FC<{ route: DetailRoute }> = ({ route }) => {
       setTitle(pl?.title || route.playlist.title);
       setSubtitle(`自建歌单 · ${pl?.songs.length ?? 0} 首`);
       setDescription(pl?.description || '');
-      const cover = pl?.coverUrl || pl?.songs[0]?.coverUrl;
+      const cover = resolveLocalPlaylistCover(pl);
       setCoverUrl(cover);
       setSongs(pl?.songs ?? []);
       void extractArtworkPalette(cover).then((p) => !cancelled && setHeroPalette(p));
@@ -262,7 +282,115 @@ export const DetailPage: React.FC<{ route: DetailRoute }> = ({ route }) => {
             >
               随机播放
             </GlassButton>
+            {route.kind === 'playlist' && route.localPlaylistId && (
+              <>
+                <GlassButton
+                  size="lg"
+                  material="clear"
+                  className="!text-white"
+                  icon={<ImagePlus size={15} />}
+                  iconPosition="start"
+                  onClick={() => coverInputRef.current?.click()}
+                >
+                  {activeLocalPlaylist?.coverImage ? '更换封面' : '自选封面'}
+                </GlassButton>
+                {activeLocalPlaylist?.coverImage && (
+                  <GlassButton
+                    size="lg"
+                    material="clear"
+                    className="!text-white"
+                    icon={<ImageOff size={15} />}
+                    iconPosition="start"
+                    onClick={() => setLocalPlaylistCover(route.localPlaylistId!, null)}
+                  >
+                    恢复默认封面
+                  </GlassButton>
+                )}
+                <GlassButton
+                  size="lg"
+                  material="clear"
+                  className="!text-white"
+                  icon={<Pencil size={15} />}
+                  iconPosition="start"
+                  onClick={() => {
+                    setTitleDraft(title);
+                    setEditingTitle((prev) => !prev);
+                  }}
+                >
+                  重命名
+                </GlassButton>
+                <input
+                  ref={coverInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file && route.localPlaylistId) {
+                      void processLocalCoverImageFile(file)
+                        .then((processed) => setLocalPlaylistCover(route.localPlaylistId!, processed))
+                        .catch((err) =>
+                          notify(
+                            err instanceof Error ? `封面处理失败：${err.message}` : '无法读取图片，已保留原封面'
+                          )
+                        );
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <GlassButton
+                  size="lg"
+                  material="clear"
+                  className="!text-white"
+                  icon={<Download size={15} />}
+                  iconPosition="start"
+                  onClick={() => {
+                    try {
+                      downloadPlaylistJsonFile(
+                        exportPlaylistJson(route.localPlaylistId!),
+                        buildPlaylistJsonFilename(title)
+                      );
+                      notify(`已导出歌单「${title}」JSON`);
+                    } catch (err) {
+                      notify(err instanceof Error ? `导出失败：${err.message}` : '导出歌单失败');
+                    }
+                  }}
+                >
+                  导出 JSON
+                </GlassButton>
+              </>
+            )}
           </div>
+          {editingTitle && route.kind === 'playlist' && route.localPlaylistId && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, maxWidth: 360 }}>
+              <input
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                placeholder="输入新的歌单名称"
+                style={{
+                  flex: 1,
+                  height: 36,
+                  padding: '0 12px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(255,255,255,0.28)',
+                  background: 'rgba(0,0,0,0.32)',
+                  color: '#fff',
+                }}
+              />
+              <GlassButton
+                size="sm"
+                material="tinted"
+                className="bg-white !text-neutral-900"
+                onClick={() => {
+                  if (renameLocalPlaylist(route.localPlaylistId!, titleDraft)) {
+                    setEditingTitle(false);
+                  }
+                }}
+              >
+                保存
+              </GlassButton>
+            </div>
+          )}
         </div>
       </div>
 
@@ -302,6 +430,12 @@ export const DetailPage: React.FC<{ route: DetailRoute }> = ({ route }) => {
         <>
           <TrackList
             songs={displayedSongs}
+            showSourceTag={Boolean(route.kind === 'playlist' && route.localPlaylistId)}
+            onMoveItem={
+              route.kind === 'playlist' && route.localPlaylistId && sortBy === 'default' && !filterText.trim()
+                ? (from, to) => reorderLocalPlaylistTracks(route.localPlaylistId!, from, to)
+                : undefined
+            }
             onRemoveFromList={
               route.kind === 'playlist' && route.localPlaylistId
                 ? (song) => removeSongFromLocalPlaylist(route.localPlaylistId!, getSongKey(song))

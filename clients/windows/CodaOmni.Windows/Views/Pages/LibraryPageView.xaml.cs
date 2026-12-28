@@ -59,6 +59,98 @@ public partial class LibraryPageView : UserControl
         if (Vm is not null) await Vm.PlayAllLibraryTracksAsync(0);
     }
 
+    private void OnPickCurrentPlaylistCoverClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm?.ActivePlaylist is not { IsCloud: false } pl) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "图片文件 (*.jpg;*.jpeg;*.png;*.webp;*.bmp)|*.jpg;*.jpeg;*.png;*.webp;*.bmp",
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            var processed = CodaOmni.Windows.Services.PlaylistCoverService.ProcessLocalCoverFile(dlg.FileName);
+            Vm.SetLocalPlaylistCover(pl, processed);
+            Vm.ShowToast(Vm.StatusMessage);
+        }
+        catch (Exception ex)
+        {
+            Vm.ShowToast($"封面处理失败，已保留原封面：{ex.Message}");
+        }
+    }
+
+    private void OnClearCurrentPlaylistCoverClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm?.ActivePlaylist is not { IsCloud: false } pl) return;
+        try
+        {
+            Vm.SetLocalPlaylistCover(pl, null);
+            Vm.ShowToast(Vm.StatusMessage);
+        }
+        catch (Exception ex)
+        {
+            Vm.ShowToast($"移除封面失败，已保留原封面：{ex.Message}");
+        }
+    }
+
+    private void OnImportPlaylistsClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "歌单 JSON 文件 (*.json)|*.json" };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            Vm.ImportLocalPlaylistsFromFile(dlg.FileName);
+            Vm.ShowToast(Vm.StatusMessage);
+        }
+        catch (Exception ex)
+        {
+            Vm.ShowToast($"导入失败：{ex.Message}");
+        }
+    }
+
+    private void OnExportCurrentPlaylistClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm?.ActivePlaylist is not { IsCloud: false } pl) return;
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "歌单 JSON 文件 (*.json)|*.json",
+            FileName = $"{pl.Name}.json",
+            DefaultExt = ".json",
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            Vm.ExportLocalPlaylistsToFile(dlg.FileName, pl);
+            Vm.ShowToast(Vm.StatusMessage);
+        }
+        catch (Exception ex)
+        {
+            Vm.ShowToast($"导出失败：{ex.Message}");
+        }
+    }
+
+    private void OnExportAllPlaylistsClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "歌单 JSON 文件 (*.json)|*.json",
+            FileName = "coda-playlists.json",
+            DefaultExt = ".json",
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            Vm.ExportLocalPlaylistsToFile(dlg.FileName);
+            Vm.ShowToast(Vm.StatusMessage);
+        }
+        catch (Exception ex)
+        {
+            Vm.ShowToast($"导出失败：{ex.Message}");
+        }
+    }
+
     private async void OnLoadMoreLibraryClick(object sender, RoutedEventArgs e)
     {
         if (Vm is not null) await Vm.LoadMoreLibraryTracksAsync();

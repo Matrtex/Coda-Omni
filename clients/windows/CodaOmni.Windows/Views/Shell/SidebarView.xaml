@@ -231,20 +231,40 @@
                             </StackPanel>
                         </DockPanel>
 
-                        <!-- 轻量内联新建歌单输入框 -->
-                        <Grid x:Name="NewPlaylistBar" Visibility="Collapsed" Margin="4,0,4,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox x:Name="NewPlaylistNameBox" Grid.Column="0"
-                                     Tag="输入歌单名称..." Style="{StaticResource GlassTextBoxStyle}"
-                                     Height="30" FontSize="12" Padding="10,3"
-                                     KeyDown="OnNewPlaylistKeyDown" />
-                            <Button Grid.Column="1" Content="创建" Click="OnConfirmNewPlaylistClick"
-                                    Style="{StaticResource GlassPillButtonStyle}" Height="30" Padding="10,0"
-                                    FontSize="11.5" Margin="6,0,0,0" />
-                        </Grid>
+                        <!-- 轻量内联新建歌单输入框（含 1:1 封面预览与选图/移除） -->
+                        <StackPanel x:Name="NewPlaylistBar" Visibility="Collapsed" Margin="4,0,4,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <shell:IosSquircleBorder Width="30" Height="30" Margin="0,0,6,0" CornerRadius="7"
+                                                         Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                                    <Grid>
+                                        <shell:CodaGlyphIcon x:Name="NewPlaylistCoverFallback" Icon="musicNote"
+                                                             Tint="{DynamicResource TextSecondaryBrush}" Width="13" Height="13"
+                                                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Image x:Name="NewPlaylistCoverPreview" Stretch="UniformToFill"
+                                               RenderOptions.BitmapScalingMode="HighQuality" Visibility="Collapsed" />
+                                    </Grid>
+                                </shell:IosSquircleBorder>
+                                <TextBox x:Name="NewPlaylistNameBox" Grid.Column="1"
+                                         Tag="输入歌单名称..." Style="{StaticResource GlassTextBoxStyle}"
+                                         Height="30" FontSize="12" Padding="10,3"
+                                         KeyDown="OnNewPlaylistKeyDown" />
+                                <Button Grid.Column="2" Content="创建" Click="OnConfirmNewPlaylistClick"
+                                        Style="{StaticResource GlassPillButtonStyle}" Height="30" Padding="10,0"
+                                        FontSize="11.5" Margin="6,0,0,0" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                <Button x:Name="PickNewPlaylistCoverBtn" Content="自选封面" Click="OnPickNewPlaylistCoverClick"
+                                        Style="{StaticResource GlassPillButtonStyle}" Height="24" Padding="9,0" FontSize="11" />
+                                <Button x:Name="ClearNewPlaylistCoverBtn" Content="移除封面" Click="OnClearNewPlaylistCoverClick"
+                                        Style="{StaticResource GlassPillButtonStyle}" Height="24" Padding="9,0" FontSize="11"
+                                        Margin="6,0,0,0" Visibility="Collapsed" />
+                            </StackPanel>
+                        </StackPanel>
 
                         <StackPanel Margin="11,4,11,12" Visibility="{Binding LibraryProgressVisibility}">
                             <TextBlock Text="{Binding LibraryProgressLabel}" FontSize="12"
@@ -312,7 +332,7 @@
                                                                                              Width="12" Height="12"
                                                                                              HorizontalAlignment="Center" VerticalAlignment="Center"
                                                                                              Visibility="{Binding FallbackVisibility}" />
-                                                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding DisplayCoverUrl}"
                                                                                services:ArtworkImageHelper.DecodeWidth="64"
                                                                                Visibility="{Binding CoverVisibility}"
                                                                                Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />

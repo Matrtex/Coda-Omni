@@ -1,0 +1,43 @@
+[
+  {
+    "Id": "wpf-cloud-skip",
+    "SourceId": "source-alpha",
+    "Name": "云端同步歌单",
+    "IsCloud": true,
+    "Songs": [
+      {
+        "Id": "999",
+        "SourceId": "source-alpha",
+        "Title": "应被跳过的云端曲目",
+        "ArtistText": "云端歌手"
+      }
+    ]
+  },
+  {
+    "Id": "wpf-local-001",
+    "SourceId": "local",
+    "Name": "夜航混合歌单",
+    "IsCloud": false,
+    "Songs": [
+      {
+        "Id": 1001,
+        "SourceId": "source-beta",
+        "Title": "同名曲目",
+        "ArtistText": "歌手乙",
+        "AlbumName": "港湾",
+        "DurationMs": 198000,
+        "CoverUrl": "https://example.invalid/covers/b1.jpg"
+      },
+      {
+        "Id": "win-local-9",
+        "SourceId": "local",
+        "Title": "老电脑无损曲目",
+        "ArtistText": "本地乐手",
+        "AlbumName": "旧曲库",
+        "DurationMs": 204000,
+        "LocalPath": "C:\\Users\\demo\\Music\\secret.flac",
+        "LocalLrcPath": "C:\\Users\\demo\\Music\\secret.lrc"
+      }
+    ]
+  }
+]

@@ -17,7 +17,7 @@
 
 ```bash
 # Ubuntu / Debian 依赖示例
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
+sudo apt install python3-gi python3-pil gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
 
 # 运行原生应用
 PYTHONPATH=clients/linux/src python3 -m coda_omni_linux.app

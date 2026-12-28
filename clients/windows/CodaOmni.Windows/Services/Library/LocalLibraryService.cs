@@ -145,7 +145,36 @@ public sealed class LocalLibraryService
 
     internal void SaveLocalLikes(LocalLikes local) => WriteJson(_likedPath, local);
 
-    public List<UserPlaylistItem> LoadLocalPlaylists() => ReadJson<List<UserPlaylistItem>>(_playlistsPath) ?? new();
+    public List<UserPlaylistItem> LoadLocalPlaylists()
+    {
+        if (!File.Exists(_playlistsPath)) return new();
+        string raw;
+        try
+        {
+            raw = PlaylistSanitizeHelper.ReadAllTextStrictUtf8(_playlistsPath, PlaylistExchangeService.MaxBytes);
+        }
+        catch
+        {
+            return new();
+        }
+        try
+        {
+            var legacy = JsonSerializer.Deserialize<List<UserPlaylistItem>>(raw);
+            if (legacy is not null) return legacy;
+        }
+        catch
+        {
+            // 兼容统一 v1 信封或其他合法本地歌单格式。
+        }
+        try
+        {
+            return PlaylistExchangeService.Decode(raw);
+        }
+        catch
+        {
+            return new();
+        }
+    }
 
     public void SaveLocalPlaylists(IEnumerable<UserPlaylistItem> playlists) =>
         WriteJson(_playlistsPath, playlists.Where(p => !p.IsCloud).ToList());
@@ -241,6 +270,6 @@ public sealed class LocalLibraryService
     private static void WriteJson<T>(string path, T data)
     {
         var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(path, json);
+        PlaylistSanitizeHelper.WriteAllTextAtomic(path, json);
     }
 }

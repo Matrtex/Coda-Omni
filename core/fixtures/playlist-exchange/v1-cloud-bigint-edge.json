@@ -1,0 +1,50 @@
+{
+  "schema": "coda-omni.playlist-exchange",
+  "schemaVersion": 1,
+  "kind": "playlist",
+  "exportedAt": 1735344900000,
+  "playlists": [
+    {
+      "id": "pl-cloud-bigint-001",
+      "title": "云盘与大整数曲目样例",
+      "description": "验证同 sourceId 与同大整数 ID 下 song 与 cloud 并存及跨端不丢精度",
+      "createdAt": 1735344800000,
+      "updatedAt": 1735344900000,
+      "songs": [
+        {
+          "id": "9007199254740993",
+          "sourceId": "source-alpha",
+          "title": "大整数原曲",
+          "artists": [{ "name": "歌手甲" }],
+          "artistText": "歌手甲",
+          "album": { "name": "星海" },
+          "albumName": "星海",
+          "durationMs": 201000,
+          "kind": "song",
+          "data": { "mid": "song-9007199254740993" }
+        },
+        {
+          "id": "9007199254740993",
+          "sourceId": "source-alpha",
+          "title": "大整数云盘同ID曲",
+          "artists": [{ "name": "歌手甲" }],
+          "artistText": "歌手甲",
+          "album": { "name": "个人云盘" },
+          "albumName": "个人云盘",
+          "durationMs": 202000,
+          "kind": "cloud",
+          "data": { "mid": "cloud-9007199254740993" }
+        },
+        {
+          "id": "18446744073709551615",
+          "sourceId": "source-beta",
+          "title": "无符号64位上限曲",
+          "artists": [{ "name": "歌手乙" }],
+          "artistText": "歌手乙",
+          "durationMs": 180000,
+          "kind": "song"
+        }
+      ]
+    }
+  ]
+}

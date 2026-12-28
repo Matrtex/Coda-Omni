@@ -26,6 +26,7 @@ pub(super) enum PlaylistCover<'a> {
     None,
     Local(usize),
     Remote(&'a str),
+    Embedded(&'a crate::media::playlist_cover::PlaylistCoverImage),
 }
 
 pub(super) fn icon_tone(light: bool, active: bool) -> u32 {
@@ -207,6 +208,17 @@ impl Scene {
             PlaylistCover::Local(id) => {
                 self.p.queue_cover_priority(m, id);
                 self.p.image(id, cover_r, 6., false, 1.)?;
+            }
+            PlaylistCover::Embedded(img) => {
+                if !self.p.draw_cover_image(img, cover_r, 6., 1.)? {
+                    self.p.fill(
+                        cover_r,
+                        6.,
+                        hover_tint,
+                        if light { 9. / 255. } else { 18. / 255. },
+                    );
+                    self.p.text("\u{e8d6}", cover_r, 12., Icon, c, 0.56)?;
+                }
             }
             PlaylistCover::None => {
                 self.p.fill(

@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, type NavTab } from '../../state/AppContext';
 import { buildProxiedImageUrl, type PlatformAuthSummaryItem } from '../../services/bridgeApi';
 import { generateCoverDataUri } from '../../services/localAudio';
+import { resolveLocalPlaylistCover } from '../../services/playlistCover';
 import type { CodaIconName } from '@coda-omni/core';
 import { CodaIcon, PlatformLogo } from '../common/CodaIcons';
 import {
@@ -180,7 +181,7 @@ export const Sidebar: React.FC = () => {
         items: showLocalPlaylists.map((pl) => ({
           id: pl.id,
           title: pl.title,
-          cover: buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) || generateCoverDataUri(pl.title),
+          cover: buildProxiedImageUrl(resolveLocalPlaylistCover(pl)) || generateCoverDataUri(pl.title),
           count: pl.songs.length,
           onOpen: () =>
             openDetail({
@@ -191,7 +192,7 @@ export const Sidebar: React.FC = () => {
                 sourceId: 'local',
                 title: pl.title,
                 description: pl.description,
-                coverUrl: pl.coverUrl || pl.songs[0]?.coverUrl,
+                coverUrl: resolveLocalPlaylistCover(pl),
                 trackCount: pl.songs.length,
               },
             }),

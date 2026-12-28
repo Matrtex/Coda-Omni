@@ -242,11 +242,25 @@ impl Scene {
             m.shell.carousels.set_collection_filter(active_key.clone());
         }
 
-        // 顶部筛选胶囊栏（左侧自适应折行）+ 右侧「新建歌单」入口。
-        let chip_right = X + (w - 116.).max(160.);
-        let create_btn = rect(X + w - 104., t, 104., 30.);
+        // 顶部筛选胶囊栏（左侧自适应折行）+ 右侧歌单导入/导出全部/新建入口。
+        let actions_w = if m.media.playlists.is_empty() { 206. } else { 298. };
+        let chip_right = X + (w - actions_w - 12.).max(140.);
+        let mut bx = X + w;
+        let create_btn = rect(bx - 96., t, 96., 30.);
+        bx -= 104.;
         if create_btn.bottom > 0. && create_btn.top < self.h {
             label(&self.p, m, create_btn, "新建歌单", Cmd::Input(Edit::Create))?;
+        }
+        if !m.media.playlists.is_empty() {
+            let export_btn = rect(bx - 84., t, 84., 30.);
+            bx -= 92.;
+            if export_btn.bottom > 0. && export_btn.top < self.h {
+                label(&self.p, m, export_btn, "导出全部", Cmd::ExportAllPlaylists)?;
+            }
+        }
+        let import_btn = rect(bx - 96., t, 96., 30.);
+        if import_btn.bottom > 0. && import_btn.top < self.h {
+            label(&self.p, m, import_btn, "导入 JSON", Cmd::ImportPlaylists)?;
         }
         if !groups.is_empty() {
             let mut cur = ChipCursor {
@@ -368,6 +382,7 @@ mod tests {
         m.media.playlists.push(Playlist {
             name: "本地自建".into(),
             tracks: vec![],
+            ..Default::default()
         });
 
         let groups = build_groups(&m);

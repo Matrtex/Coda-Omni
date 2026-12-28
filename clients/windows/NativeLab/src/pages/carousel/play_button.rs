@@ -275,6 +275,7 @@ mod tests {
         m.media.playlists.push(Playlist {
             name: "我的本地".into(),
             tracks: vec![0],
+            ..Default::default()
         });
         m.media.queue = vec![0];
         m.media.current = 0;
@@ -342,10 +343,12 @@ mod tests {
         m.media.playlists.push(Playlist {
             name: "万首匹配".into(),
             tracks: (0..count).collect(),
+            ..Default::default()
         });
         m.media.playlists.push(Playlist {
             name: "缺少末首".into(),
             tracks: (0..count - 1).collect(),
+            ..Default::default()
         });
         m.media.queue = (0..count).collect();
         m.media.current = count - 1;
