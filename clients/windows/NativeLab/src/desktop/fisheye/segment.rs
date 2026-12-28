@@ -1,14 +1,14 @@
-// 左侧鱼眼桌面歌词的智能分词与最大显示宽度断行算法（英文不拆词、中文避拆短语与标点）。
+// 左侧鱼眼桌面歌词的智能分词与最大显示宽度断行算法（字素簇安全、英文不拆词、中文避拆短语与标点）。
 
 use super::lexicon::{
-    char_display_width, is_cjk, is_close_punct, is_common_cjk_phrase, is_open_punct,
+    grapheme_display_width, is_cjk, is_close_punct, is_common_cjk_phrase, is_open_punct,
     is_trailing_particle, is_word_core, is_word_joiner,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
-#[cfg(test)]
 pub use super::lexicon::display_width;
 
-/// 左侧鱼眼模式单行严格最大视觉宽度（汉字=2.0、拉丁=1.0、空格=0.65，18.0 对应约 9 个汉字或 16~18 个英文字符）。
+/// 左侧鱼眼模式单行严格最大视觉宽度（汉字/全角=2.0、拉丁=1.0、空格=0.65，18.0 对应约 9 个汉字或 16~18 个英文字符）。
 pub const MAX_DISPLAY_UNITS: f32 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +31,16 @@ struct Token {
     kind: TokenKind,
 }
 
+#[derive(Clone, Copy)]
+struct GraphemeUnit<'a> {
+    byte_start: usize,
+    byte_end: usize,
+    utf16_start: u32,
+    utf16_end: u32,
+    text: &'a str,
+    width: f32,
+}
+
 /// 智能断行后的文本片段，保留相对原始歌词行的精确 UTF-16 区间。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextPiece {
@@ -48,47 +58,87 @@ fn normalize_newlines(text: &str) -> String {
         .collect()
 }
 
-fn tokenize(clean: &str, max_units: f32) -> Vec<Token> {
-    let mut chars = Vec::new();
+fn collect_graphemes(clean: &str) -> Vec<GraphemeUnit<'_>> {
+    let mut out = Vec::new();
     let mut u16_pos = 0u32;
-    for (byte_idx, ch) in clean.char_indices() {
-        let b_end = byte_idx + ch.len_utf8();
-        let u16_end = u16_pos + ch.len_utf16() as u32;
-        chars.push((byte_idx, b_end, u16_pos, u16_end, ch));
-        u16_pos = u16_end;
+    for (byte_start, text) in clean.grapheme_indices(true) {
+        let byte_end = byte_start + text.len();
+        let u16_len = text.encode_utf16().count() as u32;
+        let utf16_end = u16_pos + u16_len;
+        out.push(GraphemeUnit {
+            byte_start,
+            byte_end,
+            utf16_start: u16_pos,
+            utf16_end,
+            text,
+            width: grapheme_display_width(text),
+        });
+        u16_pos = utf16_end;
     }
-    let mut tokens = Vec::with_capacity(chars.len());
+    out
+}
+
+fn is_space_grapheme(g: &str) -> bool {
+    !g.is_empty() && g.chars().all(char::is_whitespace)
+}
+
+fn is_word_core_grapheme(g: &str) -> bool {
+    g.chars().next().is_some_and(is_word_core)
+}
+
+fn is_word_joiner_grapheme(g: &str) -> bool {
+    let mut it = g.chars();
+    matches!((it.next(), it.next()), (Some(c), None) if is_word_joiner(c))
+}
+
+fn is_cjk_grapheme(g: &str) -> bool {
+    g.chars().next().is_some_and(is_cjk)
+}
+
+fn is_open_punct_grapheme(g: &str) -> bool {
+    let mut it = g.chars();
+    matches!((it.next(), it.next()), (Some(c), None) if is_open_punct(c))
+}
+
+fn is_close_punct_grapheme(g: &str) -> bool {
+    let mut it = g.chars();
+    matches!((it.next(), it.next()), (Some(c), None) if is_close_punct(c))
+}
+
+fn tokenize(clean: &str, max_units: f32) -> Vec<Token> {
+    let units = collect_graphemes(clean);
+    let mut tokens = Vec::with_capacity(units.len());
     let mut i = 0;
-    while i < chars.len() {
-        let (bs, be, us, ue, ch) = chars[i];
-        if ch.is_whitespace() {
+    while i < units.len() {
+        let u = units[i];
+        if is_space_grapheme(u.text) {
             let mut j = i + 1;
-            let mut w = char_display_width(ch);
-            while j < chars.len() && chars[j].4.is_whitespace() {
-                w += char_display_width(chars[j].4);
+            let mut w = u.width;
+            while j < units.len() && is_space_grapheme(units[j].text) {
+                w += units[j].width;
                 j += 1;
             }
             tokens.push(Token {
-                byte_start: bs,
-                byte_end: chars[j - 1].1,
-                utf16_start: us,
-                utf16_end: chars[j - 1].3,
+                byte_start: u.byte_start,
+                byte_end: units[j - 1].byte_end,
+                utf16_start: u.utf16_start,
+                utf16_end: units[j - 1].utf16_end,
                 width: w,
                 kind: TokenKind::Space,
             });
             i = j;
             continue;
         }
-        if is_word_core(ch) {
+        if is_word_core_grapheme(u.text) {
             let mut j = i + 1;
-            while j < chars.len() {
-                let c = chars[j].4;
-                if is_word_core(c) {
+            while j < units.len() {
+                let g = units[j].text;
+                if is_word_core_grapheme(g) {
                     j += 1;
-                } else if is_word_joiner(c) {
-                    let next_core = chars.get(j + 1).is_some_and(|n| is_word_core(n.4));
-                    let trailing_apos = matches!(c, '\'' | '’')
-                        && chars.get(j + 1).is_none_or(|n| n.4.is_whitespace());
+                } else if is_word_joiner_grapheme(g) {
+                    let next_core = units.get(j + 1).is_some_and(|n| is_word_core_grapheme(n.text));
+                    let trailing_apos = matches!(g, "'" | "’")
+                        && units.get(j + 1).is_none_or(|n| is_space_grapheme(n.text));
                     if next_core || trailing_apos {
                         j += 1;
                     } else {
@@ -98,25 +148,25 @@ fn tokenize(clean: &str, max_units: f32) -> Vec<Token> {
                     break;
                 }
             }
-            push_word_tokens(&mut tokens, &chars[i..j], max_units);
+            push_word_tokens(&mut tokens, &units[i..j], max_units);
             i = j;
             continue;
         }
-        let kind = if is_cjk(ch) {
-            TokenKind::Cjk
-        } else if is_open_punct(ch) {
+        let kind = if is_open_punct_grapheme(u.text) {
             TokenKind::OpenPunct
-        } else if is_close_punct(ch) {
+        } else if is_close_punct_grapheme(u.text) {
             TokenKind::ClosePunct
+        } else if is_cjk_grapheme(u.text) {
+            TokenKind::Cjk
         } else {
             TokenKind::Other
         };
         tokens.push(Token {
-            byte_start: bs,
-            byte_end: be,
-            utf16_start: us,
-            utf16_end: ue,
-            width: char_display_width(ch),
+            byte_start: u.byte_start,
+            byte_end: u.byte_end,
+            utf16_start: u.utf16_start,
+            utf16_end: u.utf16_end,
+            width: u.width,
             kind,
         });
         i += 1;
@@ -124,19 +174,15 @@ fn tokenize(clean: &str, max_units: f32) -> Vec<Token> {
     tokens
 }
 
-/// 正常英文/数字词作为不可拆原子；仅当单个超长词自身超过上限时优先按连字符或字符硬切以保底不溢出。
-fn push_word_tokens(
-    out: &mut Vec<Token>,
-    slice: &[(usize, usize, u32, u32, char)],
-    max_units: f32,
-) {
-    let total_w: f32 = slice.iter().map(|c| char_display_width(c.4)).sum();
+/// 正常词块保持不可拆原子；仅当单个超长词超过上限时按连字符或字素簇边界切分，绝不拆散组合字符。
+fn push_word_tokens(out: &mut Vec<Token>, slice: &[GraphemeUnit<'_>], max_units: f32) {
+    let total_w: f32 = slice.iter().map(|g| g.width).sum();
     if total_w <= max_units + 0.001 || slice.len() <= 1 {
         out.push(Token {
-            byte_start: slice[0].0,
-            byte_end: slice[slice.len() - 1].1,
-            utf16_start: slice[0].2,
-            utf16_end: slice[slice.len() - 1].3,
+            byte_start: slice[0].byte_start,
+            byte_end: slice[slice.len() - 1].byte_end,
+            utf16_start: slice[0].utf16_start,
+            utf16_end: slice[slice.len() - 1].utf16_end,
             width: total_w,
             kind: TokenKind::Word,
         });
@@ -148,12 +194,12 @@ fn push_word_tokens(
         let mut end = start;
         let mut last_hyphen = None;
         while end < slice.len() {
-            let cw = char_display_width(slice[end].4);
+            let cw = slice[end].width;
             if end > start && w + cw > max_units + 0.001 {
                 break;
             }
             w += cw;
-            if slice[end].4 == '-' && end > start {
+            if slice[end].text == "-" && end > start {
                 last_hyphen = Some(end + 1);
             }
             end += 1;
@@ -163,12 +209,12 @@ fn push_word_tokens(
         } else {
             end
         };
-        let chunk_w: f32 = slice[start..cut].iter().map(|c| char_display_width(c.4)).sum();
+        let chunk_w: f32 = slice[start..cut].iter().map(|g| g.width).sum();
         out.push(Token {
-            byte_start: slice[start].0,
-            byte_end: slice[cut - 1].1,
-            utf16_start: slice[start].2,
-            utf16_end: slice[cut - 1].3,
+            byte_start: slice[start].byte_start,
+            byte_end: slice[cut - 1].byte_end,
+            utf16_start: slice[start].utf16_start,
+            utf16_end: slice[cut - 1].utf16_end,
             width: chunk_w,
             kind: TokenKind::Word,
         });
@@ -223,7 +269,9 @@ fn is_clause_break_punct(clean: &str, token: &Token) -> bool {
         && clean[token.byte_start..token.byte_end]
             .chars()
             .next()
-            .is_some_and(|c| matches!(c, '，' | '。' | '！' | '？' | '；' | '：' | ',' | ';' | '!' | '?'))
+            .is_some_and(|c| {
+                matches!(c, '，' | '。' | '！' | '？' | '；' | '：' | ',' | ';' | '!' | '?')
+            })
 }
 
 fn break_penalty(
@@ -288,14 +336,14 @@ fn break_penalty(
     pen
 }
 
-/// 将单行歌词按严格最大视觉宽度智能分词断行，保证英文不拆词、中文尽量不拆短语与标点。
+/// 将单行歌词按严格最大视觉宽度智能分词断行，保证字素簇完整、英文不拆词、中文尽量不拆短语与标点。
 pub fn split_lyric_line(
     text: &str,
     max_units: f32,
     word_utf16_boundaries: &[u32],
 ) -> Vec<TextPiece> {
     let clean = normalize_newlines(text);
-    let max_units = max_units.max(4.0);
+    let max_units = max_units.max(2.0);
     let tokens = tokenize(&clean, max_units);
     let Some((first, last)) = trimmed_range(&tokens, 0, tokens.len()) else {
         return Vec::new();
@@ -321,8 +369,7 @@ pub fn split_lyric_line(
     sorted_bounds.dedup();
 
     let min_segs = (total_w / max_units).ceil().max(2.0);
-    let ideal_w = (total_w / min_segs).clamp(6.0, max_units);
-    // 单标量 Knuth-Plass 动态规划：段数开销与断词/跨句读/孤字/均衡惩罚统一可加，满足最优子结构。
+    let ideal_w = (total_w / min_segs).clamp(max_units.min(4.0), max_units);
     const SEG_BASE_COST: f32 = 18.0;
     let mut dp = vec![f32::INFINITY; n + 1];
     let mut prev = vec![0usize; n + 1];
@@ -358,10 +405,9 @@ pub fn split_lyric_line(
             } else {
                 0.0
             };
-            // 若片段内部跨越了句读标点并继续拼接下一分句，施加显著惩罚以优先在标点处自然分行。
             let crosses_clause = (s..e - 1).any(|k| is_clause_break_punct(&clean, &slice[k]));
             let clause_pen = if crosses_clause { 48.0 } else { 0.0 };
-            let orphan = if seg_w < 4.0 { 26.0 } else { 0.0 };
+            let orphan = if seg_w < 4.0 && max_units >= 6.0 { 26.0 } else { 0.0 };
             let balance = (seg_w - ideal_w).powi(2) * 0.14;
             let cand = dp[i] + SEG_BASE_COST + bp + clause_pen + orphan + balance;
             if cand < dp[next_i] {
@@ -392,6 +438,88 @@ pub fn split_lyric_line(
             })
         })
         .collect()
+}
+
+/// 当估算宽度的片段在真实字体最低字号下仍超宽时，按实测宽度沿字素簇边界保底切分，杜绝尾字省略。
+pub fn split_piece_by_measured_width(
+    text: &str,
+    max_width: f32,
+    word_utf16_boundaries: &[u32],
+    measure: &mut impl FnMut(&str) -> f32,
+) -> Vec<TextPiece> {
+    let clean = normalize_newlines(text);
+    let initial_w = measure(&clean);
+    if initial_w <= max_width + 0.001 {
+        let end_u16 = clean.encode_utf16().count() as u32;
+        return vec![TextPiece {
+            text: clean,
+            utf16_start: 0,
+            utf16_end: end_u16,
+        }];
+    }
+    let units = collect_graphemes(&clean);
+    if units.len() <= 1 {
+        let end_u16 = clean.encode_utf16().count() as u32;
+        return vec![TextPiece {
+            text: clean,
+            utf16_start: 0,
+            utf16_end: end_u16,
+        }];
+    }
+
+    // 优先复用智能分词，按实测超宽比例收紧上限，保留英文词与中文短语完整性。
+    let cur_units = display_width(&clean);
+    let mut cap = (cur_units * (max_width / initial_w).clamp(0.15, 0.92) * 0.94).max(2.0);
+    for _ in 0..4 {
+        let pieces = split_lyric_line(&clean, cap, word_utf16_boundaries);
+        if pieces.len() > 1 && pieces.iter().all(|p| measure(&p.text) <= max_width + 0.001) {
+            return pieces;
+        }
+        let worst = pieces
+            .iter()
+            .map(|p| measure(&p.text))
+            .fold(0.0f32, f32::max);
+        if worst <= max_width + 0.001 && !pieces.is_empty() {
+            return pieces;
+        }
+        cap = (cap * (max_width / worst.max(max_width + 1.0)).clamp(0.45, 0.85)).max(2.0);
+    }
+
+    // 极端窄屏或超长无空格宽字符：按字素簇贪心二分实测切分，绝不拆开组合字符/ZWJ。
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < units.len() {
+        while i < units.len() && is_space_grapheme(units[i].text) {
+            i += 1;
+        }
+        if i >= units.len() {
+            break;
+        }
+        let mut lo = i + 1;
+        let mut hi = units.len();
+        let mut best = i + 1;
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            let sub = &clean[units[i].byte_start..units[mid - 1].byte_end];
+            if measure(sub) <= max_width + 0.001 {
+                best = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let mut e = best;
+        while e > i + 1 && is_space_grapheme(units[e - 1].text) {
+            e -= 1;
+        }
+        out.push(TextPiece {
+            text: clean[units[i].byte_start..units[e - 1].byte_end].to_owned(),
+            utf16_start: units[i].utf16_start,
+            utf16_end: units[e - 1].utf16_end,
+        });
+        i = best;
+    }
+    out
 }
 
 fn greedy_fallback(clean: &str, slice: &[Token], max_units: f32) -> Vec<TextPiece> {

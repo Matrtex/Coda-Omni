@@ -5,8 +5,9 @@ use super::{
         default_fisheye_anchor, quantize_pop, quantize_scroll, row_matrix, row_transform,
         window_dimensions, Spring, ACTIVE_REST_SCALE, VISIBLE_DISTANCE,
     },
+    lexicon::{char_display_width, grapheme_display_width, is_cjk, is_fullwidth},
     segment::{display_width, split_lyric_line, MAX_DISPLAY_UNITS},
-    timeline::{active_segment_index, build_segments},
+    timeline::{active_segment_index, build_segments, refine_segments_by_width},
     FisheyeState,
 };
 use crate::{
@@ -289,6 +290,151 @@ fn desktop_style_preference_defaults_toggles_persists_and_places_left_anchor() {
     let anchor = default_fisheye_anchor(work, 96, size);
     assert!(anchor.x - size.cx / 2 <= 40);
     assert!(anchor.y > 200 && anchor.y + size.cy < 900);
+}
+
+#[test]
+fn fullwidth_extended_cjk_and_grapheme_clusters_preserve_width_and_never_split_sequences() {
+    // 全角拉丁字母与全角数字按宽字符 2.0 计，12 个全角字符（24.0 > 18.0）必须正确断行。
+    for ch in ['Ａ', 'ｚ', '０', '９', '￥'] {
+        assert!(is_fullwidth(ch));
+        assert_eq!(char_display_width(ch), 2.0);
+    }
+    let fullwidth = "ＡＢＣＤＥＦＧＨＩＪＫＬ";
+    assert_eq!(display_width(fullwidth), 24.0);
+    let fw_pieces = split_lyric_line(fullwidth, MAX_DISPLAY_UNITS, &[]);
+    assert!(fw_pieces.len() >= 2, "全角拉丁超宽应断行: {fw_pieces:?}");
+    for p in &fw_pieces {
+        assert!(display_width(&p.text) <= MAX_DISPLAY_UNITS + 0.001);
+    }
+
+    // 扩展汉字（Ext B / Ext C / Ext G / 兼容补充区）全部识别为 CJK 并按 2.0 计宽。
+    for ch in ['𠮷', '𪜀', '𰻞', '你'] {
+        assert!(is_cjk(ch), "扩展汉字应识别为 CJK: U+{:X}", ch as u32);
+        assert_eq!(char_display_width(ch), 2.0);
+    }
+    let ext_line = "𠮷𪜀𰻞𠮷𪜀𰻞𠮷𪜀𰻞𠮷𪜀𰻞";
+    assert_eq!(display_width(ext_line), 24.0);
+    let ext_pieces = split_lyric_line(ext_line, MAX_DISPLAY_UNITS, &[]);
+    assert!(ext_pieces.len() >= 2);
+    for p in &ext_pieces {
+        assert!(display_width(&p.text) <= MAX_DISPLAY_UNITS + 0.001);
+    }
+
+    // 组合音标（e + U+0301）与 ZWJ 复合表情（👨‍👩‍👧‍👦）按字素簇计宽且绝不被拆开。
+    let combining = "cafe\u{0301}";
+    assert_eq!(grapheme_display_width("e\u{0301}"), 1.0);
+    assert_eq!(display_width(combining), 4.0);
+    let long_comb = "cafe\u{0301}cafe\u{0301}cafe\u{0301}cafe\u{0301}cafe\u{0301}cafe\u{0301}";
+    let comb_pieces = split_lyric_line(long_comb, 10.0, &[]);
+    assert!(comb_pieces.len() >= 2);
+    for p in &comb_pieces {
+        assert!(!p.text.starts_with('\u{0301}'), "不得拆开组合字符: {comb_pieces:?}");
+    }
+
+    let zwj = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+    assert_eq!(grapheme_display_width(zwj), 2.0);
+    let emoji_line = format!("{zwj}{zwj}{zwj}{zwj}{zwj}{zwj}");
+    let emoji_pieces = split_lyric_line(&emoji_line, 6.0, &[]);
+    assert_eq!(emoji_pieces.len(), 2, "ZWJ 表情应按 3+3 完整切分: {emoji_pieces:?}");
+    for p in &emoji_pieces {
+        assert_eq!(p.text.matches(zwj).count(), 3, "不得拆断 ZWJ 序列: {p:?}");
+    }
+}
+
+#[test]
+fn measured_width_refinement_resplits_overflowing_segments_without_losing_verbatim_sweep() {
+    use crate::media::LyricWord;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    // 模拟极宽字形（每字实测 24 DIP）落在窄列（120 DIP，最多容 5 字），估算阶段未拆但实测必须再断行。
+    let mut m = Model::new();
+    let packet = serde_json::json!({
+        "main": "[1000,4000](1000,1000,0)WWWW (2000,1000,0)MMMM (3000,1000,0)WWWW (4000,1000,0)MMMM"
+    });
+    select_fixture(&mut m, "wide-verbatim", &packet.to_string());
+    let raw = build_segments(
+        m.lines(),
+        &m.media.lyric_end,
+        &m.media.translations,
+        |i| m.media.line_words(i),
+        m.media.backing_indices(),
+        false,
+        MAX_DISPLAY_UNITS,
+    );
+    let max_px = 120.0;
+    let measure = |s: &str| s.graphemes(true).count() as f32 * 24.0;
+    let refined = refine_segments_by_width(raw, max_px, measure);
+    assert!(refined.len() >= 4, "18 DIP 实测超宽时应继续拆分: {refined:?}");
+    for seg in &refined {
+        assert!(
+            measure(&seg.text) <= max_px + 0.001,
+            "二次断行后仍超宽: {:?}",
+            seg.text
+        );
+        assert!(!seg.words.is_empty(), "逐字时间轴应完整保留");
+    }
+    // 确认尾段（原句最后词 MMMM）未被省略且在 4.5s 仍有精确逐字扫光。
+    let last = refined.last().unwrap();
+    assert_eq!(last.text, "MMMM");
+    let span = last.verbatim_span(4.5).unwrap();
+    assert_eq!(span.utf16_start, 0);
+    assert!((span.frac - 0.5).abs() < 0.02);
+
+    // 同步测试超长无空格组合字符在极端窄宽下仍沿字素簇边界切分。
+    let words: Vec<LyricWord> = Vec::new();
+    let tight = build_segments(
+        &[(0.0, "e\u{0301}e\u{0301}e\u{0301}e\u{0301}e\u{0301}e\u{0301}".to_owned())],
+        &[6.0],
+        &[],
+        |_| &words,
+        &[],
+        false,
+        MAX_DISPLAY_UNITS,
+    );
+    let refined_tight = refine_segments_by_width(tight, 48.0, measure);
+    assert_eq!(refined_tight.len(), 3);
+    for seg in &refined_tight {
+        assert_eq!(seg.text, "e\u{0301}e\u{0301}");
+        assert!(measure(&seg.text) <= 48.0 + 0.001);
+    }
+}
+
+#[test]
+#[ignore = "需要 Windows 分层窗和 DirectWrite，始终隐藏"]
+fn fisheye_directwrite_narrow_column_resplits_wide_text_without_ellipsis() -> windows::core::Result<()> {
+    use super::render::FisheyeCanvas;
+
+    // 窄工作区（280 DIP -> max_text_width=202 DIP）中，16 个粗体 W 在 18 DIP 下仍超过列宽，必须按实测再断行。
+    let narrow_work = RECT {
+        left: 0,
+        top: 0,
+        right: 280,
+        bottom: 600,
+    };
+    let canvas = FisheyeCanvas::new(96, narrow_work)?;
+    let max_fit_w = (canvas.max_text_width - 2.0).max(1.0);
+    let mut m = Model::new();
+    m.media.lyrics = vec![(0.0, "WWWWWWWWWWWWWWWW".to_owned())];
+    m.media.lyric_end = vec![4.0];
+    m.media.lyrics_revision = 1;
+    let mut state = FisheyeState::default();
+    let snap = state.sync_measured(&m, Instant::now(), max_fit_w, |s| {
+        canvas.measure_min_font_width(s)
+    });
+    assert!(
+        snap.rows.len() >= 2,
+        "DirectWrite 实测超宽时应二次断行: rows={:?}, max_fit_w={max_fit_w}",
+        snap.rows
+    );
+    for row in &snap.rows {
+        let w = canvas.measure_min_font_width(&row.text);
+        assert!(
+            w <= max_fit_w + 0.5,
+            "二次断行后 DirectWrite 实测宽 {w} 不应超过 {max_fit_w}: {:?}",
+            row.text
+        );
+    }
+    Ok(())
 }
 
 #[test]

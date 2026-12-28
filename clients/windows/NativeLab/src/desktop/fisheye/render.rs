@@ -106,6 +106,7 @@ fn create_left_label(
 pub(crate) struct FisheyeCanvas {
     contours: crate::paint::Contours,
     factory: IDWriteFactory,
+    min_fmt: IDWriteTextFormat,
     target: ID2D1DCRenderTarget,
     buffer: Bitmap,
     icons: Vec<(ID2D1PathGeometry, f32)>,
@@ -127,6 +128,18 @@ impl FisheyeCanvas {
         let max_text_width = (width - LEFT_MARGIN - 54.0).max(160.0);
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let min_fmt = factory.CreateTextFormat(
+                w!("Microsoft YaHei UI"),
+                None,
+                DWRITE_FONT_WEIGHT_BOLD,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                MIN_FONT_SIZE,
+                w!("zh-CN"),
+            )?;
+            min_fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            min_fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            min_fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let target = d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
                 pixelFormat: D2D1_PIXEL_FORMAT {
@@ -149,6 +162,7 @@ impl FisheyeCanvas {
             Ok(Self {
                 contours: crate::paint::Contours::new(d2d),
                 factory,
+                min_fmt,
                 target,
                 buffer,
                 icons,
@@ -169,6 +183,35 @@ impl FisheyeCanvas {
     pub fn matches(&self, dpi: u32, work: RECT) -> bool {
         let (_, _, size) = window_dimensions(work, dpi);
         self.dpi == dpi && self.size == size
+    }
+
+    /// 测量文本在最低字号（18 DIP）下的真实无折行宽度，用于识别仍超宽片段并触发二次断行。
+    pub fn measure_min_font_width(&self, text: &str) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let units: Vec<u16> = text
+            .encode_utf16()
+            .map(|u| match u {
+                10..=13 | 0x85 | 0x2028 | 0x2029 => 32,
+                _ => u,
+            })
+            .collect();
+        unsafe {
+            let height = (MIN_FONT_SIZE * 1.55).ceil();
+            let Ok(layout) = self
+                .factory
+                .CreateTextLayout(&units, &self.min_fmt, 16384.0, height)
+            else {
+                return 0.0;
+            };
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            if layout.GetMetrics(&mut metrics).is_ok() {
+                metrics.widthIncludingTrailingWhitespace.max(metrics.width)
+            } else {
+                0.0
+            }
+        }
     }
 
     fn ensure_label(&mut self, revision: u64, index: usize, text: &str) -> Result<&LeftLabel> {

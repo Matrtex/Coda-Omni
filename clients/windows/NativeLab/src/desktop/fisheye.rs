@@ -28,7 +28,7 @@ use geometry::{
 };
 use render::FisheyeCanvas;
 use segment::MAX_DISPLAY_UNITS;
-use timeline::{active_segment_index, build_segments, Segment};
+use timeline::{active_segment_index, build_segments, refine_segments_by_width, Segment};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -143,16 +143,19 @@ impl Overlay {
             }
             self.fisheye.canvas = Some(FisheyeCanvas::new(dpi, work)?);
         }
-        let snap = self.fisheye.state.sync(m, Instant::now());
-        let (canvas_size, target) = {
+        let (snap, canvas_size, target) = {
             let canvas = self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?;
+            let max_fit_w = (canvas.max_text_width - 2.0).max(1.0);
+            let snap = self.fisheye.state.sync_measured(m, Instant::now(), max_fit_w, |s| {
+                canvas.measure_min_font_width(s)
+            });
             let target = match (snap.active_index, snap.active_span) {
                 (Some(idx), Some(span)) => {
                     canvas.pixel_progress_for_span(snap.revision, idx, &snap.active_text, span)?
                 }
                 _ => snap.active_progress,
             };
-            (canvas.size, target)
+            (snap, canvas.size, target)
         };
         let progress = next_progress(
             self.frame.progress,
@@ -286,6 +289,7 @@ struct CacheKey {
     show_lyrics: bool,
     line_count: usize,
     first_len: usize,
+    max_width_q: u32,
 }
 
 pub(super) struct FisheyeState {
@@ -320,24 +324,35 @@ impl FisheyeState {
         self.last_step = None;
     }
 
-    fn ensure_segments(&mut self, m: &Model) {
+    fn ensure_segments(
+        &mut self,
+        m: &Model,
+        max_fit_width: f32,
+        measure: impl FnMut(&str) -> f32,
+    ) {
         let lines = m.lines();
+        let max_width_q = if max_fit_width.is_finite() {
+            max_fit_width.max(0.0).round() as u32
+        } else {
+            u32::MAX
+        };
         let key = CacheKey {
             lyrics_revision: m.media.lyrics_revision,
             demo: m.demo(),
             show_lyrics: m.shell.prefs.show_lyrics,
             line_count: lines.len(),
             first_len: lines.first().map_or(0, |(_, t)| t.len()),
+            max_width_q,
         };
         if self.cache_key == Some(key) {
             return;
         }
         self.cache_key = Some(key);
         self.cache_rev = self.cache_rev.wrapping_add(1).max(1);
-        if m.demo() {
-            self.segments = build_segments(lines, &[], &[], |_| &[], &[], false, MAX_DISPLAY_UNITS);
+        let raw = if m.demo() {
+            build_segments(lines, &[], &[], |_| &[], &[], false, MAX_DISPLAY_UNITS)
         } else {
-            self.segments = build_segments(
+            build_segments(
                 lines,
                 &m.media.lyric_end,
                 &m.media.translations,
@@ -345,14 +360,31 @@ impl FisheyeState {
                 m.media.backing_indices(),
                 m.shell.prefs.show_lyrics,
                 MAX_DISPLAY_UNITS,
-            );
-        }
+            )
+        };
+        self.segments = if max_fit_width.is_finite() {
+            refine_segments_by_width(raw, max_fit_width, measure)
+        } else {
+            raw
+        };
         self.active_index = None;
     }
 
     /// 同步播放时间轴、推进弹性切行弹簧并生成可见窗口快照；静息后自动收敛 `animating == false`。
+    #[cfg(test)]
     pub(super) fn sync(&mut self, m: &Model, now: Instant) -> FisheyeSnapshot {
-        self.ensure_segments(m);
+        self.sync_measured(m, now, f32::INFINITY, |_| 0.0)
+    }
+
+    /// 带真实最低字号测宽回调的同步入口，确保实测超宽片段提前二次断行且缓存复用。
+    pub(super) fn sync_measured(
+        &mut self,
+        m: &Model,
+        now: Instant,
+        max_fit_width: f32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> FisheyeSnapshot {
+        self.ensure_segments(m, max_fit_width, measure);
         if self.segments.is_empty() {
             self.active_index = None;
             self.scroll.snap(0.0);

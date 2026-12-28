@@ -85,6 +85,7 @@ fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
     take(&map, "exit", &mut prefs.exit);
     take(&map, "pinned", &mut prefs.pinned);
     take(&map, "desktop", &mut prefs.desktop);
+    take(&map, "desktop_style", &mut prefs.desktop_style);
     take(&map, "hotkeys", &mut prefs.hotkeys);
     take(&map, "seconds", &mut prefs.seconds);
     take(&map, "platform_qualities", &mut prefs.platform_qualities);
@@ -212,5 +213,35 @@ mod tests {
         let low = parse_preferences_tolerant(br#"{"offset": -500, "seconds": 12.5}"#);
         assert_eq!(low.offset, -120);
         assert_eq!(low.seconds, 12.5);
+    }
+
+    #[test]
+    fn tolerant_preferences_preserves_or_falls_back_desktop_style_on_mixed_corruption() {
+        use crate::shell::DesktopLyricsStyle;
+
+        // 其他字段损坏时，有效的 desktop_style 必须被逐字段回退路径完整保留。
+        let mixed_valid_style = br#"{
+            "desktop": true,
+            "desktop_style": "left_fisheye",
+            "tray": "not_a_bool",
+            "favorites_sort": "future_mode"
+        }"#;
+        let parsed = parse_preferences_tolerant(mixed_valid_style);
+        assert!(parsed.desktop);
+        assert_eq!(parsed.desktop_style, DesktopLyricsStyle::LeftFisheye);
+        assert!(!parsed.tray);
+
+        // desktop_style 本身损坏时安全回退 Classic，且不影响其他合法字段。
+        let corrupted_style = br#"{
+            "dark": false,
+            "desktop": true,
+            "desktop_style": "nonexistent_style",
+            "source": "itunes"
+        }"#;
+        let fallback = parse_preferences_tolerant(corrupted_style);
+        assert!(!fallback.dark);
+        assert!(fallback.desktop);
+        assert_eq!(fallback.source, "itunes");
+        assert_eq!(fallback.desktop_style, DesktopLyricsStyle::Classic);
     }
 }

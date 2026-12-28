@@ -1,4 +1,6 @@
-// 左侧鱼眼智能分词词典与字符分类规则（标点禁则、中文常见短语与视觉宽度估算）。
+// 左侧鱼眼智能分词词典与字符分类规则（全角字符、扩展汉字、字素簇视觉宽度与标点禁则）。
+
+use unicode_segmentation::UnicodeSegmentation;
 
 /// 常见双字/三字中文歌词短语表（避免断行时从词中间拆开）。
 const COMMON_CJK_PHRASES: &[&str] = &[
@@ -42,17 +44,28 @@ pub(super) fn is_common_cjk_phrase(s: &str) -> bool {
     COMMON_CJK_PHRASES.contains(&s)
 }
 
+/// 识别中日韩汉字（含扩展 A–I、兼容表意与补充区）、假名、注音与谚文。
 pub fn is_cjk(ch: char) -> bool {
     let cp = ch as u32;
     matches!(
         cp,
-        0x3040..=0x30FF
+        0x1100..=0x11FF
+            | 0x2E80..=0x2FDF
+            | 0x3040..=0x33FF
             | 0x3400..=0x4DBF
             | 0x4E00..=0x9FFF
-            | 0xAC00..=0xD7AF
+            | 0xA960..=0xA97F
+            | 0xAC00..=0xD7FF
             | 0xF900..=0xFAFF
-            | 0x20000..=0x2A6DF
+            | 0x20000..=0x2EBEF
+            | 0x2F800..=0x2FA1F
+            | 0x30000..=0x323AF
     )
+}
+
+/// 识别全角拉丁字母、全角数字与全角符号（按宽字符 2.0 计宽）。
+pub fn is_fullwidth(ch: char) -> bool {
+    matches!(ch as u32, 0xFF01..=0xFF60 | 0xFFE0..=0xFFE6)
 }
 
 pub(super) fn is_wide_punct(ch: char) -> bool {
@@ -92,15 +105,43 @@ pub(super) fn is_word_joiner(ch: char) -> bool {
     matches!(ch, '\'' | '’' | '-' | '.')
 }
 
+fn is_zero_width_or_combining(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x200B..=0x200D
+            | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+            | 0xFEFF
+            | 0xE0100..=0xE01EF
+    )
+}
+
+fn is_emoji_codepoint(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x231A..=0x231B
+            | 0x23E9..=0x23FA
+            | 0x2600..=0x27BF
+            | 0x1F1E6..=0x1F1FF
+            | 0x1F300..=0x1FAFF
+    )
+}
+
 /// 估算单字符在左侧鱼眼列中的视觉显示宽度单位。
 pub fn char_display_width(ch: char) -> f32 {
-    if matches!(ch, '\u{200b}' | '\u{feff}' | '\u{200d}') {
+    if is_zero_width_or_combining(ch) {
         return 0.0;
     }
     if ch.is_whitespace() {
         return if ch == '　' { 2.0 } else { 0.65 };
     }
-    if is_cjk(ch) || is_wide_punct(ch) || (ch as u32) >= 0x1F300 {
+    if is_cjk(ch) || is_fullwidth(ch) || is_wide_punct(ch) || is_emoji_codepoint(ch) {
         return 2.0;
     }
     if ch.is_ascii_uppercase() || matches!(ch, 'W' | 'M' | '@' | '#' | '%' | '&') {
@@ -109,8 +150,23 @@ pub fn char_display_width(ch: char) -> f32 {
     1.0
 }
 
-/// 计算字符串的总视觉显示宽度单位。
-#[cfg(test)]
+/// 估算单个字素簇的视觉显示宽度：ZWJ 复合表情与国旗按单宽字 2.0 计，组合音标不重复累加。
+pub fn grapheme_display_width(grapheme: &str) -> f32 {
+    if grapheme.is_empty() {
+        return 0.0;
+    }
+    let has_zwj = grapheme.contains('\u{200d}');
+    let has_emoji_vs = grapheme.contains('\u{fe0f}');
+    if has_zwj || has_emoji_vs || grapheme.chars().any(is_emoji_codepoint) {
+        return 2.0;
+    }
+    grapheme
+        .chars()
+        .find(|&c| !is_zero_width_or_combining(c))
+        .map_or(0.0, char_display_width)
+}
+
+/// 按字素簇计算字符串的总视觉显示宽度单位。
 pub fn display_width(text: &str) -> f32 {
-    text.chars().map(char_display_width).sum()
+    text.graphemes(true).map(grapheme_display_width).sum()
 }
