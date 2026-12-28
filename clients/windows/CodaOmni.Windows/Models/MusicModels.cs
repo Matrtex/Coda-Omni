@@ -97,12 +97,18 @@ public sealed class SongItem : INotifyPropertyChanged
     [JsonPropertyName("localLrcPath")]
     public string? LocalLrcPath { get; set; }
 
+    [JsonPropertyName("kind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Kind { get; set; }
+
     [JsonPropertyName("data")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? ExtraData { get; set; }
 
     [JsonIgnore]
-    public string SongKey => $"{SourceId}:{Id}";
+    public string SongKey => string.Equals(Kind, "cloud", StringComparison.OrdinalIgnoreCase)
+        ? $"{SourceId}:cloud:{Id}"
+        : $"{SourceId}:{Id}";
 
     [JsonIgnore]
     public string DurationLabel => FormatHelpers.FormatDuration(DurationMs);

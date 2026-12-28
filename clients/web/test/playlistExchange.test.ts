@@ -1,4 +1,4 @@
-// Web 端歌单 JSON 导出文件名清洗与跨端统一协议集成单测。
+// Web 端歌单 JSON 导出文件名清洗、严格 UTF-8 解码与跨端统一协议集成单测。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  PLAYLIST_EXCHANGE_MAX_BYTES,
   decodePlaylistExchange,
   encodeAllPlaylistsExchange,
   encodeSinglePlaylistExchange,
@@ -31,7 +32,12 @@ test('Web 歌单文件名清洗剥离非法路径字符并保留安全后缀', (
   assert.equal(buildPlaylistJsonFilename('   '), 'coda-playlist.json');
 });
 
-test('Web 端可无损读写统一 v1 单歌单与全部歌单并兼容旧格式冲突合并', () => {
+test('Web 端严格 UTF-8 解码拒绝非法字节序列', () => {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  assert.throws(() => decoder.decode(new Uint8Array([0xff, 0xfe, 0x7b, 0x7d])));
+});
+
+test('Web 端可无损读写统一 v1 单/全量歌单、cloud+大整数与重命名删歌删单', () => {
   const v1Single = fs.readFileSync(path.join(FIXTURES_DIR, 'v1-single-mixed.json'), 'utf-8');
   const legacyWeb = fs.readFileSync(path.join(FIXTURES_DIR, 'legacy-web-local-playlists.json'), 'utf-8');
   const base = decodePlaylistExchange(v1Single);
@@ -45,9 +51,33 @@ test('Web 端可无损读写统一 v1 单歌单与全部歌单并兼容旧格式
     ['source-alpha:1001', 'source-beta:1001', 'local:local-track-7', 'source-delta:3003']
   );
 
-  const singleJson = encodeSinglePlaylistExchange(merged.playlists[0]!, 1735349000000);
+  // 重命名、移除曲目、删除歌单回归
+  const renamed = {
+    ...merged.playlists[0]!,
+    title: '夜航重命名',
+    songs: merged.playlists[0]!.songs.filter((s) => getSongKey(s) !== 'source-beta:1001'),
+  };
+  const singleJson = encodeSinglePlaylistExchange(renamed, 1735349000000);
   assert.equal(JSON.parse(singleJson).kind, 'playlist');
-  const allJson = encodeAllPlaylistsExchange(merged.playlists, 1735349000000);
-  assert.equal(JSON.parse(allJson).kind, 'playlists');
-  assert.deepEqual(decodePlaylistExchange(allJson), decodePlaylistExchange(singleJson));
+  const decodedRenamed = decodePlaylistExchange(singleJson);
+  assert.equal(decodedRenamed[0]!.title, '夜航重命名');
+  assert.equal(decodedRenamed[0]!.songs.length, 3);
+
+  const emptyAllJson = encodeAllPlaylistsExchange([], 1735349000000);
+  assert.deepEqual(decodePlaylistExchange(emptyAllJson), []);
+
+  // cloud + 大整数 ID 同源共存
+  const cloudRaw = fs.readFileSync(path.join(FIXTURES_DIR, 'v1-cloud-bigint-edge.json'), 'utf-8');
+  const cloudLists = decodePlaylistExchange(cloudRaw);
+  assert.equal(cloudLists[0]!.songs.length, 3);
+  assert.equal(cloudLists[0]!.songs[1]!.kind, 'cloud');
+  assert.equal(cloudLists[0]!.songs[2]!.id, '18446744073709551615');
+
+  // 16 MiB 边界校验
+  const prefix =
+    '{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","playlists":[{"id":"p","title":"big","description":"';
+  const suffix = '","songs":[]}]}';
+  const exactPad = PLAYLIST_EXCHANGE_MAX_BYTES - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
+  assert.equal(decodePlaylistExchange(prefix + 'a'.repeat(exactPad) + suffix).length, 1);
+  assert.throws(() => decodePlaylistExchange(prefix + 'a'.repeat(exactPad + 1) + suffix));
 });

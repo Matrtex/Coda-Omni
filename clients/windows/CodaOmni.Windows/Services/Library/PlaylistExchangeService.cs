@@ -1,7 +1,6 @@
 // 全端统一版本化歌单 JSON（v1）编解码、旧格式兼容、冲突合并与坏文件/敏感信息保护服务。
 
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CodaOmni.Windows.Models;
@@ -19,110 +18,17 @@ public static class PlaylistExchangeService
 {
     public const string SchemaId = "coda-omni.playlist-exchange";
     public const int SchemaVersion = 1;
-    public const int MaxBytes = 16 * 1024 * 1024;
-    public const int MaxDepth = 64;
+    public const int MaxBytes = PlaylistSanitizeHelper.MaxBytes;
+    public const int MaxDepth = PlaylistSanitizeHelper.MaxDepth;
 
-    private static readonly HashSet<string> SensitiveKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "cookie", "cookies", "setcookie", "authorization", "auth", "bearer", "credential",
-        "credentials", "password", "passwd", "secret", "session", "sessionid", "headers",
-        "ticket", "token", "accesstoken", "refreshtoken", "authtoken", "csrftoken", "apikey",
-        "privatekey", "proxypassword", "proxyusername", "url", "audiourl", "streamurl",
-        "playurl", "proxiedurl", "audio", "audiodata", "audiobase64", "blob", "bytes",
-        "encryption", "localpath", "localuri", "locallrcpath", "filepath", "path"
-    };
-
-    private static string NormalizeKey(string key) =>
-        new(key.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
-
-    private static bool IsSensitiveKey(string key)
-    {
-        var norm = NormalizeKey(key);
-        return SensitiveKeys.Contains(norm)
-            || norm.EndsWith("cookie", StringComparison.Ordinal)
-            || norm.EndsWith("cookies", StringComparison.Ordinal)
-            || norm.EndsWith("password", StringComparison.Ordinal)
-            || norm.EndsWith("secret", StringComparison.Ordinal)
-            || norm.EndsWith("accesstoken", StringComparison.Ordinal)
-            || norm.EndsWith("refreshtoken", StringComparison.Ordinal);
-    }
-
-    private static bool IsSensitiveValue(string value)
-    {
-        var lower = value.ToLowerInvariant();
-        return lower.Contains("bearer ", StringComparison.Ordinal)
-            || lower.Contains("ticket=", StringComparison.Ordinal)
-            || lower.Contains("cookie=", StringComparison.Ordinal)
-            || lower.Contains("access_token=", StringComparison.Ordinal)
-            || lower.Contains("authorization=", StringComparison.Ordinal)
-            || lower.StartsWith("data:audio/", StringComparison.Ordinal)
-            || lower.StartsWith("file://", StringComparison.Ordinal)
-            || lower.StartsWith("content://", StringComparison.Ordinal);
-    }
-
-    private static string CleanText(string? raw, int maxChars)
-    {
-        if (string.IsNullOrEmpty(raw)) return string.Empty;
-        var sb = new StringBuilder(Math.Min(raw.Length, maxChars));
-        foreach (var ch in raw)
-        {
-            if (sb.Length >= maxChars) break;
-            if (!char.IsControl(ch)) sb.Append(ch);
-        }
-        return sb.ToString().Trim();
-    }
-
-    public static string? SanitizeCoverUrl(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        var trimmed = raw.Trim();
-        if (trimmed.Length > 2048 || trimmed.Contains('\\') || trimmed.Any(char.IsControl) || IsSensitiveValue(trimmed))
-            return null;
-        return trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            ? trimmed
-            : null;
-    }
-
-    private static JsonNode? SanitizeNode(JsonNode? node, int depth)
-    {
-        if (node is null || depth > 12) return null;
-        if (node is JsonValue val)
-        {
-            if (val.TryGetValue<string>(out var s))
-                return s.Length <= 4096 && !IsSensitiveValue(s) ? JsonValue.Create(s) : null;
-            return val.DeepClone();
-        }
-        if (node is JsonArray arr)
-        {
-            var next = new JsonArray();
-            foreach (var item in arr)
-            {
-                var cleaned = SanitizeNode(item, depth + 1);
-                if (cleaned is not null) next.Add(cleaned);
-            }
-            return next;
-        }
-        if (node is JsonObject obj)
-        {
-            var next = new JsonObject();
-            foreach (var (k, v) in obj)
-            {
-                if (IsSensitiveKey(k)) continue;
-                var cleaned = SanitizeNode(v, depth + 1);
-                if (cleaned is not null) next[k] = cleaned;
-            }
-            return next;
-        }
-        return null;
-    }
+    public static string? SanitizeCoverUrl(string? raw) => PlaylistSanitizeHelper.SanitizeCoverUrl(raw);
 
     private static JsonObject? SanitizeExtraData(JsonElement? element)
     {
         if (element is not { ValueKind: JsonValueKind.Object } el) return null;
         var node = JsonNode.Parse(el.GetRawText()) as JsonObject;
         if (node is null) return null;
-        var cleaned = SanitizeNode(node, 0) as JsonObject;
+        var cleaned = PlaylistSanitizeHelper.SanitizeNode(node, 0) as JsonObject;
         return cleaned is { Count: > 0 } ? cleaned : null;
     }
 
@@ -138,6 +44,20 @@ public static class PlaylistExchangeService
         return result;
     }
 
+    private static bool TryGetStrictInt64(JsonNode? node, out long value)
+    {
+        value = 0;
+        if (node is not JsonValue v) return false;
+        if (v.TryGetValue<bool>(out _)) return false;
+        if (v.TryGetValue<long>(out value)) return true;
+        if (v.TryGetValue<int>(out var i))
+        {
+            value = i;
+            return true;
+        }
+        return false;
+    }
+
     private static string ReadIdentity(JsonObject obj, string key, int maxLen)
     {
         if (!obj.TryGetPropertyValue(key, out var node) || node is null)
@@ -145,7 +65,7 @@ public static class PlaylistExchangeService
         string text;
         if (node is JsonValue v && v.TryGetValue<string>(out var s))
             text = s.Trim();
-        else if (node is JsonValue n && n.TryGetValue<long>(out var num))
+        else if (TryGetStrictInt64(node, out var num))
             text = num.ToString();
         else
             throw new InvalidDataException($"非法标识字段类型: {key}");
@@ -155,31 +75,11 @@ public static class PlaylistExchangeService
         return text;
     }
 
-    private static string CheckRawLimits(string raw)
+    private static string NormalizeKind(string? rawKind, string sourceId)
     {
-        if (Encoding.UTF8.GetByteCount(raw) > MaxBytes)
-            throw new InvalidDataException("歌单 JSON 文件超过 16 MB 限制");
-        var stripped = raw.Length > 0 && raw[0] == '\uFEFF' ? raw[1..] : raw;
-        var depth = 0;
-        var quoted = false;
-        var escaped = false;
-        foreach (var ch in stripped)
-        {
-            if (escaped) { escaped = false; continue; }
-            if (quoted && ch == '\\') { escaped = true; continue; }
-            if (ch == '"') { quoted = !quoted; continue; }
-            if (quoted) continue;
-            if (ch is '{' or '[')
-            {
-                if (++depth > MaxDepth) throw new InvalidDataException("JSON 嵌套深度超过安全上限");
-            }
-            else if (ch is '}' or ']')
-            {
-                if (--depth < 0) throw new InvalidDataException("JSON 括号不匹配");
-            }
-        }
-        if (depth != 0 || quoted) throw new InvalidDataException("JSON 结构不完整");
-        return stripped;
+        var lower = rawKind?.Trim().ToLowerInvariant();
+        if (lower is "song" or "cloud" or "local") return lower;
+        return string.Equals(sourceId, "local", StringComparison.OrdinalIgnoreCase) ? "local" : "song";
     }
 
     private static List<SongItem> DedupeSongs(IEnumerable<SongItem> songs)
@@ -195,10 +95,10 @@ public static class PlaylistExchangeService
 
     private static JsonObject ToPortableSong(SongItem song)
     {
-        var id = CleanText(song.Id, 512);
-        var sourceId = CleanText(song.SourceId, 128);
+        var id = PlaylistSanitizeHelper.CleanText(song.Id, 512);
+        var sourceId = PlaylistSanitizeHelper.CleanText(song.SourceId, 128);
         if (string.IsNullOrEmpty(sourceId)) sourceId = "local";
-        var title = CleanText(song.Title, 512);
+        var title = PlaylistSanitizeHelper.CleanText(song.Title, 512);
         if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(title))
             throw new InvalidDataException("导出曲目缺少 id 或 title");
 
@@ -208,7 +108,7 @@ public static class PlaylistExchangeService
             ["sourceId"] = sourceId,
             ["title"] = title,
         };
-        var artistText = CleanText(song.ArtistText, 512);
+        var artistText = PlaylistSanitizeHelper.CleanText(song.ArtistText, 512);
         if (!string.IsNullOrEmpty(artistText) && artistText != "未知歌手")
         {
             var parts = artistText.Split('/', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -217,25 +117,25 @@ public static class PlaylistExchangeService
             {
                 var a = new JsonObject { ["name"] = parts[i] };
                 if (parts.Length == 1 && !string.IsNullOrWhiteSpace(song.ArtistId))
-                    a["id"] = CleanText(song.ArtistId, 256);
+                    a["id"] = PlaylistSanitizeHelper.CleanText(song.ArtistId, 256);
                 artists.Add(a);
             }
             if (artists.Count > 0) obj["artists"] = artists;
             obj["artistText"] = artistText;
         }
-        var albumName = CleanText(song.AlbumName, 512);
+        var albumName = PlaylistSanitizeHelper.CleanText(song.AlbumName, 512);
         if (!string.IsNullOrEmpty(albumName))
         {
             var albumObj = new JsonObject { ["name"] = albumName };
             if (!string.IsNullOrWhiteSpace(song.AlbumId))
-                albumObj["id"] = CleanText(song.AlbumId, 256);
+                albumObj["id"] = PlaylistSanitizeHelper.CleanText(song.AlbumId, 256);
             obj["album"] = albumObj;
             obj["albumName"] = albumName;
         }
         if (song.DurationMs > 0) obj["durationMs"] = song.DurationMs;
-        var cover = SanitizeCoverUrl(song.CoverUrl);
+        var cover = PlaylistSanitizeHelper.SanitizeCoverUrl(song.CoverUrl);
         if (cover is not null) obj["coverUrl"] = cover;
-        obj["kind"] = string.Equals(sourceId, "local", StringComparison.OrdinalIgnoreCase) ? "local" : "song";
+        obj["kind"] = NormalizeKind(song.Kind, sourceId);
         var extra = SanitizeExtraData(song.ExtraData);
         if (extra is not null) obj["data"] = extra;
         return obj;
@@ -243,9 +143,9 @@ public static class PlaylistExchangeService
 
     private static JsonObject ToPortablePlaylist(UserPlaylistItem pl, long nowMs)
     {
-        var title = CleanText(pl.Name, 100);
+        var title = PlaylistSanitizeHelper.CleanText(pl.Name, 100);
         if (string.IsNullOrEmpty(title)) throw new InvalidDataException("歌单标题不能为空");
-        var id = CleanText(pl.Id, 256);
+        var id = PlaylistSanitizeHelper.CleanText(pl.Id, 256);
         if (string.IsNullOrEmpty(id)) id = $"wpf-pl-{Guid.NewGuid():N}";
         var songsArr = new JsonArray();
         foreach (var song in DedupeSongs(pl.Songs)) songsArr.Add(ToPortableSong(song));
@@ -257,9 +157,9 @@ public static class PlaylistExchangeService
             ["updatedAt"] = nowMs,
             ["songs"] = songsArr,
         };
-        var desc = CleanText(pl.Copywriter, 2000);
+        var desc = PlaylistSanitizeHelper.CleanText(pl.Copywriter, 2000);
         if (!string.IsNullOrEmpty(desc)) obj["description"] = desc;
-        var cover = SanitizeCoverUrl(pl.CoverUrl);
+        var cover = PlaylistSanitizeHelper.SanitizeCoverUrl(pl.CoverUrl);
         if (cover is not null) obj["coverUrl"] = cover;
         return obj;
     }
@@ -302,11 +202,11 @@ public static class PlaylistExchangeService
         var id = ReadIdentity(obj, "id", 512);
         if (obj["title"] is not JsonValue tv || !tv.TryGetValue<string>(out var rawTitle))
             throw new InvalidDataException("曲目缺少标题");
-        var title = CleanText(rawTitle, 512);
+        var title = PlaylistSanitizeHelper.CleanText(rawTitle, 512);
         if (string.IsNullOrEmpty(title)) throw new InvalidDataException("曲目标题不能为空");
 
         string? artistId = obj["artistId"] is JsonValue aidv && aidv.TryGetValue<string>(out var aids)
-            ? CleanText(aids, 256) : null;
+            ? PlaylistSanitizeHelper.CleanText(aids, 256) : null;
         var artistNames = new List<string>();
         if (obj["artists"] is JsonArray artistsArr)
         {
@@ -314,7 +214,7 @@ public static class PlaylistExchangeService
             {
                 if (item is JsonValue sv && sv.TryGetValue<string>(out var s))
                 {
-                    var n = CleanText(s, 256);
+                    var n = PlaylistSanitizeHelper.CleanText(s, 256);
                     if (!string.IsNullOrEmpty(n)) artistNames.Add(n);
                 }
                 else if (item is JsonObject ao)
@@ -322,38 +222,38 @@ public static class PlaylistExchangeService
                     var na = NormalizeKeys(ao);
                     if (na["name"] is JsonValue nv && nv.TryGetValue<string>(out var ns))
                     {
-                        var n = CleanText(ns, 256);
+                        var n = PlaylistSanitizeHelper.CleanText(ns, 256);
                         if (!string.IsNullOrEmpty(n)) artistNames.Add(n);
                     }
                     if (string.IsNullOrEmpty(artistId) && na["id"] is JsonValue iv && iv.TryGetValue<string>(out var isid))
-                        artistId = CleanText(isid, 256);
+                        artistId = PlaylistSanitizeHelper.CleanText(isid, 256);
                 }
             }
         }
         else if (obj["artists"] is JsonValue asv && asv.TryGetValue<string>(out var asText))
         {
-            var n = CleanText(asText, 256);
+            var n = PlaylistSanitizeHelper.CleanText(asText, 256);
             if (!string.IsNullOrEmpty(n)) artistNames.Add(n);
         }
         var artistText = obj["artistText"] is JsonValue atv && atv.TryGetValue<string>(out var ats)
-            ? CleanText(ats, 512)
-            : (obj["artist"] is JsonValue av && av.TryGetValue<string>(out var astr) ? CleanText(astr, 512) : string.Empty);
+            ? PlaylistSanitizeHelper.CleanText(ats, 512)
+            : (obj["artist"] is JsonValue av && av.TryGetValue<string>(out var astr) ? PlaylistSanitizeHelper.CleanText(astr, 512) : string.Empty);
         if (string.IsNullOrEmpty(artistText))
             artistText = artistNames.Count > 0 ? string.Join(" / ", artistNames) : "未知歌手";
 
         var albumName = obj["albumName"] is JsonValue alv && alv.TryGetValue<string>(out var alns)
-            ? CleanText(alns, 512) : string.Empty;
+            ? PlaylistSanitizeHelper.CleanText(alns, 512) : string.Empty;
         string? albumId = obj["albumId"] is JsonValue alidv && alidv.TryGetValue<string>(out var alids)
-            ? CleanText(alids, 256) : null;
+            ? PlaylistSanitizeHelper.CleanText(alids, 256) : null;
         if (obj["album"] is JsonValue alsv && alsv.TryGetValue<string>(out var alstr) && string.IsNullOrEmpty(albumName))
-            albumName = CleanText(alstr, 512);
+            albumName = PlaylistSanitizeHelper.CleanText(alstr, 512);
         else if (obj["album"] is JsonObject alo)
         {
             var nal = NormalizeKeys(alo);
             if (string.IsNullOrEmpty(albumName) && nal["name"] is JsonValue nv && nv.TryGetValue<string>(out var ns))
-                albumName = CleanText(ns, 512);
+                albumName = PlaylistSanitizeHelper.CleanText(ns, 512);
             if (string.IsNullOrEmpty(albumId) && nal["id"] is JsonValue iv && iv.TryGetValue<string>(out var isid))
-                albumId = CleanText(isid, 256);
+                albumId = PlaylistSanitizeHelper.CleanText(isid, 256);
         }
 
         long durationMs = 0;
@@ -361,12 +261,16 @@ public static class PlaylistExchangeService
             durationMs = (long)Math.Round(d);
 
         var coverUrl = obj["coverUrl"] is JsonValue cv && cv.TryGetValue<string>(out var cs)
-            ? SanitizeCoverUrl(cs) : null;
+            ? PlaylistSanitizeHelper.SanitizeCoverUrl(cs) : null;
+
+        var rawKind = obj["kind"] is JsonValue kv && kv.TryGetValue<string>(out var ks) ? ks : null;
+        var kind = NormalizeKind(rawKind, sourceId);
 
         JsonElement? extraData = null;
-        if (obj["data"] is JsonObject dataObj)
+        var rawDataNode = obj["data"] ?? obj["extra"];
+        if (rawDataNode is JsonObject dataObj)
         {
-            var sanitized = SanitizeNode(dataObj, 0) as JsonObject;
+            var sanitized = PlaylistSanitizeHelper.SanitizeNode(dataObj, 0) as JsonObject;
             if (sanitized is { Count: > 0 })
             {
                 using var doc = JsonDocument.Parse(sanitized.ToJsonString());
@@ -385,6 +289,7 @@ public static class PlaylistExchangeService
             AlbumId = string.IsNullOrEmpty(albumId) ? null : albumId,
             DurationMs = durationMs,
             CoverUrl = coverUrl,
+            Kind = kind,
             LocalPath = null,
             LocalLrcPath = null,
             ExtraData = extraData,
@@ -431,9 +336,9 @@ public static class PlaylistExchangeService
                 ? ReadIdentity(obj, "id", 256)
                 : $"wpf-import-{Guid.NewGuid():N}";
             var desc = obj["description"] is JsonValue dv && dv.TryGetValue<string>(out var ds)
-                ? CleanText(ds, 2000) : string.Empty;
+                ? PlaylistSanitizeHelper.CleanText(ds, 2000) : string.Empty;
             var cover = obj["coverUrl"] is JsonValue cv && cv.TryGetValue<string>(out var cs)
-                ? SanitizeCoverUrl(cs) : null;
+                ? PlaylistSanitizeHelper.SanitizeCoverUrl(cs) : null;
             parsed.Add(new UserPlaylistItem
             {
                 Id = id,
@@ -452,8 +357,9 @@ public static class PlaylistExchangeService
 
     public static List<UserPlaylistItem> Decode(string raw)
     {
-        var stripped = CheckRawLimits(raw);
-        using var doc = JsonDocument.Parse(stripped, new JsonDocumentOptions { MaxDepth = MaxDepth });
+        var stripped = PlaylistSanitizeHelper.CheckRawLimits(raw);
+        var quoted = PlaylistSanitizeHelper.QuoteLargeIntegerIdFields(stripped);
+        using var doc = JsonDocument.Parse(quoted, new JsonDocumentOptions { MaxDepth = MaxDepth });
         var root = JsonNode.Parse(doc.RootElement.GetRawText())
             ?? throw new InvalidDataException("需要歌单或歌曲 JSON 对象/数组");
 
@@ -461,27 +367,34 @@ public static class PlaylistExchangeService
         if (root is not JsonObject map) throw new InvalidDataException("需要歌单或歌曲 JSON 对象/数组");
         var obj = NormalizeKeys(map);
 
-        if (obj.TryGetPropertyValue("schema", out var schemaNode))
+        var hasVersionMarker = obj.ContainsKey("schema")
+            || obj.ContainsKey("schemaVersion")
+            || obj.ContainsKey("formatVersion")
+            || obj.ContainsKey("protocolVersion");
+        if (hasVersionMarker)
         {
-            if (schemaNode is not JsonValue sv || !sv.TryGetValue<string>(out var sid) || sid != SchemaId)
+            if (obj.ContainsKey("formatVersion") || obj.ContainsKey("protocolVersion"))
+                throw new InvalidDataException("不支持的歌单协议版本标记");
+            if (obj["schema"] is not JsonValue sv || !sv.TryGetValue<string>(out var sid) || sid != SchemaId)
                 throw new InvalidDataException("不支持的歌单协议 schema");
-            if (obj["schemaVersion"] is not JsonValue vv || !vv.TryGetValue<int>(out var ver) || ver != SchemaVersion)
+            if (!TryGetStrictInt64(obj["schemaVersion"], out var ver) || ver != SchemaVersion)
                 throw new InvalidDataException("不支持的歌单协议版本");
-            string? kind = null;
-            if (obj.TryGetPropertyValue("kind", out var kn) && kn is not null)
-            {
-                if (kn is not JsonValue kv || !kv.TryGetValue<string>(out kind) || kind is not ("playlist" or "playlists"))
-                    throw new InvalidDataException("不支持的歌单导出类型");
-            }
-            if (obj["playlists"] is JsonArray lists)
-            {
-                if (kind == "playlist" && lists.Count != 1)
-                    throw new InvalidDataException("单歌单导出文件必须仅包含 1 个歌单");
-                return ParsePlaylistArray(lists);
-            }
-            if (kind == "playlist" && obj["playlist"] is JsonObject single)
-                return ParsePlaylistArray(new JsonArray(single.DeepClone()));
-            throw new InvalidDataException("统一歌单 JSON 缺少有效的 playlists 数组");
+            if (obj["kind"] is not JsonValue kv || !kv.TryGetValue<string>(out var kind) || kind is not ("playlist" or "playlists"))
+                throw new InvalidDataException("统一歌单 JSON 缺少或包含非法根 kind");
+            if (obj.ContainsKey("exportedAt") && (!TryGetStrictInt64(obj["exportedAt"], out var exportedAt) || exportedAt < 0))
+                throw new InvalidDataException("统一歌单 JSON 包含非法 exportedAt");
+            if (obj["playlists"] is not JsonArray lists)
+                throw new InvalidDataException("统一歌单 JSON 缺少有效的 playlists 数组");
+            if (kind == "playlist" && lists.Count != 1)
+                throw new InvalidDataException("单歌单导出文件必须仅包含 1 个歌单");
+            return ParsePlaylistArray(lists);
+        }
+
+        if (obj.ContainsKey("version"))
+        {
+            if (!TryGetStrictInt64(obj["version"], out var snapVer) || snapVer != 1 || obj["playlists"] is not JsonArray snapLists)
+                throw new InvalidDataException("不支持的快照版本");
+            return ParsePlaylistArray(snapLists);
         }
 
         if (obj["localPlaylists"] is JsonArray localLists) return ParsePlaylistArray(localLists);
@@ -495,17 +408,21 @@ public static class PlaylistExchangeService
         IEnumerable<UserPlaylistItem> existing,
         IEnumerable<UserPlaylistItem> incoming)
     {
-        var result = existing.Select(p => new UserPlaylistItem
+        var result = existing.Select(p =>
         {
-            Id = p.Id,
-            SourceId = "local",
-            SourceName = string.IsNullOrWhiteSpace(p.SourceName) ? "本地歌单" : p.SourceName,
-            Name = p.Name,
-            Copywriter = p.Copywriter,
-            CoverUrl = p.CoverUrl,
-            IsCloud = false,
-            Songs = DedupeSongs(p.Songs),
-            TrackCount = p.Songs.Count,
+            var deduped = DedupeSongs(p.Songs);
+            return new UserPlaylistItem
+            {
+                Id = p.Id,
+                SourceId = "local",
+                SourceName = string.IsNullOrWhiteSpace(p.SourceName) ? "本地歌单" : p.SourceName,
+                Name = p.Name,
+                Copywriter = p.Copywriter,
+                CoverUrl = p.CoverUrl,
+                IsCloud = false,
+                Songs = deduped,
+                TrackCount = deduped.Count,
+            };
         }).ToList();
 
         var addedPlaylists = 0;

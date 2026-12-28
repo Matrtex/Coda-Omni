@@ -8,6 +8,7 @@ import {
   checkPlaylistRawLimits,
   cleanText,
   hasControlChars,
+  quoteLargeIntegerIdFields,
   sanitizePortableCoverUrl,
   sanitizePortableData,
 } from './playlist-sanitize.js';
@@ -78,7 +79,7 @@ function readIdentity(obj: Record<string, unknown>, key: string, maxLen: number)
   let text = '';
   if (typeof value === 'string') {
     text = value.trim();
-  } else if (typeof value === 'number' && Number.isFinite(value)) {
+  } else if (typeof value === 'number' && Number.isInteger(value)) {
     text = String(value);
   } else {
     throw new Error(`缺少有效标识字段: ${key}`);
@@ -350,36 +351,51 @@ function parsePlaylistArray(rows: unknown[], fallbackNow: number): LocalPlaylist
   return mergeLocalPlaylists([], parsed, fallbackNow).playlists;
 }
 
-/** 解码统一 v1 或旧版 WPF/Web/Android/单歌单/单曲 JSON；任意条目损坏时整份拒绝。 */
+/** 解码统一 v1 或旧版 WPF/Web/Android/单歌单/单曲 JSON；有任何版本标记时严格校验根 kind 与版本。 */
 export function decodePlaylistExchange(raw: string, now = Date.now()): LocalPlaylist[] {
   const stripped = checkPlaylistRawLimits(raw);
-  const root: unknown = JSON.parse(stripped);
+  const root: unknown = JSON.parse(quoteLargeIntegerIdFields(stripped));
   const fallbackNow = Math.round(now);
 
   if (Array.isArray(root)) return parsePlaylistArray(root, fallbackNow);
   if (!root || typeof root !== 'object') throw new Error('需要歌单或歌曲 JSON 对象/数组');
   const obj = normalizeObjectKeys(root as Record<string, unknown>);
 
-  if ('schema' in obj) {
+  const hasVersionedMarker =
+    'schema' in obj || 'schemaVersion' in obj || 'formatVersion' in obj || 'protocolVersion' in obj;
+  if (hasVersionedMarker) {
+    if ('formatVersion' in obj || 'protocolVersion' in obj) {
+      throw new Error('不支持的歌单协议版本标记');
+    }
     if (obj.schema !== PLAYLIST_EXCHANGE_SCHEMA) {
       throw new Error(`不支持的歌单协议 schema: ${String(obj.schema)}`);
     }
     if (obj.schemaVersion !== PLAYLIST_EXCHANGE_VERSION) {
       throw new Error(`不支持的歌单协议版本: ${String(obj.schemaVersion)}`);
     }
-    if ('kind' in obj && obj.kind !== 'playlist' && obj.kind !== 'playlists') {
-      throw new Error(`不支持的导出类型 kind: ${String(obj.kind)}`);
+    if (obj.kind !== 'playlist' && obj.kind !== 'playlists') {
+      throw new Error(`统一歌单 JSON 缺少或包含非法根 kind: ${String(obj.kind)}`);
     }
-    if (Array.isArray(obj.playlists)) {
-      if (obj.kind === 'playlist' && obj.playlists.length !== 1) {
-        throw new Error('单歌单导出文件必须仅包含 1 个歌单');
-      }
-      return parsePlaylistArray(obj.playlists, fallbackNow);
+    if (
+      'exportedAt' in obj &&
+      (typeof obj.exportedAt !== 'number' || !Number.isInteger(obj.exportedAt) || obj.exportedAt < 0)
+    ) {
+      throw new Error('统一歌单 JSON 包含非法 exportedAt');
     }
-    if (obj.kind === 'playlist' && obj.playlist && typeof obj.playlist === 'object') {
-      return parsePlaylistArray([obj.playlist], fallbackNow);
+    if (!Array.isArray(obj.playlists)) {
+      throw new Error('统一歌单 JSON 缺少有效的 playlists 数组');
     }
-    throw new Error('统一歌单 JSON 缺少有效的 playlists 数组');
+    if (obj.kind === 'playlist' && obj.playlists.length !== 1) {
+      throw new Error('单歌单导出文件必须仅包含 1 个歌单');
+    }
+    return parsePlaylistArray(obj.playlists, fallbackNow);
+  }
+
+  if ('version' in obj) {
+    if (obj.version !== 1 || !Array.isArray(obj.playlists)) {
+      throw new Error(`不支持的快照版本: ${String(obj.version)}`);
+    }
+    return parsePlaylistArray(obj.playlists, fallbackNow);
   }
 
   if (Array.isArray(obj.localPlaylists)) return parsePlaylistArray(obj.localPlaylists, fallbackNow);

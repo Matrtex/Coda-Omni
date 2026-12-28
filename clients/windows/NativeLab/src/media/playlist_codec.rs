@@ -1,14 +1,18 @@
-// 全端统一版本化歌单 JSON（v1）数据结构、敏感字段清洗、旧格式解码与冲突合并引擎。
+// 全端统一版本化歌单 JSON（v1）数据结构、严格版本与旧格式解码、冲突合并与编码引擎。
 
-use super::queue::playlist_name;
+use super::{
+    playlist_sanitize::{
+        check_raw_limits, clean_text, quote_large_integer_id_fields, sanitize_data_map,
+        sanitize_portable_cover_url,
+    },
+    queue::playlist_name,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 pub const PLAYLIST_EXCHANGE_SCHEMA: &str = "coda-omni.playlist-exchange";
 pub const PLAYLIST_EXCHANGE_VERSION: u64 = 1;
-pub const PLAYLIST_EXCHANGE_MAX_BYTES: usize = 16 * 1024 * 1024;
-pub const PLAYLIST_EXCHANGE_MAX_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,7 +56,7 @@ pub struct ExchangeSong {
 
 impl ExchangeSong {
     pub fn song_key(&self) -> String {
-        if self.kind.as_deref() == Some("cloud") {
+        if self.kind.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("cloud")) {
             format!("{}:cloud:{}", self.source_id, self.id)
         } else {
             format!("{}:{}", self.source_id, self.id)
@@ -110,96 +114,6 @@ pub struct PlaylistImportSummary {
     pub added_songs: usize,
 }
 
-fn is_sensitive_key(key: &str) -> bool {
-    let norm: String = key
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    matches!(
-        norm.as_str(),
-        "cookie" | "cookies" | "setcookie" | "authorization" | "auth" | "bearer" | "credential"
-            | "credentials" | "password" | "passwd" | "secret" | "session" | "sessionid"
-            | "headers" | "ticket" | "token" | "accesstoken" | "refreshtoken" | "authtoken"
-            | "csrftoken" | "apikey" | "privatekey" | "proxypassword" | "proxyusername" | "url"
-            | "audiourl" | "streamurl" | "playurl" | "proxiedurl" | "audio" | "audiodata"
-            | "audiobase64" | "blob" | "bytes" | "encryption" | "localpath" | "localuri"
-            | "locallrcpath" | "filepath" | "path"
-    ) || norm.ends_with("cookie")
-        || norm.ends_with("cookies")
-        || norm.ends_with("password")
-        || norm.ends_with("secret")
-        || norm.ends_with("accesstoken")
-        || norm.ends_with("refreshtoken")
-}
-
-fn is_sensitive_value(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    ["bearer ", "ticket=", "cookie=", "access_token=", "authorization="]
-        .iter()
-        .any(|needle| lower.contains(needle))
-        || ["data:audio/", "file://", "content://"]
-            .iter()
-            .any(|prefix| lower.starts_with(prefix))
-}
-
-pub(super) fn clean_text(raw: &str, max_chars: usize) -> String {
-    raw.chars().filter(|c| !c.is_control()).take(max_chars).collect::<String>().trim().to_owned()
-}
-
-pub fn sanitize_portable_cover_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 2048
-        || trimmed.contains('\\')
-        || trimmed.chars().any(char::is_control)
-        || is_sensitive_value(trimmed)
-    {
-        return None;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    (lower.starts_with("https://") || lower.starts_with("http://")).then(|| trimmed.to_owned())
-}
-
-fn sanitize_json_value(val: &Value, depth: usize) -> Option<Value> {
-    if depth > 12 {
-        return None;
-    }
-    match val {
-        Value::Null | Value::Bool(_) => Some(val.clone()),
-        Value::Number(n) => (n.is_i64() || n.is_u64() || n.as_f64().is_some_and(f64::is_finite))
-            .then(|| val.clone()),
-        Value::String(s) => (s.len() <= 4096 && !is_sensitive_value(s)).then(|| val.clone()),
-        Value::Array(items) => {
-            Some(Value::Array(items.iter().filter_map(|v| sanitize_json_value(v, depth + 1)).collect()))
-        }
-        Value::Object(map) => {
-            let mut out = Map::new();
-            for (k, v) in map {
-                if !is_sensitive_key(k) {
-                    if let Some(cleaned) = sanitize_json_value(v, depth + 1) {
-                        out.insert(k.clone(), cleaned);
-                    }
-                }
-            }
-            Some(Value::Object(out))
-        }
-    }
-}
-
-fn sanitize_data_map(raw: Option<&Value>) -> Option<Map<String, Value>> {
-    let Value::Object(map) = raw? else { return None };
-    let mut out = Map::new();
-    for (k, v) in map {
-        if !is_sensitive_key(k) {
-            if let Some(cleaned) = sanitize_json_value(v, 1) {
-                out.insert(k.clone(), cleaned);
-            }
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
 fn normalize_map(map: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     for (k, v) in map {
@@ -227,36 +141,6 @@ fn read_identity(obj: &Map<String, Value>, key: &str, max_len: usize) -> Result<
         return Err(format!("非法标识字段值: {key}"));
     }
     Ok(text)
-}
-
-fn check_raw_limits(raw: &str) -> Result<&str, String> {
-    if raw.len() > PLAYLIST_EXCHANGE_MAX_BYTES {
-        return Err("歌单 JSON 文件超过 16 MB 限制".into());
-    }
-    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
-    for ch in stripped.chars() {
-        if escaped {
-            escaped = false;
-        } else if quoted && ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            quoted = !quoted;
-        } else if !quoted {
-            if ch == '{' || ch == '[' {
-                depth += 1;
-                if depth > PLAYLIST_EXCHANGE_MAX_DEPTH {
-                    return Err("JSON 嵌套深度超过安全上限".into());
-                }
-            } else if ch == '}' || ch == ']' {
-                depth = depth.checked_sub(1).ok_or_else(|| "JSON 括号不匹配".to_owned())?;
-            }
-        }
-    }
-    if depth != 0 || quoted {
-        return Err("JSON 结构不完整".into());
-    }
-    Ok(stripped)
 }
 
 pub(super) fn dedupe_songs(songs: Vec<ExchangeSong>) -> Vec<ExchangeSong> {
@@ -433,36 +317,54 @@ fn parse_playlist_array(rows: &[Value], fallback_now: u64) -> Result<Vec<Exchang
 
 pub fn decode_exchange_json(raw: &str, now: u64) -> Result<Vec<ExchangePlaylist>, String> {
     let stripped = check_raw_limits(raw)?;
-    let root: Value = serde_json::from_str(stripped).map_err(|_| "JSON 语法解析失败".to_owned())?;
+    let quoted = quote_large_integer_id_fields(stripped);
+    let root: Value = serde_json::from_str(&quoted).map_err(|_| "JSON 语法解析失败".to_owned())?;
     match root {
         Value::Array(items) => parse_playlist_array(&items, now),
         Value::Object(map) => {
             let obj = normalize_map(&map);
-            if let Some(schema) = obj.get("schema") {
-                if schema.as_str() != Some(PLAYLIST_EXCHANGE_SCHEMA) {
+            let has_versioned_marker = obj.contains_key("schema")
+                || obj.contains_key("schemaVersion")
+                || obj.contains_key("formatVersion")
+                || obj.contains_key("protocolVersion");
+            if has_versioned_marker {
+                if obj.contains_key("formatVersion") || obj.contains_key("protocolVersion") {
+                    return Err("不支持的歌单协议版本标记".into());
+                }
+                if obj.get("schema").and_then(Value::as_str) != Some(PLAYLIST_EXCHANGE_SCHEMA) {
                     return Err("不支持的歌单协议 schema".into());
                 }
                 if obj.get("schemaVersion").and_then(Value::as_u64) != Some(PLAYLIST_EXCHANGE_VERSION) {
                     return Err("不支持的歌单协议版本".into());
                 }
-                let kind = obj.get("kind").and_then(Value::as_str);
-                if let Some(k) = kind {
-                    if k != "playlist" && k != "playlists" {
-                        return Err("不支持的歌单导出类型".into());
+                let kind = obj
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .filter(|k| matches!(*k, "playlist" | "playlists"))
+                    .ok_or_else(|| "统一歌单 JSON 缺少或包含非法根 kind".to_owned())?;
+                if let Some(exp) = obj.get("exportedAt") {
+                    if exp.as_u64().is_none() {
+                        return Err("统一歌单 JSON 包含非法 exportedAt".into());
                     }
                 }
-                if let Some(Value::Array(lists)) = obj.get("playlists") {
-                    if kind == Some("playlist") && lists.len() != 1 {
-                        return Err("单歌单导出文件必须仅包含 1 个歌单".into());
-                    }
-                    return parse_playlist_array(lists, now);
+                let lists = obj
+                    .get("playlists")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "统一歌单 JSON 缺少有效的 playlists 数组".to_owned())?;
+                if kind == "playlist" && lists.len() != 1 {
+                    return Err("单歌单导出文件必须仅包含 1 个歌单".into());
                 }
-                if kind == Some("playlist") {
-                    if let Some(pl @ Value::Object(_)) = obj.get("playlist") {
-                        return parse_playlist_array(&[pl.clone()], now);
-                    }
+                return parse_playlist_array(lists, now);
+            }
+            if let Some(ver) = obj.get("version") {
+                if ver.as_u64() != Some(1) {
+                    return Err("不支持的快照版本".into());
                 }
-                return Err("统一歌单 JSON 缺少有效的 playlists 数组".into());
+                let lists = obj
+                    .get("playlists")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "快照缺少有效的 playlists 数组".to_owned())?;
+                return parse_playlist_array(lists, now);
             }
             if let Some(Value::Array(lists)) = obj.get("localPlaylists") {
                 return parse_playlist_array(lists, now);

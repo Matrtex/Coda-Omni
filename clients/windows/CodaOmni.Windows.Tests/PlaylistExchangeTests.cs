@@ -1,6 +1,7 @@
-// 验证 Windows WPF 端统一歌单 JSON（v1）单/全量导入导出、旧格式兼容、冲突合并与坏文件保护。
+// 验证 Windows WPF 端统一歌单 JSON（v1）编解码、严格 UTF-8、URL/递归防泄漏、cloud+大整数重启保留、原子写盘与 16 MiB 边界。
 
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using CodaOmni.Windows.Services;
 
@@ -26,7 +27,7 @@ public static class PlaylistExchangeTests
         }
 
         string ReadFixture(string name) =>
-            File.ReadAllText(Path.Combine(repoRoot, "core", "fixtures", "playlist-exchange", name));
+            File.ReadAllText(Path.Combine(repoRoot, "core", "fixtures", "playlist-exchange", name), PlaylistSanitizeHelper.StrictUtf8);
 
         // 1. 统一 v1 单歌单与全部歌单往返
         var single = PlaylistExchangeService.Decode(ReadFixture("v1-single-mixed.json"));
@@ -85,7 +86,88 @@ public static class PlaylistExchangeTests
         AssertEqual(again.MergedPlaylists, 0, "二次合并冲突歌单为 0");
         AssertEqual(again.AddedSongs, 0, "二次合并新增曲目为 0");
 
-        // 3. 所有共用坏文件样例原子拒绝
+        // 3. cloud + song 同大整数 ID 全链路与重启持久化不丢不冲突
+        var cloudLists = PlaylistExchangeService.Decode(ReadFixture("v1-cloud-bigint-edge.json"));
+        AssertEqual(cloudLists.Count, 1, "cloud 大整数歌单数量");
+        AssertEqual(cloudLists[0].Songs.Count, 3, "cloud 与 song 同 ID 共存");
+        AssertEqual(cloudLists[0].Songs[0].Id, "9007199254740993", "大整数 song ID 精确保留");
+        AssertEqual(cloudLists[0].Songs[0].Kind, "song", "普通曲目 kind");
+        AssertEqual(cloudLists[0].Songs[1].Id, "9007199254740993", "大整数 cloud ID 精确保留");
+        AssertEqual(cloudLists[0].Songs[1].Kind, "cloud", "云盘曲目 kind");
+        AssertEqual(cloudLists[0].Songs[2].Id, "18446744073709551615", "64位无符号整数 ID 精确保留");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"coda-wpf-pl-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var svc1 = new LocalLibraryService(tempDir);
+            svc1.SaveLocalPlaylists(cloudLists);
+            var svc2 = new LocalLibraryService(tempDir);
+            var reloaded = svc2.LoadLocalPlaylists();
+            AssertEqual(reloaded.Count, 1, "重启加载歌单数");
+            AssertEqual(reloaded[0].Songs.Count, 3, "重启后 cloud 与 song 不冲突不丢失");
+            AssertEqual(reloaded[0].Songs[0].Kind, "song", "重启保留 song kind");
+            AssertEqual(reloaded[0].Songs[1].Kind, "cloud", "重启保留 cloud kind");
+            AssertEqual(reloaded[0].Songs[2].Id, "18446744073709551615", "重启保留大整数 ID");
+
+            // 重命名、移除曲目与删除歌单持久化回归
+            reloaded[0].Name = "云盘与大整数重命名";
+            reloaded[0].Songs.RemoveAt(0);
+            reloaded[0].TrackCount = reloaded[0].Songs.Count;
+            svc2.SaveLocalPlaylists(reloaded);
+            var afterEdit = new LocalLibraryService(tempDir).LoadLocalPlaylists();
+            AssertEqual(afterEdit[0].Name, "云盘与大整数重命名", "重命名重启保留");
+            AssertEqual(afterEdit[0].Songs.Count, 2, "移除曲目重启保留");
+            AssertEqual(afterEdit[0].Songs[0].Kind, "cloud", "移除 song 后 cloud 仍保留");
+
+            svc2.SaveLocalPlaylists(Array.Empty<CodaOmni.Windows.Models.UserPlaylistItem>());
+            AssertEqual(new LocalLibraryService(tempDir).LoadLocalPlaylists().Count, 0, "删除歌单重启保留");
+
+            // 严格 UTF-8 拒绝非法字节与原子写盘/失败保原件
+            var badUtf8Path = Path.Combine(tempDir, "bad-utf8.json");
+            File.WriteAllBytes(badUtf8Path, new byte[] { 0xFF, 0xFE, 0x7B, 0x7D });
+            var utf8Rejected = false;
+            try { PlaylistSanitizeHelper.ReadAllTextStrictUtf8(badUtf8Path, PlaylistExchangeService.MaxBytes); }
+            catch (DecoderFallbackException) { utf8Rejected = true; }
+            AssertTrue(utf8Rejected, "严格 UTF-8 拒绝非法字节序列");
+
+            var exportPath = Path.Combine(tempDir, "export-atomic.json");
+            PlaylistSanitizeHelper.WriteAllTextAtomic(exportPath, "{\"orig\":true}");
+            AssertEqual(File.ReadAllText(exportPath, PlaylistSanitizeHelper.StrictUtf8), "{\"orig\":true}", "首次原子落盘成功");
+            PlaylistSanitizeHelper.WriteAllTextAtomic(exportPath, singleJson);
+            AssertEqual(PlaylistExchangeService.Decode(File.ReadAllText(exportPath, PlaylistSanitizeHelper.StrictUtf8)).Count, 1, "覆盖原子落盘成功");
+
+            var failOnDir = false;
+            var dirTarget = Path.Combine(tempDir, "existing-dir");
+            Directory.CreateDirectory(dirTarget);
+            try { PlaylistSanitizeHelper.WriteAllTextAtomic(dirTarget, singleJson); }
+            catch { failOnDir = true; }
+            AssertTrue(failOnDir, "写入目录路径原子失败");
+            AssertTrue(Directory.GetFiles(tempDir, "*.tmp").Length == 0, "失败后无残留临时文件");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+
+        // 4. URL userinfo、敏感查询参数、递归路径/签名/JWT 剥离与无害封面保留
+        var leakLists = PlaylistExchangeService.Decode(ReadFixture("legacy-bigint-and-leaks.json"));
+        AssertEqual(leakLists.Count, 1, "泄漏样例解码成功");
+        AssertEqual(leakLists[0].Songs[0].Id, "9007199254740993", "旧版大整数 ID 精确保留");
+        AssertEqual(leakLists[0].Songs[1].Id, "18446744073709551615", "旧版 64 位整数 ID 精确保留");
+        AssertEqual(leakLists[0].Songs[1].CoverUrl, "https://example.invalid/covers/clean.jpg?param=300y300", "无害封面 URL 保留");
+        var leakExport = PlaylistExchangeService.EncodeAll(leakLists, 1735348000000);
+        foreach (var forbidden in new[]
+        {
+            "user:pass@", "X-Amz-Signature", "vkey=", "Users", "/Users/alice", "/storage/emulated",
+            "eyJhbGciOiJIUzI1NiJ9", "/api/proxy/", "sig=deadbeef", "stream.flac", "emptyAfterStrip"
+        })
+        {
+            AssertTrue(!leakExport.Contains(forbidden, StringComparison.Ordinal), $"深度清洗不含泄漏:{forbidden}");
+        }
+        AssertTrue(leakExport.Contains("param=300y300", StringComparison.Ordinal), "深度清洗保留无害参数");
+
+        // 5. 所有共用坏文件样例原子拒绝 + 16 MiB 边界
         using (var doc = JsonDocument.Parse(ReadFixture("invalid-cases.json")))
         {
             foreach (var item in doc.RootElement.GetProperty("cases").EnumerateArray())
@@ -103,17 +185,28 @@ public static class PlaylistExchangeTests
         catch { deepThrew = true; }
         AssertTrue(deepThrew, "拒绝超深嵌套");
 
-        // 4. 跨端实时双向往返钩子
+        var oversizeThrew = false;
+        var prefix = "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"playlists\":[{\"id\":\"p\",\"title\":\"big\",\"description\":\"";
+        var suffix = "\",\"songs\":[]}]}";
+        var exactPad = PlaylistExchangeService.MaxBytes - Encoding.UTF8.GetByteCount(prefix) - Encoding.UTF8.GetByteCount(suffix);
+        var exactPayload = prefix + new string('a', exactPad) + suffix;
+        AssertEqual(Encoding.UTF8.GetByteCount(exactPayload), PlaylistExchangeService.MaxBytes, "构造精确 16 MiB 载荷");
+        AssertEqual(PlaylistExchangeService.Decode(exactPayload).Count, 1, "精确 16 MiB 允许解码");
+        try { PlaylistExchangeService.Decode(prefix + new string('a', exactPad + 1) + suffix); }
+        catch { oversizeThrew = true; }
+        AssertTrue(oversizeThrew, "超过 16 MiB 拒绝解码");
+
+        // 6. 跨端实时双向往返钩子
         var inPath = Environment.GetEnvironmentVariable("CODA_ROUNDTRIP_IN");
-        var handoffRaw = !string.IsNullOrEmpty(inPath) ? File.ReadAllText(inPath) : ReadFixture("v1-single-mixed.json");
+        var handoffRaw = !string.IsNullOrEmpty(inPath) ? File.ReadAllText(inPath, PlaylistSanitizeHelper.StrictUtf8) : ReadFixture("v1-single-mixed.json");
         var handoffLists = PlaylistExchangeService.Decode(handoffRaw);
         AssertTrue(handoffLists.Count > 0, "跨端输入歌单非空");
         var handoffSingle = PlaylistExchangeService.EncodeSingle(handoffLists[0], 1735344000000);
         var handoffAll = PlaylistExchangeService.EncodeAll(handoffLists, 1735344000000);
         var outSingle = Environment.GetEnvironmentVariable("CODA_ROUNDTRIP_OUT_SINGLE");
-        if (!string.IsNullOrEmpty(outSingle)) File.WriteAllText(outSingle, handoffSingle);
+        if (!string.IsNullOrEmpty(outSingle)) PlaylistSanitizeHelper.WriteAllTextAtomic(outSingle, handoffSingle);
         var outAll = Environment.GetEnvironmentVariable("CODA_ROUNDTRIP_OUT_ALL");
-        if (!string.IsNullOrEmpty(outAll)) File.WriteAllText(outAll, handoffAll);
+        if (!string.IsNullOrEmpty(outAll)) PlaylistSanitizeHelper.WriteAllTextAtomic(outAll, handoffAll);
         AssertEqual(PlaylistExchangeService.Decode(handoffSingle).Count, 1, "跨端单歌单再解码");
         AssertEqual(PlaylistExchangeService.Decode(handoffAll).Count, handoffLists.Count, "跨端全部歌单再解码");
 

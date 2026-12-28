@@ -43,10 +43,20 @@ class Song:
     cover_url: str | None = None
     local_path: str | None = None
     local_lrc_path: str | None = None
+    kind: str = 'song'
     data: object | None = field(default=None, repr=False, compare=False)
 
     @property
+    def normalized_kind(self) -> str:
+        k = (self.kind or '').strip().lower()
+        if k in ('song', 'cloud', 'local'):
+            return k
+        return 'local' if self.source_id.lower() == 'local' else 'song'
+
+    @property
     def song_key(self) -> str:
+        if self.normalized_kind == 'cloud':
+            return f'cloud:{self.source_id}:{self.id}'
         return f'{self.source_id}:{self.id}'
 
 

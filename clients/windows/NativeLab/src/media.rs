@@ -15,6 +15,7 @@ mod playlist_codec;
 mod playlist_json;
 #[cfg(test)]
 mod playlist_json_tests;
+mod playlist_sanitize;
 mod profile;
 mod profile_worker;
 mod quality;

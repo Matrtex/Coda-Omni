@@ -1,13 +1,15 @@
 // 用户数据目录独占写入，按 SQLite 稳定标识保存可恢复状态，网络票据仅在进程内使用。
 
 use super::library::{regular, Request, Scan};
+use super::playlist_sanitize::{sanitize_data_map, sanitize_portable_cover_url, write_atomic_file_synced};
 pub(super) use super::profile_worker::Profile;
 use super::queue::playlist_name;
+use super::stream::{parse_stream_key, stream_key_for};
 use super::{ListeningRecord, Media, PlayMode, Playlist, Track, SCANNING};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Write};
+use std::fs::File;
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -60,6 +62,10 @@ pub(super) struct StoredStream {
     pub(super) duration: f64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(super) cover: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) data: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl StoredStream {
@@ -124,13 +130,24 @@ impl StoredStream {
                 if !referenced.contains(&i) {
                     return None;
                 }
-                let (n, rest) = key.split_once(':')?;
-                let (source, tail) = rest.split_at_checked(n.parse::<usize>().ok()?)?;
-                let id = tail.strip_prefix(':')?;
+                let (source, id, is_cloud) = parse_stream_key(key)?;
                 if !Self::identity(source, id) {
                     return None;
                 }
                 let track = m.tracks.get(i)?;
+                let stored_kind = if is_cloud {
+                    "cloud".to_owned()
+                } else {
+                    let k = m.stream_kind(i);
+                    if k.is_empty() {
+                        String::new()
+                    } else {
+                        k.to_owned()
+                    }
+                };
+                let data = m.stream_data(i).and_then(|d| {
+                    sanitize_data_map(Some(&serde_json::Value::Object(d.clone())))
+                });
                 Some((
                     i,
                     Self {
@@ -142,6 +159,8 @@ impl StoredStream {
                         album: Self::text(&track.album),
                         duration: track.duration,
                         cover: Self::cover_url(m.stream_cover(i)),
+                        kind: stored_kind,
+                        data,
                     },
                 ))
             })
@@ -213,20 +232,11 @@ impl Session {
     }
 
     pub(super) fn write(&self, dir: &Path) -> io::Result<()> {
-        let tmp = dir.join("session.tmp");
-        let target = dir.join("session.json");
-        if regular(&tmp).is_some_and(|m| m.is_file()) {
-            fs::remove_file(&tmp)?;
-        }
-        let mut writer = BufWriter::new(File::create_new(&tmp)?);
-        serde_json::to_writer(&mut writer, self)?;
-        writer.flush()?;
-        writer.get_ref().sync_all()?;
-        if writer.get_ref().metadata()?.len() > MAX_SESSION {
+        let raw = serde_json::to_vec(self).map_err(io::Error::other)?;
+        if raw.len() as u64 > MAX_SESSION {
             return Err(io::Error::other("本机播放记录过大"));
         }
-        drop(writer);
-        fs::rename(tmp, target)
+        write_atomic_file_synced(&dir.join("session.json"), &raw)
     }
 }
 
@@ -267,31 +277,13 @@ impl Media {
         self.unsaved = true;
     }
 
-    pub(super) fn save_if_due(&mut self, shutdown: bool) -> bool {
-        if self.restoring || self.block_save {
-            return false;
-        }
-        let Some(profile) = self.profile.as_ref() else {
-            return false;
-        };
-        if !shutdown && profile.failed.swap(false, Ordering::AcqRel) {
-            self.status = "无法写入播放记录，已保留上次的存档".into();
-            self.unsaved = true;
-            return true;
-        }
-        let elapsed = profile.last.elapsed();
-        if !shutdown
-            && !(self.unsaved && elapsed >= Duration::from_millis(650)
-                || self.playing && elapsed >= Duration::from_secs(15))
-        {
-            return false;
-        }
+    fn build_session_snapshot(&self) -> Session {
         // 远程条目只存来源、曲目 ID 与最小展示字段，重播时必须重新向 Bridge 申请票据。
         let streams = StoredStream::collect(self);
         let tags: HashMap<_, _> = streams.iter().map(|(i, s)| (*i, &s.tag)).collect();
         let key = |i: &usize| self.keys.get(i).or_else(|| tags.get(i).copied()).cloned();
         let ids = |list: &[usize]| list.iter().filter_map(key).collect::<Vec<_>>();
-        let state = Session {
+        Session {
             current: key(&self.current).filter(|_| !self.queue.is_empty()),
             position: self.position,
             volume: Some(self.volume()),
@@ -339,7 +331,48 @@ impl Media {
             streams: streams.into_iter().map(|(_, s)| s).collect(),
             restored_like_sources: self.legacy_likes.restored_sources(),
             cloud_likes_total: self.cloud_likes_total,
+        }
+    }
+
+    pub(super) fn flush_session_now(&mut self) -> Result<(), String> {
+        if self.restoring || self.block_save {
+            return Err("本地歌单存档当前不可写，已保留原文件".into());
+        }
+        let Some(profile) = self.profile.as_ref() else {
+            return Ok(());
         };
+        let state = self.build_session_snapshot();
+        profile
+            .write_now(state)
+            .map_err(|_| "写入本地歌单存档失败，已保留原文件".to_owned())?;
+        if let Some(profile) = self.profile.as_mut() {
+            profile.last = Instant::now();
+            profile.failed.store(false, Ordering::Release);
+            self.unsaved = false;
+        }
+        Ok(())
+    }
+
+    pub(super) fn save_if_due(&mut self, shutdown: bool) -> bool {
+        if self.restoring || self.block_save {
+            return false;
+        }
+        let Some(profile) = self.profile.as_ref() else {
+            return false;
+        };
+        if !shutdown && profile.failed.swap(false, Ordering::AcqRel) {
+            self.status = "无法写入播放记录，已保留上次的存档".into();
+            self.unsaved = true;
+            return true;
+        }
+        let elapsed = profile.last.elapsed();
+        if !shutdown
+            && !(self.unsaved && elapsed >= Duration::from_millis(650)
+                || self.playing && elapsed >= Duration::from_secs(15))
+        {
+            return false;
+        }
+        let state = self.build_session_snapshot();
         if let Some(profile) = self.profile.as_mut() {
             profile.last = Instant::now();
             profile.enqueue(state);
@@ -389,7 +422,7 @@ impl Media {
             if !s.tag.starts_with("remote-") || !StoredStream::identity(&s.source, &s.id) {
                 continue;
             }
-            let key = format!("{}:{}:{}", s.source.len(), s.source, s.id);
+            let key = stream_key_for(&s.source, &s.id, &s.kind);
             // 用户已在恢复期间点播的在线条目保留新元数据与已解析的详情。
             if let Some(&i) = self.stream_keys.get(&key) {
                 restored.push((s.tag, i));
@@ -405,12 +438,14 @@ impl Media {
                     duration: s.duration,
                 },
             );
-            let cover = StoredStream::cover_url(&s.cover);
+            let cover = sanitize_portable_cover_url(&s.cover).unwrap_or_else(|| StoredStream::cover_url(&s.cover));
             if !cover.is_empty() {
                 if let Some(stream) = self.streams.get_mut(&i) {
                     stream.cover = cover;
                 }
             }
+            let clean_data = s.data.and_then(|d| sanitize_data_map(Some(&serde_json::Value::Object(d))));
+            self.set_stream_meta(i, &s.kind, clean_data);
             self.restored_streams.push((i, s.source, s.id));
             restored.push((s.tag, i));
         }

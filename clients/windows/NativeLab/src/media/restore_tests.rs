@@ -150,6 +150,8 @@ fn session_omits_network_ticket_metadata_and_lyrics() {
             url: "临时网址".into(),
             lyrics: "[00:00]临时文本".into(),
             cover: String::new(),
+            kind: String::new(),
+            data: None,
             suspended: false,
         },
     );

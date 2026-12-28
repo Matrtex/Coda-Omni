@@ -19,6 +19,7 @@ internal fun songToPluginJson(song: SongModel): JSONObject = JSONObject()
     .put("durationMs", song.durationMs)
     .put("coverUrl", song.coverUrl ?: "")
     .apply {
+        if (!song.kind.isNullOrBlank()) put("kind", song.normalizedKind)
         if (song.artistId.isNotEmpty()) put("artistId", song.artistId)
         if (song.cid != 0L) put("cid", song.cid)
         song.previewUrl?.let { put("previewUrl", it) }
@@ -65,13 +66,16 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
     for (key in s.keys()) {
         when (key) {
             "sourceId", "title", "durationMs", "coverUrl", "data", "coverReferer", "localUri",
-            "artistText", "likedAt", "popularity", "previewUrl", "cid", "albumName" -> continue
+            "artistText", "likedAt", "popularity", "previewUrl", "cid", "albumName", "kind" -> continue
             "artists", "artistId", "albumId" -> if (s.opt(key) is String) continue
             "album" -> if (albumObj != null && albumObj.length() == 2 &&
                 albumObj.opt("id") is String && albumObj.opt("name") is String) continue
             "id" -> if (s.opt(key) !is Number) continue
         }
         fields.put(key, s.get(key))
+    }
+    val parsedKind = s.optCleanStringOrNull("kind")?.lowercase()?.takeIf {
+        it == "song" || it == "cloud" || it == "local"
     }
     return SongModel(
         id = s.optCleanString("id"),
@@ -91,6 +95,7 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
         previewUrl = s.optCleanStringOrNull("previewUrl"),
         cid = s.optLong("cid"),
         coverReferer = s.optCleanStringOrNull("coverReferer"),
+        kind = parsedKind,
     )
 }
 

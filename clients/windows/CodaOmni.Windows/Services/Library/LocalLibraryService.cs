@@ -148,9 +148,17 @@ public sealed class LocalLibraryService
     public List<UserPlaylistItem> LoadLocalPlaylists()
     {
         if (!File.Exists(_playlistsPath)) return new();
+        string raw;
         try
         {
-            var raw = File.ReadAllText(_playlistsPath);
+            raw = PlaylistSanitizeHelper.ReadAllTextStrictUtf8(_playlistsPath, PlaylistExchangeService.MaxBytes);
+        }
+        catch
+        {
+            return new();
+        }
+        try
+        {
             var legacy = JsonSerializer.Deserialize<List<UserPlaylistItem>>(raw);
             if (legacy is not null) return legacy;
         }
@@ -160,7 +168,7 @@ public sealed class LocalLibraryService
         }
         try
         {
-            return PlaylistExchangeService.Decode(File.ReadAllText(_playlistsPath));
+            return PlaylistExchangeService.Decode(raw);
         }
         catch
         {
@@ -262,6 +270,6 @@ public sealed class LocalLibraryService
     private static void WriteJson<T>(string path, T data)
     {
         var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(path, json);
+        PlaylistSanitizeHelper.WriteAllTextAtomic(path, json);
     }
 }

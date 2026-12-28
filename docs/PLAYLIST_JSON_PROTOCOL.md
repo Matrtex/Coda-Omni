@@ -53,54 +53,58 @@
 ### 字段约定
 
 - **歌单对象**：`id`（稳定唯一标识）、`title`（1–100 字符、无控制字符）、`description`（可选）、`coverUrl`（仅允许纯净 `http://` 或 `https://`）、`createdAt` / `updatedAt`（Unix 毫秒时间戳）、`songs`（有序曲目引用数组）。
-- **曲目引用对象**：`id` + `sourceId` + `title` 必填；`artists` / `artistText`、`album` / `albumName`、`durationMs`、`coverUrl`、`kind`（`song | cloud | local`）、`data`（仅允许非敏感目录检索扩展字段）可选。
+- **曲目引用对象**：`id`（字符串，保留 53 位以上及 64 位无符号大整数精度）+ `sourceId` + `title` 必填；`artists` / `artistText`、`album` / `albumName`、`durationMs`、`coverUrl`、`kind`（`song | cloud | local`）、`data`（仅允许非敏感目录检索扩展字段）可选。
 
 ---
 
-## 二、旧格式兼容矩阵
+## 二、旧格式兼容矩阵与严格版本校验
 
-所有支持导入的客户端必须无损兼容以下历史格式，导入后再导出统一升级为 `v1` 信封：
+当根对象出现**任意版本标记**（`schema` / `schemaVersion` / `formatVersion` / `protocolVersion`）时，全端统一执行严格校验；仅在无版本标记时进入旧格式兼容分支：
 
 | 来源格式 | 结构特征 | 兼容策略 |
 | --- | --- | --- |
-| 统一协议 v1 | `schema: "coda-omni.playlist-exchange"`, `schemaVersion: 1`, `kind: "playlist" \| "playlists"`, `playlists: [...]`（亦容错 `playlist: {...}`） | 校验 `schemaVersion === 1`；不识别的 `schema` 或更高版本直接拒绝 |
-| 旧版 Windows WPF `playlists.json` | 顶层数组，PascalCase 字段（`Id` / `Name` / `IsCloud` / `Songs` / `SourceId` / `ArtistText` / `AlbumName` / `LocalPath`） | 跳过 `IsCloud: true` 云端只读条目；数值型 `Id` 转字符串；剥离 `LocalPath` / `LocalLrcPath` |
-| 旧版 Web `localPlaylists` / `SyncSnapshot` | `{ "localPlaylists": [...] }` 或 `{ "version": 1, "playlists": [...] }` | 提取本地歌单数组，兼容 `artists` 为字符串或数组、`album` 为字符串或对象 |
-| 旧版 Android 无信封数组 | 顶层数组 `[ { id, title/name, isCloud, songs/tracks } ]` | 跳过 `isCloud: true`，剥离外部文件里的 `localUri` |
-| 单歌单对象 / 单曲对象 / 曲目数组 | `{ title, songs }` 或 `{ id, sourceId, title }` 或 `[{ id, sourceId, title }]` | 单个歌单直接解析；纯歌曲对象或数组自动归入「导入的歌曲」 |
+| 统一协议 v1 | 根对象含任意版本标记（`schema` / `schemaVersion` / `formatVersion` / `protocolVersion`） | 严格校验 `schema === "coda-omni.playlist-exchange"`、整数 `schemaVersion === 1`、`kind === "playlist" \| "playlists"` 与 `playlists` 数组（`playlist` 时长度必须为 1）；缺失字段、未知标记或不支持版本直接拒绝 |
+| 旧版 `SyncSnapshot` v1 | 根对象含 `version`（且无上述版本标记） | 仅允许整数 `version === 1` 且具备 `playlists` 数组；其他版本号直接拒绝 |
+| 旧版 Windows WPF `playlists.json` | 无版本标记的顶层数组，PascalCase 字段（`Id` / `Name` / `IsCloud` / `Songs` / `SourceId` / `ArtistText` / `AlbumName` / `LocalPath`） | 跳过 `IsCloud: true` 云端只读条目；大整数 `Id` 预保护并保持字符串精度；剥离 `LocalPath` / `LocalLrcPath` |
+| 旧版 Web `localPlaylists` | 无版本标记的 `{ "localPlaylists": [...] }` | 提取本地歌单数组，兼容 `artists` 为字符串或数组、`album` 为字符串或对象 |
+| 旧版 Android 无信封数组 | 无版本标记的顶层数组 `[ { id, title/name, isCloud, songs/tracks } ]` | 跳过 `isCloud: true`，剥离外部文件里的 `localUri` 与任意扩展敏感字段 |
+| 单歌单对象 / 单曲对象 / 曲目数组 | 无版本标记的 `{ title, songs }` 或 `{ id, sourceId, title }` 或 `[{ id, sourceId, title }]` | 单个歌单直接解析；纯歌曲对象或数组自动归入「导入的歌曲」 |
 
 ---
 
-## 三、混合来源顺序、去重、冲突合并与坏文件保护
+## 三、身份标识、冲突合并、坏文件保护与安全边界
 
-1. **曲目身份与混合来源顺序**：
-   - 曲目唯一键 `songKey` 定义为：`kind === "cloud"` 时为 `${sourceId}:cloud:${id}`，其余为 `${sourceId}:${id}`。
-   - 来自不同 `sourceId` 的同 `id` 曲目视为不同曲目并**严格保留原有混排顺序**；相同 `songKey` 在歌单内按首次出现位置去重。
+1. **曲目身份、大整数精度与混合来源顺序**：
+   - 曲目身份由 `kind`（`song | cloud | local`）+ `sourceId` + 字符串 `id`（含超过 JS 53 位精度及 64 位无符号大整数如 `9007199254740993` / `18446744073709551615`）共同组成。
+   - `cloud` 与普通 `song` 即使拥有相同的 `(sourceId, id)`，在导入、排序、导出及重启持久化全链路中均独立共存、不碰撞不丢失。
+   - 来自不同 `sourceId` 的同 `id` 曲目视为不同曲目并**严格保留原有混排顺序**；相同曲目键在歌单内按首次出现位置去重。
 2. **冲突合并与幂等性**：
    - 导入合并按歌单顺序执行：优先按非空 `id` 精确匹配已有歌单；未命中时回退按忽略大小写的 `title` 匹配。
    - 命中冲突时**保留本地已有 `id`、`title` 与曲目顺序**，仅将导入歌单中尚未出现的曲目按原序去重追加到末尾；仅当本地 `description` / `coverUrl` 为空且导入值合法时补充。
    - 同一文件内出现重复歌单时按同一规则折叠；对同一份 JSON 重复导入必须幂等（二次导入不产生任何变更）。
-3. **坏文件原子保护**：
-   - 外部文件严格限制体积上限 **16 MiB**、UTF-8 编码（允许去除前导 BOM）、JSON 嵌套深度 **<= 64**、禁止根对象后尾随垃圾字符。
-   - 整份文件采用**原子校验**：只要任意歌单或曲目缺少必填标识/标题或类型非法，整体拒绝导入，不部分写入、不污染现有歌单与持久化文件。
-4. **安全与隐私边界（无凭据、无音频、无本机私有路径）**：
-   - 导出文件严格白名单输出，绝不包含 Cookie、Authorization、Bearer、Access/Refresh Token、Proxy 凭据、Bridge 代理票据（`ticket=`）、请求头、原始音频二进制/Base64、音频直链（`url` / `audioUrl` / `streamUrl` / `proxiedUrl`）或本机文件系统路径（`localPath` / `localUri` / `localLrcPath`）。
-   - 导入外部文件时，对 `coverUrl` 仅保留无凭据参数的 `http://` / `https://` 地址，对 `data` 递归剔除上述敏感键与载荷，外部 `localPath` / `localUri` 一律忽略（仅端内私有持久化存储可保留本机路径引用）。
+3. **坏文件原子保护与落盘可靠性**：
+   - 外部文件严格限制体积上限 **16 MiB**、**严格 UTF-8 编码**（拒绝非法 UTF-8 字节序列，不自动切回 UTF-16，允许去除前导 UTF-8 BOM）、JSON 嵌套深度 **<= 64**、禁止根对象后尾随垃圾字符。
+   - 整份文件采用**原子校验**：只要任意歌单或曲目缺少必填标识/标题、类型非法（含浮点/布尔型 ID）或版本标记不匹配，整体拒绝导入，不部分写入、不污染现有歌单与持久化文件。
+   - **原子替换与先落盘后成功**：Windows NativeLab / WPF 的导出文件与本地歌单库均采用「同目录临时文件 + 落盘同步 + 原子替换」，导入与保存须先确认落盘成功再更新内存状态并回报成功；失败时清理临时文件并完整保留原件。
+   - **Android 损坏库安全恢复与重建保活**：Android 检测到 `playlists.json` 损坏时保留原件并暂停写入，提供「先完整备份至带时间戳文件并校验，再原子恢复空库」的安全恢复路径；SAF 导出载荷暂存应用缓存并通过 `rememberSaveable` 保存轻量令牌，导入编辑自动等待初始化完成，确保 Activity 重建后请求不丢。
+4. **安全与隐私边界（无凭据、无音频、无本机私有路径、无签名 URL）**：
+   - 导出与导入清洗拦截 URL `userinfo`（`user:pass@` / `%40`）、敏感查询/片段参数（`X-Amz-Signature` / `X-Goog-Signature` / `OSSAccessKeyId` / `vkey` / `sig` / `token` / `ticket` / `cookie` / `wsSecret` / `hdnts` 等）、`/api/proxy/` 及路径内签名段。
+   - 递归清洗 `data` / `extra` 中的敏感键、Windows/Unix/Android 本机路径（`C:\`、`\\server\`、`/Users/`、`/storage/`、`file://`、`content://`）、JWT、音频直链与载荷，剔除后变空的嵌套对象/数组一并省略，避免空壳残留。
 
 ---
 
 ## 四、全端与全部入口盘点及适配边界
 
-| 端 / 模块 | 源码位置 | 歌单管理能力 | 统一 JSON 支持 | 共享协议与适配边界说明 |
+| 端 / 模块 | 源码位置 | 真实 UI 入口状态 | 统一 JSON 支持层级 | 共享协议与适配边界说明 |
 | --- | --- | --- | --- | --- |
-| **共享核心 (`@coda-omni/core`)** | `core/src/models/playlist-exchange.ts` | 协议基准实现 | 单歌单导出、全部导出、解码、合并、校验 | 全端单一事实基准（Schema v1 + 共用样例 + 跨端往返基准） |
-| **Windows 原生桌面（NativeLab / Rust）** | `clients/windows/NativeLab/` | 完整支持（新建/重命名/删除/加曲/删曲/上下移排序/播放） | **单个导出 + 全部导出 + 导入**（原生文件对话框 + 离线 JSON 持久化兼容） | 事项 #121 主交付端；导出剥离本机路径与网络票据；本地持久化兼容旧 `session.json` 与 `playlists.json` |
-| **Windows 参考端（WPF / C#）** | `clients/windows/CodaOmni.Windows/` | 支持本地自建歌单与播放 | **单个导出 + 全部导出 + 导入**（`PlaylistExchangeService.cs` + `LibraryPageView` 入口） | 对齐统一 v1 协议并兼容旧 WPF `playlists.json`，纳入 `CodaOmni.Windows.Tests` 回归 |
-| **Android 手机端（`:shared` + `:app`）** | `clients/android/shared/` & `clients/android/app/` | 完整支持（新建/重命名/删除/拖拽排序/加曲/删曲/播放） | **单个导出 + 全部导出 + 导入**（系统 SAF 文件选择器 + `AtomicFile` 私有持久化） | 事项 #87 升级为统一 v1 信封，保留旧数组/WPF/Web 导入兼容与私有 `localUri` 隔离 |
-| **Web / PWA 端** | `clients/web/` | 完整支持（新建/重命名/删除/排序/加曲/删曲/播放） | **单个导出 + 全部导出 + 导入**（`LibraryPage` 批量导入导出 + `DetailPage` 单歌单导出/重命名/排序） | 直接复用 `@coda-omni/core` 编解码与合并引擎；`SettingsPage` 全量快照同步继续独立运作 |
-| **Linux 原生桌面（GTK4 / Python）** | `clients/linux/` | 当前仅含推荐/搜索/我喜欢/本地音频/听歌报告，**暂未提供自建歌单管理 UI** | **共享协议模块已对齐**（`core/playlist_exchange.py` 完整支持单/全量编解码、合并与坏文件保护） | 明确边界：后续 Linux 新增本地歌单页时直接接入 `core/playlist_exchange.py`，当前 UI 仅消费我喜欢与 Bridge 快照 |
-| **Wear OS 手表端（`:wear`）** | `clients/android/wear/` | 腕表精简播控与微歌词，**无歌单管理与系统文件选择器 UI** | 共享 `:shared` 模块（`LocalPlaylist` / `PlaylistJson`） | 明确边界：腕表端不承担歌单编辑和文件交换，由手机端（`:app`）或桌面端管理歌单并通过同步/队列协同 |
-| **微信小程序（及派生支付宝/抖音端）** | `miniapps/wechat/`（派生 `alipay/`、`douyin/`） | 当前仅含推荐/搜索/播放/我喜欢/历史/听歌报告，**无本地歌单 CRUD UI** | 共享 `Song` 引用与 Bridge `/api/sync` 边界 | 明确边界：小程序受沙盒文件系统限制且当前无自建歌单管理页，仅经 Bridge 快照同步我喜欢/历史，不携带凭据或音频 |
-| **安卓快应用（QuickApp）** | `miniapps/quickapp/` | 轻应用播控与我喜欢/历史，**无自建歌单管理 UI** | 共享 `Song` 引用与 Bridge `/api/sync` 边界 | 明确边界：同小程序轻客户端边界，歌单文件交换由完整原生端负责 |
-| **鸿蒙元服务（HarmonyOS Atomic）** | `miniapps/harmonyos-atomic/` | 元服务播控 + 2×4 卡片 + 我喜欢/报告，**无自建歌单管理 UI** | 共享 `Song` 引用与 Bridge `/api/sync` 边界 | 明确边界：元服务与桌面卡片专注轻量播放与快照拉取，不承担歌单文件管理 |
-| **Bridge 网关（Node / Rust）** | `server/bridge/` & `server/bridge-rs/` | 仅提供 `/api/sync` 全量快照存储与插件代理 | 透传 `SyncSnapshot.playlists`（无凭据、无音频约束一致） | 明确边界：歌单 JSON 导入导出为**纯离线端侧能力**，不经由 Bridge 传输，也不依赖 Bridge 在线 |
+| **共享核心 (`@coda-omni/core`)** | `core/src/models/playlist-exchange.ts` | 无独立 UI（基础库） | **协议基准实现** | 全端单一事实基准（Schema v1 + 共用样例 + 跨端往返基准） |
+| **Windows 原生桌面（NativeLab / Rust）** | `clients/windows/NativeLab/` | **完整 UI 入口**（侧栏/歌单页：新建、重命名、删除、加曲、删曲、排序、单/全量导入导出） | **真实端内 UI + 原子持久化** | 事项 #121 主交付端；导出与 `session.json` 均原子落盘确认，完整保留 `cloud`+大整数 ID |
+| **Windows 参考端（WPF / C#）** | `clients/windows/CodaOmni.Windows/` | **完整 UI 入口**（`LibraryPageView`：自建歌单与单/全量导入导出） | **真实端内 UI + 严格 UTF-8 + 原子持久化** | 对齐统一 v1 协议、严格 UTF-8 读取、先落盘后更新内存，纳入 `CodaOmni.Windows.Tests` 回归 |
+| **Android 手机端（`:shared` + `:app`）** | `clients/android/shared/` & `clients/android/app/` | **完整 UI 入口**（`PlaylistEditor`：新建、重命名、删除、拖拽排序、单/全量 SAF 导入导出、损坏库恢复） | **真实端内 UI + `AtomicFile` + Activity 重建保活** | 事项 #87 升级为统一 v1 信封；保留旧格式兼容、损坏库安全备份恢复与私有 `localUri` 隔离 |
+| **Web / PWA 端** | `clients/web/` | **完整 UI 入口**（`LibraryPage` 批量导入导出 + `DetailPage` 单歌单导出/重命名/删歌/排序） | **真实端内 UI + 严格 UTF-8** | 直接复用 `@coda-omni/core` 编解码与合并引擎；`SettingsPage` 全量快照同步独立运作 |
+| **Linux 原生桌面（GTK4 / Python）** | `clients/linux/` | **暂无自建歌单管理 UI**（当前仅含推荐/搜索/我喜欢/本地音频/听歌报告） | **仅共享协议模块支持**（`core/playlist_exchange.py`） | 明确边界：仅协议层对齐统一 v1，暂未提供 GTK4 自建歌单界面与导入导出按钮，后续新增本地歌单页时直接接入 |
+| **Wear OS 手表端（`:wear`）** | `clients/android/wear/` | **无歌单管理与文件选择器 UI** | **仅共享 `:shared` 依赖** | 明确边界：腕表端专注播控与微歌词，由手机端（`:app`）或桌面端管理歌单 |
+| **微信/支付宝/抖音小程序** | `miniapps/wechat/`（派生 `alipay/`、`douyin/`） | **无本地歌单 CRUD UI** | **仅共享 `Song` 引用与 `/api/sync` 边界** | 明确边界：受沙盒限制仅同步我喜欢/历史，不携带凭据或音频 |
+| **安卓快应用（QuickApp）** | `miniapps/quickapp/` | **无本地歌单 CRUD UI** | **仅共享 `Song` 引用与 `/api/sync` 边界** | 明确边界：轻客户端播控与快照边界，歌单文件交换由完整原生端负责 |
+| **鸿蒙元服务（HarmonyOS Atomic）** | `miniapps/harmonyos-atomic/` | **无本地歌单 CRUD UI** | **仅共享 `Song` 引用与 `/api/sync` 边界** | 明确边界：元服务与 2×4 卡片专注轻量播放与快照拉取，不承担歌单文件管理 |
+| **Bridge 网关（Node / Rust）** | `server/bridge/` & `server/bridge-rs/` | **无端侧文件入口** | **仅透传快照（离线导出不经过 Bridge）** | 明确边界：歌单 JSON 导入导出为纯离线端侧能力，不经由 Bridge 传输 |

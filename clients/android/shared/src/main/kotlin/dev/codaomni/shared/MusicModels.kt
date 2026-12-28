@@ -26,8 +26,18 @@ data class SongModel(
     val likedAt: Long? = null,
     val popularity: Int? = null,
     val artists: List<ArtistItemModel> = emptyList(),
+    val kind: String? = null,
 ) {
-    val songKey: String get() = "$sourceId:$id"
+    val normalizedKind: String
+        get() = when (kind?.trim()?.lowercase(Locale.US)) {
+            "cloud" -> "cloud"
+            "local" -> "local"
+            "song" -> "song"
+            else -> if (sourceId.equals("local", ignoreCase = true)) "local" else "song"
+        }
+
+    val songKey: String
+        get() = if (normalizedKind == "cloud") "cloud:$sourceId:$id" else "$sourceId:$id"
 }
 
 data class ResolvedAudioModel(

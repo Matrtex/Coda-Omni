@@ -1,15 +1,19 @@
-// 将统一歌单 JSON 协议接入 NativeLab 曲库：支持单/全量导出、文件校验导入与离线曲目引用恢复。
+// 将统一歌单 JSON 协议接入 NativeLab 曲库：单/全量原子导出、落盘确认导入与 cloud/song 曲目恢复。
 
 pub use super::playlist_codec::{
-    decode_exchange_json, encode_all_exchange_json, encode_single_exchange_json,
-    sanitize_portable_cover_url, ExchangeAlbum, ExchangeArtist, ExchangePlaylist, ExchangeSong,
-    PlaylistImportSummary, PLAYLIST_EXCHANGE_MAX_BYTES, PLAYLIST_EXCHANGE_SCHEMA,
-    PLAYLIST_EXCHANGE_VERSION,
+    decode_exchange_json, encode_all_exchange_json, encode_single_exchange_json, ExchangeAlbum,
+    ExchangeArtist, ExchangePlaylist, ExchangeSong, PlaylistImportSummary,
+    PLAYLIST_EXCHANGE_SCHEMA, PLAYLIST_EXCHANGE_VERSION,
+};
+pub use super::playlist_sanitize::{
+    sanitize_portable_cover_url, write_atomic_file_synced, PLAYLIST_EXCHANGE_MAX_BYTES,
 };
 use super::{
     favorites::now_ms,
-    playlist_codec::{clean_text, dedupe_songs},
+    playlist_codec::dedupe_songs,
+    playlist_sanitize::{clean_text, sanitize_data_map},
     profile::StoredStream,
+    stream::{parse_stream_key, stream_key_for},
     Media, Playlist, Track,
 };
 use std::{
@@ -34,22 +38,12 @@ impl Media {
         true
     }
 
-    fn stream_identity_map(&self) -> HashMap<usize, (String, String)> {
+    fn stream_identity_map(&self) -> HashMap<usize, (String, String, bool)> {
         let mut map = HashMap::new();
         for (key, &idx) in &self.stream_keys {
-            let Some((n, rest)) = key.split_once(':') else {
-                continue;
-            };
-            let Ok(len) = n.parse::<usize>() else {
-                continue;
-            };
-            let Some((source, tail)) = rest.split_at_checked(len) else {
-                continue;
-            };
-            let Some(id) = tail.strip_prefix(':') else {
-                continue;
-            };
-            map.insert(idx, (source.to_owned(), id.to_owned()));
+            if let Some((source, id, is_cloud)) = parse_stream_key(key) {
+                map.insert(idx, (source.to_owned(), id.to_owned(), is_cloud));
+            }
         }
         map
     }
@@ -58,7 +52,7 @@ impl Media {
         &self,
         index: usize,
         playlist: &Playlist,
-        stream_ids: &HashMap<usize, (String, String)>,
+        stream_ids: &HashMap<usize, (String, String, bool)>,
         fallback_now: u64,
     ) -> ExchangePlaylist {
         let mut songs = Vec::new();
@@ -66,17 +60,35 @@ impl Media {
             let Some(track) = self.tracks.get(track_idx) else {
                 continue;
             };
-            let (source_id, id, cover_url) = if let Some((source, sid)) = stream_ids.get(&track_idx) {
-                (
-                    source.clone(),
-                    sid.clone(),
-                    sanitize_portable_cover_url(self.stream_cover(track_idx)),
-                )
-            } else if let Some(local_key) = self.keys.get(&track_idx) {
-                ("local".to_owned(), local_key.clone(), None)
-            } else {
-                ("local".to_owned(), format!("win-track-{track_idx}"), None)
-            };
+            let (source_id, id, cover_url, kind, data) =
+                if let Some((source, sid, is_cloud)) = stream_ids.get(&track_idx) {
+                    let resolved_kind = if *is_cloud {
+                        "cloud".to_owned()
+                    } else {
+                        let stored = self.stream_kind(track_idx);
+                        if !stored.is_empty() {
+                            stored.to_owned()
+                        } else if source.eq_ignore_ascii_case("local") {
+                            "local".to_owned()
+                        } else {
+                            "song".to_owned()
+                        }
+                    };
+                    let data = self.stream_data(track_idx).and_then(|d| {
+                        sanitize_data_map(Some(&serde_json::Value::Object(d.clone())))
+                    });
+                    (
+                        source.clone(),
+                        sid.clone(),
+                        sanitize_portable_cover_url(self.stream_cover(track_idx)),
+                        resolved_kind,
+                        data,
+                    )
+                } else if let Some(local_key) = self.keys.get(&track_idx) {
+                    ("local".to_owned(), local_key.clone(), None, "local".to_owned(), None)
+                } else {
+                    ("local".to_owned(), format!("win-track-{track_idx}"), None, "local".to_owned(), None)
+                };
             let title = clean_text(&track.title, 512);
             if title.is_empty() {
                 continue;
@@ -86,10 +98,7 @@ impl Media {
                 .split('/')
                 .map(str::trim)
                 .filter(|p| !p.is_empty())
-                .map(|name| ExchangeArtist {
-                    id: None,
-                    name: name.to_owned(),
-                })
+                .map(|name| ExchangeArtist { id: None, name: name.to_owned() })
                 .collect();
             let album_name = clean_text(&track.album, 512);
             let album = (!album_name.is_empty()).then(|| ExchangeAlbum {
@@ -98,11 +107,6 @@ impl Media {
             });
             let duration_ms = (track.duration.is_finite() && track.duration > 0.)
                 .then(|| (track.duration * 1000.).round() as u64);
-            let kind = if source_id.eq_ignore_ascii_case("local") {
-                "local".to_owned()
-            } else {
-                "song".to_owned()
-            };
             songs.push(ExchangeSong {
                 id,
                 source_id,
@@ -114,7 +118,7 @@ impl Media {
                 duration_ms,
                 cover_url,
                 kind: Some(kind),
-                data: None,
+                data,
             });
         }
         let id = if playlist.id.trim().is_empty() {
@@ -122,16 +126,8 @@ impl Media {
         } else {
             playlist.id.clone()
         };
-        let created_at = if playlist.created_at > 0 {
-            playlist.created_at
-        } else {
-            fallback_now
-        };
-        let updated_at = if playlist.updated_at > 0 {
-            playlist.updated_at
-        } else {
-            created_at
-        };
+        let created_at = if playlist.created_at > 0 { playlist.created_at } else { fallback_now };
+        let updated_at = if playlist.updated_at > 0 { playlist.updated_at } else { created_at };
         ExchangePlaylist {
             id,
             title: playlist.name.clone(),
@@ -167,18 +163,31 @@ impl Media {
         encode_all_exchange_json(&entries, now)
     }
 
-    fn resolve_imported_song(&mut self, song: &ExchangeSong) -> Option<usize> {
-        if song.source_id.eq_ignore_ascii_case("local") {
+    fn resolve_imported_song(&mut self, song: &ExchangeSong) -> Option<(usize, Option<(String, usize)>)> {
+        let kind = song.kind.as_deref().unwrap_or(if song.source_id.eq_ignore_ascii_case("local") {
+            "local"
+        } else {
+            "song"
+        });
+        if song.source_id.eq_ignore_ascii_case("local") && !kind.eq_ignore_ascii_case("cloud") {
             if let Some((&idx, _)) = self.keys.iter().find(|(_, k)| k.as_str() == song.id) {
-                return Some(idx);
+                return Some((idx, None));
             }
         }
         if !StoredStream::identity(&song.source_id, &song.id) {
             return None;
         }
-        let key = format!("{}:{}:{}", song.source_id.len(), song.source_id, song.id);
+        let key = stream_key_for(&song.source_id, &song.id, kind);
         if let Some(&idx) = self.stream_keys.get(&key) {
-            return Some(idx);
+            if self.stream_cover(idx).trim().is_empty() {
+                if let Some(cover) = song.cover_url.as_deref().and_then(sanitize_portable_cover_url) {
+                    self.set_stream_cover(idx, &cover);
+                }
+            }
+            if self.stream_data(idx).is_none() && song.data.is_some() {
+                self.set_stream_meta(idx, kind, song.data.clone());
+            }
+            return Some((idx, None));
         }
         let idx = self.prepare_stream(
             &key,
@@ -193,11 +202,13 @@ impl Media {
         if let Some(cover) = song.cover_url.as_deref().and_then(sanitize_portable_cover_url) {
             self.set_stream_cover(idx, &cover);
         }
+        self.set_stream_meta(idx, kind, song.data.clone());
         self.restored_streams
             .push((idx, song.source_id.clone(), song.id.clone()));
-        Some(idx)
+        Some((idx, Some((key, idx))))
     }
 
+    /// 解析并合并歌单；若当前已绑定本机资料目录，须先原子落盘确认成功，失败则完整回滚内存状态。
     pub fn import_playlists_json(&mut self, raw: &str) -> Result<PlaylistImportSummary, String> {
         let now = now_ms();
         let incoming = decode_exchange_json(raw, now)?;
@@ -205,13 +216,24 @@ impl Media {
         if incoming.is_empty() {
             return Ok(summary);
         }
+        if self.profile.is_some() && (self.restoring || self.block_save) {
+            return Err("本地歌单存档当前不可写，已保留原文件".into());
+        }
+
+        let prev_playlists = self.playlists.clone();
+        let prev_tracks_len = self.tracks.len();
+        let prev_restored_len = self.restored_streams.len();
+        let mut added_stream_keys: Vec<(String, usize)> = Vec::new();
 
         let mut changed = false;
         for item in incoming {
             let mut resolved_tracks = Vec::new();
             let mut seen_tracks = HashSet::new();
             for song in &item.songs {
-                if let Some(idx) = self.resolve_imported_song(song) {
+                if let Some((idx, created)) = self.resolve_imported_song(song) {
+                    if let Some(pair) = created {
+                        added_stream_keys.push(pair);
+                    }
                     if seen_tracks.insert(idx) {
                         resolved_tracks.push(idx);
                     }
@@ -275,8 +297,22 @@ impl Media {
             }
         }
         if changed {
+            if self.profile.is_some() {
+                if let Err(err) = self.flush_session_now() {
+                    // 写盘失败时完整回滚内存状态，保证不向用户误报成功。
+                    self.playlists = prev_playlists;
+                    self.tracks.truncate(prev_tracks_len);
+                    self.restored_streams.truncate(prev_restored_len);
+                    for (key, idx) in added_stream_keys {
+                        self.stream_keys.remove(&key);
+                        self.streams.remove(&idx);
+                    }
+                    return Err(err);
+                }
+            } else {
+                self.changed();
+            }
             self.bump_lists();
-            self.changed();
         }
         Ok(summary)
     }
@@ -286,7 +322,7 @@ impl Media {
             Some(i) => (self.export_single_playlist_json(i)?, 1),
             None => (self.export_all_playlists_json()?, self.playlists.len()),
         };
-        fs::write(path, json.as_bytes())
+        write_atomic_file_synced(path, json.as_bytes())
             .map_err(|_| "写入歌单 JSON 文件失败，请检查路径权限与剩余空间".to_owned())?;
         Ok(count)
     }

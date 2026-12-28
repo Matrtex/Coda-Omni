@@ -1,6 +1,7 @@
 // 只接受本机 Bridge 临时音频票据，合并同一来源的重复解析并隔离延迟歌词。
 
 use super::{lyrics::MAX_LRC, Media, Track};
+use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -8,7 +9,29 @@ pub(super) struct Stream {
     pub url: String,
     pub lyrics: Arc<str>,
     pub cover: String,
+    pub kind: String,
+    pub data: Option<Map<String, Value>>,
     pub(super) suspended: bool,
+}
+
+pub(super) fn stream_key_for(source: &str, id: &str, kind: &str) -> String {
+    if kind.eq_ignore_ascii_case("cloud") {
+        format!("c:{}:{source}:{id}", source.len())
+    } else {
+        format!("{}:{source}:{id}", source.len())
+    }
+}
+
+pub(super) fn parse_stream_key(key: &str) -> Option<(&str, &str, bool)> {
+    let (is_cloud, raw) = match key.strip_prefix("c:") {
+        Some(rest) => (true, rest),
+        None => (false, key),
+    };
+    let (n, rest) = raw.split_once(':')?;
+    let len = n.parse::<usize>().ok()?;
+    let (source, tail) = rest.split_at_checked(len)?;
+    let id = tail.strip_prefix(':')?;
+    Some((source, id, is_cloud))
 }
 
 pub(super) fn valid_ticket(url: &str) -> bool {
@@ -58,10 +81,43 @@ impl Media {
                 url: String::new(),
                 lyrics: Arc::from(""),
                 cover: String::new(),
+                kind: String::new(),
+                data: None,
                 suspended: false,
             },
         );
         i
+    }
+
+    pub fn set_stream_meta(&mut self, i: usize, kind: &str, data: Option<Map<String, Value>>) {
+        let mut dirty = false;
+        if let Some(stream) = self.streams.get_mut(&i) {
+            let norm_kind = match kind.trim().to_ascii_lowercase().as_str() {
+                "cloud" => "cloud",
+                "local" => "local",
+                "song" => "song",
+                _ => "",
+            };
+            if stream.kind != norm_kind {
+                stream.kind = norm_kind.to_owned();
+                dirty = true;
+            }
+            if data.is_some() && stream.data != data {
+                stream.data = data;
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.changed();
+        }
+    }
+
+    pub fn stream_kind(&self, i: usize) -> &str {
+        self.streams.get(&i).map_or("", |s| s.kind.as_str())
+    }
+
+    pub fn stream_data(&self, i: usize) -> Option<&Map<String, Value>> {
+        self.streams.get(&i).and_then(|s| s.data.as_ref())
     }
 
     pub fn set_stream_cover(&mut self, i: usize, cover: &str) {
@@ -121,9 +177,9 @@ impl Media {
         }
         let i = self.prepare_stream(key, track);
         let old = self.streams.remove(&i);
-        let (old_lyrics, old_cover) = old.map_or_else(
-            || (Arc::from(""), String::new()),
-            |s| (s.lyrics, s.cover),
+        let (old_lyrics, old_cover, old_kind, old_data) = old.map_or_else(
+            || (Arc::from(""), String::new(), String::new(), None),
+            |s| (s.lyrics, s.cover, s.kind, s.data),
         );
         let lyrics = if !lyrics.is_empty() && lyrics.len() <= MAX_LRC {
             Arc::from(lyrics)
@@ -136,6 +192,8 @@ impl Media {
                 url: path_str.into(),
                 lyrics,
                 cover: old_cover,
+                kind: old_kind,
+                data: old_data,
                 suspended: false,
             },
         );
@@ -246,9 +304,9 @@ impl Media {
         }
         let i = self.prepare_stream(key, track);
         let old = self.streams.remove(&i);
-        let (old_lyrics, old_cover) = old.map_or_else(
-            || (Arc::from(""), String::new()),
-            |s| (s.lyrics, s.cover),
+        let (old_lyrics, old_cover, old_kind, old_data) = old.map_or_else(
+            || (Arc::from(""), String::new(), String::new(), None),
+            |s| (s.lyrics, s.cover, s.kind, s.data),
         );
         let lyrics = if !lyrics.is_empty() && lyrics.len() <= MAX_LRC {
             Arc::from(lyrics)
@@ -261,6 +319,8 @@ impl Media {
                 url: url.into(),
                 lyrics,
                 cover: old_cover,
+                kind: old_kind,
+                data: old_data,
                 suspended: false,
             },
         );
@@ -309,10 +369,13 @@ impl Media {
             self.revoked_sources.insert(source.into());
         }
         let prefix = format!("{}:{source}:", source.len());
+        let cloud_prefix = format!("c:{}:{source}:", source.len());
         let ids: Vec<_> = self
             .stream_keys
             .iter()
-            .filter_map(|(key, &i)| key.starts_with(&prefix).then_some(i))
+            .filter_map(|(key, &i)| {
+                (key.starts_with(&prefix) || key.starts_with(&cloud_prefix)).then_some(i)
+            })
             .collect();
         self.invalidate_streams(&ids);
     }

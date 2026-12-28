@@ -111,4 +111,48 @@ test('所有共用坏文件样例均原子拒绝且支持 UTF-8 BOM', () => {
 
   const withBom = '\uFEFF' + readFixture('v1-single-mixed.json');
   assert.equal(decodePlaylistExchange(withBom).length, 1);
+
+  // 16 MiB 体积上限保护
+  const oversized = '{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlists","exportedAt":1,"playlists":[]}' + ' '.repeat(16 * 1024 * 1024);
+  assert.throws(() => decodePlaylistExchange(oversized), '超过 16 MiB 文件必须拒绝');
+});
+
+test('大整数 ID 无损保留、cloud/song 同 ID 并存及 URL userinfo/敏感查询/递归路径签名彻底清洗', () => {
+  const cloudBigint = decodePlaylistExchange(readFixture('v1-cloud-bigint-edge.json'));
+  assert.equal(cloudBigint.length, 1);
+  assert.deepEqual(
+    cloudBigint[0]!.songs.map((s) => `${s.kind}:${s.sourceId}:${s.id}:${getSongKey(s)}`),
+    [
+      'song:source-alpha:9007199254740993:source-alpha:9007199254740993',
+      'cloud:source-alpha:9007199254740993:source-alpha:cloud:9007199254740993',
+      'song:source-beta:18446744073709551615:source-beta:18446744073709551615',
+    ]
+  );
+  const reEncodedCloud = encodeSinglePlaylistExchange(cloudBigint[0]!, 1735345000000);
+  const reDecodedCloud = decodePlaylistExchange(reEncodedCloud);
+  assert.equal(reDecodedCloud[0]!.songs.length, 3);
+  assert.equal(reDecodedCloud[0]!.songs[1]!.kind, 'cloud');
+  assert.equal(reDecodedCloud[0]!.songs[0]!.id, '9007199254740993');
+  assert.equal(reDecodedCloud[0]!.songs[2]!.id, '18446744073709551615');
+
+  const leaked = decodePlaylistExchange(readFixture('legacy-bigint-and-leaks.json'));
+  assert.equal(leaked.length, 1);
+  assert.equal(leaked[0]!.coverUrl, undefined);
+  assert.equal(leaked[0]!.songs[0]!.id, '9007199254740993');
+  assert.equal(leaked[0]!.songs[1]!.id, '18446744073709551615');
+  assert.equal(leaked[0]!.songs[0]!.coverUrl, undefined);
+  assert.equal(leaked[0]!.songs[1]!.coverUrl, 'https://example.invalid/covers/clean.jpg?param=300y300');
+
+  const exportedClean = encodeAllPlaylistsExchange(leaked, 1735345000000);
+  for (const forbidden of [
+    'user:pass@', 'hunter2', 'X-Amz-Signature', 'secretvkey', 'deadbeef99',
+    'alice', 'private.flac', 'private.mp3', 'abcdef123456', 'signaturePayloadXYZ',
+    '/api/proxy/', 'D:\\Secret', 'leak999', '/storage/emulated', '/tmp/hidden.flac',
+    'ak-secret', 'emptyAfterStrip',
+  ]) {
+    assert.ok(!exportedClean.includes(forbidden), `不应残留泄漏内容: ${forbidden}`);
+  }
+  assert.equal(leaked[0]!.songs[0]!.data?.safeTag, 'keep-me');
+  assert.equal((leaked[0]!.songs[0]!.data?.nested as Record<string, unknown>)?.keepNested, 'ok-nested');
+  assert.deepEqual(leaked[0]!.songs[0]!.data?.items, ['safe-item']);
 });

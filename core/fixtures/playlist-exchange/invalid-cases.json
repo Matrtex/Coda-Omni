@@ -21,12 +21,52 @@
       "raw": "{\"schema\":\"other.app.playlist\",\"schemaVersion\":1,\"kind\":\"playlists\",\"exportedAt\":1,\"playlists\":[]}"
     },
     {
+      "name": "schema-version-without-schema",
+      "raw": "{\"schemaVersion\":2,\"playlists\":[{\"id\":\"p1\",\"title\":\"绕过测试\",\"songs\":[]}]}"
+    },
+    {
+      "name": "schema-without-schema-version",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"kind\":\"playlists\",\"playlists\":[]}"
+    },
+    {
+      "name": "v1-missing-root-kind",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"exportedAt\":1,\"playlists\":[]}"
+    },
+    {
+      "name": "v1-wrong-root-kind",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"songs\",\"exportedAt\":1,\"playlists\":[]}"
+    },
+    {
+      "name": "v1-single-with-two-playlists",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"一\",\"songs\":[]},{\"id\":\"p2\",\"title\":\"二\",\"songs\":[]}]}"
+    },
+    {
+      "name": "v1-single-with-zero-playlists",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[]}"
+    },
+    {
+      "name": "unsupported-root-version-2",
+      "raw": "{\"version\":2,\"playlists\":[{\"id\":\"p1\",\"title\":\"未来快照\",\"songs\":[]}]}"
+    },
+    {
+      "name": "unsupported-format-version",
+      "raw": "{\"formatVersion\":2,\"playlists\":[{\"id\":\"p1\",\"title\":\"格式版本\",\"songs\":[]}]}"
+    },
+    {
       "name": "missing-songs-array",
       "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlists\",\"exportedAt\":1,\"playlists\":[{\"id\":\"bad\",\"title\":\"缺曲目\"}]}"
     },
     {
       "name": "partial-corrupt-song",
       "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"半坏歌单\",\"songs\":[{\"id\":\"a\",\"sourceId\":\"source-alpha\",\"title\":\"好曲\"},{}]}]}"
+    },
+    {
+      "name": "mixed-good-and-bad-playlist",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlists\",\"exportedAt\":1,\"playlists\":[{\"id\":\"ok\",\"title\":\"好歌单\",\"songs\":[{\"id\":\"1\",\"sourceId\":\"source-alpha\",\"title\":\"好曲\"}]},{\"id\":\"bad\",\"title\":\"坏歌单\",\"songs\":[{\"id\":\"\",\"sourceId\":\"source-alpha\",\"title\":\"空ID\"}]}]}"
+    },
+    {
+      "name": "float-song-id",
+      "raw": "[{\"id\":\"p1\",\"title\":\"浮点ID\",\"songs\":[{\"id\":12.5,\"sourceId\":\"source-alpha\",\"title\":\"非法浮点\"}]}]"
     },
     {
       "name": "blank-playlist-title",

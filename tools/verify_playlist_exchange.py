@@ -1,4 +1,4 @@
-"""跨端统一歌单 JSON（v1）Schema 校验与双向往返验证脚本（Core/Web TS ↔ Linux Python ↔ 外部端产物）。"""
+"""跨端统一歌单 JSON（v1）Schema 校验与双向往返验证脚本（Core/Web TS ↔ Linux Python ↔ 外部原生端产物）。"""
 
 from __future__ import annotations
 
@@ -34,19 +34,29 @@ FORBIDDEN_MARKERS = (
     'private.flac',
     'secret.flac',
     'stream.mp3',
+    'stream.flac',
     'content://',
     'file://',
     '"localPath"',
     '"localUri"',
     '"audioBase64"',
     '"cookie"',
+    'user:pass@',
+    'X-Amz-Signature',
+    'vkey=',
+    '/Users/alice',
+    '/storage/emulated',
+    'eyJhbGciOiJIUzI1NiJ9',
+    '/api/proxy/',
+    'sig=deadbeef',
+    'emptyAfterStrip',
 )
 
 
 def validate_v1_envelope(raw: str, label: str, expected_kind: str | None = None) -> dict[str, Any]:
     for marker in FORBIDDEN_MARKERS:
         if marker in raw:
-            raise AssertionError(f'[{label}] 导出 JSON 残留禁止字段或凭据/音频标记: {marker}')
+            raise AssertionError(f'[{label}] 导出 JSON 残留禁止字段或凭据/音频/路径标记: {marker}')
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise AssertionError(f'[{label}] 根必须是 JSON 对象')
@@ -59,7 +69,7 @@ def validate_v1_envelope(raw: str, label: str, expected_kind: str | None = None)
         raise AssertionError(f'[{label}] 非法 kind: {kind}')
     if expected_kind and kind != expected_kind:
         raise AssertionError(f'[{label}] 期望 kind={expected_kind}，实际 {kind}')
-    if not isinstance(data.get('exportedAt'), int) or data['exportedAt'] < 0:
+    if not isinstance(data.get('exportedAt'), int) or isinstance(data.get('exportedAt'), bool) or data['exportedAt'] < 0:
         raise AssertionError(f'[{label}] exportedAt 必须为非负整数')
     playlists = data.get('playlists')
     if not isinstance(playlists, list):
@@ -76,8 +86,11 @@ def validate_v1_envelope(raw: str, label: str, expected_kind: str | None = None)
             raise AssertionError(f'[{label}] playlist.songs 必须为数组')
         for song in pl['songs']:
             for req in ('id', 'sourceId', 'title'):
-                if req not in song or not str(song[req]).strip():
-                    raise AssertionError(f'[{label}] song 缺少必填字段 {req}')
+                if req not in song or not isinstance(song[req], str) or not song[req].strip():
+                    raise AssertionError(f'[{label}] song 字段 {req} 必须为非空字符串: {song.get(req)!r}')
+            skind = song.get('kind')
+            if skind is not None and skind not in ('song', 'cloud', 'local'):
+                raise AssertionError(f'[{label}] song.kind 非法: {skind}')
             cover = song.get('coverUrl')
             if cover is not None and not (str(cover).startswith('https://') or str(cover).startswith('http://')):
                 raise AssertionError(f'[{label}] song.coverUrl 必须为纯净 http(s) URL: {cover}')
@@ -101,12 +114,17 @@ def run_node_core_roundtrip(input_path: Path, out_single: Path, out_all: Path) -
         raise RuntimeError(f'Node Core 往返失败:\n{proc.stderr or proc.stdout}')
 
 
-def extract_signature(raw: str) -> list[tuple[str, str, list[str]]]:
+def extract_signature(raw: str) -> list[tuple[str, str, list[tuple[str, str, str]]]]:
     lists = decode_playlist_exchange(raw, 1735344000000)
-    return [(pl.id, pl.title, [s.song_key for s in pl.songs]) for pl in lists]
+    return [(pl.id, pl.title, [(s.normalized_kind, s.source_id, s.id) for s in pl.songs]) for pl in lists]
 
 
-def verify_external_payload(path: Path, label: str, expected_sig: list[tuple[str, str, list[str]]], expected_kind: str) -> None:
+def verify_external_payload(
+    path: Path,
+    label: str,
+    expected_sig: list[tuple[str, str, list[tuple[str, str, str]]]],
+    expected_kind: str,
+) -> None:
     raw = path.read_text(encoding='utf-8')
     validate_v1_envelope(raw, label, expected_kind=expected_kind)
     sig = extract_signature(raw)
@@ -117,26 +135,32 @@ def verify_external_payload(path: Path, label: str, expected_sig: list[tuple[str
 def main() -> int:
     parser = argparse.ArgumentParser(description='跨端统一歌单 JSON 双向往返校验')
     parser.add_argument('--check-file', action='append', default=[], help='额外校验指定端导出的 JSON 文件，格式 label:kind:path')
+    parser.add_argument('--seed-out', default='', help='将合并后的全链路基准（含 cloud+大整数与清洗后旧样例）输出到此路径供原生端消费')
     args = parser.parse_args()
 
-    # 1. 校验 Schema 文件与共享样例合法性
+    # 1. 校验 Schema 文件与全部共用正向样例合法性
     schema = json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))
     assert schema['properties']['schema']['const'] == PLAYLIST_EXCHANGE_SCHEMA
     assert schema['properties']['schemaVersion']['const'] == PLAYLIST_EXCHANGE_VERSION
     validate_v1_envelope((FIXTURES_DIR / 'v1-single-mixed.json').read_text(encoding='utf-8'), 'fixture-single', 'playlist')
     validate_v1_envelope((FIXTURES_DIR / 'v1-all-playlists.json').read_text(encoding='utf-8'), 'fixture-all', 'playlists')
+    validate_v1_envelope((FIXTURES_DIR / 'v1-cloud-bigint-edge.json').read_text(encoding='utf-8'), 'fixture-cloud-bigint', 'playlist')
 
-    # 2. 构造混合旧格式合并基线（v1 + WPF + Web + Android 旧数组）
+    # 2. 构造混合旧格式 + cloud/大整数 + 泄漏清洗合并基线
     base = decode_playlist_exchange((FIXTURES_DIR / 'v1-single-mixed.json').read_text(encoding='utf-8'), 1735344000000)
     wpf = decode_playlist_exchange((FIXTURES_DIR / 'legacy-wpf-playlists.json').read_text(encoding='utf-8'), 1735344000000)
     web = decode_playlist_exchange((FIXTURES_DIR / 'legacy-web-local-playlists.json').read_text(encoding='utf-8'), 1735344000000)
     android = decode_playlist_exchange((FIXTURES_DIR / 'legacy-android-array.json').read_text(encoding='utf-8'), 1735344000000)
-    merged = merge_playlists(base, wpf + web + android, 1735346000000).playlists
+    cloud_edge = decode_playlist_exchange((FIXTURES_DIR / 'v1-cloud-bigint-edge.json').read_text(encoding='utf-8'), 1735344000000)
+    leak_edge = decode_playlist_exchange((FIXTURES_DIR / 'legacy-bigint-and-leaks.json').read_text(encoding='utf-8'), 1735344000000)
+    merged = merge_playlists(base, wpf + web + android + cloud_edge + leak_edge, 1735346000000).playlists
 
     py_single = encode_single_playlist(merged[0], 1735346000000)
     py_all = encode_all_playlists(merged, 1735346000000)
     validate_v1_envelope(py_single, 'linux-py-single', 'playlist')
     validate_v1_envelope(py_all, 'linux-py-all', 'playlists')
+    if args.seed_out:
+        Path(args.seed_out).write_text(py_all, encoding='utf-8')
     expected_all_sig = extract_signature(py_all)
     expected_single_sig = extract_signature(py_single)
 
@@ -152,7 +176,6 @@ def main() -> int:
         verify_external_payload(node_single_file, 'core-ts-single', expected_single_sig, 'playlist')
         verify_external_payload(node_all_file, 'core-ts-all', expected_all_sig, 'playlists')
 
-        # 反向验证：Node 导出再经 Python 解码并回传 Node 仍保持零差异
         back_py_all = encode_all_playlists(decode_playlist_exchange(node_all_file.read_text(encoding='utf-8'), 1735346000000), 1735346000000)
         assert extract_signature(back_py_all) == expected_all_sig
 
@@ -163,7 +186,7 @@ def main() -> int:
         verify_external_payload(Path(raw_path), label, expected, kind)
 
     print(
-        f'[OK] 跨端统一歌单 JSON（v1）Schema 与双向往返校验通过'
+        f'[OK] 跨端统一歌单 JSON（v1）Schema、cloud+大整数标识与双向往返校验通过'
         f'（核心样例 + TS↔Python 双向 + {len(args.check_file)} 项外部原生端产物）。'
     )
     return 0

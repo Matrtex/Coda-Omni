@@ -1,4 +1,4 @@
-"""Linux 共享歌单 JSON 协议单元测试：验证统一 v1 单/全量编解码、旧格式兼容、冲突合并与坏文件保护。"""
+"""Linux 共享歌单 JSON 协议单元测试：验证统一 v1、cloud+大整数、URL/递归防泄漏、16 MiB 边界与坏文件保护。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'clients' / 'linux' / 'src'))
 
 from coda_omni_linux.core.playlist_exchange import (  # noqa: E402
+    PLAYLIST_EXCHANGE_MAX_BYTES,
     PLAYLIST_EXCHANGE_SCHEMA,
     PLAYLIST_EXCHANGE_VERSION,
     decode_playlist_exchange,
@@ -50,6 +51,37 @@ class TestLinuxPlaylistExchange(unittest.TestCase):
         self.assertEqual(json.loads(encoded_all)['kind'], 'playlists')
         self.assertEqual(len(decode_playlist_exchange(encoded_all)), 2)
 
+    def test_cloud_bigint_and_leak_sanitization(self) -> None:
+        cloud_lists = decode_playlist_exchange(read_fixture('v1-cloud-bigint-edge.json'))
+        self.assertEqual(len(cloud_lists), 1)
+        self.assertEqual(
+            [s.song_key for s in cloud_lists[0].songs],
+            [
+                'source-alpha:9007199254740993',
+                'cloud:source-alpha:9007199254740993',
+                'source-beta:18446744073709551615',
+            ],
+        )
+        reencoded = encode_single_playlist(cloud_lists[0], 1735345000000)
+        redecoded = decode_playlist_exchange(reencoded)
+        self.assertEqual(
+            [s.song_key for s in redecoded[0].songs],
+            [s.song_key for s in cloud_lists[0].songs],
+        )
+
+        leaks = decode_playlist_exchange(read_fixture('legacy-bigint-and-leaks.json'))
+        self.assertEqual(leaks[0].songs[0].id, '9007199254740993')
+        self.assertEqual(leaks[0].songs[1].id, '18446744073709551615')
+        self.assertEqual(leaks[0].songs[1].cover_url, 'https://example.invalid/covers/clean.jpg?param=300y300')
+        exported = encode_all_playlists(leaks, 1735348000000)
+        for forbidden in (
+            'user:pass@', 'X-Amz-Signature', 'vkey=', 'Users', '/Users/alice',
+            '/storage/emulated', 'eyJhbGciOiJIUzI1NiJ9', '/api/proxy/', 'sig=deadbeef',
+            'stream.flac', 'emptyAfterStrip',
+        ):
+            self.assertNotIn(forbidden, exported)
+        self.assertIn('param=300y300', exported)
+
     def test_legacy_merge_idempotency_and_sanitization(self) -> None:
         base = decode_playlist_exchange(read_fixture('v1-single-mixed.json'))
         wpf = decode_playlist_exchange(read_fixture('legacy-wpf-playlists.json'))
@@ -76,7 +108,7 @@ class TestLinuxPlaylistExchange(unittest.TestCase):
         self.assertEqual(again.merged_playlists, 0)
         self.assertEqual(again.added_songs, 0)
 
-    def test_invalid_cases_rejected(self) -> None:
+    def test_invalid_cases_and_16mib_boundary(self) -> None:
         invalid = json.loads(read_fixture('invalid-cases.json'))
         for case in invalid['cases']:
             with self.subTest(case=case['name']):
@@ -85,6 +117,15 @@ class TestLinuxPlaylistExchange(unittest.TestCase):
         deep = '[' * 70 + ']' * 70
         with self.assertRaises(ValueError):
             decode_playlist_exchange(deep)
+
+        prefix = '{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","playlists":[{"id":"p","title":"big","description":"'
+        suffix = '","songs":[]}]}'
+        exact_pad = PLAYLIST_EXCHANGE_MAX_BYTES - len(prefix.encode('utf-8')) - len(suffix.encode('utf-8'))
+        exact_payload = prefix + ('a' * exact_pad) + suffix
+        self.assertEqual(len(exact_payload.encode('utf-8')), PLAYLIST_EXCHANGE_MAX_BYTES)
+        self.assertEqual(len(decode_playlist_exchange(exact_payload)), 1)
+        with self.assertRaises(ValueError):
+            decode_playlist_exchange(prefix + ('a' * (exact_pad + 1)) + suffix)
 
 
 if __name__ == '__main__':

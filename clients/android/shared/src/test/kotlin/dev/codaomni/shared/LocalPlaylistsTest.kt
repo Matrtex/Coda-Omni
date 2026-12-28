@@ -1,4 +1,4 @@
-// 回归跨设备统一版本化歌单 JSON 往返、旧版兼容、冲突合并、敏感字段清洗与坏文件拒绝。
+// 回归跨设备统一版本化歌单 JSON 往返、cloud+大整数标识、URL/递归清洗、16 MiB 边界与坏文件拒绝。
 package dev.codaomni.shared
 
 import org.json.JSONObject
@@ -7,8 +7,8 @@ import org.junit.Test
 import java.io.File
 
 class LocalPlaylistsTest {
-    private val a = SongModel("1", "a", "同名", "甲", "专辑", albumId = "al", extraJson = """{"tokenId":"music"}""")
-    private val b = SongModel("1", "b", "同名", "乙")
+    private val a = SongModel("1", "a", "同名", "甲", "专辑", albumId = "al", extraJson = """{"tag":"music"}""", kind = "song")
+    private val b = SongModel("1", "b", "同名", "乙", kind = "song")
     private val list = LocalPlaylist("原名", listOf(a), "id")
 
     private fun readFixture(name: String): String {
@@ -23,7 +23,7 @@ class LocalPlaylistsTest {
 
     @Test
     fun crossDeviceRoundTripAndPrivateUris() {
-        val uri = SongModel("l", "local", "本地", localUri = "content://media/audio/1")
+        val uri = SongModel("l", "local", "本地", localUri = "content://media/audio/1", kind = "local")
         val mixed = list.update(listOf(a, b, uri))
         assertEquals(mixed, PlaylistJson.decode(PlaylistJson.encode(listOf(mixed), true), true).single())
         val exportedSingle = PlaylistJson.encodeSingle(mixed, 1735344000000L)
@@ -48,6 +48,55 @@ class LocalPlaylistsTest {
         assertEquals("原名", merged.single().title)
         assertEquals(merged, mergePlaylists(merged, web + wpf))
         assertEquals(listOf(numeric, a), merged.single().songs.moved(0, 1))
+        // 统一 v1 导出必须始终输出字符串 id，不回写数字 id
+        val exported = PlaylistJson.encodeSingle(merged.single(), 1735344000000L)
+        val songsArr = JSONObject(exported).getJSONArray("playlists").getJSONObject(0).getJSONArray("songs")
+        assertTrue(songsArr.getJSONObject(1).get("id") is String)
+    }
+
+    @Test
+    fun cloudAndBigIntSurviveRoundTripAndPrivateRestart() {
+        val lists = PlaylistJson.decode(readFixture("v1-cloud-bigint-edge.json"))
+        assertEquals(1, lists.size)
+        val songs = lists[0].songs
+        assertEquals(3, songs.size)
+        assertEquals("9007199254740993", songs[0].id)
+        assertEquals("song", songs[0].normalizedKind)
+        assertEquals("9007199254740993", songs[1].id)
+        assertEquals("cloud", songs[1].normalizedKind)
+        assertEquals("18446744073709551615", songs[2].id)
+        assertEquals(
+            listOf("source-alpha:9007199254740993", "cloud:source-alpha:9007199254740993", "source-beta:18446744073709551615"),
+            songs.map { it.songKey },
+        )
+
+        val persisted = PlaylistJson.encode(lists, privateFile = true)
+        val reloaded = PlaylistJson.decode(persisted, privateFile = true)
+        assertEquals(3, reloaded[0].songs.size)
+        assertEquals("cloud", reloaded[0].songs[1].normalizedKind)
+        assertEquals("18446744073709551615", reloaded[0].songs[2].id)
+
+        val exported = PlaylistJson.encodeSingle(reloaded[0], 1735345000000L)
+        val redecoded = PlaylistJson.decode(exported)
+        assertEquals(songs.map { it.songKey }, redecoded[0].songs.map { it.songKey })
+    }
+
+    @Test
+    fun legacyBigIntAndRecursiveLeakSanitization() {
+        val lists = PlaylistJson.decode(readFixture("legacy-bigint-and-leaks.json"))
+        assertEquals(1, lists.size)
+        assertEquals("9007199254740993", lists[0].songs[0].id)
+        assertEquals("18446744073709551615", lists[0].songs[1].id)
+        assertEquals("https://example.invalid/covers/clean.jpg?param=300y300", lists[0].songs[1].coverUrl)
+
+        val exported = PlaylistJson.encodeAll(lists, 1735348000000L)
+        listOf(
+            "user:pass@", "X-Amz-Signature", "vkey=", "Users", "/Users/alice", "/storage/emulated",
+            "eyJhbGciOiJIUzI1NiJ9", "/api/proxy/", "sig=deadbeef", "stream.flac", "emptyAfterStrip",
+        ).forEach { forbidden ->
+            assertFalse("导出不应包含泄漏字段或值: $forbidden", exported.contains(forbidden))
+        }
+        assertTrue(exported.contains("param=300y300"))
     }
 
     @Test
@@ -77,14 +126,23 @@ class LocalPlaylistsTest {
     }
 
     @Test
-    fun malformedFileFailsAsOneUnit() {
+    fun malformedFileAnd16MiBBoundary() {
         val cases = JSONObject(readFixture("invalid-cases.json")).getJSONArray("cases")
         for (i in 0 until cases.length()) {
+            val name = cases.getJSONObject(i).getString("name")
             val raw = cases.getJSONObject(i).getString("raw")
-            assertThrows(Exception::class.java) { PlaylistJson.decode(raw) }
+            assertThrows("应拒绝坏文件: $name", Exception::class.java) { PlaylistJson.decode(raw) }
         }
         val deep = "[".repeat(70) + "]".repeat(70)
         assertThrows(Exception::class.java) { PlaylistJson.decode(deep) }
+
+        val prefix = """{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","playlists":[{"id":"p","title":"big","description":""""
+        val suffix = """","songs":[]}]}"""
+        val exactPad = PlaylistJson.MAX_BYTES - prefix.toByteArray(Charsets.UTF_8).size - suffix.toByteArray(Charsets.UTF_8).size
+        val exactPayload = prefix + "a".repeat(exactPad) + suffix
+        assertEquals(PlaylistJson.MAX_BYTES, exactPayload.toByteArray(Charsets.UTF_8).size)
+        assertEquals(1, PlaylistJson.decode(exactPayload).size)
+        assertThrows(Exception::class.java) { PlaylistJson.decode(prefix + "a".repeat(exactPad + 1) + suffix) }
     }
 
     @Test

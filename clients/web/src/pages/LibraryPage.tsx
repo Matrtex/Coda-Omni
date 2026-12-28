@@ -35,10 +35,11 @@ export const LibraryPage: React.FC = () => {
 
   const handleImportPlaylistJson = async (file: File) => {
     try {
-      const text = await file.text();
+      const buf = await file.arrayBuffer();
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
       importPlaylistsJson(text);
     } catch (err) {
-      notify(err instanceof Error ? `导入失败：${err.message}` : '无法导入，请检查歌单 JSON 格式');
+      notify(err instanceof Error ? `导入失败：${err.message}` : '无法导入，请检查歌单 JSON 格式与 UTF-8 编码');
     }
   };
 

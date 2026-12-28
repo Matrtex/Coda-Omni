@@ -1,4 +1,4 @@
-// 通过系统文件选择器交换 JSON，在离线歌单中编辑、拖动和播放跨来源曲目。
+// 通过系统文件选择器交换 JSON，支持 Activity 重建保留导出请求、损坏库安全恢复与离线歌单编辑。
 package dev.codaomni.android
 
 import dev.codaomni.android.ui.components.PaneAlertDialog
@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,15 +31,25 @@ internal fun PlaylistEditor(actions: LibraryActions) {
     val scope = rememberCoroutineScope()
     val lists = store.lists
     val current = lists.firstOrNull { it.id == store.selected }
-    var output by remember { mutableStateOf<(() -> String)?>(null) }
+    var pendingExportToken by rememberSaveable { mutableStateOf<String?>(null) }
+
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val encode = output
-        output = null
-        if (uri != null && encode != null) scope.launch {
+        val token = pendingExportToken
+        pendingExportToken = null
+        if (token == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            scope.launch(Dispatchers.IO) { store.clearPendingExport(token) }
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val bytes = encode().toByteArray()
-                    checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                    val payload = checkNotNull(store.consumePendingExport(token)) { "导出内容已失效" }
+                    val bytes = payload.toByteArray(Charsets.UTF_8)
+                    checkNotNull(resolver.openOutputStream(uri, "wt")).use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    }
                 }
                 store.notify("已导出 JSON")
             } catch (_: Exception) {
@@ -46,6 +57,19 @@ internal fun PlaylistEditor(actions: LibraryActions) {
             }
         }
     }
+
+    fun launchExport(filename: String, encode: () -> String) {
+        scope.launch {
+            try {
+                val token = withContext(Dispatchers.IO) { store.stagePendingExport(encode()) }
+                pendingExportToken = token
+                saveFile.launch(filename)
+            } catch (_: Exception) {
+                store.notify("准备导出文件失败，请检查剩余空间")
+            }
+        }
+    }
+
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -59,15 +83,17 @@ internal fun PlaylistEditor(actions: LibraryActions) {
             }
         }
     }
+
     SongActions(actions) { song ->
-        output = { PlaylistJson.exportSong(song) }
-        saveFile.launch("song.json")
+        launchExport("song.json") { PlaylistJson.exportSong(song) }
     }
+
     val adding = store.adding
     if (!store.open && adding == null) return
-    var editing by remember { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<LocalPlaylist?>(null) }
-    var title by remember { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf("") }
+
     fun close() {
         when {
             adding != null -> store.adding = null
@@ -75,29 +101,41 @@ internal fun PlaylistEditor(actions: LibraryActions) {
             else -> store.open = false
         }
     }
+
     fun update(list: LocalPlaylist, change: (LocalPlaylist) -> LocalPlaylist) {
         store.edit { all -> all.map { if (it.id == list.id) change(it) else it } }
     }
+
     fun play(list: LocalPlaylist, index: Int) {
         actions.nav.playback.playSongList(list.songs, index, "local:${list.id}")
     }
+
     PaneAlertDialog(
         onDismissRequest = ::close,
         title = { Text(if (adding != null) "加入自建歌单" else current?.title ?: "自建歌单", maxLines = 2) },
         text = {
             Column {
+                if (store.corrupted) {
+                    Text(
+                        "检测到本地歌单文件损坏，已保留原件并暂停写入，避免误覆盖。",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 13.sp,
+                    )
+                    TextButton(onClick = { store.recoverCorruptStore() }) { Text("备份原件并恢复空库") }
+                }
                 if (current == null || adding != null) {
                     FlowRow {
-                        TextButton(onClick = { editing = ""; title = "" }) { Text("新建") }
+                        TextButton(enabled = store.ready, onClick = { editing = ""; title = "" }) { Text("新建") }
                         if (adding == null) {
-                            TextButton(onClick = { openFile.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("导入") }
+                            TextButton(enabled = store.ready, onClick = {
+                                openFile.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
+                            }) { Text("导入") }
                             TextButton(enabled = lists.isNotEmpty(), onClick = {
-                                output = { PlaylistJson.encodeAll(lists) }
-                                saveFile.launch("coda-playlists.json")
+                                launchExport("coda-playlists.json") { PlaylistJson.encodeAll(lists) }
                             }) { Text("导出全部") }
                         }
                     }
-                    if (lists.isEmpty()) Text("可混合收录不同平台的歌曲，离线也能编辑。")
+                    if (lists.isEmpty() && !store.corrupted) Text("可混合收录不同平台的歌曲，离线也能编辑。")
                     LazyColumn(Modifier.heightIn(max = 320.dp)) {
                         itemsIndexed(lists, key = { _, item -> item.id }) { index, list ->
                             EditorRow(list.title, "${list.songs.size} 首", index, { to ->
@@ -119,8 +157,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
                     FlowRow {
                         TextButton(onClick = { editing = current.id; title = current.title }) { Text("重命名") }
                         TextButton(onClick = {
-                            output = { PlaylistJson.encodeSingle(current) }
-                            saveFile.launch("${current.title.ifBlank { "coda-playlist" }}.json")
+                            launchExport("${current.title.ifBlank { "coda-playlist" }}.json") { PlaylistJson.encodeSingle(current) }
                         }) { Text("导出") }
                     }
                     if (current.songs.isEmpty()) Text("点曲目旁的 ••• 或播放页红心，可添加歌曲。")
