@@ -241,7 +241,7 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         (&addon_rel, &addon_bytes),
     ]);
 
-    // 1. 通过安装包导入后自动绑定三元组授权：hasNativeAddon = true, nativeAddonApproved = true，无需二次点按钮。
+    // 1. 公开 install-zip 安装后保持未授权：hasNativeAddon = true, nativeAddonApproved = false（需显式用户确认）。
     let inst: Value = client
         .post(format!("{base}/api/plugins/install-zip"))
         .body(zip_bytes)
@@ -252,21 +252,10 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         .await
         .unwrap();
     assert_eq!(inst["plugin"]["hasNativeAddon"], true);
-    assert_eq!(inst["plugin"]["nativeAddonApproved"], true);
+    assert_eq!(inst["plugin"]["nativeAddonApproved"], false);
     assert!(inst["plugin"].get("nativeAddonError").is_none());
 
-    // 2. 通过 PATCH 显式撤销后 info() 返回 null、invoke() 被拒绝；再次开启即恢复。
-    let revoke_early: Value = client
-        .patch(format!("{base}/api/plugins/native-demo/native-addon"))
-        .json(&json!({ "approved": false }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(revoke_early["plugin"]["nativeAddonApproved"], false);
-
+    // 2. 未显式授权前 info() 返回 null、invoke() 被拒绝。
     let info_unapproved: Value = client
         .post(format!("{base}/api/sources/native-demo/invoke"))
         .json(&json!({

@@ -218,7 +218,10 @@ pub(crate) async fn remove_repo(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<UrlBody>,
 ) -> Response {
-    ok(json!({ "repos": st.plugin_manager.remove_repo_url(&body.url) }))
+    match st.plugin_manager.remove_repo_url(&body.url) {
+        Ok(repos) => ok(json!({ "repos": repos })),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 #[derive(Deserialize)]

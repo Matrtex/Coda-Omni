@@ -302,10 +302,19 @@ impl PluginManager {
         allow_cached: bool,
     ) -> Result<InstalledPluginRecord, String> {
         self.unload_plugin(&entry.id);
-        let bytes = fs::read(PathBuf::from(&entry.directory).join("plugin.json"))
-            .map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
-        let parsed = parse_and_validate_manifest(serde_json::from_slice(&bytes).map_err(|_| "plugin.json 解析失败")?)?;
+        let bytes = fs::read(PathBuf::from(&entry.directory).join("plugin.json")).map_err(|e| {
+            self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG));
+            format!("读取 plugin.json 失败: {e}")
+        })?;
+        let parsed = parse_and_validate_manifest(serde_json::from_slice(&bytes).map_err(|_| {
+            self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG));
+            "plugin.json 解析失败".to_string()
+        })?)
+        .inspect_err(|_| {
+            self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG));
+        })?;
         if parsed.id != entry.id {
+            self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG));
             return Err("插件 ID 与注册表不一致".into());
         }
         let has_native_addon = !parsed.native_addons.is_empty();

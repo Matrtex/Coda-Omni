@@ -1,4 +1,4 @@
-// 验证原生扩展自动三元组授权：社区目录 SHA-256 安装自动授权、旧版已装插件首次启动迁移补齐授权、显式撤销持久化尊重与磁盘篡改 fail-closed 告警。
+// 验证原生扩展自动三元组授权安全边界：仅受控社区目录+64位SHA-256自动授权、本地zip/URL禁自动授权、provenance 迁移、篡改恢复重启不再批准、plugin.json 篡改与原子落盘错误传播。
 
 use axum::routing::get;
 use axum::Router;
@@ -26,84 +26,63 @@ fn build_zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
     cursor.into_inner()
 }
 
+fn build_native_plugin_zip(id: &str, addon_bytes: &[u8]) -> (Vec<u8>, String, String, String, String) {
+    let ext = if cfg!(windows) { "dll" } else if cfg!(target_os = "macos") { "dylib" } else { "so" };
+    let addon_rel = format!("native/addon.{ext}");
+    let target_key = current_target_candidates()[0].to_string();
+    let addon_sha = sha256_hex(addon_bytes);
+    let manifest = json!({
+        "coda": 1, "id": id, "name": "原生测试源", "version": "1.4.2", "main": "main.js",
+        "permissions": ["native-addon"],
+        "nativeAddons": { &target_key: { "path": &addon_rel, "sha256": &addon_sha } },
+        "sources": [{ "id": id, "name": "原生测试源" }]
+    })
+    .to_string();
+    let main_js = format!("module.exports.activate = c => c.sources.register({{ id: '{id}', capabilities: {{}} }});");
+    let zip = build_zip_bytes(&[
+        ("plugin.json", manifest.as_bytes()),
+        ("main.js", main_js.as_bytes()),
+        (&addon_rel, addon_bytes),
+    ]);
+    (zip, addon_rel, target_key, addon_sha, manifest)
+}
+
 #[tokio::test]
-async fn catalog_install_auto_approves_triple_migration_upgrades_and_tamper_fails_closed() {
+async fn catalog_install_auto_approves_migration_stamps_provenance_and_tamper_restore_stays_revoked() {
     let tmp = std::env::temp_dir().join(format!("coda-auto-native-{}", uuid::Uuid::new_v4()));
     let data_dir = tmp.join("bridge-data");
     std::fs::create_dir_all(&data_dir).unwrap();
 
-    let ext = if cfg!(windows) { "dll" } else if cfg!(target_os = "macos") { "dylib" } else { "so" };
-    let addon_rel = format!("native/addon.{ext}");
-    let target_key = current_target_candidates()[0];
     let addon_bytes = b"SYNTHETIC_NATIVE_BINARY_FOR_HASH_BINDING_V1";
-    let addon_sha = sha256_hex(addon_bytes);
-
-    let manifest = json!({
-        "coda": 1,
-        "id": "catalog-native",
-        "name": "目录原生测试源",
-        "version": "1.4.2",
-        "main": "main.js",
-        "permissions": ["native-addon"],
-        "nativeAddons": {
-            target_key: {
-                "path": addon_rel,
-                "sha256": addon_sha
-            }
-        },
-        "sources": [{ "id": "catalog-native", "name": "目录原生测试源" }]
-    })
-    .to_string();
-    let main_js = "module.exports.activate = c => c.sources.register({ id: 'catalog-native', capabilities: {} });";
-    let pkg_zip = Arc::new(build_zip_bytes(&[
-        ("plugin.json", manifest.as_bytes()),
-        ("main.js", main_js.as_bytes()),
-        (&addon_rel, addon_bytes),
-    ]));
+    let (zip_vec, addon_rel, target_key, addon_sha, _) = build_native_plugin_zip("catalog-native", addon_bytes);
+    let pkg_zip = Arc::new(zip_vec);
     let pkg_zip_sha = sha256_hex(&pkg_zip);
 
     let cat_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let cat_base = format!("http://{}", cat_listener.local_addr().unwrap());
     let pkg_for_route = pkg_zip.clone();
     let sha_for_route = pkg_zip_sha.clone();
-    let t_key = target_key.to_string();
+    let t_key = target_key.clone();
     let cat_app = Router::new()
-        .route(
-            "/dist/catalog.json",
-            get(move || {
-                let sha = sha_for_route.clone();
-                let t = t_key.clone();
-                async move {
-                    axum::Json(json!({
-                        "name": "社区扩展目录",
-                        "plugins": [{
-                            "id": "catalog-native",
-                            "name": "目录原生测试源",
-                            "version": "1.4.2",
-                            "url": "packages/fallback.codaplugin",
-                            "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-                            "variants": {
-                                t: {
-                                    "url": "variants/catalog-native.codaplugin",
-                                    "sha256": sha,
-                                    "sizeBytes": 1024
-                                }
-                            }
-                        }]
-                    }))
-                }
-            }),
-        )
-        .route(
-            "/dist/variants/catalog-native.codaplugin",
-            get(move || {
-                let z = pkg_for_route.clone();
-                async move { z.as_ref().clone() }
-            }),
-        );
-    tokio::spawn(async move {
-        let _ = axum::serve(cat_listener, cat_app).await;
-    });
+        .route("/dist/catalog.json", get(move || {
+            let (sha, t) = (sha_for_route.clone(), t_key.clone());
+            async move {
+                axum::Json(json!({
+                    "name": "社区扩展目录",
+                    "plugins": [{
+                        "id": "catalog-native", "name": "原生测试源", "version": "1.4.2",
+                        "url": "packages/fallback.codaplugin",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "variants": { t: { "url": "variants/catalog-native.codaplugin", "sha256": sha, "sizeBytes": 1024 } }
+                    }]
+                }))
+            }
+        }))
+        .route("/dist/variants/catalog-native.codaplugin", get(move || {
+            let z = pkg_for_route.clone();
+            async move { z.as_ref().clone() }
+        }));
+    tokio::spawn(async move { let _ = axum::serve(cat_listener, cat_app).await; });
 
     let state = BridgeState::new(data_dir.clone()).unwrap();
     state.plugin_manager.allow_loopback_catalog_for_test();
@@ -113,118 +92,201 @@ async fn catalog_install_auto_approves_triple_migration_upgrades_and_tamper_fail
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
-    // 1. 社区目录安装通过 64-hex SHA-256 校验的变体包 -> 自动写入三元组授权，无需任何手动点击。
-    let cfg_res = client
-        .post(format!("{base}/api/bootstrap/config"))
-        .json(&json!({ "repoUrl": format!("{cat_base}/dist/catalog.json") }))
-        .send()
-        .await
-        .unwrap();
-    assert!(cfg_res.status().is_success());
-    let conn: Value = client
-        .post(format!("{base}/api/bootstrap/connect"))
-        .json(&json!({ "ids": ["catalog-native"] }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    // 1. 受控社区目录 + 有效 64-hex SHA-256 安装 -> 自动三元组授权 + provenance=catalog。
+    assert!(client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{cat_base}/dist/catalog.json") })).send().await.unwrap().status().is_success());
+    let conn: Value = client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["catalog-native"] })).send().await.unwrap().json().await.unwrap();
     assert_eq!(conn["ok"], true);
-
-    let list1: Value = client
-        .get(format!("{base}/api/plugins"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let p1 = list1["plugins"].as_array().unwrap().iter().find(|p| p["id"] == "catalog-native").unwrap();
-    assert_eq!(p1["hasNativeAddon"], true);
-    assert_eq!(p1["nativeAddonApproved"], true);
-    assert!(p1.get("nativeAddonError").is_none());
 
     let reg_path = data_dir.join("plugins-registry.json");
     let reg1: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
-    let entry1 = reg1["plugins"].as_array().unwrap().iter().find(|p| p["id"] == "catalog-native").unwrap();
+    let entry1 = &reg1["plugins"][0];
     assert_eq!(entry1["nativeAddonApproved"], true);
-    assert_eq!(entry1["nativeAddonApproval"]["pluginId"], "catalog-native");
+    assert_eq!(entry1["installProvenance"], "catalog");
     assert_eq!(entry1["nativeAddonApproval"]["packageSha256"], entry1["sha256"]);
     assert_eq!(entry1["nativeAddonApproval"]["nativeBinarySha256"], addon_sha);
 
-    // 2. 模拟旧版已安装插件（nativeAddonApproved: false 且无 nativeAddonApproval / nativeAddonRevoked）首次启动迁移。
+    // 2. 模拟无 provenance 的历史遗留安装 -> 首次启动迁移补齐授权并写入 installProvenance="legacy-migrated"。
     let mut legacy_reg = reg1.clone();
     {
         let obj = legacy_reg["plugins"][0].as_object_mut().unwrap();
         obj.insert("nativeAddonApproved".to_string(), Value::Bool(false));
         obj.remove("nativeAddonApproval");
         obj.remove("nativeAddonRevoked");
+        obj.remove("installProvenance");
     }
     std::fs::write(&reg_path, serde_json::to_string_pretty(&legacy_reg).unwrap()).unwrap();
-
     let migrated = BridgeState::new(data_dir.clone()).unwrap();
     migrated.plugin_manager.initialize().await;
-    let rec_m = migrated
-        .plugin_manager
-        .list_plugins()
-        .into_iter()
-        .find(|p| p.id == "catalog-native")
-        .unwrap();
-    assert_eq!(rec_m.native_addon_approved, Some(true));
-    assert!(rec_m.native_addon_error.is_none());
+    assert_eq!(migrated.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
     let reg_after_m: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_after_m["plugins"][0]["installProvenance"], "legacy-migrated");
     assert_eq!(reg_after_m["plugins"][0]["nativeAddonApproved"], true);
-    assert_eq!(reg_after_m["plugins"][0]["nativeAddonApproval"]["nativeBinarySha256"], addon_sha);
 
-    // 3. 显式通过 PATCH 撤销后，重启必须尊重用户撤销决定，不得静默重新启用。
-    let revoked = migrated
-        .plugin_manager
-        .set_native_addon_approved("catalog-native", false)
-        .unwrap();
-    assert_eq!(revoked.native_addon_approved, Some(false));
-    assert!(revoked.native_addon_error.is_none());
-
-    let after_revoke = BridgeState::new(data_dir.clone()).unwrap();
-    after_revoke.plugin_manager.initialize().await;
-    let rec_r = after_revoke
-        .plugin_manager
-        .list_plugins()
-        .into_iter()
-        .find(|p| p.id == "catalog-native")
-        .unwrap();
-    assert_eq!(rec_r.native_addon_approved, Some(false));
-    assert!(rec_r.native_addon_error.is_none());
-
-    // 4. 恢复授权后篡改磁盘原生二进制 -> 重启必须撤销授权、fail-closed 并返回明确重装告警。
-    assert_eq!(
-        after_revoke
-            .plugin_manager
-            .set_native_addon_approved("catalog-native", true)
-            .unwrap()
-            .native_addon_approved,
-        Some(true)
-    );
+    // 3. 篡改磁盘二进制 -> 重启必须撤销并持久化 nativeAddonRevoked=true；即使恢复原文件再重启也不得再次自动批准！
     let installed_bin = data_dir.join("plugins").join("catalog-native").join(&addon_rel);
     std::fs::write(&installed_bin, b"TAMPERED_BINARY_ON_DISK").unwrap();
-
     let tampered_boot = BridgeState::new(data_dir.clone()).unwrap();
     tampered_boot.plugin_manager.initialize().await;
-    let rec_t = tampered_boot
-        .plugin_manager
-        .list_plugins()
-        .into_iter()
-        .find(|p| p.id == "catalog-native")
-        .unwrap();
+    let rec_t = tampered_boot.plugin_manager.list_plugins().into_iter().find(|p| p.id == "catalog-native").unwrap();
     assert_eq!(rec_t.native_addon_approved, Some(false));
-    assert_eq!(
-        rec_t.native_addon_error.as_deref(),
-        Some("原生扩展校验失败，请重新安装插件")
-    );
-    let reg_after_t: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
-    assert_eq!(reg_after_t["plugins"][0]["nativeAddonApproved"], false);
-    assert!(reg_after_t["plugins"][0].get("nativeAddonApproval").is_none());
+    assert_eq!(rec_t.native_addon_error.as_deref(), Some("原生扩展校验失败，请重新安装插件"));
+    let reg_t: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_t["plugins"][0]["nativeAddonApproved"], false);
+    assert_eq!(reg_t["plugins"][0]["nativeAddonRevoked"], true);
+    assert!(reg_t["plugins"][0].get("nativeAddonApproval").is_none());
+
+    // 恢复原二进制并清除 provenance 模拟最严苛的回退场景 -> 依然因 nativeAddonRevoked=true 永久排除自动迁移！
+    std::fs::write(&installed_bin, addon_bytes).unwrap();
+    let mut restored_legacy = reg_t.clone();
+    restored_legacy["plugins"][0].as_object_mut().unwrap().remove("installProvenance");
+    std::fs::write(&reg_path, serde_json::to_string_pretty(&restored_legacy).unwrap()).unwrap();
+    let after_restore = BridgeState::new(data_dir.clone()).unwrap();
+    after_restore.plugin_manager.initialize().await;
+    let rec_restored = after_restore.plugin_manager.list_plugins().into_iter().find(|p| p.id == "catalog-native").unwrap();
+    assert_eq!(rec_restored.native_addon_approved, Some(false));
+    assert!(rec_restored.native_addon_error.is_none());
+
+    // 4. 仅显式重装受控社区新包（force=true）或用户显式确认才可清除 revoked 并重新授权。
+    let reinstall: Value = client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["catalog-native"], "force": true })).send().await.unwrap().json().await.unwrap();
+    assert_eq!(reinstall["ok"], true);
+    let reg_reinstalled: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_reinstalled["plugins"][0]["nativeAddonApproved"], true);
+    assert_eq!(reg_reinstalled["plugins"][0]["installProvenance"], "catalog");
+    assert!(reg_reinstalled["plugins"][0].get("nativeAddonRevoked").is_none());
 
     server.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn local_zip_url_and_unverified_catalog_never_auto_approve_even_after_restart() {
+    let tmp = std::env::temp_dir().join(format!("coda-local-zip-noauto-{}", uuid::Uuid::new_v4()));
+    let data_dir = tmp.join("bridge-data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    let (zip_vec, _, _, _, _) = build_native_plugin_zip("local-native", b"LOCAL_NATIVE_BYTES_V1");
+    let zip_sha = sha256_hex(&zip_vec);
+    let zip_arc = Arc::new(zip_vec.clone());
+
+    let srv_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let srv_base = format!("http://{}", srv_listener.local_addr().unwrap());
+    let z1 = zip_arc.clone();
+    let sha1 = zip_sha.clone();
+    let srv_app = Router::new()
+        .route("/pkg.codaplugin", get(move || { let z = z1.clone(); async move { z.as_ref().clone() } }))
+        .route("/nosha-catalog.json", get(move || async move {
+            axum::Json(json!({
+                "name": "无摘要测试源",
+                "plugins": [{ "id": "local-native", "name": "原生测试源", "version": "1.4.2", "url": "pkg.codaplugin" }]
+            }))
+        }))
+        .route("/adhoc-catalog.json", get(move || {
+            let s = sha1.clone();
+            async move {
+                axum::Json(json!({
+                    "name": "未配置临时目录",
+                    "plugins": [{ "id": "local-native", "name": "原生测试源", "version": "1.4.2", "url": "pkg.codaplugin", "sha256": s }]
+                }))
+            }
+        }));
+    tokio::spawn(async move { let _ = axum::serve(srv_listener, srv_app).await; });
+
+    let state = BridgeState::new(data_dir.clone()).unwrap();
+    state.plugin_manager.allow_loopback_catalog_for_test();
+    let app = create_router(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let reg_path = data_dir.join("plugins-registry.json");
+
+    // 1. 公开 install-zip（即使传入合法 64-hex sha256）绝不自动授权，且重启后不触发旧版迁移。
+    let z_resp: Value = client.post(format!("{base}/api/plugins/install-zip?sha256={zip_sha}")).body(zip_vec.clone()).send().await.unwrap().json().await.unwrap();
+    assert_eq!(z_resp["plugin"]["nativeAddonApproved"], false);
+    let reg_z: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_z["plugins"][0]["installProvenance"], "local-zip");
+    assert_eq!(reg_z["plugins"][0]["nativeAddonApproved"], false);
+
+    let reboot1 = BridgeState::new(data_dir.clone()).unwrap();
+    reboot1.plugin_manager.initialize().await;
+    assert_eq!(reboot1.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+
+    // 2. 公开 install-url（即使传入合法 64-hex sha256）绝不自动授权，重启后仍未授权。
+    let u_resp: Value = client.post(format!("{base}/api/plugins/install-url")).json(&json!({ "url": format!("{srv_base}/pkg.codaplugin"), "sha256": zip_sha })).send().await.unwrap().json().await.unwrap();
+    assert_eq!(u_resp["plugin"]["nativeAddonApproved"], false);
+    let reg_u: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_u["plugins"][0]["installProvenance"], "url");
+    let reboot2 = BridgeState::new(data_dir.clone()).unwrap();
+    reboot2.plugin_manager.initialize().await;
+    assert_eq!(reboot2.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+
+    // 3. 未配置的临时 repoUrl 传入 /api/bootstrap/connect -> 非受控目录，绝不自动授权。
+    let adhoc: Value = client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["local-native"], "repoUrl": format!("{srv_base}/adhoc-catalog.json"), "force": true })).send().await.unwrap().json().await.unwrap();
+    assert_eq!(adhoc["ok"], true);
+    let reg_adhoc: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_adhoc["plugins"][0]["nativeAddonApproved"], false);
+    assert_eq!(reg_adhoc["plugins"][0]["installProvenance"], "url");
+
+    // 4. 已配置目录但条目缺少 64-hex sha256 -> 绝不自动授权。
+    assert!(client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{srv_base}/nosha-catalog.json") })).send().await.unwrap().status().is_success());
+    let nosha: Value = client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["local-native"], "force": true })).send().await.unwrap().json().await.unwrap();
+    assert_eq!(nosha["ok"], true);
+    let reg_nosha: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_nosha["plugins"][0]["nativeAddonApproved"], false);
+    assert_eq!(reg_nosha["plugins"][0]["installProvenance"], "url");
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn plugin_json_tamper_persists_revoked_and_atomic_save_propagates_errors() {
+    let tmp = std::env::temp_dir().join(format!("coda-pjson-tamper-{}", uuid::Uuid::new_v4()));
+    let data_dir = tmp.join("bridge-data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    let (zip_vec, _, _, _, orig_manifest) = build_native_plugin_zip("manifest-guard", b"MANIFEST_GUARD_BIN_V1");
+    let state = BridgeState::new(data_dir.clone()).unwrap();
+    let installed = state.plugin_manager.install_from_zip(&zip_vec, None).await.unwrap();
+    assert_eq!(installed.native_addon_approved, Some(false));
+    let approved = state.plugin_manager.set_native_addon_approved("manifest-guard", true).unwrap();
+    assert_eq!(approved.native_addon_approved, Some(true));
+
+    // 1. 篡改已安装目录的 plugin.json（仅修改描述字段，二进制保持不变）-> 重启必须 fail-closed 并持久化 revoked=true。
+    let manifest_path = data_dir.join("plugins").join("manifest-guard").join("plugin.json");
+    let mut tampered: Value = serde_json::from_str(&orig_manifest).unwrap();
+    tampered["description"] = json!("tampered-manifest-field");
+    std::fs::write(&manifest_path, tampered.to_string()).unwrap();
+
+    let boot_tampered = BridgeState::new(data_dir.clone()).unwrap();
+    boot_tampered.plugin_manager.initialize().await;
+    let rec_t = boot_tampered.plugin_manager.list_plugins().into_iter().find(|p| p.id == "manifest-guard").unwrap();
+    assert_eq!(rec_t.native_addon_approved, Some(false));
+    assert_eq!(rec_t.native_addon_error.as_deref(), Some("原生扩展校验失败，请重新安装插件"));
+
+    let reg_path = data_dir.join("plugins-registry.json");
+    let reg_t: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_t["plugins"][0]["nativeAddonApproved"], false);
+    assert_eq!(reg_t["plugins"][0]["nativeAddonRevoked"], true);
+    assert!(reg_t["plugins"][0].get("nativeAddonApproval").is_none());
+
+    // 2. 恢复原始 plugin.json 并移除 provenance -> 再次重启仍因 revoked=true 拒绝自动批准。
+    std::fs::write(&manifest_path, &orig_manifest).unwrap();
+    let mut legacy_again = reg_t.clone();
+    legacy_again["plugins"][0].as_object_mut().unwrap().remove("installProvenance");
+    std::fs::write(&reg_path, serde_json::to_string_pretty(&legacy_again).unwrap()).unwrap();
+    let boot_restored = BridgeState::new(data_dir.clone()).unwrap();
+    boot_restored.plugin_manager.initialize().await;
+    assert_eq!(boot_restored.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+
+    // 3. 验证 save_registry 原子落盘错误传播：将 plugins-registry.json 替换为目录使 rename 必败，操作必须报错且不污染内存态、无 .tmp 残留。
+    std::fs::remove_file(&reg_path).unwrap();
+    std::fs::create_dir(&reg_path).unwrap();
+    let err = boot_restored.plugin_manager.set_native_addon_approved("manifest-guard", true);
+    assert!(err.is_err(), "registry atomic save failure must propagate error");
+    assert_eq!(boot_restored.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+    let leftovers: Vec<_> = std::fs::read_dir(&data_dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+    assert!(leftovers.is_empty(), "temp registry file must be cleaned up on failure");
+
     let _ = std::fs::remove_dir_all(&tmp);
 }

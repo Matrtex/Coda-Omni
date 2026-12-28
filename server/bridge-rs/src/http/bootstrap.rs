@@ -510,11 +510,14 @@ pub(crate) async fn connect_bootstrap_platforms(
         }
     }
 
-    let custom_url = body
+    let configured_url = resolve_bootstrap_repo_url(&st);
+    let requested_url = body
         .repo_url
         .filter(|s| !s.trim().is_empty())
-        .and_then(|s| normalize_hub_or_deeplink_url(&s).ok())
-        .or_else(|| resolve_bootstrap_repo_url(&st));
+        .and_then(|s| normalize_hub_or_deeplink_url(&s).ok());
+    let controlled_catalog =
+        requested_url.is_none() || requested_url.as_deref() == configured_url.as_deref();
+    let custom_url = requested_url.or(configured_url);
 
     let (feed, stale) = match resolve_effective_feed(&st, custom_url.as_deref(), true).await {
         Ok(res) => res,
@@ -547,7 +550,7 @@ pub(crate) async fn connect_bootstrap_platforms(
         }
         let dl_url = item.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let sha = item.get("sha256").and_then(|v| v.as_str());
-        match st.plugin_manager.install_from_catalog(dl_url, sha, Some((&id, version))).await {
+        match st.plugin_manager.install_from_catalog(dl_url, sha, Some((&id, version)), controlled_catalog).await {
             Ok(rec) => {
                 super::plugins::invalidate_plugin(&st, &rec);
                 if rec.active {

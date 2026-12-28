@@ -5,8 +5,8 @@ mod native_approval;
 
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
-    NativeAddonApproval, PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry,
-    PluginMetadataFile,
+    NativeAddonApproval, PluginEnableMode, PluginFormat, PluginInstallProvenance, PluginLogEntry,
+    PluginMetadataEntry, PluginMetadataFile,
 };
 use crate::http::{media_blob::MediaBlobStore, network::NetworkProxyManager};
 use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
@@ -97,14 +97,6 @@ impl PluginManager {
         }
         self.allow_loopback_catalog.load(Ordering::Acquire)
             && crate::http::network::is_loopback_url_for_catalog(raw_url)
-    }
-
-    fn save_registry(&self) {
-        if let Ok(meta) = self.meta.read() {
-            if let Ok(text) = serde_json::to_string_pretty(&*meta) {
-                let _ = fs::write(&self.meta_path, text);
-            }
-        }
     }
 
     fn push_log(&self, plugin_id: &str, level: &str, msg: String) {
@@ -325,7 +317,7 @@ impl PluginManager {
     }
 
     pub async fn install_from_zip(&self, zip_bytes: &[u8], expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
-        self.install_checked_zip(zip_bytes, expected_sha256, None).await
+        self.install_checked_zip(zip_bytes, expected_sha256, None, PluginInstallProvenance::LocalZip, false).await
     }
 
     async fn install_checked_zip(
@@ -333,6 +325,8 @@ impl PluginManager {
         zip_bytes: &[u8],
         expected_sha256: Option<&str>,
         catalog: Option<(&str, Option<&str>)>,
+        provenance: PluginInstallProvenance,
+        allow_auto_native: bool,
     ) -> Result<InstalledPluginRecord, String> {
         let sha256 = sha256_hex(zip_bytes);
         if let Some(exp) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
@@ -342,6 +336,11 @@ impl PluginManager {
             if !exp.eq_ignore_ascii_case(&sha256) {
                 return Err(format!("插件包 SHA-256 校验失败：期望 {exp}，实际 {sha256}"));
             }
+        } else if allow_auto_native {
+            return Err("受控目录自动授权缺少有效 64 位 SHA-256 摘要，已拒绝安装".to_string());
+        }
+        if allow_auto_native && (catalog.is_none() || provenance != PluginInstallProvenance::Catalog) {
+            return Err("非受控社区目录来源禁止自动授权原生扩展".to_string());
         }
         let entries = extract_zip_entries(zip_bytes)?;
         let manifest_entry = entries
@@ -369,22 +368,24 @@ impl PluginManager {
 
         let pkg_sha = crate::runtime::native_addon::compute_disk_package_sha256(&target_dir)?;
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&target_dir, &parsed.permissions, &parsed.native_addons).ok().flatten();
-        let approval = self.auto_bind_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref());
+        let approval = allow_auto_native.then(|| Self::build_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref())).flatten();
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
             installed_at: now_ms(), sha256: pkg_sha, directory: target_dir.to_string_lossy().into_owned(),
-            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval, native_addon_revoked: false,
+            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval.clone(),
+            native_addon_revoked: false, install_provenance: Some(provenance),
         };
-        if let Ok(mut meta) = self.meta.write() {
+        self.update_registry(|meta| {
             meta.plugins.retain(|p| p.id != entry_meta.id);
             meta.plugins.push(entry_meta.clone());
-        }
-        self.save_registry();
+            Ok((true, ()))
+        })?;
+        self.sync_memory_native_approval(&parsed.id, approval);
         self.load_plugin_from_entry(&entry_meta).await
     }
 
     pub async fn install_from_url(&self, raw_url: &str, expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
-        self.install_from_catalog(raw_url, expected_sha256, None).await
+        self.install_from_catalog(raw_url, expected_sha256, None, false).await
     }
 
     pub(crate) async fn install_from_catalog(
@@ -392,12 +393,14 @@ impl PluginManager {
         raw_url: &str,
         expected_sha256: Option<&str>,
         catalog: Option<(&str, Option<&str>)>,
+        controlled_catalog: bool,
     ) -> Result<InstalledPluginRecord, String> {
         let mut urls = vec![raw_url.trim().to_string()];
         urls.extend(crate::http::discovery::derive_fallback_download_urls(raw_url));
+        let has_valid_sha = expected_sha256.is_some_and(crate::http::discovery::is_valid_sha256_hex);
         let mut last_err = String::from("下载插件失败");
         for (idx, target) in urls.into_iter().enumerate() {
-            if idx > 0 && !expected_sha256.is_some_and(crate::http::discovery::is_valid_sha256_hex) {
+            if idx > 0 && !has_valid_sha {
                 last_err = "镜像回退要求有效的 64 位 SHA-256 摘要，已拒绝不安全下载".to_string();
                 break;
             }
@@ -410,9 +413,11 @@ impl PluginManager {
             if !self.is_allowed_catalog_url(&target) {
                 return Err("不允许从内网或受限地址下载插件（SSRF 防护）".to_string());
             }
+            let allow_auto_native = controlled_catalog && catalog.is_some() && has_valid_sha && self.is_trusted_catalog_download_url(&parsed);
+            let provenance = if allow_auto_native { PluginInstallProvenance::Catalog } else { PluginInstallProvenance::Url };
             match self.network.get_with_proxy_retry(&target, &[], Duration::from_secs(30)).await {
                 Ok(res) if res.status().is_success() => match res.bytes().await {
-                    Ok(bytes) => match self.install_checked_zip(&bytes, expected_sha256, catalog).await {
+                    Ok(bytes) => match self.install_checked_zip(&bytes, expected_sha256, catalog, provenance, allow_auto_native).await {
                         Ok(rec) => return Ok(rec),
                         Err(e) => last_err = e,
                     },
@@ -440,26 +445,27 @@ impl PluginManager {
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
             installed_at: now_ms(), sha256: dir_sha, directory: resolved.to_string_lossy().into_owned(),
-            is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval, native_addon_revoked: false,
+            is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval.clone(),
+            native_addon_revoked: false, install_provenance: Some(PluginInstallProvenance::DevFolder),
         };
-        if let Ok(mut meta) = self.meta.write() {
+        self.update_registry(|meta| {
             meta.plugins.retain(|p| p.id != entry_meta.id);
             meta.plugins.push(entry_meta.clone());
-        }
-        self.save_registry();
+            Ok((true, ()))
+        })?;
+        self.sync_memory_native_approval(&parsed.id, approval);
         self.load_plugin_from_entry(&entry_meta).await
     }
 
     pub async fn set_plugin_mode(&self, plugin_id: &str, mode: PluginEnableMode) -> Result<InstalledPluginRecord, String> {
-        let entry_opt = {
-            let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
-            meta.plugins.iter_mut().find(|p| p.id == plugin_id).map(|item| {
-                item.mode = mode;
-                item.clone()
-            })
-        };
-        let entry = entry_opt.ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
-        self.save_registry();
+        let entry = self.update_registry(|meta| {
+            let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) else {
+                return Err(format!("插件不存在: {plugin_id}"));
+            };
+            let changed = item.mode != mode;
+            item.mode = mode;
+            Ok((changed, item.clone()))
+        })?;
         if mode == PluginEnableMode::Disabled {
             self.unload_plugin(plugin_id);
             if let Ok(mut recs) = self.records.write() {
@@ -476,21 +482,16 @@ impl PluginManager {
     pub fn uninstall_plugin(&self, plugin_id: &str) {
         self.unload_plugin(plugin_id);
         let _ = fs::remove_file(self.registration_path(plugin_id));
-        let removed_entry = self.meta.write().ok().and_then(|mut meta| {
-            let idx = meta.plugins.iter().position(|p| p.id == plugin_id)?;
-            Some(meta.plugins.remove(idx))
-        });
-        self.save_registry();
-        if let Ok(mut recs) = self.records.write() {
-            recs.remove(plugin_id);
-        }
+        let removed_entry = self.update_registry(|meta| {
+            let Some(idx) = meta.plugins.iter().position(|p| p.id == plugin_id) else { return Ok((false, None)); };
+            Ok((true, Some(meta.plugins.remove(idx))))
+        }).unwrap_or_else(|e| { self.push_log(plugin_id, "error", format!("卸载时写入注册表失败: {e}")); None });
+        if let Ok(mut recs) = self.records.write() { recs.remove(plugin_id); }
         if let Ok(mut set) = self.native_addon_approvals.write() { set.remove(plugin_id); }
         if let Some(entry) = removed_entry {
             if !entry.is_dev_folder {
                 let p = Path::new(&entry.directory);
-                if p.exists() {
-                    let _ = fs::remove_dir_all(p);
-                }
+                if p.exists() { let _ = fs::remove_dir_all(p); }
             }
         }
     }
@@ -502,21 +503,19 @@ impl PluginManager {
     pub fn add_repo_url(&self, raw_url: &str) -> Result<Vec<String>, String> {
         let normalized = raw_url.trim().to_string();
         Url::parse(&normalized).map_err(|_| "无效的插件源地址".to_string())?;
-        if let Ok(mut meta) = self.meta.write() {
-            if !meta.repos.contains(&normalized) {
-                meta.repos.push(normalized);
-            }
-        }
-        self.save_registry();
-        Ok(self.list_repo_urls())
+        self.update_registry(|meta| {
+            let changed = !meta.repos.contains(&normalized);
+            if changed { meta.repos.push(normalized.clone()); }
+            Ok((changed, meta.repos.clone()))
+        })
     }
 
-    pub fn remove_repo_url(&self, raw_url: &str) -> Vec<String> {
-        if let Ok(mut meta) = self.meta.write() {
+    pub fn remove_repo_url(&self, raw_url: &str) -> Result<Vec<String>, String> {
+        self.update_registry(|meta| {
+            let before = meta.repos.len();
             meta.repos.retain(|r| r != raw_url);
-        }
-        self.save_registry();
-        self.list_repo_urls()
+            Ok((meta.repos.len() != before, meta.repos.clone()))
+        })
     }
 
     pub async fn fetch_repo_feed(&self, raw_url: &str) -> Result<Value, String> {
