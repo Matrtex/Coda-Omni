@@ -296,13 +296,25 @@ pub(super) fn render_droplet(
         return Ok(());
     }
     p.layer(pose.panel, pose.panel_r, pose.content_alpha)?;
+    let mut hovered_tip = None;
     let res = match kind {
         StageDroplet::Quality => {
-            render_quality_droplet(p, m, pose.panel, light, dot_col, interactive)
+            match render_quality_droplet(p, m, pose.panel, light, dot_col, interactive) {
+                Ok(tip) => {
+                    hovered_tip = tip;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
         }
         StageDroplet::Volume => render_volume_droplet(p, m, pose.panel, light, interactive),
         StageDroplet::Tools => render_tools_droplet(p, m, pose.panel, light, current, interactive),
     };
     p.pop();
+    if res.is_ok() {
+        if let Some((anchor, tip)) = hovered_tip {
+            crate::panel::draw_disabled_tooltip(p, anchor, &tip, light, scene.w, scene.h)?;
+        }
+    }
     res
 }

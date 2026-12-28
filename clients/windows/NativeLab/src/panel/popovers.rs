@@ -1,4 +1,5 @@
 // 声源选择、动态音质与播放列表/评论等浮层内容绘制，对齐原生 WPF 布局与选中态。
+use super::build_quality_rows;
 use crate::{
     glass, glyphs,
     interactions::{scaled, Kind},
@@ -9,69 +10,6 @@ use crate::{
     widgets::*,
 };
 use windows::core::Result;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct QualityRow {
-    pub label: String,
-    pub right: String,
-    pub selected: bool,
-    pub cmd_index: Option<usize>,
-}
-
-/// 将在线插件返回的动态音质目录映射为可绘制项，保留不可用档位原因且严格对齐 Cmd::Quality 索引。
-pub(crate) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
-    let active_id = m.online.current_quality_id.trim();
-    if !m.online.quality_options.is_empty() {
-        return m
-            .online
-            .quality_options
-            .iter()
-            .map(|opt| {
-                let cmd_index = (opt.available && opt.selectable)
-                    .then(|| m.online.qualities.iter().position(|id| id == &opt.id))
-                    .flatten();
-                let selected = !active_id.is_empty() && opt.id.eq_ignore_ascii_case(active_id);
-                let right = if selected && m.online.current_preview {
-                    "当前试听".into()
-                } else if cmd_index.is_none() && !opt.reason.is_empty() {
-                    opt.reason.clone()
-                } else if !opt.badge.is_empty() {
-                    opt.badge.clone()
-                } else if opt.requires_vip && opt.detail.is_empty() {
-                    "需会员".into()
-                } else {
-                    opt.detail.clone()
-                };
-                QualityRow {
-                    label: crate::stage::localized_quality_label(&opt.id, &opt.label).to_owned(),
-                    right,
-                    selected,
-                    cmd_index,
-                }
-            })
-            .collect();
-    }
-    let mut rows = Vec::with_capacity(m.online.qualities.len());
-    for (i, id) in m.online.qualities.iter().enumerate() {
-        rows.push(QualityRow {
-            label: crate::stage::localized_quality_label(id, "").to_owned(),
-            right: String::new(),
-            selected: id.eq_ignore_ascii_case(active_id),
-            cmd_index: Some(i),
-        });
-    }
-    rows
-}
-
-pub(crate) fn quality_source_name(m: &Model) -> Option<&str> {
-    let id = m.display_index();
-    let stream = m.shell.streams.get(&id)?;
-    m.online
-        .plugins
-        .iter()
-        .find(|p| p.id == stream.source)
-        .map(|p| p.name.as_str())
-}
 
 pub(super) fn render_sources_body(
     p: &Paint,
@@ -243,12 +181,13 @@ pub(super) fn render_quality_body(
     light: bool,
     t: &mut f32,
     start: f32,
-) -> Result<()> {
+) -> Result<Option<(Rect, String)>> {
     let (c, alpha) = glass::ink(light, false);
     let (sub, sub_a) = glass::ink(light, true);
     let x = r.left + 6.;
     let w = (r.right - r.left - 12.).max(1.);
     let rows = build_quality_rows(m);
+    let mut hovered_tip = None;
     for item in rows {
         let row = rect(x, *t, w, 29.);
         if row.bottom > start && row.top < r.bottom {
@@ -316,11 +255,16 @@ pub(super) fn render_quality_body(
             }
             if let Some(cmd_idx) = item.cmd_index {
                 m.register(row, Action::Do(Cmd::Quality(cmd_idx)));
+            } else {
+                m.register(row, Action::Do(Cmd::Block));
+                if inside(row, m.cursor.0, m.cursor.1) && !item.tooltip.is_empty() {
+                    hovered_tip = Some((row, item.tooltip));
+                }
             }
         }
         *t += 31.;
     }
-    Ok(())
+    Ok(hovered_tip)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -105,8 +105,8 @@ fn build_agent() -> Agent {
         .proxy(None)
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_recv_response(Some(Duration::from_secs(20)))
-        .timeout_per_read(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(Duration::from_secs(30)))
         .build();
     Agent::new_with_config(config)
 }

@@ -72,7 +72,7 @@ fun ProfileSubpageHeader(
                 glyph = CodaSfGlyph.ChevronLeft,
                 tint = spec.foregroundInk,
                 size = 15.dp,
-                contentDescription = "返回我的",
+                contentDescription = "返回",
             )
         }
         Text(

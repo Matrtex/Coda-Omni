@@ -54,6 +54,17 @@ fn normalize_qualities(raw: &Value) -> Vec<Value> {
             next.insert("label".to_string(), Value::String(label.to_string()));
             next.entry("available".to_string()).or_insert(Value::Bool(true));
             next.entry("selectable".to_string()).or_insert(Value::Bool(true));
+            let disabled = next.get("available").and_then(Value::as_bool) == Some(false)
+                || next.get("selectable").and_then(Value::as_bool) == Some(false);
+            if disabled {
+                let empty_reason = next
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.trim().is_empty());
+                if empty_reason {
+                    next.insert("reason".to_string(), Value::String("暂不可用".to_string()));
+                }
+            }
             Some(Value::Object(next))
         })
         .collect()
@@ -334,8 +345,39 @@ pub(crate) async fn resolve_track_qualities_payload(
 
     let mut qualities = normalize_qualities(&dynamic);
     let profile = rt.profile.as_ref();
+    let profile_qualities = qualities_from_profile(profile);
+    let explicit_no_switch = dynamic
+        .get("supportsQualitySwitch")
+        .and_then(Value::as_bool)
+        .or_else(|| profile.and_then(|p| p.get("supportsQualitySwitch")).and_then(Value::as_bool))
+        == Some(false);
     if qualities.is_empty() {
-        qualities = qualities_from_profile(profile);
+        qualities = profile_qualities;
+    } else if !explicit_no_switch {
+        // 插件开启切换菜单且在 profile 中静态声明为不可用且不可选的档位，动态列表省略时仍置灰保留，供用户查看状态。
+        let mut head = Vec::new();
+        let mut tail = Vec::new();
+        for (idx, q) in profile_qualities.into_iter().enumerate() {
+            let Some(qid) = q["id"].as_str() else { continue };
+            let static_disabled = q["available"] == false && q["selectable"] == false;
+            if !static_disabled || qualities.iter().any(|d| d["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(qid))) {
+                continue;
+            }
+            let mut item = q;
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("available".to_string(), Value::Bool(false));
+                obj.insert("selectable".to_string(), Value::Bool(false));
+                if obj.get("reason").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()) {
+                    obj.insert("reason".to_string(), Value::String("暂不可用".to_string()));
+                }
+            }
+            if idx == 0 { head.push(item); } else { tail.push(item); }
+        }
+        if !head.is_empty() {
+            head.append(&mut qualities);
+            qualities = head;
+        }
+        qualities.append(&mut tail);
     }
     let supports_switch = !qualities.is_empty() && dynamic.get("supportsQualitySwitch")
         .and_then(Value::as_bool)
@@ -343,7 +385,8 @@ pub(crate) async fn resolve_track_qualities_payload(
         .unwrap_or(qualities.len() > 1);
     let default_quality = dynamic.get("defaultQuality").and_then(Value::as_str)
         .or_else(|| profile?.get("defaultQuality")?.as_str())
-        .filter(|id| qualities.iter().any(|q| q["id"].as_str() == Some(*id)))
+        .filter(|id| qualities.iter().any(|q| q["id"].as_str() == Some(*id) && q["available"] != false && q["selectable"] != false))
+        .or_else(|| qualities.iter().find(|q| q["available"] != false && q["selectable"] != false).and_then(|q| q.get("id")?.as_str()))
         .or_else(|| qualities.first()?.get("id")?.as_str());
 
     json!({

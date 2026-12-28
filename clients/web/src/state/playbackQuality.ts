@@ -1,6 +1,6 @@
 // 播放音质目录辅助工具：本地无损档位构造、档位可用性校验与提示文案归一化。
 
-import { QUALITY_DISPLAY_NAME, type Quality, type Song, type TrackQualitiesResult, type TrackQualityOption } from '@coda-omni/core';
+import { getQualityDisplayName, type Quality, type Song, type TrackQualitiesResult, type TrackQualityOption } from '@coda-omni/core';
 
 export const STANDARD_QUALITY_KEYS = new Set<string>([
   'standard',
@@ -53,8 +53,10 @@ export function resolveQualityDisplayLabel(
 ): string {
   if (!qualityId) return '高品质';
   const matched = findQualityOption(qualities, qualityId);
-  if (matched?.label) return matched.label;
-  return QUALITY_DISPLAY_NAME[qualityId as Quality] ?? qualityId;
+  if (matched?.label && matched.label.trim().toLowerCase() !== qualityId.trim().toLowerCase()) {
+    return matched.label;
+  }
+  return getQualityDisplayName(qualityId);
 }
 
 export function updateMediaSessionMetadata(song: Song, proxiedCover?: string): void {

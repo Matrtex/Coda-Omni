@@ -1,8 +1,8 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
 use super::network_sys::{
-    build_http_client, detect_system_proxy_fresh, extract_proxy_host, is_loopback_url,
-    local_loopback_override, redact_proxy_url,
+    build_http_client, build_http_client_with_read_timeout, detect_system_proxy_fresh,
+    extract_proxy_host, is_loopback_url, local_loopback_override, redact_proxy_url,
 };
 pub use super::network_sys::{
     detect_system_proxy, is_loopback_url as is_loopback_url_for_catalog, is_overseas_host,
@@ -119,6 +119,7 @@ pub struct NetworkProxyManager {
     config_path: PathBuf,
     config: RwLock<NetworkProxyConfig>,
     direct_client: reqwest::Client,
+    loopback_stream_client: reqwest::Client,
     proxied_client: RwLock<reqwest::Client>,
     io_handle: RwLock<Option<tokio::runtime::Handle>>,
 }
@@ -133,6 +134,9 @@ impl NetworkProxyManager {
             .unwrap_or_default();
 
         let direct_client = build_http_client(None)?;
+        let loopback_stream_client =
+            build_http_client_with_read_timeout(None, Duration::from_secs(60))
+                .unwrap_or_else(|_| direct_client.clone());
         let effective = resolve_effective_proxy_url(&loaded);
         let proxied_client = build_http_client(effective.as_deref())
             .unwrap_or_else(|_| direct_client.clone());
@@ -141,6 +145,7 @@ impl NetworkProxyManager {
             config_path,
             config: RwLock::new(loaded),
             direct_client,
+            loopback_stream_client,
             proxied_client: RwLock::new(proxied_client),
             io_handle: RwLock::new(tokio::runtime::Handle::try_current().ok()),
         })
@@ -172,40 +177,19 @@ impl NetworkProxyManager {
         }
     }
 
-    pub fn current_config(&self) -> NetworkProxyConfig {
-        self.config
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default()
-    }
-
-    pub fn direct_client(&self) -> reqwest::Client {
-        self.direct_client.clone()
-    }
-
+    pub fn current_config(&self) -> NetworkProxyConfig { self.config.read().map(|g| g.clone()).unwrap_or_default() }
+    pub fn direct_client(&self) -> reqwest::Client { self.direct_client.clone() }
+    pub fn loopback_stream_client(&self) -> reqwest::Client { self.loopback_stream_client.clone() }
     pub fn overseas_client(&self) -> reqwest::Client {
-        let cfg = self.current_config();
-        if cfg.mode == "direct" {
-            return self.direct_client.clone();
-        }
-        self.proxied_client
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_else(|_| self.direct_client.clone())
+        if self.current_config().mode == "direct" { return self.direct_client.clone(); }
+        self.proxied_client.read().map(|g| g.clone()).unwrap_or_else(|_| self.direct_client.clone())
     }
-
     pub fn domestic_client(&self) -> reqwest::Client {
         let cfg = self.current_config();
-        if cfg.mode != "direct" && cfg.scope == "global" {
-            return self.overseas_client();
-        }
+        if cfg.mode != "direct" && cfg.scope == "global" { return self.overseas_client(); }
         self.direct_client.clone()
     }
-
-    pub fn client_for_source(&self, source_id: &str) -> reqwest::Client {
-        let _ = source_id;
-        self.domestic_client()
-    }
+    pub fn client_for_source(&self, _source_id: &str) -> reqwest::Client { self.domestic_client() }
 
     pub fn client_for_plugin(&self, overseas: bool, raw_url: &str) -> reqwest::Client {
         if is_loopback_url(raw_url) {

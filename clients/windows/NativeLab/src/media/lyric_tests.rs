@@ -366,3 +366,55 @@ fn lyric_duet_and_backing_get_independent_timing_without_stealing_focus() {
     let span = m.verbatim_span(1, 3.5).unwrap();
     assert_eq!((span.utf16_start, span.utf16_len, span.frac), (1, 1, 0.5));
 }
+
+#[test]
+fn offset_monotonic_words_qrc_tail_ttml_dur_krc_language_and_redundant_translation_cleanup() {
+    // 1. LRC / Enhanced LRC 与 QRC 全局 [offset:±ms] 偏移
+    let lrc = lyrics::parse("[offset:500]\n[00:00.30]开头\n[00:02.00]<00:02.00>星<00:02.60>光<00:03.00>");
+    assert_eq!(lrc.rows, [(0., "开头".into()), (1.5, "星光".into())]);
+    let mut ml = Media::default();
+    ml.words = lrc.words;
+    assert_eq!(ml.word_progress(1, 1.8), Some(0.25));
+
+    // 2. QRC XML 外壳解包与末标签后尾随闭括号/标点保留
+    let qrc_xml = r#"<QrcInfos><Lyric_1 LyricContent="[offset:-200]&#10;[1000,500](甲(1000,500))&#10;[2000,500]乙(2000,500)！"/></QrcInfos>"#;
+    let qrc = lyrics::parse(qrc_xml);
+    assert_eq!(qrc.rows, [(1.2, "(甲)".into()), (2.2, "乙！".into())]);
+
+    // 3. 逐字倒挂/重叠时间戳单调修正：保持字序，扫光平滑不回跳
+    let inverted = lyrics::parse("[1000,2000](1000,600,-1)你(1500,500,0)好(1400,800,0)呀");
+    assert_eq!(inverted.rows, [(1., "你好呀".into())]);
+    let mut mi = Media::default();
+    mi.words = inverted.words;
+    let s0 = mi.verbatim_span(0, 1.25).unwrap();
+    let s1 = mi.verbatim_span(0, 1.75).unwrap();
+    let s2 = mi.verbatim_span(0, 2.1).unwrap();
+    assert_eq!((s0.utf16_start, s1.utf16_start, s2.utf16_start), (0, 1, 2));
+    assert!((s0.frac - 0.5).abs() < 0.02);
+    assert!((s1.frac - 0.5).abs() < 0.02);
+    assert!((s2.frac - 0.5).abs() < 0.02);
+
+    // 4. TTML 支持 dur、缺省 p@begin 回退与 x-romanization 别名
+    let ttml = r#"<tt><body><p dur="3s"><span begin="2s" dur="1s">缺省</span><span ttm:role="x-romanization">que sheng</span></p></body></tt>"#;
+    let t = lyrics::parse(ttml);
+    assert_eq!(t.rows, [(2., "缺省".into())]);
+    assert_eq!(t.ends, [5.]);
+    assert_eq!(t.romanizations, ["que sheng"]);
+
+    // 5. KRC 内嵌 [language:<base64>] 提取翻译与音译，并抑制冗余译文与 // 占位
+    // {"content":[{"type":1,"lyricContent":[["Hello"],["Star River"]]},{"type":0,"lyricContent":[["he"],["xing","he"]]}]}
+    let lang_b64 = "eyJjb250ZW50IjpbeyJ0eXBlIjoxLCJseXJpY0NvbnRlbnQiOltbIkhlbGxvIl0sWyJTdGFyIFJpdmVyIl1dfSx7InR5cGUiOjAsImx5cmljQ29udGVudCI6W1siaGUiXSxbInhpbmciLCJoZSJdXX1dfQ==";
+    let krc = format!("[language:{lang_b64}]\n[1000,800]<0,800,0>Hello\n[2000,1000]<0,500,0>星<500,500,0>河");
+    let kp = lyrics::parse(&krc);
+    assert_eq!(kp.rows, [(1., "Hello".into()), (2., "星河".into())]);
+    assert_eq!(kp.translations, ["", "Star River"]);
+    assert_eq!(kp.romanizations, ["he", "xing he"]);
+
+    // 6. 翻译对齐过滤 //、支持同刻相邻译文容差匹配、抑制与原文一致的冗余翻译
+    let aligned = serde_json::json!({
+        "main": "[00:01.00]Hello World\n[00:05.00]第一句\n[00:05.10]第二句\n[00:09.00]空译句",
+        "translation": "[00:01.00]hello  world\n[00:05.00]译一\n[00:05.00]译二\n[00:09.00]//"
+    });
+    let ap = lyrics::parse(&aligned.to_string());
+    assert_eq!(ap.translations, ["", "译一", "译二", ""]);
+}

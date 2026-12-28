@@ -1,0 +1,128 @@
+// 动态音质菜单行模型、禁用档位文案归一化与悬停提示气泡绘制。
+use crate::{
+    model::Model,
+    paint::{Font::*, *},
+};
+use windows::core::Result;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct QualityRow {
+    pub label: String,
+    pub right: String,
+    pub tooltip: String,
+    pub selected: bool,
+    pub cmd_index: Option<usize>,
+}
+
+/// 归一化禁用音质档位的悬停提示：优先保留插件声明原因，缺省兜底「暂不可用」。
+pub(crate) fn disabled_quality_tooltip(reason: &str) -> String {
+    let trimmed = reason.trim();
+    if trimmed.is_empty() {
+        "暂不可用".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// 将在线插件返回的动态音质目录映射为可绘制项，保留不可用档位原因且严格对齐 Cmd::Quality 索引。
+pub(crate) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
+    let active_id = m.online.current_quality_id.trim();
+    if !m.online.quality_options.is_empty() {
+        return m
+            .online
+            .quality_options
+            .iter()
+            .map(|opt| {
+                let cmd_index = (opt.available && opt.selectable)
+                    .then(|| m.online.qualities.iter().position(|id| id == &opt.id))
+                    .flatten();
+                let selected = !active_id.is_empty() && opt.id.eq_ignore_ascii_case(active_id);
+                let tooltip = if cmd_index.is_none() {
+                    disabled_quality_tooltip(&opt.reason)
+                } else {
+                    String::new()
+                };
+                let right = if selected && m.online.current_preview {
+                    "当前试听".into()
+                } else if cmd_index.is_none() {
+                    tooltip.clone()
+                } else if !opt.badge.is_empty() {
+                    opt.badge.clone()
+                } else if opt.requires_vip && opt.detail.is_empty() {
+                    "需会员".into()
+                } else {
+                    opt.detail.clone()
+                };
+                QualityRow {
+                    label: crate::stage::localized_quality_label(&opt.id, &opt.label).to_owned(),
+                    right,
+                    tooltip,
+                    selected,
+                    cmd_index,
+                }
+            })
+            .collect();
+    }
+    let mut rows = Vec::with_capacity(m.online.qualities.len());
+    for (i, id) in m.online.qualities.iter().enumerate() {
+        rows.push(QualityRow {
+            label: crate::stage::localized_quality_label(id, "").to_owned(),
+            right: String::new(),
+            tooltip: String::new(),
+            selected: id.eq_ignore_ascii_case(active_id),
+            cmd_index: Some(i),
+        });
+    }
+    rows
+}
+
+pub(crate) fn quality_source_name(m: &Model) -> Option<&str> {
+    let id = m.display_index();
+    let stream = m.shell.streams.get(&id)?;
+    m.online
+        .plugins
+        .iter()
+        .find(|p| p.id == stream.source)
+        .map(|p| p.name.as_str())
+}
+
+/// 计算禁用音质项悬停提示胶囊的屏幕矩形，优先展示在行上方并在贴顶时自动下翻。
+pub(crate) fn disabled_tooltip_rect(anchor: Rect, text: &str, bounds_w: f32, bounds_h: f32) -> Rect {
+    let text_w: f32 = text
+        .chars()
+        .map(|ch| if ch.is_ascii() { 6.6 } else { 11.5 })
+        .sum();
+    let w = (text_w + 18.).clamp(66., (bounds_w - 16.).max(66.));
+    let h = 24.;
+    let cx = (anchor.left + anchor.right) * 0.5;
+    let left = (cx - w * 0.5).clamp(8., (bounds_w - w - 8.).max(8.));
+    let top = if anchor.top - h - 6. >= 8. {
+        anchor.top - h - 6.
+    } else {
+        (anchor.bottom + 6.).min((bounds_h - h - 8.).max(8.))
+    };
+    rect(left, top, w, h)
+}
+
+/// 绘制禁用音质项悬停提示胶囊（需在浮层裁切出栈后调用，避免被列表容器裁剪）。
+pub(crate) fn draw_disabled_tooltip(
+    p: &Paint,
+    anchor: Rect,
+    text: &str,
+    light: bool,
+    bounds_w: f32,
+    bounds_h: f32,
+) -> Result<()> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    let tip = disabled_tooltip_rect(anchor, text, bounds_w, bounds_h);
+    let (bg, bg_a, border, border_a, fg) = if light {
+        (0x181b24, 0.94, 0xffffff, 0.14, 0xffffff)
+    } else {
+        (0x161822, 0.96, 0xffffff, 0.22, 0xffffff)
+    };
+    p.fill(tip, 8., bg, bg_a);
+    p.edge(tip, 8., border, border_a);
+    p.text(text, tip, 11., Center, fg, 0.96)
+}

@@ -545,7 +545,11 @@ public static class FormatHelpers
     {
         ["standard"] = "标准",
         ["higher"] = "较高",
+        ["aac-256"] = "AAC 256K",
+        ["aac256"] = "AAC 256K",
+        ["aac_256"] = "AAC 256K",
         ["exhigh"] = "极高",
+        ["alac"] = "无损 ALAC",
         ["lossless"] = "无损",
         ["hires"] = "Hi-Res",
         ["jyeffect"] = "高清臻音",

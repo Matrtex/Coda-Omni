@@ -110,6 +110,7 @@ fun NowPlayingScreen(
     onCycleLoopMode: () -> Unit,
     onCycleSleepTimer: () -> Unit,
     onSelectQuality: (String) -> Unit,
+    onUnavailableQuality: (QualityTierOption) -> Unit = {},
     onCommentsVisibilityChanged: (Boolean) -> Unit,
     onSwitchCommentSort: (String) -> Unit,
     onSubmitCommentNote: (String) -> Unit,
@@ -540,6 +541,7 @@ fun NowPlayingScreen(
             qualities = availableQualities,
             sourceName = qualitySourceName,
             onSelectQuality = { tierId -> overlaySheet = null; onSelectQuality(tierId) },
+            onUnavailableQuality = onUnavailableQuality,
             modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (pane.short) 8.dp else if (isLandscape) 40.dp else 100.dp),
         )
 

@@ -148,3 +148,29 @@ fn preview_status_survives_catalog_refresh_until_an_actual_replacement() {
     o.cancel_playback();
     assert!(o.current_quality_id.is_empty() && o.playing_source.is_empty());
 }
+
+#[test]
+fn disabled_alac_from_profile_is_preserved_as_non_selectable_with_tooltip_reason() {
+    let payload = json!({
+        "supportsQualitySwitch": true,
+        "qualities": [
+            {"id": "aac-256", "label": "会员整曲 AAC 256K", "badge": "VIP", "available": true, "selectable": true},
+            {"id": "higher", "label": "官方试听预览", "badge": "预览", "available": true, "selectable": true}
+        ],
+        "profile": {
+            "qualities": [
+                {"id": "alac", "label": "无损 ALAC", "badge": "暂停", "available": false, "selectable": false},
+                {"id": "aac-256", "label": "会员整曲 AAC 256K", "available": true, "selectable": true},
+                {"id": "higher", "label": "官方试听预览", "available": true, "selectable": true}
+            ]
+        }
+    });
+    let catalog = parse_catalog(&payload);
+    assert!(catalog.supports_switch);
+    assert_eq!(catalog.options.len(), 3);
+    assert_eq!(catalog.options[0].id, "alac");
+    assert!(!catalog.options[0].available);
+    assert!(!catalog.options[0].selectable);
+    assert_eq!(catalog.options[0].reason, "暂不可用");
+    assert_eq!(selectable_ids(&catalog.options, catalog.supports_switch), ["aac-256", "higher"]);
+}

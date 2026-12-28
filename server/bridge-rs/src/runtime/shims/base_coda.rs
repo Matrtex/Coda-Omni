@@ -335,8 +335,62 @@ pub const CODA_SHIM_JS: &str = r#"
         rsa: {
           encrypt: function (d, pub, o) { var opts = o || {}; return rpc.fromHostOutput(rpc.syncCall('crypto_rsa', { data: rpc.toHostBytes(d), publicKey: String(pub), padding: opts.padding || 'pkcs1', output: opts.output || 'bytes' }), opts.output || 'bytes'); }
         },
+        modPow: function (baseHex, expHex, modHex, width) {
+          return rpc.syncCall('qplug_modpow', { baseHex: String(baseHex), exponentHex: String(expHex), modulusHex: String(modHex), width: width || null });
+        },
+        x25519: function (scalar, point, o) {
+          var opts = o || {};
+          var enc = opts.output || 'bytes';
+          var out = rpc.syncCall('qplug_x25519', { scalar: rpc.toHostBytes(scalar), point: point ? rpc.toHostBytes(point) : null, outputEncoding: enc });
+          return rpc.fromHostOutput(out, enc);
+        },
         randomBytes: function (n) { return rpc.b64ToBytes(rpc.syncCall('crypto_random', { len: n || 16 }).base64); },
         uuid: function () { return rpc.syncCall('crypto_uuid', {}); }
+      },
+      media: {
+        createAudioBlob: function (o) { var opts = o || {}; return rpc.syncCall('media_blob_create', { mimeType: opts.mimeType || null, ext: opts.ext || null }); },
+        appendAudioChunk: function (handle, chunk) { return rpc.syncCall('media_blob_append', { handle: String(handle), data: rpc.toHostBytes(chunk) }); },
+        finishAudioBlob: function (handle) { return rpc.syncCall('media_blob_finish', { handle: String(handle) }); },
+        discardAudioBlob: function (handle) { return rpc.syncCall('media_blob_discard', { handle: String(handle) }); },
+        publishAudio: function (bytes, o) {
+          var opts = o || {};
+          var u8 = rpc.toUint8(bytes);
+          var handle = rpc.syncCall('media_blob_create', { mimeType: opts.mimeType || null, ext: opts.ext || null });
+          try {
+            var step = 512 * 1024;
+            for (var off = 0; off < u8.length; off += step) {
+              var slice = u8.subarray(off, Math.min(off + step, u8.length));
+              rpc.syncCall('media_blob_append', { handle: handle, data: { base64: rpc.bytesToB64(slice) } });
+            }
+            return rpc.syncCall('media_blob_finish', { handle: handle });
+          } catch (e) {
+            try { rpc.syncCall('media_blob_discard', { handle: handle }); } catch (_) {}
+            throw e;
+          }
+        }
+      },
+      native: {
+        info: function () { return rpc.asyncCall('native_info', {}); },
+        invoke: function (method, params, o) {
+          var opts = o || {};
+          return rpc.asyncCall('native_invoke', {
+            method: String(method || ''),
+            params: params === undefined ? {} : params,
+            inputBlobUrl: opts.inputBlobUrl || null,
+            timeoutMs: opts.timeoutMs || null
+          });
+        },
+        invokeToBlob: function (method, params, o) {
+          var opts = o || {};
+          return rpc.asyncCall('native_invoke_blob', {
+            method: String(method || ''),
+            params: params === undefined ? {} : params,
+            mimeType: opts.mimeType || null,
+            ext: opts.ext || null,
+            inputBlobUrl: opts.inputBlobUrl || null,
+            timeoutMs: opts.timeoutMs || null
+          });
+        }
       },
       codec: {
         utf8: {
