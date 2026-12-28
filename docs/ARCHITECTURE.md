@@ -46,7 +46,7 @@ Coda-Omni/
 │   │
 │   ├── windows/                    # Rust 原生播放器、Win32 安装器及 WPF 对照源
 │   │   ├── NativeLab/              # Rust 正式版与隔离试用版共用的播放器
-│   │   ├── Installer/              # Full 离线安装和增量升级
+│   │   ├── Installer/              # Full 离线安装、覆盖升级与回滚
 │   │   ├── CodaOmni.Windows/       # 保留的 WPF 对照源和构建资源
 │   │   │   ├── Models/             # MusicModels · LyricModels · AuthModels
 │   │   │   ├── Services/

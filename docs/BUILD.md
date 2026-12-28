@@ -36,7 +36,7 @@ npm run build                        # 构建 core、bridge 与 web 生产产物
 python tools/build_windows.py --test --out-dir "$env:TEMP/coda-release"
 ```
 
-产物包含一个 Full 安装程序和一份文件清单。可通过 `--previous-manifest <上版清单>` 生成差异数据，只有节省下载量时才会输出 `.codadelta`。不要直接运行差异数据。构建会在隔离目录验证完整解包和增量重建，不注册应用。详见 [Windows 架构和升级说明](../clients/windows/README.md)。
+产物包含一个 Full 安装程序（`*-Windows-x64-Full-Setup.exe`）和一份文件清单（`*-Windows-x64-manifest.json`），不再生成或上传 `.codadelta` 增量包。构建会在隔离目录验证完整解包与文件清单校验，不注册应用。详见 [Windows 架构和升级说明](../clients/windows/README.md)。
 
 ## 3. Linux 原生桌面端（`clients/linux/` · Python 3.10+ / GTK4 / Libadwaita / GStreamer）
 

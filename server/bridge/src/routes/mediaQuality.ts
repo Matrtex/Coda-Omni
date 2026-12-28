@@ -14,12 +14,17 @@ export function normalizeQualities(raw: unknown): TrackQualityOption[] {
     if (!id || seen.has(id)) continue;
     seen.add(id);
     const label = item.label ?? item.title;
+    const available = item.available !== false;
+    const selectable = item.selectable !== false;
+    const rawReason = typeof item.reason === 'string' ? item.reason.trim() : '';
+    const reason = rawReason || (!available || !selectable ? '暂不可用' : undefined);
     options.push({
       ...item,
       id,
       label: typeof label === 'string' && label.trim() ? label : id,
-      available: item.available !== false,
-      selectable: item.selectable !== false,
+      available,
+      selectable,
+      ...(reason ? { reason } : {}),
     });
   }
   return options;
@@ -39,7 +44,27 @@ export async function trackQualityCatalog(manager: PluginHostManager, song: Song
   const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const items = Array.isArray(data.qualities) ? data.qualities : data.items;
   const dynamic = normalizeQualities(Array.isArray(raw) ? raw : items);
-  const qualities = dynamic.length ? dynamic : normalizeQualities(profile?.qualities);
+  const profileQualities = normalizeQualities(profile?.qualities);
+  const qualities = dynamic.length ? [...dynamic] : profileQualities;
+  if (dynamic.length) {
+    const head: TrackQualityOption[] = [];
+    const tail: TrackQualityOption[] = [];
+    for (let idx = 0; idx < profileQualities.length; idx++) {
+      const pq = profileQualities[idx]!;
+      if (pq.available || pq.selectable !== false) continue;
+      if (qualities.some((q) => q.id.toLowerCase() === pq.id.toLowerCase())) continue;
+      const disabledTier: TrackQualityOption = {
+        ...pq,
+        available: false,
+        selectable: false,
+        reason: pq.reason?.trim() || '暂不可用',
+      };
+      if (idx === 0) head.push(disabledTier);
+      else tail.push(disabledTier);
+    }
+    if (head.length) qualities.unshift(...head);
+    if (tail.length) qualities.push(...tail);
+  }
   const canSwitch = typeof data.supportsQualitySwitch === 'boolean'
     ? data.supportsQualitySwitch
     : profile?.supportsQualitySwitch;
@@ -48,7 +73,10 @@ export async function trackQualityCatalog(manager: PluginHostManager, song: Song
     sourceId: rt?.sourceId ?? song.sourceId,
     sourceName: rt?.name ?? song.sourceId,
     supportsQualitySwitch: qualities.length > 0 && (canSwitch ?? qualities.length > 1),
-    defaultQuality: qualities.find((q) => q.id === preferred)?.id ?? qualities[0]?.id,
+    defaultQuality:
+      qualities.find((q) => q.id === preferred && q.available && q.selectable !== false)?.id ??
+      qualities.find((q) => q.available && q.selectable !== false)?.id ??
+      qualities[0]?.id,
     qualities,
     profile,
   };

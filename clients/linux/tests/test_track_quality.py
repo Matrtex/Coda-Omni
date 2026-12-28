@@ -170,3 +170,29 @@ class QualityPickerTest(unittest.TestCase):
         old_switch(switch_result)
         self.app.engine.play_uri.assert_not_called()
         self.assertEqual(self.gtk.MenuButton.call_args.kwargs['label'], '原声')
+
+    def test_disabled_alac_is_preserved_and_aac256_label_falls_back(self) -> None:
+        catalog = parse_track_qualities({
+            'sourceId': 'src',
+            'supportsQualitySwitch': True,
+            'defaultQuality': 'aac-256',
+            'qualities': [
+                {'id': 'aac-256'},
+                {'id': 'higher', 'label': '官方试听预览'},
+            ],
+            'profile': {
+                'qualities': [
+                    {'id': 'alac', 'available': False, 'selectable': False},
+                    {'id': 'aac-256'},
+                    {'id': 'higher', 'label': '官方试听预览'},
+                ],
+            },
+        }, 'src')
+        self.assertEqual([q.key for q in catalog.options], ['alac', 'aac-256', 'higher'])
+        self.assertEqual(catalog.options[0].label, '无损 ALAC')
+        self.assertFalse(catalog.options[0].enabled)
+        self.assertEqual(catalog.options[0].reason, '暂不可用')
+        self.assertEqual(catalog.options[1].label, 'AAC 256K')
+        self.app.bridge.fetch_track_qualities.return_value = catalog
+        self._load()
+        self.gtk.Button.return_value.set_tooltip_text.assert_called_with('暂不可用')

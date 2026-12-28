@@ -1,8 +1,10 @@
 // 浮层固定采样底图，只平移内容；舞台内联评论/队列由主舞台承载，非舞台保持抽屉。
+mod app_update;
 mod desktop_menu;
 mod dialogs;
 mod platform_menu;
 mod popovers;
+mod quality_tooltip;
 mod sign_in;
 
 use crate::{
@@ -17,8 +19,10 @@ use crate::{
     widgets::*,
 };
 use dialogs::*;
-pub(crate) use popovers::{build_quality_rows, quality_source_name};
 use popovers::*;
+pub(crate) use quality_tooltip::{
+    build_quality_rows, disabled_quality_tooltip, draw_disabled_tooltip, quality_source_name,
+};
 use windows::core::Result;
 
 pub(crate) fn input_pill(w: f32, h: f32) -> Rect {
@@ -260,6 +264,7 @@ impl Scene {
             }
             Add(i) => centered(364., add_panel_height(m, i, height)),
             Disclaimer => centered(495., 270.),
+            AppUpdate => centered(456., 228.),
             Sleep => centered(294., 300.),
             _ => centered(369., 184.),
         };
@@ -391,6 +396,7 @@ impl Scene {
                     Add(_) => "加入歌单",
                     Sleep => "定时关闭",
                     Disclaimer => "第三方插件使用说明",
+                    AppUpdate => "发现新版本",
                     _ => "",
                 };
                 p.text(
@@ -509,13 +515,15 @@ impl Scene {
         );
         p.clip(clip);
         let cursor = m.hotspots.len();
+        let mut hovered_tip: Option<(Rect, String)> = None;
         match panel {
             Sources => render_sources_body(p, m, r, light, &mut t, start)?,
-            Quality => render_quality_body(p, m, r, light, &mut t, start)?,
+            Quality => hovered_tip = render_quality_body(p, m, r, light, &mut t, start)?,
             Queue => render_queue_body(p, m, r, x, w, light, &mut t, start)?,
             Comments => render_comments_body(p, m, r, x, w, light, &mut t, start)?,
             Quit => render_quit_body(p, m, x, w, t, c, light)?,
             Disclaimer => render_disclaimer_body(p, m, x, w, &mut t, c)?,
+            AppUpdate => app_update::render_app_update_body(p, m, x, w, t, c, light)?,
             Delete(_) | RemovePlugin(_) => render_confirm_body(p, m, panel, x, w, t, c)?,
             _ => render_menu_ops_body(p, m, panel, r, x, w, &mut t, start)?,
         }
@@ -534,6 +542,9 @@ impl Scene {
         m.shell.scroll_to = m.shell.scroll_to.min(m.shell.panel_limit);
         p.unclip();
         p.pop();
+        if let Some((anchor, tip)) = hovered_tip {
+            draw_disabled_tooltip(p, anchor, &tip, light, right, height)?;
+        }
         Ok(())
     }
 }

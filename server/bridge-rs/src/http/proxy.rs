@@ -7,7 +7,7 @@ use super::BridgeState;
 use crate::domain::models::now_ms;
 use crate::domain::session_scope::Scope;
 use futures_util::StreamExt;
-use crate::runtime::cookie_jar::is_safe_external_url;
+use crate::runtime::cookie_jar::{is_controlled_loopback_stream_url, is_safe_external_url};
 use axum::body::Body;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,6 +28,8 @@ pub struct ProxyTicket {
     pub headers: HashMap<String, String>,
     pub expires_at: i64,
     pub overseas: bool,
+    pub allow_loopback_stream: bool,
+    pub local_blob: Option<(PathBuf, String)>,
     scope: Scope,
 }
 
@@ -38,18 +41,30 @@ pub struct ProxyTicketStore {
 
 impl ProxyTicketStore {
     pub fn issue(&self, url: String, headers: HashMap<String, String>) -> String {
-        self.issue_scoped_overseas(url, headers, Scope::default(), false)
+        self.issue_scoped_audio(url, headers, Scope::default(), false, false)
     }
 
-    pub(super) fn issue_scoped_overseas(
+    pub fn issue_audio_ticket(
+        &self,
+        url: String,
+        headers: HashMap<String, String>,
+        allow_loopback_stream: bool,
+    ) -> String {
+        let allow_loopback = allow_loopback_stream && is_controlled_loopback_stream_url(&url);
+        self.issue_scoped_audio(url, headers, Scope::default(), false, allow_loopback)
+    }
+
+    pub(super) fn issue_scoped_audio(
         &self,
         url: String,
         headers: HashMap<String, String>,
         scope: Scope,
         overseas: bool,
+        allow_loopback_stream: bool,
     ) -> String {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let now = now_ms();
+        let safe_loopback = allow_loopback_stream && is_controlled_loopback_stream_url(&url);
         if let Ok(mut map) = self.entries.lock() {
             map.retain(|_, v| v.expires_at > now && v.scope.current());
             if !scope.current() { return String::new(); }
@@ -69,6 +84,44 @@ impl ProxyTicketStore {
                     headers,
                     expires_at: now + TICKET_TTL_MS,
                     overseas,
+                    allow_loopback_stream: safe_loopback,
+                    local_blob: None,
+                    scope,
+                },
+            );
+        }
+        id
+    }
+
+    pub(super) fn issue_scoped_local_blob(
+        &self,
+        path: PathBuf,
+        mime_type: String,
+        scope: Scope,
+    ) -> String {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let now = now_ms();
+        if let Ok(mut map) = self.entries.lock() {
+            map.retain(|_, v| v.expires_at > now && v.scope.current());
+            if !scope.current() { return String::new(); }
+            if map.len() >= MAX_TICKETS {
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, v)| v.expires_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&oldest_key);
+                }
+            }
+            map.insert(
+                id.clone(),
+                ProxyTicket {
+                    url: String::new(),
+                    headers: HashMap::new(),
+                    expires_at: now + TICKET_TTL_MS,
+                    overseas: false,
+                    allow_loopback_stream: false,
+                    local_blob: Some((path, mime_type)),
                     scope,
                 },
             );
@@ -161,9 +214,9 @@ async fn stream_proxy_with_state(
     is_image: bool,
     is_head: bool,
 ) -> Response {
-    let (preview_url, overseas) = ticket_param
+    let (preview_url, overseas, allow_loopback) = ticket_param
         .and_then(|tid| st.proxy_tickets.resolve(tid))
-        .map(|t| (t.url, t.overseas))
+        .map(|t| (t.url, t.overseas, !is_image && t.allow_loopback_stream))
         .unwrap_or_else(|| {
             let raw = url_param.unwrap_or_default();
             let resolved = if is_image {
@@ -171,9 +224,13 @@ async fn stream_proxy_with_state(
             } else {
                 raw.to_string()
             };
-            (resolved, false)
+            (resolved, false, false)
         });
-    let client = st.network.client_for_plugin(overseas, &preview_url);
+    let client = if allow_loopback {
+        st.network.loopback_stream_client()
+    } else {
+        st.network.client_for_plugin(overseas, &preview_url)
+    };
     stream_proxy_inner(
         &client,
         &st.proxy_tickets,
@@ -299,11 +356,20 @@ async fn stream_proxy_inner(
     } else {
         None
     };
-    let (original_url, extra_headers, scope) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
+    let (original_url, extra_headers, scope, ticket_allow_loopback) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
         let Some(ticket) = tickets.resolve(tid) else {
             return json_err(StatusCode::NOT_FOUND, "ticket_expired", "代理票据无效或已过期");
         };
-        (ticket.url, ticket.headers, ticket.scope)
+        if let Some((blob_path, blob_mime)) = ticket.local_blob {
+            if is_image {
+                return json_err(StatusCode::BAD_REQUEST, "unsafe_url", "图片代理不支持本地音频 Blob 票据");
+            }
+            if !ticket.scope.current() {
+                return json_err(StatusCode::NOT_FOUND, "session_expired", "代理会话已结束");
+            }
+            return super::media_blob::serve_blob_response(&blob_path, &blob_mime, req_headers, is_head).await;
+        }
+        (ticket.url, ticket.headers, ticket.scope, ticket.allow_loopback_stream)
     } else {
         let Some(raw) = url_param.filter(|s| !s.is_empty()) else {
             return json_err(StatusCode::BAD_REQUEST, "missing_url", "缺少目标代理地址 url");
@@ -314,7 +380,7 @@ async fn stream_proxy_inner(
                 hdrs.insert("referer".to_string(), rf.to_string());
             }
         }
-        (raw.to_string(), hdrs, Scope::default())
+        (raw.to_string(), hdrs, Scope::default(), false)
     };
     let target_url = if is_image {
         rewrite_image_url_for_size(&original_url, clamped_size)
@@ -327,7 +393,10 @@ async fn stream_proxy_inner(
         original_url.clone()
     };
 
-    if !is_safe_external_url(&target_url) {
+    let allowed_loopback_audio = !is_image
+        && ticket_allow_loopback
+        && is_controlled_loopback_stream_url(&target_url);
+    if !is_safe_external_url(&target_url) && !allowed_loopback_audio {
         return json_err(StatusCode::BAD_REQUEST, "unsafe_url", "无效或不允许的代理地址");
     }
 
@@ -373,7 +442,8 @@ async fn stream_proxy_inner(
     if !scope.current() {
         return json_err(StatusCode::NOT_FOUND, "session_expired", "代理会话已结束");
     }
-    // 音频流仅约束建连与响应头超时（20s，兼容海外 CDN 代理首包延迟），不设整条流总时长上限，依赖底层 read_timeout 防死连接。
+    // 音频流仅约束建连与响应头超时（常规 20s，受控本机解码流 60s），不设整条流总时长上限，依赖底层 read_timeout 防死连接。
+    let audio_header_timeout = Duration::from_secs(if allowed_loopback_audio { 60 } else { 20 });
     let mut req = if is_head {
         client.head(&target_url)
     } else {
@@ -386,7 +456,7 @@ async fn stream_proxy_inner(
     let send_result = if is_image {
         req.send().await.map_err(|e| format!("上游流代理失败: {e}"))
     } else {
-        match tokio::time::timeout(Duration::from_secs(20), req.send()).await {
+        match tokio::time::timeout(audio_header_timeout, req.send()).await {
             Ok(Ok(r)) => Ok(r),
             Ok(Err(e)) => Err(format!("上游流代理失败: {e}")),
             Err(_) => Err("上游音频响应头超时".to_string()),
@@ -507,11 +577,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_apple_m4p_and_m4a_audio_content_types() {
-        let apple_url = "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview/a.plus.aac.p.m4a";
-        assert_eq!(normalize_audio_content_type("audio/x-m4p", apple_url), "audio/mp4");
-        assert_eq!(normalize_audio_content_type("audio/x-m4a; charset=binary", apple_url), "audio/mp4");
-        assert_eq!(normalize_audio_content_type("application/octet-stream", apple_url), "audio/mp4");
+    fn normalizes_m4p_and_m4a_audio_content_types() {
+        let sample_url = "https://cdn.example/audio/preview.m4a";
+        assert_eq!(normalize_audio_content_type("audio/x-m4p", sample_url), "audio/mp4");
+        assert_eq!(normalize_audio_content_type("audio/x-m4a; charset=binary", sample_url), "audio/mp4");
+        assert_eq!(normalize_audio_content_type("application/octet-stream", sample_url), "audio/mp4");
         assert_eq!(normalize_audio_content_type("audio/flac", "https://cdn.example/a.flac"), "audio/flac");
     }
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const FAILED_SWITCH: &str = "音质切换失败，已保留原音频";
-const TIMEOUT: Duration = Duration::from_secs(18);
+const TIMEOUT: Duration = Duration::from_secs(45);
 
 pub(super) struct QualitySwitch {
     player: Output,

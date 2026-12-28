@@ -1,5 +1,10 @@
 // 以临时目录中的独立测试映像模拟前台、托盘、重入和非播放器占用，不写系统安装记录。
-use crate::{engine::swap_with, manifest::hash, paths::APP, shutdown, transaction};
+use crate::{
+    engine::{swap_with, SwapMode},
+    manifest::hash,
+    paths::APP,
+    shutdown, transaction,
+};
 use anyhow::Result;
 use std::{
     collections::BTreeMap,
@@ -128,7 +133,7 @@ fn replace(dir: &Path, name: &str, data: &[u8], interactive: bool, timeout: u64)
             dir,
             &old,
             Some((&stage, &next)),
-            false,
+            SwapMode::Strict,
             None,
             interactive,
             Instant::now() + Duration::from_millis(timeout),

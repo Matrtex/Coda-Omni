@@ -5,6 +5,7 @@ mod tests;
 
 use crate::{
     engine::{self, Request},
+    health::{InstallHealth, RepairReason},
     registration::Entry,
     shell, PRODUCT,
 };
@@ -56,6 +57,7 @@ enum Update {
 struct Wizard {
     request: Request,
     version: Option<String>,
+    health: InstallHealth,
     removable: bool,
     appearance: Appearance,
     busy: Cell<bool>,
@@ -74,8 +76,8 @@ pub fn alert(message: &str) {
     }
 }
 
-pub fn show(request: Request, current: Option<&Entry>) -> Result<bool> {
-    let state = Wizard::new(request, current);
+pub fn show(request: Request, current: Option<&Entry>, health: InstallHealth) -> Result<bool> {
+    let state = Wizard::new(request, current, health);
     unsafe {
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -122,17 +124,22 @@ unsafe fn browse(win: HWND) -> Result<()> {
 }
 
 impl Wizard {
-    fn new(request: Request, current: Option<&Entry>) -> Self {
+    fn new(request: Request, current: Option<&Entry>, health: InstallHealth) -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
             request,
             version: current.map(|entry| entry.version.clone()),
-            removable: current.is_some_and(|entry| entry.digests.is_some()),
+            health,
+            removable: health == InstallHealth::Healthy,
             appearance: Appearance::default(),
             busy: Cell::new(false),
             sender,
             receiver,
         }
+    }
+
+    fn lock_location(&self) -> bool {
+        self.request.uninstall || !crate::health::allows_relocation(self.health)
     }
 
     unsafe fn caption(&self, win: HWND, uninstall: bool) {
@@ -144,36 +151,73 @@ impl Wizard {
                 "U",
                 format!("当前版本 {installed}   ·   将退出播放器，保留个人数据"),
             )
-        } else if let Some(old) = &self.version {
-            if !self.removable {
-                (
-                    "更新",
+        } else {
+            match self.health {
+                InstallHealth::Fresh => (
+                    "安装",
                     "I",
-                    format!(
-                        "从 {old} 升级到 {version}，旧文件将备份到安装目录下的 .coda-legacy-*。"
-                    ),
-                )
-            } else if old == version {
-                (
+                    format!("版本 {version}   ·   离线完整版   ·   仅为当前用户安装"),
+                ),
+                InstallHealth::StaleRegistration => (
                     "重新安装",
                     "I",
-                    format!("版本 {version}   ·   如需替换程序，将保存并退出播放器，保留个人数据"),
-                )
-            } else {
-                (
-                    "更新",
+                    format!(
+                        "版本 {version}   ·   原安装目录已失效或不含本程序，将重新安装并保留个人数据"
+                    ),
+                ),
+                InstallHealth::RelocateRequired(issue) => (
+                    "重新安装",
                     "I",
                     format!(
-                        "从 {old} 更新到 {version}   ·   如需替换程序，将保存并退出播放器，保留个人数据"
+                        "版本 {version}   ·   {}",
+                        crate::health::location_prompt(issue)
                     ),
-                )
+                ),
+                InstallHealth::Legacy => {
+                    let old = self.version.as_deref().unwrap_or("旧版");
+                    (
+                        "更新",
+                        "I",
+                        format!(
+                            "从 {old} 升级到 {version}，旧文件将备份到安装目录下的 .coda-legacy-*。"
+                        ),
+                    )
+                }
+                InstallHealth::NeedsRepair(reason) => {
+                    let hint = match reason {
+                        RepairReason::MissingManifest => "原目录缺少安装清单",
+                        RepairReason::MissingUninstaller => "原目录缺少卸载程序",
+                        RepairReason::ManifestMismatch => "安装清单与登记记录不一致",
+                        RepairReason::IncompleteRegistration => "安装登记记录不完整",
+                        RepairReason::MissingLegacyFiles => "原安装目录程序文件不完整",
+                    };
+                    (
+                        "修复并重装",
+                        "I",
+                        format!("检测到{hint}   ·   将修复为 {version} 并保留个人数据"),
+                    )
+                }
+                InstallHealth::Healthy => {
+                    let old = self.version.as_deref().unwrap_or(version);
+                    if old == version {
+                        (
+                            "重新安装",
+                            "I",
+                            format!(
+                                "版本 {version}   ·   如需替换程序，将保存并退出播放器，保留个人数据"
+                            ),
+                        )
+                    } else {
+                        (
+                            "更新",
+                            "I",
+                            format!(
+                                "从 {old} 更新到 {version}   ·   如需替换程序，将保存并退出播放器，保留个人数据"
+                            ),
+                        )
+                    }
+                }
             }
-        } else {
-            (
-                "安装",
-                "I",
-                format!("版本 {version}   ·   离线完整版   ·   仅为当前用户安装"),
-            )
         };
         text(win, HEADING, &format!("{action} {PRODUCT}"));
         text(win, SUBTITLE, &detail);
@@ -185,7 +229,7 @@ impl Wizard {
         self.appearance.refresh(win);
         let uninstall = self.request.uninstall;
         text(win, LOCATION, &self.request.target.to_string_lossy());
-        if uninstall || self.version.is_some() {
+        if self.lock_location() {
             SendDlgItemMessageW(win, LOCATION, EM_SETREADONLY, WPARAM(1), LPARAM(0));
             visible(win, BROWSE, false);
             appearance::expand_location(win);
@@ -370,7 +414,7 @@ unsafe extern "system" fn dialog(win: HWND, message: u32, wp: WPARAM, lp: LPARAM
         }
         WM_APP => {
             state.appearance.refresh(win);
-            if state.request.uninstall || state.version.is_some() {
+            if state.lock_location() {
                 appearance::expand_location(win);
             }
         }

@@ -98,12 +98,13 @@ impl Line {
             }
         }
         self.text.clear();
+        // 空片不占 UTF-16 长度，后续片仍按原始绝对时刻起唱。
+        self.parts.retain(|(_, _, s)| !s.is_empty());
+        timed::normalize_parts(&mut self.parts);
         for (_, end, s) in &self.parts {
             self.text.push_str(s);
             self.end = self.end.max(*end);
         }
-        // 空片不占 UTF-16 长度，后续片仍按原始绝对时刻起唱。
-        self.parts.retain(|(_, _, s)| !s.is_empty());
     }
 
     fn words(&self) -> Vec<Word> {
@@ -156,7 +157,10 @@ impl Timeline {
         if aux.trim().is_empty() || aux.len() > MAX_LRC {
             return;
         }
-        let lines = parse_lines(aux);
+        let lines: Vec<Line> = parse_lines(aux)
+            .into_iter()
+            .filter(|line| line.text.trim() != "//")
+            .collect();
         let target = if roman {
             &mut self.romanizations
         } else {
@@ -179,14 +183,18 @@ impl Timeline {
                 }
                 let t = line.begin;
                 let credit = intro > 0 && credits::is_credit(&line.text);
-                let min = if i == 0 {
-                    t - window
-                } else {
-                    (t - window).max(lines[i - 1].begin)
-                };
-                let max = lines
-                    .get(i + 1)
-                    .map_or(t + window, |v| (t + window).min(v.begin));
+                // 跳过同刻邻行，取严格更早/更晚的辅助行作为邻域边界，避免同刻双行把窗口收缩为 0。
+                let prev = lines[..i]
+                    .iter()
+                    .rev()
+                    .find(|v| v.begin < t)
+                    .map_or(f64::NEG_INFINITY, |v| v.begin);
+                let next = lines[i + 1..]
+                    .iter()
+                    .find(|v| v.begin > t)
+                    .map_or(f64::INFINITY, |v| v.begin);
+                let min = (t - window).max(prev);
+                let max = (t + window).min(next);
                 let from = self.rows.partition_point(|(ts, _)| *ts < min);
                 let to = self.rows.partition_point(|(ts, _)| *ts <= max);
                 if let Some(j) = (from..to)
@@ -199,7 +207,9 @@ impl Timeline {
                             .total_cmp(&(self.rows[b].0 - t).abs())
                     })
                 {
-                    target[j].clone_from(&line.text);
+                    if roman || !timed::is_redundant_translation(&self.rows[j].1, &line.text) {
+                        target[j].clone_from(&line.text);
+                    }
                     used[i] = true;
                 }
             }
@@ -537,21 +547,34 @@ fn parse_with_headers(raw: &str, headers: Option<&serde_json::Value>) -> Timelin
 
 fn parse_lines(raw: &str) -> Vec<Line> {
     let raw = raw.trim_start_matches('\u{feff}').trim();
-    let mut lines = if raw.starts_with('<') {
-        ttml::parse(raw).unwrap_or_default()
+    let unwrapped = raw
+        .contains("LyricContent=")
+        .then(|| timed::unwrap_qrc_xml(raw))
+        .flatten();
+    let source = unwrapped.as_deref().unwrap_or(raw);
+    let offset_secs = timed::parse_offset_secs(source);
+    let mut lines = if source.starts_with('<') {
+        ttml::parse(source).unwrap_or_default()
     } else {
         Vec::new()
     };
-    if lines.is_empty() && raw.contains(',') {
-        lines = raw
+    if lines.is_empty() && source.contains(',') {
+        let krc_lang = timed::extract_krc_language(source);
+        lines = source
             .lines()
             .filter(|s| s.len() <= 16 * 1024)
             .filter_map(timed::parse)
             .take(MAX_LINES)
+            .enumerate()
+            .map(|(idx, mut line)| {
+                timed::apply_offset(&mut line, offset_secs);
+                timed::attach_krc_language(&mut line, idx, krc_lang.as_ref());
+                line
+            })
             .collect();
     }
     if lines.is_empty() {
-        lines = coda_native::lyrics::parse_lrc(raw)
+        lines = coda_native::lyrics::parse_lrc(source)
             .into_iter()
             .take(MAX_LINES)
             .map(|line| {
@@ -562,7 +585,7 @@ fn parse_lines(raw: &str) -> Vec<Line> {
                     ..Default::default()
                 };
                 if item.text.contains('<') {
-                    timed::enhanced(&mut item);
+                    timed::enhanced(&mut item, offset_secs);
                 } else {
                     item.compose_text();
                 }

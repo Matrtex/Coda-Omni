@@ -247,7 +247,7 @@ impl Model {
                 self.shell.pending = Some(c);
             }
             RefreshQr(id) => self.online.refresh_qr(id),
-            DesktopUpdate(refresh) => self.online.update_desktop(refresh),
+            DesktopUpdate(refresh) => self.handle_desktop_update(refresh),
             SyncLikes => self.online.sync_likes_sorted(self.shell.prefs.favorites_sort),
             ReviewOldLikes(show) => {
                 self.shell.old_likes_scope = show.then(|| self.online.selected.clone())

@@ -91,6 +91,10 @@ pub struct InstalledPluginRecord {
     pub registered_sources: Vec<RegisteredSourceInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_native_addon: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_addon_approved: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,6 +135,8 @@ pub struct PluginMetadataEntry {
     pub directory: String,
     #[serde(default)]
     pub is_dev_folder: bool,
+    #[serde(default)]
+    pub native_addon_approved: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -139,6 +145,13 @@ pub struct PluginMetadataFile {
     pub plugins: Vec<PluginMetadataEntry>,
     #[serde(default)]
     pub repos: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeAddonDecl {
+    pub path: String,
+    pub sha256: String,
 }
 
 /// 标准化解析后的插件清单元信息（统一兼容 Coda format 1 与 QPlayer ABI v1）。
@@ -157,6 +170,7 @@ pub struct ParsedManifest {
     pub hosts: Vec<String>,
     pub secrets: Option<Vec<String>>,
     pub locales: Option<String>,
+    pub native_addons: std::collections::HashMap<String, NativeAddonDecl>,
     pub raw_manifest: Value,
     pub normalized_manifest: Value,
     pub declared_sources: Vec<DeclaredSource>,
@@ -389,6 +403,32 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
             .and_then(|v| v.as_str())
             .map(validate_safe_rel_path)
             .transpose()?;
+        let mut native_addons = std::collections::HashMap::new();
+        if let Some(na_map) = obj.get("nativeAddons").and_then(|v| v.as_object()) {
+            for (target, spec) in na_map {
+                let target_clean = target.trim();
+                if target_clean.is_empty()
+                    || target_clean.len() > 64
+                    || !target_clean
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+                {
+                    return Err(format!("nativeAddons 包含非法目标架构键: {target}"));
+                }
+                let path = validate_safe_rel_path(
+                    spec.get("path")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| format!("nativeAddons.{target_clean} 缺少 path"))?,
+                )?;
+                let sha = spec
+                    .get("sha256")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or_else(|| format!("nativeAddons.{target_clean} 缺少有效 64 位十六进制 sha256"))?;
+                native_addons.insert(target_clean.to_string(), NativeAddonDecl { path, sha256: sha });
+            }
+        }
 
         return Ok(ParsedManifest {
             format: PluginFormat::Coda,
@@ -404,6 +444,7 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
             hosts,
             secrets,
             locales,
+            native_addons,
             normalized_manifest: raw.clone(),
             raw_manifest: raw,
             declared_sources,
@@ -491,6 +532,7 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
         hosts,
         secrets: None,
         locales: None,
+        native_addons: std::collections::HashMap::new(),
         raw_manifest: raw,
         normalized_manifest,
         declared_sources,

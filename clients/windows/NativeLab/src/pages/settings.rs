@@ -64,13 +64,10 @@ fn update_notes_text(notes: &str) -> &str {
 }
 
 fn desktop_style_desc(style: crate::shell::DesktopLyricsStyle) -> &'static str {
+    use crate::shell::DesktopLyricsStyle::*;
     match style {
-        crate::shell::DesktopLyricsStyle::Classic => {
-            "居中单/双行逐字高亮与自适应对比度，支持拖拽与锁定穿透"
-        }
-        crate::shell::DesktopLyricsStyle::LeftFisheye => {
-            "左侧对齐的圆柱透视堆叠与弹性切行，长句自动智能分词断行"
-        }
+        Classic => "居中单/双行逐字高亮与自适应对比度，支持拖拽与锁定穿透",
+        LeftFisheye => "左侧对齐的圆柱透视堆叠与弹性切行，长句自动智能分词断行",
     }
 }
 
@@ -266,6 +263,7 @@ impl Scene {
         )?;
 
         self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 3));
+        use crate::shell::DesktopLyricsStyle::{Classic, LeftFisheye};
         let style = m.shell.prefs.desktop_style;
         self.settings_pills_row(
             m,
@@ -274,16 +272,8 @@ impl Scene {
             desktop_style_desc(style),
             (28., 24.),
             [
-                (
-                    "经典居中",
-                    Cmd::DesktopStyle(crate::shell::DesktopLyricsStyle::Classic),
-                    style == crate::shell::DesktopLyricsStyle::Classic,
-                ),
-                (
-                    "左侧鱼眼",
-                    Cmd::DesktopStyle(crate::shell::DesktopLyricsStyle::LeftFisheye),
-                    style == crate::shell::DesktopLyricsStyle::LeftFisheye,
-                ),
+                ("经典居中", Cmd::DesktopStyle(Classic), style == Classic),
+                ("左侧鱼眼", Cmd::DesktopStyle(LeftFisheye), style == LeftFisheye),
             ],
         )?;
 
@@ -346,7 +336,14 @@ impl Scene {
             self.p
                 .text(sub, rect(ix + 60., y0 + 28., sw, 18.), 12., Text, c, 0.62)?;
             self.settings_pill(m, rects[0], action, Cmd::DesktopUpdate(false), true, busy)?;
-            self.settings_pill(m, rects[1], refresh, Cmd::DesktopUpdate(true), false, busy)?;
+            self.settings_pill(
+                m,
+                rects[1],
+                refresh,
+                Cmd::DesktopUpdate(true),
+                false,
+                m.online.release.refresh_busy,
+            )?;
         }
 
         let box_y = y0 + 62.;

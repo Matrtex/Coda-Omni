@@ -117,20 +117,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 读取上版清单并构建 Windows Full 离线安装包
+      - name: 构建并验证 Windows Full 离线安装包
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
           CODA_BOOTSTRAP_REPO_URL: ${{ needs.prepare.outputs.bootstrap_repo }}
         run: |
-          $previous = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.assets[] | select(.name | endswith("-Windows-x64-manifest.json")) | .id'
-          $extra = @()
-          if ($previous) {
-            gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$previous" -H "Accept: application/octet-stream" > previous.json
-            if ($LASTEXITCODE -ne 0) { throw "无法读取增量基线" }
-            $extra = @("--previous-manifest", "previous.json")
+          python tools/build_windows.py --test --out-dir out-pkg
+          $deltaFiles = Get-ChildItem out-pkg -Filter '*.codadelta' -ErrorAction SilentlyContinue
+          if ($deltaFiles) { throw "不应生成 .codadelta 增量产物: $($deltaFiles.Name -join ', ')" }
+          $expectedFull = "out-pkg/Coda-Omni-$env:VERSION-Windows-x64-Full-Setup.exe"
+          $expectedManifest = "out-pkg/Coda-Omni-$env:VERSION-Windows-x64-manifest.json"
+          if (!(Test-Path $expectedFull) -or !(Test-Path $expectedManifest)) {
+            throw "缺少预期 Windows 发布资产: $expectedFull / $expectedManifest"
           }
-          python tools/build_windows.py --test --out-dir out-pkg @extra
 
       - uses: actions/upload-artifact@v4
         with:
@@ -218,6 +218,11 @@ jobs:
           find artifacts -type f ! -name 'release-notes-generated.md' -exec cp {} release-files/ \;
           notes_file="$(find artifacts -type f -name 'release-notes-generated.md' | head -n 1)"
           cp "$notes_file" release-notes.md
+          delta_count="$(find release-files -maxdepth 1 -iname '*.codadelta' | wc -l)"
+          if [[ "$delta_count" -ne 0 ]]; then
+            echo "release-files 禁止包含 .codadelta 增量产物，当前数量: $delta_count" >&2
+            exit 1
+          fi
           apk_count="$(find release-files -maxdepth 1 -name '*.apk' | wc -l)"
           if [[ "$apk_count" -ne 2 ]]; then
             echo "release-files 应仅包含手机与 Wear 两份最终 APK，当前数量: $apk_count" >&2

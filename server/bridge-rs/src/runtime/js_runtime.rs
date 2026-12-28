@@ -191,7 +191,12 @@ impl PluginActorHandle {
         .await
         .map_err(|_| "插件沙盒 Actor 已关闭".to_string())?;
 
-        tokio::time::timeout(Duration::from_secs(DEFAULT_CALL_TIMEOUT_SECS), reply_rx)
+        let call_timeout_secs = if capability == "playback.audio@1" && method == "getAudioSource" {
+            60
+        } else {
+            DEFAULT_CALL_TIMEOUT_SECS
+        };
+        tokio::time::timeout(Duration::from_secs(call_timeout_secs), reply_rx)
             .await
             .map_err(|_| format!("调用 {source_id}.{capability}.{method} 超时"))?
             .map_err(|_| "插件沙盒未返回结果".to_string())?

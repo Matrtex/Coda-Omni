@@ -350,6 +350,7 @@ fn interactive(
             if visible {
                 let shown = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool();
                 m.online.check_updates_if_due(shown);
+                m.online.check_app_update_if_due(shown);
                 watchdog::set_phase(watchdog::Phase::HostSync);
                 host.sync(&mut m);
                 dirty |= host.sync_field(&mut m);

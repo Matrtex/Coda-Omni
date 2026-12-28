@@ -6,11 +6,11 @@ use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
     PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry, PluginMetadataFile,
 };
-use crate::http::network::NetworkProxyManager;
+use crate::http::{media_blob::MediaBlobStore, network::NetworkProxyManager};
 use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
 use lifecycle::PluginSlot;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +32,7 @@ pub struct SourceRuntimeEntry {
     pub icon_url: Option<String>,
     pub order: i32,
     pub overseas: bool,
+    pub allow_loopback_stream: bool,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
     pub profile: Option<Value>,
@@ -44,6 +45,8 @@ pub struct PluginManager {
     cookies_dir: PathBuf,
     meta_path: PathBuf,
     network: Arc<NetworkProxyManager>,
+    media_blobs: Arc<MediaBlobStore>,
+    native_addon_approvals: Arc<RwLock<HashSet<String>>>,
     meta: RwLock<PluginMetadataFile>,
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
@@ -57,7 +60,7 @@ fn sort_summaries(list: &mut [ActiveSourceSummary]) {
 }
 
 impl PluginManager {
-    pub fn new(data_dir: &Path, network: Arc<NetworkProxyManager>) -> Result<Self, String> {
+    pub fn new(data_dir: &Path, network: Arc<NetworkProxyManager>, media_blobs: Arc<MediaBlobStore>) -> Result<Self, String> {
         let plugins_dir = data_dir.join("plugins");
         let storage_dir = data_dir.join("plugin-storage");
         let secrets_dir = data_dir.join("plugin-secrets");
@@ -70,18 +73,12 @@ impl PluginManager {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let approvals: HashSet<String> = meta.plugins.iter().filter(|p| p.native_addon_approved).map(|p| p.id.clone()).collect();
         Ok(Self {
-            plugins_dir,
-            storage_dir,
-            secrets_dir,
-            cookies_dir,
-            meta_path,
-            network,
-            meta: RwLock::new(meta),
-            records: RwLock::new(HashMap::new()),
-            sources: RwLock::new(HashMap::new()),
-            actors: RwLock::new(HashMap::new()),
-            logs: Arc::new(Mutex::new(Vec::new())),
+            plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
+            native_addon_approvals: Arc::new(RwLock::new(approvals)),
+            meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: RwLock::new(HashMap::new()),
+            actors: RwLock::new(HashMap::new()), logs: Arc::new(Mutex::new(Vec::new())),
             allow_loopback_catalog: AtomicBool::new(false),
         })
     }
@@ -364,14 +361,11 @@ impl PluginManager {
         let target_dir = self.plugins_dir.join(&parsed.id);
         write_entries_to_dir(&entries, prefix, &target_dir)?;
 
+        let keep_approved = self.keep_native_approval(&parsed.id, &sha256);
         let entry_meta = PluginMetadataEntry {
-            id: parsed.id.clone(),
-            format: parsed.format,
-            mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(),
-            sha256,
-            directory: target_dir.to_string_lossy().into_owned(),
-            is_dev_folder: false,
+            id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
+            installed_at: now_ms(), sha256, directory: target_dir.to_string_lossy().into_owned(),
+            is_dev_folder: false, native_addon_approved: keep_approved,
         };
         if let Ok(mut meta) = self.meta.write() {
             meta.plugins.retain(|p| p.id != entry_meta.id);
@@ -430,14 +424,12 @@ impl PluginManager {
         let raw_bytes = fs::read(&manifest_path).map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
         let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 格式无效".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
+        let dir_sha = sha256_hex(&raw_bytes);
+        let keep_approved = self.keep_native_approval(&parsed.id, &dir_sha);
         let entry_meta = PluginMetadataEntry {
-            id: parsed.id.clone(),
-            format: parsed.format,
-            mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(),
-            sha256: sha256_hex(&raw_bytes),
-            directory: resolved.to_string_lossy().into_owned(),
-            is_dev_folder,
+            id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
+            installed_at: now_ms(), sha256: dir_sha, directory: resolved.to_string_lossy().into_owned(),
+            is_dev_folder, native_addon_approved: keep_approved,
         };
         if let Ok(mut meta) = self.meta.write() {
             meta.plugins.retain(|p| p.id != entry_meta.id);
@@ -481,6 +473,7 @@ impl PluginManager {
         if let Ok(mut recs) = self.records.write() {
             recs.remove(plugin_id);
         }
+        if let Ok(mut set) = self.native_addon_approvals.write() { set.remove(plugin_id); }
         if let Some(entry) = removed_entry {
             if !entry.is_dev_folder {
                 let p = Path::new(&entry.directory);
@@ -549,12 +542,9 @@ impl PluginManager {
     }
 
     fn unload_plugin(&self, plugin_id: &str) {
-        if let Ok(mut actors) = self.actors.write() {
-            actors.remove(plugin_id);
-        }
-        if let Ok(mut sources) = self.sources.write() {
-            sources.retain(|_, s| s.plugin_id != plugin_id);
-        }
+        if let Ok(mut actors) = self.actors.write() { actors.remove(plugin_id); }
+        if let Ok(mut sources) = self.sources.write() { sources.retain(|_, s| s.plugin_id != plugin_id); }
+        self.media_blobs.purge_plugin(plugin_id);
     }
 
     async fn load_plugin_from_entry(&self, entry: &PluginMetadataEntry) -> Result<InstalledPluginRecord, String> {

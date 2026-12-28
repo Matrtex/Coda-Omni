@@ -346,6 +346,8 @@ impl Online {
         self.explore_seed.hash(h);
         self.update_count().hash(h);
         self.release.busy.hash(h);
+        self.release.refresh_busy.hash(h);
+        self.release.has_offer().hash(h);
         self.release.message.hash(h);
         self.release.notes.hash(h);
         self.plugins.len().hash(h);

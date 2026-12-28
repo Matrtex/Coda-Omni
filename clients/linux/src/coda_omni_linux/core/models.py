@@ -12,7 +12,11 @@ from pathlib import Path
 QUALITY_NAMES: dict[str, str] = {
     'standard': '标准',
     'higher': '较高',
+    'aac-256': 'AAC 256K',
+    'aac256': 'AAC 256K',
+    'aac_256': 'AAC 256K',
     'exhigh': '极高',
+    'alac': '无损 ALAC',
     'lossless': '无损',
     'hires': 'Hi-Res',
     'jyeffect': '高清臻音',
@@ -107,7 +111,7 @@ def format_duration(ms: int) -> str:
 
 
 def format_quality_label(quality: str, bitrate: float | None = None, label: str = '') -> str:
-    name = label or QUALITY_NAMES.get(quality, quality)
+    name = label or QUALITY_NAMES.get(quality.strip().lower(), quality)
     if bitrate and bitrate > 0:
         kbps = bitrate / 1000.0 if bitrate > 10000 else bitrate
         rounded = round(kbps, 1)

@@ -38,6 +38,22 @@ export const QUALITY_DISPLAY_NAME: Record<Quality, string> = {
   jymaster: '母带',
 };
 
+/** 扩展音质键兜底展示名（如 AAC 256K / 无损 ALAC，不污染通用降级序列） */
+export const EXTRA_QUALITY_DISPLAY_NAME: Record<string, string> = {
+  'aac-256': 'AAC 256K',
+  aac256: 'AAC 256K',
+  aac_256: 'AAC 256K',
+  alac: '无损 ALAC',
+};
+
+/** 将标准或扩展音质键解析为用户可读展示名 */
+export function getQualityDisplayName(quality: string): string {
+  const key = quality.trim();
+  if (!key) return quality;
+  const lower = key.toLowerCase();
+  return QUALITY_DISPLAY_NAME[lower as Quality] ?? EXTRA_QUALITY_DISPLAY_NAME[lower] ?? key;
+}
+
 export interface ArtistCredit {
   id?: string;
   name: string;
@@ -123,7 +139,7 @@ export interface PageResult<T> {
 
 export interface AudioSource {
   url: string;
-  quality?: Quality;
+  quality?: Quality | string;
   title?: string;
   format?: string;
   /** 码率（单位可为 bps 或 kbps） */
@@ -392,10 +408,10 @@ export function formatKbps(rawBitrate?: number): string | null {
 
 /** 生成统一音质展示标签（名称 · 码率） */
 export function formatQualityLabel(
-  quality: Quality,
+  quality: Quality | string,
   options?: { bitrate?: number; sizeBytes?: number; durationMs?: number; brandName?: string }
 ): string {
-  const baseName = QUALITY_DISPLAY_NAME[quality] ?? quality;
+  const baseName = getQualityDisplayName(quality);
   const displayName =
     options?.brandName && options.brandName !== baseName
       ? `${baseName}（${options.brandName}）`

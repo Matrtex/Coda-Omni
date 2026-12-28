@@ -11,6 +11,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val STANDARD_AUDIO_RESOLVE_TIMEOUT_MS = 12_000L
+internal const val EXTENDED_AUDIO_RESOLVE_TIMEOUT_MS = 40_000L
+internal const val MIN_PLUGIN_RESOLVE_TIMEOUT_MS = 8_500L
+internal const val MAX_PLUGIN_RESOLVE_TIMEOUT_MS = 60_000L
+
+/** 根据插件是否为海外源或 profile.playback.resolveTimeoutMs 通用声明，计算单曲解析超时上限。 */
+internal fun resolveAudioTimeoutMs(overseas: Boolean, profile: JSONObject? = null): Long {
+    val declared = profile?.optJSONObject("playback")?.optLong("resolveTimeoutMs", 0L) ?: 0L
+    if (declared > 0L) {
+        return declared.coerceIn(MIN_PLUGIN_RESOLVE_TIMEOUT_MS, MAX_PLUGIN_RESOLVE_TIMEOUT_MS)
+    }
+    return if (overseas) EXTENDED_AUDIO_RESOLVE_TIMEOUT_MS else STANDARD_AUDIO_RESOLVE_TIMEOUT_MS
+}
+
 suspend fun LocalPluginEngine.resolveAudio(
     song: SongModel,
     quality: String = "",
@@ -18,15 +32,21 @@ suspend fun LocalPluginEngine.resolveAudio(
     allowQualityDowngrade: Boolean = true,
 ): ResolvedAudioModel? {
     val version = playbackCache.generation.value
-    var result = withTimeoutOrNull(8_500L) {
-        val (rec, host) = findHostForSource(song.sourceId)
-            ?: return@withTimeoutOrNull audioFailure(song.sourceId, "source_not_installed")
-        if (!host.hasCapability(rec.sourceId, "playback.audio@1")) return@withTimeoutOrNull audioFailure(rec.name)
+    val pair = findHostForSource(song.sourceId)
+    var result = if (pair == null) {
+        audioFailure(song.sourceId, "source_not_installed")
+    } else {
+        val (rec, host) = pair
+        val profile = readPluginProfileJson(rec)
         val track = playbackCache.catalog(song) ?: parseTrackQualitiesJson(
-            songToPluginJson(song), rec.sourceId, rec.name, readPluginProfileJson(rec),
+            songToPluginJson(song), rec.sourceId, rec.name, profile,
         )
-        invokeResolveAudio(host, rec.sourceId, rec.name, song, quality.trim(), allowQualityDowngrade, song.durationMs, track)
-    } ?: audioFailure(song.sourceId, "network_error")
+        val timeoutMs = resolveAudioTimeoutMs(rec.overseas, profile)
+        withTimeoutOrNull(timeoutMs) {
+            if (!host.hasCapability(rec.sourceId, "playback.audio@1")) return@withTimeoutOrNull audioFailure(rec.name)
+            invokeResolveAudio(host, rec.sourceId, rec.name, song, quality.trim(), allowQualityDowngrade, song.durationMs, track)
+        } ?: audioFailure(song.sourceId, "network_error")
+    }
     playbackCache.check(version)
     if (allowQualityDowngrade && song.sourceId != "local" && result.unavailable &&
         (result.unavailableReason == "unavailable" ||

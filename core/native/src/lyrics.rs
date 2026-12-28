@@ -1,6 +1,8 @@
-// 标准 LRC 时间轴，支持多时间戳、毫秒精度与间奏空行截断。
+// 标准 LRC 时间轴，支持多时间戳、[offset:±ms] 偏移、毫秒精度与间奏空行截断。
 
 use std::sync::Arc;
+
+const MAX_OFFSET_MS: i64 = 600_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -28,7 +30,34 @@ fn timestamp(value: &str) -> Option<u64> {
     Some(number(minutes, 3)? * 60_000 + number(seconds, 2)? * 1000 + millis)
 }
 
+fn parse_offset_ms(raw: &str) -> i64 {
+    for row in raw.lines() {
+        let trimmed = row.trim();
+        let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+            continue;
+        };
+        let Some((key, val)) = inner.split_once(':') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("offset") {
+            if let Ok(ms) = val.trim().parse::<i64>() {
+                return ms.clamp(-MAX_OFFSET_MS, MAX_OFFSET_MS);
+            }
+        }
+    }
+    0
+}
+
+fn apply_offset(ms: u64, offset_ms: i64) -> u64 {
+    if offset_ms >= 0 {
+        ms.saturating_sub(offset_ms as u64)
+    } else {
+        ms.saturating_add(offset_ms.unsigned_abs())
+    }
+}
+
 pub fn parse_lrc(raw: &str) -> Vec<Line> {
+    let offset_ms = parse_offset_ms(raw);
     let mut events = Vec::new();
     let mut times = Vec::new();
     for row in raw.lines() {
@@ -41,7 +70,7 @@ pub fn parse_lrc(raw: &str) -> Vec<Line> {
                 continue;
             };
             if let Some(time) = timestamp(&tag[..close]) {
-                times.push(time);
+                times.push(apply_offset(time, offset_ms));
                 content.push_str(&row[copied..index]);
                 copied = index + close + 2;
             }
@@ -101,5 +130,17 @@ mod tests {
         assert_eq!(lines[0].end_ms, 7000);
         assert_eq!(&*lines[0].text, "前[合唱]后");
         assert_eq!(lines[1].start_ms, 72000);
+    }
+
+    #[test]
+    fn applies_positive_and_negative_offset_clamped_to_zero() {
+        let earlier = parse_lrc("[offset:500]\n[00:00.30]开头\n[00:02.00]第二句");
+        assert_eq!(earlier.len(), 2);
+        assert_eq!(earlier[0].start_ms, 0);
+        assert_eq!(earlier[1].start_ms, 1500);
+
+        let later = parse_lrc("[offset:-800]\n[00:01.00]延后");
+        assert_eq!(later.len(), 1);
+        assert_eq!(later[0].start_ms, 1800);
     }
 }

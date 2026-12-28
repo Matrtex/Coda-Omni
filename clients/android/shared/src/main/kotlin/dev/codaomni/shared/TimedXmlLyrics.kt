@@ -1,4 +1,4 @@
-// 按层级解析 TTML，跳过整棵背景声子树，保留主唱的行内标点和空格。
+// 按层级解析 TTML，跳过整棵背景声子树，支持 dur、缺省段首时间回退、主唱空白保留与逐字单调规整。
 package dev.codaomni.shared
 
 import org.xml.sax.Attributes
@@ -26,8 +26,10 @@ private class TimedXmlHandler : DefaultHandler() {
     private val translation = StringBuilder()
     private val roman = StringBuilder()
     private val words = mutableListOf<LyricWordModel>()
+    private var inParagraph = false
     private var start: Long? = null
-    private var end = 0L
+    private var explicitEnd: Long? = null
+    private var paragraphDur: Long? = null
     private var secondary = false
     private var previous = 0
 
@@ -42,10 +44,12 @@ private class TimedXmlHandler : DefaultHandler() {
         fun time(key: String) = attrs.getValue(key)?.takeIf { it.isNotBlank() }?.let(LyricParser::timestamp)
         when (qName.substringAfter(':')) {
             "p" -> {
-                val begin = time("begin") ?: return
-                start = begin
-                end = time("end") ?: (begin + 4000L)
-                secondary = attrs.getValue("ttm:agent") == "v2"
+                inParagraph = true
+                start = time("begin")
+                explicitEnd = time("end")
+                paragraphDur = time("dur")
+                val agent = (attrs.getValue("ttm:agent") ?: attrs.getValue("agent"))?.trim()
+                secondary = agent.equals("v2", ignoreCase = true)
                 text.clear()
                 translation.clear()
                 roman.clear()
@@ -53,16 +57,17 @@ private class TimedXmlHandler : DefaultHandler() {
                 previous = 0
             }
             "span" -> {
-                if (start == null || roles.last().isNotEmpty()) return
+                if (!inParagraph || roles.last().isNotEmpty()) return
                 val begin = time("begin") ?: return
                 finishWord(begin)
-                words += LyricWordModel("", begin, time("end") ?: -1L)
+                val wordEnd = time("end") ?: time("dur")?.let { begin + it } ?: -1L
+                words += LyricWordModel("", begin, wordEnd)
             }
         }
     }
 
     override fun characters(ch: CharArray, offset: Int, length: Int) {
-        if (start == null) return
+        if (!inParagraph) return
         val raw = String(ch, offset, length)
         if (raw.isBlank() && '\n' in raw) return
         when (roles.lastOrNull()) {
@@ -87,19 +92,28 @@ private class TimedXmlHandler : DefaultHandler() {
     override fun endElement(uri: String?, localName: String?, qName: String) {
         roles.removeAt(roles.lastIndex)
         if (qName.substringAfter(':') != "p") return
-        val begin = start ?: return
-        start = null
-        finishWord(end)
+        if (!inParagraph) return
+        inParagraph = false
+        val begin = start ?: words.firstOrNull()?.startMs ?: return
+        val resolvedEnd = explicitEnd ?: paragraphDur?.let { begin + it } ?: (begin + 4000L)
+        finishWord(resolvedEnd)
         val plain = text.toString().trim()
         if (plain.isEmpty()) return
         if (words.isNotEmpty()) {
             words[0] = words.first().copy(text = words.first().text.trimStart())
             words[words.lastIndex] = words.last().copy(text = words.last().text.trimEnd())
+            LyricParser.normalizeWordTimeline(words)
         }
+        val finalEnd = maxOf(resolvedEnd, words.lastOrNull()?.endMs ?: begin, begin + 1L)
+        val rawTrans = translation.toString().trim()
+        val finalTrans = rawTrans.takeIf {
+            it.isNotBlank() && it != "//" && !LyricParser.isRedundantTranslation(plain, it)
+        }
+        val finalRoman = roman.toString().trim().takeIf { it.isNotBlank() && it != "//" }
         lines += LyricLineModel(
-            begin, maxOf(end, begin + 1), plain, words = words.toList(),
-            translation = translation.toString().trim().ifBlank { null },
-            romanization = roman.toString().trim().ifBlank { null },
+            begin, finalEnd, plain, words = words.toList(),
+            translation = finalTrans,
+            romanization = finalRoman,
             isSecondaryAgent = secondary,
         )
     }

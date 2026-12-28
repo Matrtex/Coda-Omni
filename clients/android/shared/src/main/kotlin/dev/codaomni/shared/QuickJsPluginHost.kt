@@ -67,6 +67,10 @@ internal class QuickJsPluginHost(
     private val recentBodies = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 12
     }
+    private val mediaStore = PluginMediaStore(
+        plugin.id,
+        storage.getPluginsDir() ?: File(System.getProperty("java.io.tmpdir"), "coda-omni-plugins"),
+    )
     private val deviceId: String = loadOrCreateDeviceId()
 
     init {
@@ -197,6 +201,7 @@ internal class QuickJsPluginHost(
 
     suspend fun close() = mutex.withLock {
         invalidate()
+        mediaStore.close()
         runCatching { qjs?.close() }
         qjs = null
     }
@@ -292,7 +297,8 @@ internal class QuickJsPluginHost(
                     val bytes = synchronized(recentBodies) { recentBodies[bid] }
                     if (bytes != null) Base64.getEncoder().encodeToString(bytes) else ""
                 }
-                else -> PluginCryptoOps.handleSyncOp(op, p)
+                else -> mediaStore.handleSyncOp(op, p)
+                    ?: PluginCryptoOps.handleSyncOp(op, p)
                     ?: throw IllegalArgumentException("未知宿主同步操作: $op")
             }
             JSONObject().put("ok", res ?: JSONObject.NULL).toString()
@@ -322,14 +328,17 @@ internal class QuickJsPluginHost(
                     true
                 }
                 "coda_fetch" -> performPluginFetch(p, signal)
-                else -> throw IllegalArgumentException("未知宿主异步操作: $op")
+                else -> PluginNativeBridge.handleAsyncOp(plugin, op, p)
+                    ?: throw IllegalArgumentException("未知宿主异步操作: $op")
             }
             JSONObject().put("ok", res).toString()
         } catch (t: Throwable) {
             if (signal?.isCancelled == true) {
                 JSONObject().put("__err", "cancelled").put("code", "cancelled").put("message", "当前曲目请求已取消").toString()
             } else {
-                JSONObject().put("__err", t.javaClass.simpleName).put("message", t.message ?: t.toString()).toString()
+                val err = JSONObject().put("__err", t.javaClass.simpleName).put("message", t.message ?: t.toString())
+                if (t is PluginNativeException) err.put("code", t.code)
+                err.toString()
             }
         }
     }
@@ -409,7 +418,7 @@ internal class QuickJsPluginHost(
 
         val followRedirects = !p.optString("redirect", "follow").equals("manual", ignoreCase = true)
         val insecureLocalTls = p.optBoolean("insecureLocalTls", false)
-        val timeout = p.optInt("timeout", 12_000).coerceIn(2_000, 15_000)
+        val timeout = p.optInt("timeout", 12_000).coerceIn(2_000, 30_000)
 
         val resp = DirectHttp.awaitPluginRequest(signal) { onOpen ->
             DirectHttp.send(

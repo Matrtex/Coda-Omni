@@ -11,6 +11,7 @@ pub mod image_resize;
 mod library_like;
 mod liked_time;
 mod media;
+pub mod media_blob;
 mod media_comments;
 mod media_detail_page;
 mod media_lyrics;
@@ -32,6 +33,7 @@ use crate::domain::auth_store::AuthSessionStore;
 use crate::domain::session_scope::Scope;
 use crate::domain::models::BRIDGE_VERSION;
 use crate::http::desktop_auth::{DesktopSession, StandaloneToken};
+use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
 use crate::http::proxy::ProxyTicketStore;
 use crate::http::update::UpdateManager;
@@ -151,6 +153,7 @@ pub struct BridgeState {
     pub auth_store: AuthSessionStore,
     pub plugin_manager: PluginManager,
     pub lx_manager: LxSourceManager,
+    pub media_blobs: Arc<MediaBlobStore>,
     pub proxy_tickets: ProxyTicketStore,
     pub update_manager: UpdateManager,
     pub network: Arc<NetworkProxyManager>,
@@ -193,7 +196,8 @@ impl BridgeState {
         let network = Arc::new(NetworkProxyManager::new(&data_dir)?);
         let http_client = network.direct_client();
         let auth_store = AuthSessionStore::new(&data_dir);
-        let plugin_manager = PluginManager::new(&data_dir, network.clone())?;
+        let media_blobs = Arc::new(MediaBlobStore::new(&data_dir)?);
+        let plugin_manager = PluginManager::new(&data_dir, network.clone(), media_blobs.clone())?;
         let lx_manager = LxSourceManager::new(&data_dir, network.clone())?;
         Ok(Arc::new(Self {
             sync_path: data_dir.join("sync-snapshot.json"),
@@ -201,6 +205,7 @@ impl BridgeState {
             auth_store,
             plugin_manager,
             lx_manager,
+            media_blobs,
             proxy_tickets: ProxyTicketStore::default(),
             update_manager: UpdateManager::default(),
             network,
@@ -232,6 +237,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/plugins/install-dir", post(plugins::install_plugin_dir))
         .route("/api/plugins/{id}/icon", get(plugins::get_plugin_icon))
         .route("/api/plugins/{id}/mode", patch(plugins::set_plugin_mode))
+        .route("/api/plugins/{id}/native-addon", patch(plugins::set_plugin_native_addon))
         .route("/api/plugins/{id}", delete(plugins::uninstall_plugin))
         .route(
             "/api/plugin-repos",
@@ -345,6 +351,8 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "imageResize": true,
         "trackComments": true,
         "cloudFavoriteWrite": true,
+        "mediaBlobV1": true,
+        "nativeAddonV1": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
         "residentPluginCount": st.plugin_manager.resident_plugin_count(),
