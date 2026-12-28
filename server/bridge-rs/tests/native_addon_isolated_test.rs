@@ -241,7 +241,7 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         (&addon_rel, &addon_bytes),
     ]);
 
-    // 1. 安装后默认未授权：hasNativeAddon = true, nativeAddonApproved = false。
+    // 1. 通过安装包导入后自动绑定三元组授权：hasNativeAddon = true, nativeAddonApproved = true，无需二次点按钮。
     let inst: Value = client
         .post(format!("{base}/api/plugins/install-zip"))
         .body(zip_bytes)
@@ -252,9 +252,21 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         .await
         .unwrap();
     assert_eq!(inst["plugin"]["hasNativeAddon"], true);
-    assert_eq!(inst["plugin"]["nativeAddonApproved"], false);
+    assert_eq!(inst["plugin"]["nativeAddonApproved"], true);
+    assert!(inst["plugin"].get("nativeAddonError").is_none());
 
-    // 2. 未授权状态下 info() 返回 null，invoke() 被拒绝。
+    // 2. 通过 PATCH 显式撤销后 info() 返回 null、invoke() 被拒绝；再次开启即恢复。
+    let revoke_early: Value = client
+        .patch(format!("{base}/api/plugins/native-demo/native-addon"))
+        .json(&json!({ "approved": false }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(revoke_early["plugin"]["nativeAddonApproved"], false);
+
     let info_unapproved: Value = client
         .post(format!("{base}/api/sources/native-demo/invoke"))
         .json(&json!({
@@ -284,7 +296,7 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
     let unapproved_text = echo_unapproved.text().await.unwrap();
     assert!(unapproved_text.contains("授权"), "unexpected unapproved error: {unapproved_text}");
 
-    // 3. 用户显式授权后，info() 与 invoke() 正常工作且剥离不受信任路径。
+    // 3. 重新显式授权后，info() 与 invoke() 正常工作且剥离不受信任路径。
     let approve_res: Value = client
         .patch(format!("{base}/api/plugins/native-demo/native-addon"))
         .json(&json!({ "approved": true }))
@@ -433,6 +445,10 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         .expect("plugin should reload");
     assert_eq!(reloaded.has_native_addon, true);
     assert_eq!(reloaded.native_addon_approved, Some(false));
+    assert_eq!(
+        reloaded.native_addon_error.as_deref(),
+        Some("原生扩展校验失败，请重新安装插件")
+    );
 
     // 7. 撤销授权后 info() 立即恢复为 null。
     let revoke_res: Value = client

@@ -1,6 +1,7 @@
 // 插件生命周期管理器：统一安装、校验、启停、卸载、图标读取与调度 .codaplugin (Coda) 及 .qplug (QPlayer) 音源插件。
 
 mod lifecycle;
+mod native_approval;
 
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
@@ -368,11 +369,11 @@ impl PluginManager {
 
         let pkg_sha = crate::runtime::native_addon::compute_disk_package_sha256(&target_dir)?;
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&target_dir, &parsed.permissions, &parsed.native_addons).ok().flatten();
-        let approval = self.keep_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref());
+        let approval = self.auto_bind_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
             installed_at: now_ms(), sha256: pkg_sha, directory: target_dir.to_string_lossy().into_owned(),
-            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval,
+            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval, native_addon_revoked: false,
         };
         if let Ok(mut meta) = self.meta.write() {
             meta.plugins.retain(|p| p.id != entry_meta.id);
@@ -439,7 +440,7 @@ impl PluginManager {
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
             installed_at: now_ms(), sha256: dir_sha, directory: resolved.to_string_lossy().into_owned(),
-            is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval,
+            is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval, native_addon_revoked: false,
         };
         if let Ok(mut meta) = self.meta.write() {
             meta.plugins.retain(|p| p.id != entry_meta.id);
