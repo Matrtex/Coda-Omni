@@ -14,10 +14,12 @@
 
   <p>
     <a href="https://github.com/Matrtex/Coda-Omni/releases/latest"><strong>下载客户端</strong></a> ·
-    <a href="#界面预览">界面预览</a> ·
-    <a href="#核心特性">核心特性</a> ·
     <a href="#支持平台">支持平台</a> ·
+    <a href="#核心特性">核心特性</a> ·
+    <a href="#安装与更新">安装与更新</a> ·
+    <a href="#界面预览">界面预览</a> ·
     <a href="#本地开发">本地开发</a> ·
+    <a href="docs/USAGE.md">使用说明</a> ·
     <a href="docs/BUILD.md">构建指南</a> ·
     <a href="docs/PLUGIN_PROTOCOL.md">扩展协议</a>
   </p>
@@ -25,87 +27,98 @@
 
 <h2 id="支持平台">支持平台</h2>
 
-本分支支持 **Windows x64 和 Android**。安装后可以先导入本地音乐。在线搜索、播放和云同步需要自行安装可信插件，权限由音源和账号决定。
+当前主力支持 **Windows x64 与 Android（含 Wear OS）**。安装后即可直接导入本地音乐离线播放；在线搜索、播放与云同步需要自行安装可信外部插件，权限由音源和账号决定。
 
-| 客户端 | 安装与入门 | 原生技术 |
-| --- | --- | --- |
-| [Windows x64](clients/windows/README.md) | 运行 `*-Windows-x64-Full-Setup.exe` 离线安装器。拖入文件夹或按 `Ctrl+O` 导入音乐 | Rust、Win32、Direct2D、D3D11、DirectComposition |
-| [Android](clients/android/README.md) | 手机与平板选 `*-Android.apk`。配套手表模块单独生成 `*-WearOS.apk` | Kotlin、Jetpack Compose、Media3、QuickJS |
+| 平台 | 状态 | 安装与说明 | 原生技术 |
+| --- | --- | --- | --- |
+| [Windows x64](clients/windows/README.md) | 主力支持 | 下载 `*-Windows-x64-Full-Setup.exe` 离线安装；拖入文件夹或按 `Ctrl+O` 导入音乐 | Rust、Win32、Direct2D、DirectWrite、D3D11、DirectComposition |
+| [Android / Wear OS](clients/android/README.md) | 主力支持 | 手机、平板与折叠屏选 `*-Android.apk`（Android 8.0+），手表选 `*-WearOS.apk` | Kotlin、Jetpack Compose、Media3、QuickJS |
+| Linux / Web / 小程序 | 参考工程 | 仓库保留 [Linux](clients/linux/README.md)（`*-Linux-amd64.deb`）、Web / PWA（`*-Web.zip`）与[微信](miniapps/wechat/README.md)/支付宝/抖音小程序、[快应用](miniapps/quickapp/README.md)、[鸿蒙元服务](miniapps/harmonyos-atomic/README.md)（`*-Miniapps.zip`）及自动 CI 校验 | GTK4 / Libadwaita / GStreamer、React 19、原生小程序 / ArkTS |
+| iOS / iPadOS / macOS / watchOS | 暂缓下线预留 | Apple 客户端源码、截图与构建流水线已于 `v0.1.17` 从主分支下线，保留跨端协议与架构兼容预留；当前版本不提供安装包 | — |
 
-**试用 Rust 桌面端**　[NativeLab](clients/windows/NativeLab/README.md) 同时构建正式版 `CodaOmni.exe` 和隔离试用版 `CodaNativeLab.exe`。试用版有独立的安装记录和曲库。已发布的 v0.1.16 使用 WPF，要体验本分支请按[本地开发](#本地开发)构建。
+**Windows Rust 正式版与隔离试用版**　自 `v0.1.17`（当前最新 `v0.1.18`）起，正式发布的 Windows x64 离线安装包已切换为 Rust 原生桌面端 `CodaOmni.exe`；原有 WPF 源码（`clients/windows/CodaOmni.Windows`）仅作为构建资源与历史对照保留。开发者也可以按[本地开发](#本地开发)从 [NativeLab](clients/windows/NativeLab/README.md) 构建隔离试用版 `CodaNativeLab.exe`，其使用独立安装记录与曲库目录，不干扰正式版数据。
 
 <h2 id="核心特性">核心特性</h2>
 
-- **本地播放与歌词**　Windows 将 [Rust 音频引擎](core/native) 和 [SQLite 曲库](core/library) 链接到播放器，通过 Symphonia 解码、WASAPI 输出。支持逐字歌词、翻译和悬浮桌面歌词。Android 用 Media3 实现后台播放与系统媒体控制。
-- **低占用液态玻璃**　桌面端按需绘制，复用静态图层和模糊结果，只更新变化区域，减少空闲时的 CPU 和 GPU 工作。使用电池时可开启「节能玻璃模式」或降低动画帧率。
-- **已播音频缓存**　Windows 可将已播放的非试听在线音轨缓存在本机磁盘，重播优先读取缓存。默认上限 512 MB，超出上限时按最近最少使用（LRU）顺序淘汰，可在设置中调整或清空。
-- **离线诊断**　在 Windows「设置与关于 → 诊断与日志」中导出脱敏报告。报告仅写入本机，分享前可自行检查。
-- **插件与云同步**　Windows 用 [bridge-rs](server/bridge-rs) 作为统一本地网关，在独立进程的 QuickJS 沙盒运行插件。按[接口契约](docs/bridge-api-contract.md)处理检索、封面、音频票据和账号隔离。登录后可按插件能力同步歌单、回写收藏。Android 也支持设备内 QuickJS 沙盒。
+- **本地播放与多格式歌词**　Windows 将 [Rust 音频引擎](core/native)（Symphonia 解码、WASAPI 输出，格式或设备不兼容时回退系统播放器）和 [SQLite 曲库](core/library) 静态链接到播放器，支持 YRC / KRC / QRC / TTML 逐字歌词、双语译文与独立伴唱渲染，以及支持整句译文与背景亮度自适应选色的透明悬浮桌面歌词。Android 使用 Media3 实现后台播放、多厂商锁屏/灵动岛适配与折叠屏自适应布局，并已对齐逐字与离线歌词体验。
+- **低占用液态玻璃与原生交互**　Windows 按需绘制并复用静态图层与模糊结果，支持节能玻璃模式、分档动画帧率、无限 2D 专辑墙搜索、3D 封面流与液态玻璃托盘播控面板。Android 提供全宽贴底液态玻璃导航、悬浮播放胶囊、紧凑左上角操作菜单与深浅双主题动态对比度适配。
+- **严格单源、分平台音质与已播缓存**　Windows 与 Android 均默认严格按单源播放并透传不可播原因，支持分平台独立音质档位、试听状态清晰标注及基于真实历史的可逆随机切歌。已播放的非试听在线音轨可缓存在本机磁盘（默认上限 512 MB，按 LRU 淘汰，可在设置中调整上限、关闭或清空），重播优先读取本地缓存。
+- **插件沙盒、隔离授权与云同步**　Windows 通过独立进程 [bridge-rs](server/bridge-rs) 运行 QuickJS 沙盒，Android 支持设备内 QuickJS 沙盒，按 [Bridge 接口契约](docs/bridge-api-contract.md) 处理检索、封面、短期音频票据与多源账号资料库隔离，支持前台插件更新检查与歌单/红心云同步（按音源能力声明）。插件声明 HTTPS 授权回调时，仅在独立隔离窗口中展示带域名来源警示的官方授权页，严禁注入脚本或读取网页 Cookie。
+- **离线脱敏诊断**　Windows（「设置与关于 → 诊断与日志」）与 Android（「设置与关于 → 显示与本地诊断」）均可一键导出脱敏诊断报告（仅写入本机文件，不自动上传），分享前可自行检查内容。
 
-本项目不内置商业音乐平台。外部扩展支持 `.codaplugin`、`.qplug` 和洛雪 `globalThis.lx` 脚本，使用前请阅读[插件协议](docs/PLUGIN_PROTOCOL.md)。
+本项目零内置任何商业音乐平台代码、接口域名或商业图标，严禁破解 VIP 付费锁或绕过 DRM。外部扩展支持 `.codaplugin`、`.qplug` 与洛雪 `globalThis.lx` 脚本（Windows 与 Android 均已接入洛雪脚本导入与隔离管理），使用前请阅读[插件协议](docs/PLUGIN_PROTOCOL.md)。
+
+<h2 id="安装与更新">安装与更新</h2>
+
+- **Windows x64**：从 [GitHub Releases](https://github.com/Matrtex/Coda-Omni/releases/latest) 下载 `Coda-Omni-<版本>-Windows-x64-Full-Setup.exe` 离线安装。从旧版 WPF（如 `v0.1.16`）升级时，安装器会沿用原安装目录、回收匹配官方摘要的旧卸载器，并在首次启动时自动迁移旧设置、曲库、收藏、自建歌单与播放历史（保留原文件）。运行中重装按文件变更协调播放器安全退出与重试；应用内更新根据已安装清单与 SHA-256 校验优先拉取 `.codadelta` 差量热更新包，基线不符时回退至同版本 Full 包；卸载按清单清理程序并保留个人曲库与用户文件（详见 [Windows 说明](clients/windows/README.md) 与[迁移与验收](docs/WINDOWS_MIGRATION.md)）。
+- **Android & Wear OS**：从 [GitHub Releases](https://github.com/Matrtex/Coda-Omni/releases/latest) 下载 `Coda-Omni-<版本>-Android.apk` 或 `Coda-Omni-<版本>-WearOS.apk`。正式 Release 强制使用固定发布签名（CI 公开前经 `apksigner` 校验双端证书 SHA-256 指纹），支持直接原位覆盖升级，也可在应用「设置与关于」内检查新版本并流式下载安装。
 
 <h2 id="界面预览">界面预览</h2>
 
 ### Windows
 
-以下为原桌面端界面参考，Rust 版的功能与迁移范围见[验收说明](docs/WINDOWS_MIGRATION.md)。
+以下为原 WPF 桌面端视觉参考（摄于 `v0.1.1` 时期）。当前正式版已迁移至 Rust 原生桌面端，侧栏声源下拉、无限 2D 专辑墙搜索、左缘伴唱歌词与液态玻璃托盘等最新版实机截图待补拍；功能与视觉对照见[迁移与验收说明](docs/WINDOWS_MIGRATION.md)。
 
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/home-dark.png"><img src="docs/images/screenshots/windows/home-light.png" width="48%" alt="Windows 主页"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/home-dark.png"><img src="docs/images/screenshots/windows/home-light.png" width="48%" alt="Windows 主页（旧版参考）"></picture>
   &nbsp;
-  <img src="docs/images/screenshots/windows/lyrics-dark.png" width="48%" alt="Windows 正在播放与歌词">
+  <img src="docs/images/screenshots/windows/lyrics-dark.png" width="48%" alt="Windows 正在播放与歌词（旧版参考）">
 </div>
 
 ### Android
 
+以下为早期版本实机参考（摄于 `v0.1.2` 时期）。自 `v0.1.7` 至 `v0.1.18` 起，「我的」个人主页、全宽贴底液态玻璃导航栏、悬浮播放胶囊、聚焦歌词与折叠屏自适应布局均已重构，新版实机截图待补拍。
+
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/home-light.png"><img src="docs/images/screenshots/android/home-light.png" width="28%" alt="Android 主页"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/home-light.png"><img src="docs/images/screenshots/android/home-light.png" width="28%" alt="Android 主页（早期版本参考）"></picture>
   &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/discover-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/discover-light.png"><img src="docs/images/screenshots/android/discover-light.png" width="28%" alt="Android 新发现"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/discover-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/discover-light.png"><img src="docs/images/screenshots/android/discover-light.png" width="28%" alt="Android 新发现（早期版本参考）"></picture>
   &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/artist-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/artist-light.png"><img src="docs/images/screenshots/android/artist-light.png" width="28%" alt="Android 歌手主页"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/artist-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/artist-light.png"><img src="docs/images/screenshots/android/artist-light.png" width="28%" alt="Android 歌手主页（早期版本参考）"></picture>
   <br><br>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/nowplaying-light.png"><img src="docs/images/screenshots/android/nowplaying-light.png" width="28%" alt="Android 正在播放"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/nowplaying-light.png"><img src="docs/images/screenshots/android/nowplaying-light.png" width="28%" alt="Android 正在播放（早期版本参考）"></picture>
   &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png"><img src="docs/images/screenshots/android/lyrics-light.png" width="28%" alt="Android 同步歌词"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png"><img src="docs/images/screenshots/android/lyrics-light.png" width="28%" alt="Android 同步歌词（早期版本参考）"></picture>
   &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-light.png"><img src="docs/images/screenshots/android/profile-light.png" width="28%" alt="Android 我的与插件中心"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-light.png"><img src="docs/images/screenshots/android/profile-light.png" width="28%" alt="Android 我的页面（早期版本参考）"></picture>
 </div>
 
 <h2 id="本地开发">本地开发</h2>
 
-在仓库根目录运行。Windows 构建需要 Rust stable（MSVC）、MSVC C++ 工具、含 `fxc` 的 Windows SDK 和 Python 3.12+。两种安装包按需选择，试用包请指定新目录。
+在仓库根目录运行。Windows 构建需要 Rust stable（`x86_64-pc-windows-msvc`）、MSVC C++ 工具、含 `fxc` 的 Windows SDK 和 Python 3.12+。两种安装包按需选择，输出请指定新目录。
 
 ```powershell
-# 独立试用版
-python tools/build_native_lab.py --out-dir "$env:TEMP/coda-lab"
-
-# 正式版和安装校验
+# 正式版 Full 安装包与安装校验
 python tools/build_windows.py --test --out-dir "$env:TEMP/coda-full"
+
+# 独立隔离试用版（NativeLab）
+python tools/build_native_lab.py --out-dir "$env:TEMP/coda-lab"
 ```
 
-Android 构建需要 JDK 17、Android SDK 35 和 Gradle 8.10.2。
+Android 构建需要 JDK 17、Android SDK 36（`compileSdk 36` / `targetSdk 35`）和 Gradle 8.10.2。
 
 ```bash
 cd clients/android
 gradle :shared:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
 ```
 
-回到仓库根目录，使用 Node.js 20+ 安装工作区依赖并运行门禁。Rust 工程各自维护 Cargo 清单。
+回到仓库根目录，使用 Node.js 20+ 安装工作区依赖并运行全仓门禁。Rust 工程各自维护 Cargo 清单。
 
 ```bash
 npm ci
 npm run check
 cargo test --manifest-path server/bridge-rs/Cargo.toml
 cargo test --manifest-path core/native/Cargo.toml
+cargo test --manifest-path core/library/Cargo.toml
+cargo test --manifest-path clients/windows/Installer/Cargo.toml
 cargo test --manifest-path clients/windows/NativeLab/Cargo.toml --features native-lab
 ```
 
-[目录与架构](docs/ARCHITECTURE.md) · [构建指南](docs/BUILD.md) · [工程规范](docs/CONVENTIONS.md) · [贡献指南](CONTRIBUTING.md)
+[使用说明](docs/USAGE.md) · [目录与架构](docs/ARCHITECTURE.md) · [构建指南](docs/BUILD.md) · [Windows 迁移](docs/WINDOWS_MIGRATION.md) · [工程规范](docs/CONVENTIONS.md) · [发行说明](RELEASE_NOTES.md) · [贡献指南](CONTRIBUTING.md)
 
 ## 许可证
 
-本项目采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 发布，仅限非商业使用。第三方组件与隐私说明请参阅 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 与 [PRIVACY.md](PRIVACY.md)。
+本项目采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 发布，仅限非商业使用。第三方组件、隐私与安全说明请参阅 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)、[PRIVACY.md](PRIVACY.md) 与 [SECURITY.md](SECURITY.md)。
 
 ---
 
