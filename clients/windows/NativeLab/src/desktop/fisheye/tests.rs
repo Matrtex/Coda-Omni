@@ -2,7 +2,7 @@
 
 use super::{
     geometry::{
-        compute_resized_rect, default_fisheye_anchor, dip_size_from_rect,
+        clamp_fisheye, compute_resized_rect, default_fisheye_anchor, dip_size_from_rect,
         immersive_left_dimensions, quantize_pop, quantize_scroll, resolve_fisheye_dimensions,
         row_matrix, row_transform, window_dimensions, FisheyeMetrics, Spring, ACTIVE_REST_SCALE,
         MAX_FISHEYE_WIDTH, MIN_FISHEYE_HEIGHT, MIN_FISHEYE_WIDTH, VISIBLE_DISTANCE,
@@ -284,43 +284,31 @@ fn desktop_style_preference_defaults_toggles_persists_and_places_left_anchor() {
     let legacy: Prefs = serde_json::from_str("{}").unwrap();
     assert_eq!(legacy.desktop_style, DesktopLyricsStyle::Classic);
 
-    // 左侧鱼眼首次默认即自适应占满屏幕左半屏，锚点贴近工作区左侧且垂直居中。
-    let work = RECT {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1040,
-    };
+    // 左侧鱼眼首次默认即贴合屏幕最左侧边缘、占满工作区完整高度，宽度紧凑适中（320~420 DIP）。
+    let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
     let (w, h, size) = window_dimensions(work, 96);
-    assert!(w >= 800.0 && w <= 960.0, "1080p 左半屏宽应约 46%，实际 {w}");
-    assert!(h >= 850.0 && h <= 980.0, "1080p 左半屏高应约 88%，实际 {h}");
-    let anchor = default_fisheye_anchor(work, 96, size);
-    assert!(anchor.x - size.cx / 2 <= 24);
-    assert!((anchor.y + size.cy / 2 - 520).abs() <= 4);
+    assert!((320.0..=420.0).contains(&w), "1080p 宽度应紧凑适中，实际 {w}");
+    assert_eq!((h, size.cy), (1040.0, 1040));
+    let pos = clamp_fisheye(default_fisheye_anchor(work, 96, size), size, work);
+    assert_eq!((pos.x, pos.y), (0, 0), "应严格贴合工作区左上角（0 像素留白）");
+
+    // 悬停工具条胶囊严格紧凑（仅顶部 32 DIP 高度，不铺满窗口）。
+    let pill = crate::desktop::render::fisheye_toolbar_pill(w);
+    assert!(pill.right - pill.left <= 220.0 && pill.bottom - pill.top == 32.0 && pill.bottom <= 40.0);
 }
 
 #[test]
 fn fisheye_resize_clamping_immersive_left_and_adaptive_font_scaling() {
-    let work = RECT {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1040,
-    };
-    // 1. 无自定义尺寸时采用左半屏沉浸尺寸，有自定义尺寸时精确还原并夹紧到工作区。
+    let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+    // 1. 无自定义尺寸时采用贴左全高沉浸尺寸，有自定义尺寸时精确还原并夹紧到工作区。
     let (imm_w, imm_h, _) = immersive_left_dimensions(work, 96);
-    let (def_w, def_h, _) = resolve_fisheye_dimensions(work, 96, None);
-    assert_eq!((def_w, def_h), (imm_w, imm_h));
+    assert_eq!(resolve_fisheye_dimensions(work, 96, None).0, imm_w);
+    assert_eq!((resolve_fisheye_dimensions(work, 96, None).1, imm_h), (1040.0, 1040.0));
     let (custom_w, custom_h, _) = resolve_fisheye_dimensions(work, 96, Some((420, 300)));
     assert_eq!((custom_w, custom_h), (420.0, 300.0));
 
-    // 2. 拖拽右下角放大与左上角缩小时遵守最小/最大宽高且对边不动。
-    let start = RECT {
-        left: 20,
-        top: 80,
-        right: 420,
-        bottom: 380,
-    };
+    // 2. 拖拽右下角放大与左上角缩小时遵守最小/最大宽高且对边不动、可贴合屏幕边界。
+    let start = RECT { left: 20, top: 80, right: 420, bottom: 380 };
     let enlarged = compute_resized_rect(
         start,
         POINT { x: 420, y: 380 },
@@ -330,8 +318,7 @@ fn fisheye_resize_clamping_immersive_left_and_adaptive_font_scaling() {
         96,
     );
     assert_eq!((enlarged.left, enlarged.top), (20, 80));
-    assert_eq!(enlarged.right - enlarged.left, MAX_FISHEYE_WIDTH as i32);
-    assert!(enlarged.bottom <= work.bottom - 8);
+    assert_eq!((enlarged.right - enlarged.left, enlarged.bottom), (MAX_FISHEYE_WIDTH as i32, work.bottom));
 
     let shrunk = compute_resized_rect(
         start,
@@ -342,28 +329,21 @@ fn fisheye_resize_clamping_immersive_left_and_adaptive_font_scaling() {
         96,
     );
     assert_eq!((shrunk.right, shrunk.bottom), (420, 380));
-    assert_eq!(shrunk.right - shrunk.left, MIN_FISHEYE_WIDTH as i32);
-    assert_eq!(shrunk.bottom - shrunk.top, MIN_FISHEYE_HEIGHT as i32);
-    assert_eq!(
-        dip_size_from_rect(shrunk, 96),
-        (MIN_FISHEYE_WIDTH as u16, MIN_FISHEYE_HEIGHT as u16)
-    );
+    assert_eq!((shrunk.right - shrunk.left, shrunk.bottom - shrunk.top), (MIN_FISHEYE_WIDTH as i32, MIN_FISHEYE_HEIGHT as i32));
+    assert_eq!(dip_size_from_rect(shrunk, 96), (MIN_FISHEYE_WIDTH as u16, MIN_FISHEYE_HEIGHT as u16));
 
     // 3. 窗口放大与字号挡位同步放大字号与透视圆柱半径，且配置可持久化。
-    let small_m = FisheyeMetrics::compute(320.0, 220.0, 1.0);
+    let small_m = FisheyeMetrics::compute(280.0, 220.0, 1.0);
     let big_m = FisheyeMetrics::compute(imm_w, imm_h, 1.0);
     let boosted_m = FisheyeMetrics::compute(imm_w, imm_h, 1.25);
-    assert!(big_m.base_font > small_m.base_font + 12.0);
-    assert!(big_m.radius_y > small_m.radius_y + 120.0);
+    assert!(big_m.base_font > small_m.base_font + 6.0 && big_m.radius_y > small_m.radius_y + 60.0);
     assert!(boosted_m.base_font > big_m.base_font);
 
     let mut m = Model::new();
     m.command(Cmd::DesktopFontScale(125));
     m.shell.prefs.desktop_fisheye_size = Some((460, 330));
-    let json = serde_json::to_string(&m.shell.prefs).unwrap();
-    let parsed: Prefs = serde_json::from_str(&json).unwrap();
-    assert!((parsed.desktop_font_scale - 1.25).abs() < 1e-5);
-    assert_eq!(parsed.desktop_fisheye_size, Some((460, 330)));
+    let parsed: Prefs = serde_json::from_str(&serde_json::to_string(&m.shell.prefs).unwrap()).unwrap();
+    assert!((parsed.desktop_font_scale - 1.25).abs() < 1e-5 && parsed.desktop_fisheye_size == Some((460, 330)));
 }
 
 #[test]
@@ -535,14 +515,35 @@ fn fisheye_layered_window_renders_switches_style_and_skips_idle_repaints() -> wi
     let (work, dpi) = monitor_work_and_dpi(win.anchor);
     win.fisheye.canvas = Some(FisheyeCanvas::new_configured(dpi, work, None, 1.0)?);
 
-    // 1. 渲染首帧，确认鱼眼画布按左半屏默认沉浸尺寸正常建立。
+    // 1. 渲染首帧，确认鱼眼画布按贴左全高默认沉浸尺寸建立，且空白背景 100% 透明（alpha == 0）。
     win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.style, DesktopLyricsStyle::LeftFisheye);
-    assert!(win.fisheye.canvas.is_some());
-    assert!(win.canvas.is_none());
+    assert!(win.fisheye.canvas.is_some() && win.canvas.is_none());
     let immersive_size = win.fisheye.canvas.as_ref().unwrap().size;
-    let first_present = win.clock;
+    assert_eq!(immersive_size.cy, work.bottom - work.top);
     assert!(matches!(win.timer_ms, 32 | contrast::IDLE_MS));
+    {
+        let c = win.fisheye.canvas.as_ref().unwrap();
+        let _ = unsafe { windows::Win32::Graphics::Gdi::GdiFlush() };
+        let blank = unsafe { c.buffer.pixel(12, c.size.cy - 40) }.unwrap();
+        assert_eq!(blank >> 24, 0, "常态空白背景必须 100% 全透明，实际 alpha={}", blank >> 24);
+    }
+
+    // 1b. 验证悬停态（hover=1.0）下只在顶部绘制紧凑工具条，正文下方空白区依然 100% 透明无暗色大底板。
+    {
+        let snap = win.fisheye.state.sync(&m, Instant::now());
+        let hover_frame = crate::desktop::render::Frame { hover: 1.0, ..win.frame };
+        let c = win.fisheye.canvas.as_mut().unwrap();
+        c.present(win.hwnd, POINT::default(), &hover_frame, &snap)?;
+        let _ = unsafe { windows::Win32::Graphics::Gdi::GdiFlush() };
+        let blank_hover = unsafe { c.buffer.pixel(12, c.size.cy - 40) }.unwrap();
+        assert_eq!(blank_hover >> 24, 0, "悬停态空白背景不得出现暗色大底板，实际 alpha={}", blank_hover >> 24);
+        let top_pill = unsafe { c.buffer.pixel(c.size.cx / 2, (22 * dpi as i32) / 96) }.unwrap();
+        assert!(top_pill >> 24 > 100, "悬停态顶部紧凑工具条应清晰可见");
+    }
+    win.redraw = true;
+    win.update(&m, false, 0, 0, false, false, false)?;
+    let first_present = win.clock;
 
     // 2. 暂停静息态再次调用 update 不得重复呈帧（严格零无用重绘）。
     std::thread::sleep(Duration::from_millis(40));

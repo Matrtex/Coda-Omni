@@ -13,8 +13,8 @@ mod tests;
 use crate::{
     desktop::{
         layout::{
-            clamp, clamp_anchor_to_work, locked_timer_interval_ms, monitor_work_and_dpi,
-            next_progress, quantize_hover, quantize_progress, timer_interval_ms, UNLOCK_CMD,
+            locked_timer_interval_ms, monitor_work_and_dpi, next_progress, quantize_hover,
+            quantize_progress, timer_interval_ms, UNLOCK_CMD,
         },
         render::Frame,
         Overlay,
@@ -24,8 +24,8 @@ use crate::{
     shell::DesktopLyricsStyle,
 };
 use geometry::{
-    default_fisheye_anchor, immersive_left_dimensions, quantize_pop, quantize_scroll,
-    resolve_fisheye_dimensions, Spring, ACTIVE_REST_SCALE,
+    clamp_fisheye, clamp_fisheye_anchor, default_fisheye_anchor, immersive_left_dimensions,
+    quantize_pop, quantize_scroll, resolve_fisheye_dimensions, Spring, ACTIVE_REST_SCALE,
 };
 use render::FisheyeCanvas;
 use timeline::{active_segment_index, build_segments, refine_segments_by_width, Segment};
@@ -79,7 +79,7 @@ pub(super) fn load_anchor(
             let safe = saved.map_or(fallback, |(x, y)| POINT { x, y });
             let (work, dpi) = monitor_work_and_dpi(safe);
             let (_, _, size) = resolve_fisheye_dimensions(work, dpi, saved_size);
-            clamp_anchor_to_work(safe, size, work, dpi)
+            clamp_fisheye_anchor(safe, size, work)
         }
     }
 }
@@ -112,12 +112,12 @@ impl Overlay {
         self.redraw = true;
     }
 
-    /// 左侧鱼眼一键「自适应放大占满左半屏」：自动适配当前显示器工作区并重置锚点与沉浸尺寸。
+    /// 左侧鱼眼一键「贴左全高自适应」：紧贴当前显示器最左侧边缘并占满完整工作区高度。
     pub(super) fn fit_fisheye_left_half(&mut self, m: &mut Model) {
         let (work, dpi) = monitor_work_and_dpi(self.anchor);
         let (_, _, size) = immersive_left_dimensions(work, dpi);
         let anchor = default_fisheye_anchor(work, dpi, size);
-        self.anchor = clamp_anchor_to_work(anchor, size, work, dpi);
+        self.anchor = clamp_fisheye_anchor(anchor, size, work);
         if let Some(file) = anchor_path(self.file.as_deref(), DesktopLyricsStyle::LeftFisheye) {
             if let Ok(bytes) = serde_json::to_vec(&(self.anchor.x, self.anchor.y)) {
                 crate::async_save::save_atomic(file, bytes);
@@ -125,7 +125,7 @@ impl Overlay {
         }
         m.shell.prefs.desktop_fisheye_size = None;
         m.save();
-        m.shell.notice("左侧鱼眼已自适应放大占满屏幕左侧");
+        m.shell.notice("左侧鱼眼已贴左占满屏幕高度");
         self.contrast.defer();
         self.redraw = true;
     }
@@ -154,7 +154,7 @@ impl Overlay {
                 cx: (bounds.right - bounds.left).max(1),
                 cy: (bounds.bottom - bounds.top).max(1),
             };
-            self.anchor = clamp_anchor_to_work(self.anchor, cur_size, work, dpi);
+            self.anchor = clamp_fisheye_anchor(self.anchor, cur_size, work);
         }
         let mut reset = self.fisheye.canvas.as_ref().is_none_or(|c| c.dpi != dpi);
         let needs_show = reset || display_changed;
@@ -208,7 +208,7 @@ impl Overlay {
         } else {
             timer_interval_ms(animating, active_lyrics, progress, target)
         };
-        let pos = clamp(self.anchor, canvas_size, work, dpi);
+        let pos = clamp_fisheye(self.anchor, canvas_size, work);
         let hovered = if !locked && self.hover { hover_btn } else { 0 };
         let unlock_alpha = if locked { self.dwell.alpha } else { 0.0 };
         let unlock_press = locked && down == UNLOCK_CMD;
@@ -224,11 +224,16 @@ impl Overlay {
             pressed: down,
             hovered,
         };
+        // 左侧鱼眼悬停时只浮现顶部紧凑工具条，不在正文背后铺暗色底板，故对比度采样始终以无底板（hover=0）为准。
+        let contrast_frame = Frame {
+            hover: 0.0,
+            ..frame
+        };
         let (recolored, interval) = self.contrast.update(
             self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?,
             bounds,
             pos,
-            &frame,
+            &contrast_frame,
             moved || display_changed || snap.line_changed || reset,
             base_interval,
         );

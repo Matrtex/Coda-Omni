@@ -384,11 +384,19 @@ impl FisheyeCanvas {
         let ink = self.ink[0];
         let font_ratio = (self.metrics.base_font / 25.0).clamp(0.8, 1.5);
         let edge_r = (if is_active { 1.0 } else { 0.72 }) * font_ratio;
-        let outline_a = (if is_active { 0.58 } else { 0.42 } * xf.opacity).clamp(0.0, 1.0);
+        let outline_a = (if is_active { 0.62 } else { 0.44 } * xf.opacity).clamp(0.0, 1.0);
         let rim = self.solid(ink.edge, ink.outline(outline_a).min(1.0))?;
+        let shadow = self.solid(ink.edge, (0.34 * xf.opacity).clamp(0.0, 1.0))?;
         let base = self.solid(ink.pending, xf.opacity)?;
         unsafe {
             t.SetTransform(&mat);
+            // 100% 全透明背景下的轻量单次投影 + 对称细描边，兼顾深浅壁纸可读性与零额外 GPU pass。
+            t.DrawTextLayout(
+                point(origin.X + 0.8 * font_ratio, origin.Y + 1.6 * font_ratio),
+                &label.glyphs,
+                &shadow,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
             for (dx, dy) in [(-edge_r, 0.0), (edge_r, 0.0), (0.0, -edge_r), (0.0, edge_r)] {
                 t.DrawTextLayout(
                     point(origin.X + dx, origin.Y + dy),

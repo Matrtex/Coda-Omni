@@ -71,6 +71,12 @@ pub(in crate::desktop) fn create_toolbar_icons(
     Ok(icons)
 }
 
+pub(in crate::desktop) fn fisheye_toolbar_pill(width: f32) -> crate::paint::Rect {
+    let pill_w = 216.0_f32.min((width - 12.0).max(160.0));
+    let x = ((width - pill_w) * 0.5).max(4.0);
+    crate::paint::rect(x, 6.0, pill_w, 32.0)
+}
+
 pub(in crate::desktop) fn draw_toolbar_chrome(
     t: &ID2D1DCRenderTarget,
     contours: &crate::paint::Contours,
@@ -109,16 +115,37 @@ pub(in crate::desktop) fn draw_toolbar_chrome(
             t.SetTransform(&prior);
             return Ok(());
         }
-        let outer = pill(4., 2., width - 8., height - 4., 16.)?;
-        // 极低透明度仅保留未锁定时歌词区域鼠标命中，锁定时由窗口样式真正穿透。
-        t.FillGeometry(&outer, &solid(0x01000000, 1.)?, None);
-        if h < 0.001 {
-            return Ok(());
+        if f.fisheye {
+            // 左侧鱼眼常态 100% 全透明无大底板；仅对顶部紧凑胶囊与右下极窄缩放边保留 1/255 命中区，其余空白原生穿透。
+            let bar = fisheye_toolbar_pill(width);
+            let bar_geom = pill(bar.left, bar.top, bar.right - bar.left, bar.bottom - bar.top, 16.)?;
+            let hit_brush = solid(0x01000000, 1.)?;
+            t.FillGeometry(&bar_geom, &hit_brush, None);
+            // 右侧 6 DIP 细边与右下角 18x18 抓手保留拖拽缩放热区，不遮挡视觉也不拦截正文区点击。
+            if height > 60. {
+                let edge_rect = crate::paint::rect(width - 6., 40., 6., (height - 58.).max(1.));
+                t.FillRectangle(&edge_rect, &hit_brush);
+            }
+            let corner_rect = crate::paint::rect((width - 18.).max(0.), (height - 18.).max(0.), 18., 18.);
+            t.FillRectangle(&corner_rect, &hit_brush);
+            if h < 0.001 {
+                return Ok(());
+            }
+            // 悬停时仅绘制顶部紧凑悬浮工具条胶囊，严禁铺设覆盖整窗的深色矩形背景。
+            let backdrop = plate(f.light);
+            t.FillGeometry(&bar_geom, &solid(backdrop, 0.92 * h)?, None);
+            t.DrawGeometry(&bar_geom, &solid(0x26ffffff, h)?, 0.75, None);
+        } else {
+            let outer = pill(4., 2., width - 8., height - 4., 16.)?;
+            // 经典模式沿用紧凑悬浮胶囊底板。
+            t.FillGeometry(&outer, &solid(0x01000000, 1.)?, None);
+            if h < 0.001 {
+                return Ok(());
+            }
+            let backdrop = plate(f.light);
+            t.FillGeometry(&outer, &solid(backdrop, h)?, None);
+            t.DrawGeometry(&outer, &solid(0x1cffffff, h)?, 0.75, None);
         }
-        // 一体化柔雾深色悬停底板：经典态 6 键，左侧鱼眼态 7 键（含自适应放大与样式切换）。
-        let backdrop = plate(f.light);
-        t.FillGeometry(&outer, &solid(backdrop, h)?, None);
-        t.DrawGeometry(&outer, &solid(0x1cffffff, h)?, 0.75, None);
         let pen = solid(0xffffffff, 0.92 * h)?;
         for &(dx, btn) in toolbar_buttons(f.fisheye) {
             let idx = match btn {
@@ -163,15 +190,15 @@ pub(in crate::desktop) fn draw_toolbar_chrome(
             1.,
             None,
         );
-        // 鱼眼模式悬停时在右下角绘制轻量缩放斜纹提示，静息态不绘制。
+        // 鱼眼模式悬停时仅在右下角绘制轻量缩放斜纹提示，不绘制整窗边框。
         if f.fisheye {
-            let grip = solid(0xffffffff, 0.34 * h)?;
-            for inset in [11.0f32, 15.5] {
+            let grip = solid(0xffffffff, 0.42 * h)?;
+            for inset in [9.5f32, 14.0] {
                 t.DrawLine(
-                    point(width - inset, height - 7.5),
-                    point(width - 7.5, height - inset),
+                    point(width - inset, height - 6.0),
+                    point(width - 6.0, height - inset),
                     &grip,
-                    1.1,
+                    1.15,
                     None,
                 );
             }

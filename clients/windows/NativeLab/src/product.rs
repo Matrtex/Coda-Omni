@@ -254,6 +254,6 @@ mod tests {
         assert_eq!(fallback.source, "itunes");
         assert_eq!(fallback.desktop_style, DesktopLyricsStyle::Classic);
         assert!((fallback.desktop_font_scale - 1.60).abs() < 1e-5);
-        assert_eq!(fallback.desktop_fisheye_size, Some((260, 980)));
+        assert_eq!(fallback.desktop_fisheye_size, Some((260, 2400)));
     }
 }

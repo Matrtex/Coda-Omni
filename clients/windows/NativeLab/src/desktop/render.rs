@@ -4,6 +4,8 @@ use super::layout::{DOUBLE_HEIGHT, SINGLE_HEIGHT};
 use super::contrast::Ink;
 mod sample;
 mod toolbar;
+#[cfg(test)]
+pub(super) use toolbar::fisheye_toolbar_pill;
 pub(super) use toolbar::{create_toolbar_icons, draw_toolbar_chrome};
 use crate::paint::rgba;
 use windows::{

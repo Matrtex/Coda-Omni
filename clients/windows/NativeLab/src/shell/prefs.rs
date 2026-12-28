@@ -43,7 +43,7 @@ pub fn normalize_desktop_font_scale(scale: f32) -> f32 {
 }
 
 pub fn normalize_fisheye_size(size: Option<(u16, u16)>) -> Option<(u16, u16)> {
-    size.map(|(w, h)| (w.clamp(260, 960), h.clamp(190, 980)))
+    size.map(|(w, h)| (w.clamp(260, 960), h.clamp(190, 2400)))
 }
 
 #[derive(Serialize, Deserialize)]

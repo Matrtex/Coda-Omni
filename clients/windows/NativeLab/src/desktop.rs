@@ -199,7 +199,10 @@ impl Overlay {
                 fisheye::geometry::resolve_fisheye_dimensions(work, dpi, saved_size).2
             }
         };
-        let init_pos = clamp(anchor, init_size, work, dpi);
+        let init_pos = match style {
+            DesktopLyricsStyle::Classic => clamp(anchor, init_size, work, dpi),
+            DesktopLyricsStyle::LeftFisheye => fisheye::geometry::clamp_fisheye(anchor, init_size, work),
+        };
         let title = HSTRING::from(format!("{} 桌面歌词", env!("APP_PRODUCT")));
         let hwnd = unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -313,7 +316,10 @@ impl Overlay {
             cx: (r.right - r.left).max(1),
             cy: (r.bottom - r.top).max(1),
         };
-        let next = clamp_anchor_to_work(raw, size, work, dpi);
+        let next = match self.style {
+            DesktopLyricsStyle::Classic => clamp_anchor_to_work(raw, size, work, dpi),
+            DesktopLyricsStyle::LeftFisheye => fisheye::geometry::clamp_fisheye_anchor(raw, size, work),
+        };
         if next == self.anchor {
             return;
         }
@@ -325,12 +331,12 @@ impl Overlay {
         }
     }
 
-    fn apply_resized_anchor(&mut self, r: RECT, work: RECT, dpi: u32, persist: bool) {
+    fn apply_resized_anchor(&mut self, r: RECT, work: RECT, _dpi: u32, persist: bool) {
         let size = SIZE {
             cx: (r.right - r.left).max(1),
             cy: (r.bottom - r.top).max(1),
         };
-        self.anchor = clamp_anchor_to_work(anchor_from_rect(r), size, work, dpi);
+        self.anchor = fisheye::geometry::clamp_fisheye_anchor(anchor_from_rect(r), size, work);
         self.redraw = true;
         if persist {
             if let Some(file) = fisheye::anchor_path(self.file.as_deref(), self.style) {
@@ -363,7 +369,16 @@ impl Overlay {
             self.hover = false;
             self.opacity = 0.;
             self.from = 0.;
-            let inside = cursor.as_ref().is_ok_and(|pt| pt_in_rect(*pt, bounds));
+            let dwell_bounds = if fisheye {
+                let (_, dpi) = monitor_work_and_dpi(self.anchor);
+                RECT {
+                    bottom: bounds.bottom.min(bounds.top + (64 * dpi as i32) / 96),
+                    ..bounds
+                }
+            } else {
+                bounds
+            };
+            let inside = cursor.as_ref().is_ok_and(|pt| pt_in_rect(*pt, dwell_bounds));
             let anim = self.dwell.step(inside, Instant::now());
             let over_unlock = self.dwell.alpha > 0.05
                 && cursor

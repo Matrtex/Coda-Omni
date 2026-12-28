@@ -7,17 +7,16 @@ use windows_numerics::Matrix3x2;
 
 /// 左侧鱼眼悬浮窗参考基准及最小/最大尺寸（DIP）。
 pub const FISHEYE_WIDTH: f32 = 380.0;
-pub const FISHEYE_HEIGHT: f32 = 276.0;
 pub const MIN_FISHEYE_WIDTH: f32 = 260.0;
 pub const MAX_FISHEYE_WIDTH: f32 = 960.0;
 pub const MIN_FISHEYE_HEIGHT: f32 = 190.0;
-pub const MAX_FISHEYE_HEIGHT: f32 = 980.0;
-pub const LEFT_MARGIN: f32 = 24.0;
-pub const TOOLBAR_HEIGHT: f32 = 36.0;
+pub const MAX_FISHEYE_HEIGHT: f32 = 2400.0;
+pub const LEFT_MARGIN: f32 = 20.0;
+pub const TOOLBAR_HEIGHT: f32 = 40.0;
 
 /// 当前行稳态略放大（参考大屏突出当前行的视觉层次），切行瞬时弹性过冲后回落至此。
 pub const ACTIVE_REST_SCALE: f32 = 1.06;
-pub const VISIBLE_DISTANCE: f32 = 2.75;
+pub const VISIBLE_DISTANCE: f32 = 3.15;
 
 const CYLINDER_ANGLE_STEP: f32 = 0.40;
 const CYLINDER_RADIUS_Y: f32 = 122.0;
@@ -44,20 +43,22 @@ pub struct FisheyeMetrics {
 impl FisheyeMetrics {
     pub fn compute(width: f32, height: f32, font_scale: f32) -> Self {
         let font_scale = normalize_desktop_font_scale(font_scale);
-        let rw = width / FISHEYE_WIDTH;
-        let rh = height / FISHEYE_HEIGHT;
-        // 宽高同步放大（含占满左半屏）时平滑放大字号与圆柱半径；单向拉宽优先增加每行可读宽度。
-        let box_scale = (rw.min(rh * 1.15) * 0.65 + (rw * 0.45 + rh * 0.55) * 0.35).clamp(0.72, 1.78);
-        let base_font = (25.0 * box_scale * font_scale).clamp(15.0, 56.0);
-        let min_font = (18.0 * box_scale * font_scale).clamp(12.0, 38.0);
-        let sub_font = (12.5 * box_scale * font_scale).clamp(10.0, 26.0);
-        let left_margin = (LEFT_MARGIN * rw.clamp(0.80, 1.85)).round();
-        let right_pad = (50.0 * box_scale.clamp(0.80, 1.35)).round();
+        // 字号主要由列宽主导并结合屏幕高度微调，全高窄列时保持饱满清晰且绝不超宽裁切。
+        let width_scale = (width / FISHEYE_WIDTH).clamp(0.74, 1.80);
+        let height_boost = (height / 640.0).clamp(0.82, 1.22);
+        let box_scale = (width_scale * 0.78 + height_boost * 0.22).clamp(0.74, 1.78);
+        let base_font = (27.5 * box_scale * font_scale).clamp(16.0, 56.0);
+        let min_font = (19.0 * box_scale * font_scale).clamp(12.0, 38.0);
+        let sub_font = (13.0 * box_scale * font_scale).clamp(10.0, 26.0);
+        let left_margin = (LEFT_MARGIN * width_scale.clamp(0.85, 1.45)).round();
+        let right_pad = (36.0 * box_scale.clamp(0.80, 1.30)).round();
         let max_text_width = (width - left_margin - right_pad).max(140.0);
         let usable_h = (height - TOOLBAR_HEIGHT - 12.0).max(120.0);
-        let center_y = TOOLBAR_HEIGHT + usable_h * 0.50;
-        // 纵向圆柱半径随窗口可用高度线性自适应，大屏左半屏时舒展铺满而不拥挤。
-        let radius_y = (usable_h * 0.48).clamp(74.0, 360.0);
+        let center_y = TOOLBAR_HEIGHT + usable_h * 0.48;
+        // 纵向圆柱半径贴合字号比例并受可用高度约束，占满屏幕高度时疏密自然不拉散。
+        let ideal_radius = (base_font * 5.8).clamp(96.0, 260.0);
+        let max_radius = (usable_h * 0.44).max(74.0);
+        let radius_y = ideal_radius.min(max_radius);
         let max_display_units = (max_text_width / (base_font * 0.67)).clamp(12.0, 22.0);
         Self {
             width,
@@ -260,25 +261,24 @@ pub fn quantize_pop(pop: f32) -> u16 {
     (pop.clamp(0.5, 2.0) * 1000.0).round() as u16
 }
 
-/// 计算「自适应放大占满左半屏」沉浸尺寸（亦为首次打开左侧鱼眼模式的默认尺寸）。
+/// 计算「贴左全高」沉浸尺寸（亦为首次打开左侧鱼眼模式的默认尺寸）：占满工作区完整高度，宽度紧凑适中不遮挡主区。
 pub fn immersive_left_dimensions(work: RECT, dpi: u32) -> (f32, f32, SIZE) {
     let scale = dpi.max(96) as f32 / 96.0;
     let work_w = (work.right - work.left) as f32 / scale;
     let work_h = (work.bottom - work.top) as f32 / scale;
-    let max_w = MAX_FISHEYE_WIDTH.min((work_w - 16.0).max(240.0));
-    let max_h = MAX_FISHEYE_HEIGHT.min((work_h - 16.0).max(190.0));
+    let max_w = MAX_FISHEYE_WIDTH.min(work_w.max(240.0));
     let min_w = MIN_FISHEYE_WIDTH.min(max_w);
-    let min_h = MIN_FISHEYE_HEIGHT.min(max_h);
-    let width = (work_w * 0.46).clamp(min_w, max_w).round();
-    let height = (work_h * 0.88).clamp(min_h, max_h).round();
+    // 宽度约占屏幕宽 24% 并收束在 320~420 DIP，紧凑贴左、不侵入屏幕主体工作区；高度 100% 占满工作区。
+    let width = (work_w * 0.24).clamp(320.0_f32.min(max_w), 420.0_f32.min(max_w)).max(min_w).round();
+    let height = work_h.clamp(MIN_FISHEYE_HEIGHT.min(work_h.max(190.0)), MAX_FISHEYE_HEIGHT);
     let size = SIZE {
         cx: (width * scale).ceil() as i32,
-        cy: (height * scale).ceil() as i32,
+        cy: (work.bottom - work.top).max((height * scale).round() as i32),
     };
-    (width, height, size)
+    (width, size.cy as f32 / scale, size)
 }
 
-/// 根据工作区、DPI 与用户持久化尺寸计算左侧鱼眼窗口的最终 DIP 与像素尺寸；未设置自定义尺寸时默认占满左半屏。
+/// 根据工作区、DPI 与用户持久化尺寸计算左侧鱼眼窗口的最终 DIP 与像素尺寸；未设置自定义尺寸时默认贴左占满屏幕高度。
 pub fn resolve_fisheye_dimensions(
     work: RECT,
     dpi: u32,
@@ -290,17 +290,37 @@ pub fn resolve_fisheye_dimensions(
     let scale = dpi.max(96) as f32 / 96.0;
     let work_w = (work.right - work.left) as f32 / scale;
     let work_h = (work.bottom - work.top) as f32 / scale;
-    let max_w = MAX_FISHEYE_WIDTH.min((work_w - 16.0).max(240.0));
-    let max_h = MAX_FISHEYE_HEIGHT.min((work_h - 16.0).max(190.0));
+    let max_w = MAX_FISHEYE_WIDTH.min(work_w.max(240.0));
+    let max_h = MAX_FISHEYE_HEIGHT.min(work_h.max(190.0));
     let min_w = MIN_FISHEYE_WIDTH.min(max_w);
     let min_h = MIN_FISHEYE_HEIGHT.min(max_h);
     let width = (w as f32).clamp(min_w, max_w).round();
     let height = (h as f32).clamp(min_h, max_h).round();
     let size = SIZE {
         cx: (width * scale).ceil() as i32,
-        cy: (height * scale).ceil() as i32,
+        cy: (height * scale).ceil().min((work.bottom - work.top).max(1) as f32) as i32,
     };
     (width, height, size)
+}
+
+/// 左侧鱼眼零留白贴边钳制：允许窗口严格贴合屏幕最左、最顶与任务栏底边（0 像素间隙）。
+pub fn clamp_fisheye(anchor: POINT, size: SIZE, work: RECT) -> POINT {
+    let max_x = (work.right - size.cx).max(work.left);
+    let max_y = (work.bottom - size.cy).max(work.top);
+    POINT {
+        x: anchor.x.saturating_sub(size.cx / 2).clamp(work.left, max_x),
+        y: anchor.y.clamp(work.top, max_y),
+    }
+}
+
+pub fn clamp_fisheye_anchor(anchor: POINT, size: SIZE, work: RECT) -> POINT {
+    let min_x = work.left + size.cx / 2;
+    let max_x = (work.right - size.cx / 2).max(min_x);
+    let max_y = (work.bottom - size.cy).max(work.top);
+    POINT {
+        x: anchor.x.clamp(min_x, max_x),
+        y: anchor.y.clamp(work.top, max_y),
+    }
 }
 
 #[cfg(test)]
@@ -308,7 +328,7 @@ pub fn window_dimensions(work: RECT, dpi: u32) -> (f32, f32, SIZE) {
     immersive_left_dimensions(work, dpi)
 }
 
-/// 根据拖拽起始矩形、指针位移与命中边缘计算夹紧后的新像素矩形，保证对边不动且严格遵守最小/最大宽高。
+/// 根据拖拽起始矩形、指针位移与命中边缘计算夹紧后的新像素矩形，保证对边不动、可贴合工作区边界且严格遵守最小/最大宽高。
 pub fn compute_resized_rect(
     start_rect: RECT,
     start_pt: POINT,
@@ -318,11 +338,10 @@ pub fn compute_resized_rect(
     dpi: u32,
 ) -> RECT {
     let scale = dpi.max(96) as f32 / 96.0;
-    let gap = (8.0 * scale).round() as i32;
-    let min_x = work.left + gap;
-    let max_x = (work.right - gap).max(min_x + 1);
-    let min_y = work.top + gap;
-    let max_y = (work.bottom - gap).max(min_y + 1);
+    let min_x = work.left;
+    let max_x = work.right.max(min_x + 1);
+    let min_y = work.top;
+    let max_y = work.bottom.max(min_y + 1);
     let work_w = (max_x - min_x).max(1);
     let work_h = (max_y - min_y).max(1);
     let max_w = ((MAX_FISHEYE_WIDTH * scale).round() as i32).min(work_w);
@@ -365,13 +384,11 @@ pub fn dip_size_from_rect(r: RECT, dpi: u32) -> (u16, u16) {
     (w, h)
 }
 
-/// 左侧鱼眼模式默认落位：贴近工作区左侧、垂直居中铺开。
-pub fn default_fisheye_anchor(work: RECT, dpi: u32, size: SIZE) -> POINT {
-    let scale = dpi.max(96) as f32 / 96.0;
-    let left_pad = (12.0 * scale).round() as i32;
-    let x = work.left + left_pad + size.cx / 2;
+/// 左侧鱼眼模式默认落位：严格贴合当前显示器工作区最左侧边缘与顶部（占满完整高度）。
+pub fn default_fisheye_anchor(work: RECT, _dpi: u32, size: SIZE) -> POINT {
+    let x = work.left + size.cx / 2;
     let work_h = (work.bottom - work.top).max(size.cy);
-    let y = work.top + ((work_h - size.cy) as f32 * 0.5).round() as i32;
+    let y = work.top + ((work_h - size.cy) / 2).max(0);
     POINT {
         x: x.clamp(work.left, work.right),
         y: y.clamp(work.top, work.bottom),
