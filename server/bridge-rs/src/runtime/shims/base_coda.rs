@@ -369,6 +369,29 @@ pub const CODA_SHIM_JS: &str = r#"
           }
         }
       },
+      native: {
+        info: function () { return rpc.asyncCall('native_info', {}); },
+        invoke: function (method, params, o) {
+          var opts = o || {};
+          return rpc.asyncCall('native_invoke', {
+            method: String(method || ''),
+            params: params === undefined ? {} : params,
+            inputBlobUrl: opts.inputBlobUrl || null,
+            timeoutMs: opts.timeoutMs || null
+          });
+        },
+        invokeToBlob: function (method, params, o) {
+          var opts = o || {};
+          return rpc.asyncCall('native_invoke_blob', {
+            method: String(method || ''),
+            params: params === undefined ? {} : params,
+            mimeType: opts.mimeType || null,
+            ext: opts.ext || null,
+            inputBlobUrl: opts.inputBlobUrl || null,
+            timeoutMs: opts.timeoutMs || null
+          });
+        }
+      },
       codec: {
         utf8: {
           encode: function (t) { return rpc.toUint8(String(t)); },

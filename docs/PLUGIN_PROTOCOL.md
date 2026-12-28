@@ -105,14 +105,15 @@ const auth = {
 5. 结果仅消费一次。`credential` 是至多 8192 字节的 UTF-8 字符串，不含控制字符、首尾空白。沿用现有 `auth/cookie` 接口的 `cookie` 字段传递不透明授权结果，插件必须实现 `validate` 和 `restoreSession`。校验须明确返回布尔值 `true`。验证失败或恢复异常时不保存登录状态。
 6. 在验证身份、同步资料库与播放时分别检查服务权限。某个平台只有网页登录页或不允许内嵌认证时，继续使用它支持的官方扫码、系统认证或手动方式，不应通过登录页提取用户会话。
 
-## 5. 插件自带原生动态库隔离加载契约（草案 v1：`coda.native`）
+## 5. 插件自带原生动态库隔离加载契约（v1：`coda.native`）
 
-> 状态：**草案（Draft v1）** — 用于规范外部插件在纯 JS + 通用密码学原语仍不足以完成本地解码/容器处理时，如何通过**插件包自带、宿主零内置、进程隔离**的方式按需加载原生动态库（`.dll` / `.so` / `.dylib`）。宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
+> 状态：**桌面端 `bridge-rs` 已落地 v1（Windows `.dll` / Unix `.so`/`.dylib` 隔离子进程加载）；Android 端保持同一 JS 契约对齐（未开放动态库执行时 `info()` 返回 `null`、`invoke*()` 返回标准错误码）。** 宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
 
-### 5.1 清单声明（`plugin.json`）
+### 5.1 清单声明与用户显式授权（`plugin.json`）
 插件如需声明原生扩展模块，须同时满足：
-1. 在 `permissions` 中显式声明 `"native-addon"`（宿主安装或首次启用前须向用户弹出明确的风险确认与授权开关，默认关闭）。
-2. 在 `nativeAddons` 字段中按标准目标三元组声明相对路径与强制 SHA-256 摘要：
+1. 在 `permissions` 中显式声明 `"native-addon"`（默认关闭，未授权时 `coda.native.info()` 返回 `null`，调用抛出 `native-not-approved`）。
+2. 桌面端由用户通过 `PATCH /api/plugins/{id}/native-addon`（请求体 `{"approved": true}`）显式开启或撤销授权；插件列表接口对声明了 `nativeAddons` 的插件返回 `hasNativeAddon: true` 与 `nativeAddonApproved: boolean`。当插件包重新安装且 SHA-256 发生变化时，授权自动重置为 `false`。
+3. 在 `nativeAddons` 字段中按目标架构键（如 `x86_64-pc-windows-msvc` / `x86_64-pc-windows-gnu` / `windows-x86_64` / `x86_64-unknown-linux-gnu` / `aarch64-linux-android`）声明相对路径与强制 64 位小写十六进制 SHA-256 摘要：
 
 ```json
 {
@@ -131,7 +132,7 @@ const auth = {
 ```
 
 ### 5.2 平台无关 C ABI 导出符号（`coda_plugin_addon_v1`）
-动态库仅需导出 4 个标准 C ABI 符号，所有请求与响应均采用 UTF-8 JSON 信封，二进制块通过 Base64 或 `coda.media` 句柄路径传递，避免跨语言结构体内存布局耦合：
+动态库仅需导出 4 个标准 C ABI 符号，所有请求与响应均采用 UTF-8 JSON 信封；大体积音频通过宿主分配的临时路径（`inputPath` / `outputPath`）直写并交由 `coda.media` 托管流式播放，避免大字节块占用 QuickJS 堆内存：
 
 ```c
 // 返回支持的 ABI 版本号，v1 固定返回 1
@@ -149,19 +150,28 @@ char* coda_addon_invoke(const char* method, const char* req_json);
 void coda_addon_free(char* ptr);
 ```
 
-### 5.3 JS 侧调用接口（草案）
+### 5.3 JS 侧调用接口（全端对齐）
 ```js
-// 查询当前运行环境是否启用并加载了插件声明的原生扩展
-const info = await coda.native.info(); // null 表示未授权或当前架构无对应二进制
-// 异步调用插件自带原生扩展方法（宿主在独立子进程/受限工作线程中执行并施加重试与超时保护）
-const result = await coda.native.invoke('transformAudio', {
-  inputBase64: '...',
-  outputMimeType: 'audio/mp4',
-});
+// 1) 查询当前环境是否已授权且存在匹配的原生扩展（未授权或当前架构无二进制时返回 null）
+const info = await coda.native.info();
+
+// 2) 常规 JSON RPC 调用（可选 inputBlobUrl 与 timeoutMs，默认超时 30s，上限 60s）
+const meta = await coda.native.invoke('probe', { token: '...' }, { timeoutMs: 15000 });
+
+// 3) 对接 coda.media 的大音频直写通道（零 JS 堆拷贝）：
+//    宿主校验 inputBlobUrl 归属并注入只读 inputPath，同时在 media-blobs/ 分配临时 outputPath 注入 req_json；
+//    动态库将解码/重封装后的完整音频直接写入 outputPath，宿主校验大小（1B ~ 64MiB）后发布为 coda-blob://<id>
+const out = await coda.native.invokeToBlob(
+  'transformAudio',
+  { keyHex: '...' },
+  { inputBlobUrl: encryptedBlob.url, mimeType: 'audio/mp4', ext: 'm4a', timeoutMs: 45000 },
+);
+// out = { url: 'coda-blob://<32hex>', mimeType: 'audio/mp4', size: 1234567, result: <addon ok> }
+return { url: out.url, mimeType: out.mimeType, quality: 'aac-256' };
 ```
 
 ### 5.4 安全与隔离边界
-1. **强制完整性与目录边界校验**：加载前必须重新校验相对路径位于插件解包目录内、禁止符号链接逃逸，并实时核验文件 SHA-256 与清单声明完全一致。
-2. **独立子进程隔离（桌面端）**：桌面端 `bridge-rs` 将原生动态库加载在独立无特权子进程（worker process）内，通过匿名管道/stdin-stdout 帧协议通信；子进程崩溃、内存泄漏或超时（单次调用默认上限 30s）均不影响宿主主进程稳定性。
-3. **无宿主凭据越权**：原生子进程不继承宿主其他插件的存储目录、Cookie 或密钥文件，仅接收当前调用显式传入的参数；若需要输出大体积音频，优先由子进程写入宿主分配的临时 Blob 文件并交由 `coda.media` 托管流式播放。
-4. **严格零内置**：主端仓库仅保留通用加载器与 ABI 契约测试桩，不打包、不分发、不硬编码任何第三方或商业平台的动态库。
+1. **强制完整性与目录边界校验**：每次调用前均重新校验相对路径位于插件解包目录内、禁止符号链接逃逸、文件后缀与系统匹配、体积 `<= 32 MiB`，并实时核验文件 SHA-256 与清单声明完全一致。Windows 加载采用 `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` 防 DLL 搜索路径劫持。
+2. **独立子进程隔离（桌面端）**：桌面端 `bridge-rs` 通过自身 `--native-addon-worker` 模式启动无特权子进程（清空环境变量，仅保留必要系统目录变量，不透传任何 `CODA_*` 令牌或代理凭据），以带协议前缀的 stdin/stdout 帧通信并限制 stdout/stderr 内存上限；子进程崩溃、异常退出或超时强制 `kill` 均不影响宿主主进程稳定性。
+3. **宿主独占路径控制权**：调用前宿主强制剥离插件 JS 自行传入的 `inputPath` / `outputPath` 字段，仅由宿主根据当前插件拥有的 `coda.media` Blob 与临时暂存区注入受控路径，杜绝任意文件读写。
+4. **严格零内置**：主端仓库仅保留通用加载器与纯桩测试，不打包、不分发、不硬编码任何第三方或商业平台的动态库。

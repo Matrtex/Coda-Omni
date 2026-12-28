@@ -237,6 +237,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/plugins/install-dir", post(plugins::install_plugin_dir))
         .route("/api/plugins/{id}/icon", get(plugins::get_plugin_icon))
         .route("/api/plugins/{id}/mode", patch(plugins::set_plugin_mode))
+        .route("/api/plugins/{id}/native-addon", patch(plugins::set_plugin_native_addon))
         .route("/api/plugins/{id}", delete(plugins::uninstall_plugin))
         .route(
             "/api/plugin-repos",
@@ -350,6 +351,8 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "imageResize": true,
         "trackComments": true,
         "cloudFavoriteWrite": true,
+        "mediaBlobV1": true,
+        "nativeAddonV1": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
         "residentPluginCount": st.plugin_manager.resident_plugin_count(),

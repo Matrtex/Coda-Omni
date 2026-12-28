@@ -328,14 +328,17 @@ internal class QuickJsPluginHost(
                     true
                 }
                 "coda_fetch" -> performPluginFetch(p, signal)
-                else -> throw IllegalArgumentException("未知宿主异步操作: $op")
+                else -> PluginNativeBridge.handleAsyncOp(plugin, op, p)
+                    ?: throw IllegalArgumentException("未知宿主异步操作: $op")
             }
             JSONObject().put("ok", res).toString()
         } catch (t: Throwable) {
             if (signal?.isCancelled == true) {
                 JSONObject().put("__err", "cancelled").put("code", "cancelled").put("message", "当前曲目请求已取消").toString()
             } else {
-                JSONObject().put("__err", t.javaClass.simpleName).put("message", t.message ?: t.toString()).toString()
+                val err = JSONObject().put("__err", t.javaClass.simpleName).put("message", t.message ?: t.toString())
+                if (t is PluginNativeException) err.put("code", t.code)
+                err.toString()
             }
         }
     }

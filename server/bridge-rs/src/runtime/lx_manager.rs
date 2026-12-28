@@ -427,6 +427,8 @@ impl LxSourceManager {
             body_budget: Default::default(),
             network: self.network.clone(),
             media_blobs: None,
+            native_addons: HashMap::new(),
+            native_addon_approvals: Arc::new(std::sync::RwLock::new(HashSet::new())),
             overseas: false,
             device_id: meta.id.clone(),
         });

@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use url::Url;
 
@@ -48,6 +48,7 @@ pub fn build_plugin_sandbox_state(
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     network: Arc<NetworkProxyManager>,
     media_blobs: Arc<MediaBlobStore>,
+    native_addon_approvals: Arc<RwLock<HashSet<String>>>,
 ) -> Arc<SandboxState> {
     let storage_file = storage_dir.join(format!("{}.json", parsed.id));
     let secrets_file = secrets_dir.join(format!("{}.json", parsed.id));
@@ -112,6 +113,8 @@ pub fn build_plugin_sandbox_state(
         body_budget: Default::default(),
         network,
         media_blobs: Some(media_blobs),
+        native_addons: parsed.native_addons.clone(),
+        native_addon_approvals,
         overseas: parsed.overseas,
         device_id,
     })
@@ -147,6 +150,9 @@ async fn dispatch_async(
         }
         "qplug_http" => run_qplug_http(state, args).await,
         "lx_http" => run_lx_http(state, args).await,
+        "native_info" => crate::runtime::native_addon::handle_native_info(state).await,
+        "native_invoke" => crate::runtime::native_addon::handle_native_invoke(state, args, false).await,
+        "native_invoke_blob" => crate::runtime::native_addon::handle_native_invoke(state, args, true).await,
         other => Err(("unsupported", format!("未知宿主异步调用: {other}"))),
     }
 }

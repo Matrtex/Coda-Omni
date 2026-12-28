@@ -1,6 +1,6 @@
 // QuickJS 同步宿主 RPC 操作实现：承载三生态的密码学、编解码、存储、Cookie、本地模块加载与源注册。
 
-use crate::domain::models::{now_ms, PluginFormat, PluginLogEntry};
+use crate::domain::models::{now_ms, NativeAddonDecl, PluginFormat, PluginLogEntry};
 use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
 use crate::runtime::cookie_jar::{PluginCookie, PluginCookieJar};
@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use url::Url;
 
 const MAX_STORAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -52,11 +52,19 @@ pub struct SandboxState {
     pub(crate) body_budget: super::http_body::BodyBudget,
     pub network: Arc<NetworkProxyManager>,
     pub media_blobs: Option<Arc<MediaBlobStore>>,
+    pub native_addons: HashMap<String, NativeAddonDecl>,
+    pub native_addon_approvals: Arc<RwLock<HashSet<String>>>,
     pub overseas: bool,
     pub device_id: String,
 }
 
 impl SandboxState {
+    pub fn is_native_addon_approved(&self) -> bool {
+        self.native_addon_approvals
+            .read()
+            .map(|set| set.contains(&self.plugin_id))
+            .unwrap_or(false)
+    }
     pub fn push_log(&self, level: &str, message: String) {
         let clean = crate::runtime::log_sanitize::sanitize_log_message(&message);
         if let Ok(mut logs) = self.logs.lock() {

@@ -90,4 +90,45 @@ class PluginMediaAndCryptoTest {
             tmpBase.deleteRecursively()
         }
     }
+
+    @Test
+    fun nativeBridgeFollowsCrossPlatformContractWhenUnapprovedOrUnsupported() {
+        val tmpDir = File(System.getProperty("java.io.tmpdir"), "coda-native-android-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val basePlugin = InstalledLocalPlugin(
+                id = "native-demo",
+                name = "Demo",
+                shortName = "Demo",
+                version = "1.0.0",
+                description = "",
+                entry = "main.js",
+                sourceId = "native-demo",
+                brandColor = "#5E9EFF",
+                glyph = "D",
+                iconPath = null,
+                overseas = false,
+                order = 100,
+                sha256 = "0".repeat(64),
+                mode = "enabled",
+                dirPath = tmpDir.absolutePath,
+                localesJson = "{}",
+            )
+            File(tmpDir, "plugin.json").writeText("""{"coda":1,"id":"native-demo","permissions":[]}""")
+            assertEquals(JSONObject.NULL, PluginNativeBridge.handleAsyncOp(basePlugin, "native_info", JSONObject()))
+            val permErr = runCatching {
+                PluginNativeBridge.handleAsyncOp(basePlugin, "native_invoke", JSONObject().put("method", "probe"))
+            }.exceptionOrNull() as? PluginNativeException
+            assertEquals("permission-denied", permErr?.code)
+
+            File(tmpDir, "plugin.json").writeText(
+                """{"coda":1,"id":"native-demo","permissions":["native-addon"],"nativeAddons":{"aarch64-linux-android":{"path":"native/liba.so","sha256":"${"a".repeat(64)}"}}}""",
+            )
+            val unapprovedErr = runCatching {
+                PluginNativeBridge.handleAsyncOp(basePlugin, "native_invoke_blob", JSONObject().put("method", "transform"))
+            }.exceptionOrNull() as? PluginNativeException
+            assertEquals("native-not-approved", unapprovedErr?.code)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

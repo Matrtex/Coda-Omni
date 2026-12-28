@@ -171,6 +171,16 @@ impl MediaBlobStore {
         mime_type: Option<&str>,
         ext: Option<&str>,
     ) -> Result<String, String> {
+        self.create_staging_path(plugin_id, mime_type, ext).map(|(id, _)| id)
+    }
+
+    /// 分配待写入临时音频 Blob 句柄与宿主隔离路径（供分块写入或隔离原生扩展直写复用）。
+    pub fn create_staging_path(
+        &self,
+        plugin_id: &str,
+        mime_type: Option<&str>,
+        ext: Option<&str>,
+    ) -> Result<(String, PathBuf), String> {
         let now = Instant::now();
         let mut inner = self.inner.lock().map_err(|_| "音频 Blob 锁异常".to_string())?;
         Self::gc_locked(&mut inner, now);
@@ -191,13 +201,13 @@ impl MediaBlobStore {
             id.clone(),
             StagingBlob {
                 owner_plugin_id: plugin_id.to_string(),
-                path,
+                path: path.clone(),
                 mime_type: norm_mime,
                 size: 0,
                 updated_at: now,
             },
         );
-        Ok(id)
+        Ok((id, path))
     }
 
     pub fn append(&self, plugin_id: &str, handle: &str, chunk: &[u8]) -> Result<u64, String> {
@@ -252,6 +262,63 @@ impl MediaBlobStore {
                 owner_plugin_id: staging.owner_plugin_id,
                 path: staging.path,
                 mime_type: staging.mime_type,
+                size,
+                last_accessed: now,
+                expires_at: now + READY_TTL,
+            },
+        );
+        Self::gc_locked(&mut inner, now);
+        Ok(FinishedBlob {
+            id: handle.to_string(),
+            url: format!("{CODA_BLOB_SCHEME}{handle}"),
+            mime_type,
+            size,
+        })
+    }
+
+    /// 提交由外部隔离进程直接写入临时路径的音频 Blob，强制校验非空与 64 MiB 单文件上限。
+    pub fn finish_external(
+        &self,
+        plugin_id: &str,
+        handle: &str,
+        mime_override: Option<&str>,
+    ) -> Result<FinishedBlob, String> {
+        let now = Instant::now();
+        let mut inner = self.inner.lock().map_err(|_| "音频 Blob 锁异常".to_string())?;
+        let owned = inner
+            .staging
+            .get(handle)
+            .map(|b| b.owner_plugin_id == plugin_id)
+            .ok_or_else(|| "音频 Blob 句柄不存在或已提交".to_string())?;
+        if !owned {
+            return Err("无权提交其他插件的音频 Blob".to_string());
+        }
+        let staging = inner.staging.remove(handle).unwrap();
+        let size = fs::metadata(&staging.path).map(|m| m.len()).unwrap_or(0);
+        if size == 0 {
+            let _ = fs::remove_file(&staging.path);
+            return Err("原生扩展未写入有效音频数据".to_string());
+        }
+        if size > MAX_SINGLE_BLOB_BYTES {
+            let _ = fs::remove_file(&staging.path);
+            return Err(format!("原生扩展输出音频超过上限 ({MAX_SINGLE_BLOB_BYTES} 字节)"));
+        }
+        let ext = staging
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("m4a");
+        let mime_type = if let Some(ov) = mime_override.filter(|s| !s.trim().is_empty()) {
+            normalize_mime(Some(ov), ext)
+        } else {
+            staging.mime_type
+        };
+        inner.ready.insert(
+            handle.to_string(),
+            ReadyBlob {
+                owner_plugin_id: staging.owner_plugin_id,
+                path: staging.path,
+                mime_type: mime_type.clone(),
                 size,
                 last_accessed: now,
                 expires_at: now + READY_TTL,

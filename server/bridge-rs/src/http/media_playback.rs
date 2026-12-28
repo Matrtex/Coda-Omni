@@ -179,9 +179,10 @@ async fn resolve_from_single_plugin(
     if best_available { tiers = bound_quality_tiers(tiers); }
     let effective_dur = if target_duration_ms > 0 { target_duration_ms } else { song.get("durationMs").and_then(Value::as_i64).unwrap_or(0) };
     let started = Instant::now();
-    let total_budget = Duration::from_millis(if rt.overseas { 15_000 } else { 8_500 });
-    let first_timeout_ms = if rt.overseas { OVERSEAS_AUDIO_TIMEOUT_MS } else { SINGLE_AUDIO_TIMEOUT_MS };
-    let next_timeout_ms = if rt.overseas { OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS };
+    let declared_ms = rt.profile.as_ref().and_then(|p| p.pointer("/playback/resolveTimeoutMs")).and_then(Value::as_u64).filter(|&v| v > 0).map(|v| v.clamp(8_500, 60_000));
+    let first_timeout_ms = declared_ms.unwrap_or(if rt.overseas { OVERSEAS_AUDIO_TIMEOUT_MS } else { SINGLE_AUDIO_TIMEOUT_MS });
+    let next_timeout_ms = declared_ms.unwrap_or(if rt.overseas { OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS });
+    let total_budget = Duration::from_millis(declared_ms.map(|v| v.max(15_000)).unwrap_or(if rt.overseas { 15_000 } else { 8_500 }));
     let mut last_err: Option<String> = None;
     let mut denied = None;
     let mut trial = None;

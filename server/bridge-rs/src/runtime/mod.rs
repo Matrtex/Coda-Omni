@@ -8,6 +8,8 @@ mod http_body;
 pub mod js_runtime;
 pub mod log_sanitize;
 pub mod lx_manager;
+pub mod native_addon;
+pub mod native_addon_worker;
 pub mod plugin_manager;
 pub mod shims;
 pub mod zip_util;

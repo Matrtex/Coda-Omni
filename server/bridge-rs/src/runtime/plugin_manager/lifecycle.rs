@@ -157,6 +157,7 @@ impl PluginSlot {
             manager.logs.clone(),
             manager.network.clone(),
             manager.media_blobs.clone(),
+            manager.native_addon_approvals.clone(),
         );
         let kind = match self.parsed.format {
             PluginFormat::Coda => SandboxKind::Coda,
@@ -304,6 +305,7 @@ impl PluginManager {
         if parsed.id != entry.id {
             return Err("插件 ID 与注册表不一致".into());
         }
+        let has_native_addon = !parsed.native_addons.is_empty();
         let record = InstalledPluginRecord {
             id: parsed.id.clone(),
             manifest: parsed.normalized_manifest.clone(),
@@ -316,6 +318,8 @@ impl PluginManager {
             active: false,
             registered_sources: Vec::new(),
             last_error: None,
+            has_native_addon,
+            native_addon_approved: has_native_addon.then_some(entry.native_addon_approved),
         };
         self.records
             .write()
@@ -354,5 +358,56 @@ impl PluginManager {
             self.push_log(&entry.id, "error", format!("插件激活失败: {err}"));
         }
         Ok(current.clone())
+    }
+
+    pub(super) fn keep_native_approval(&self, plugin_id: &str, next_sha256: &str) -> bool {
+        let keep = self
+            .meta
+            .read()
+            .ok()
+            .and_then(|m| m.plugins.iter().find(|p| p.id == plugin_id).cloned())
+            .is_some_and(|old| old.native_addon_approved && old.sha256.eq_ignore_ascii_case(next_sha256));
+        if let Ok(mut set) = self.native_addon_approvals.write() {
+            if keep {
+                set.insert(plugin_id.to_string());
+            } else {
+                set.remove(plugin_id);
+            }
+        }
+        keep
+    }
+
+    /// 显式开启或撤销指定插件的原生动态库（native-addon）执行授权并立即同步至运行时与持久化注册表。
+    pub fn set_native_addon_approved(
+        &self,
+        id_or_source: &str,
+        approved: bool,
+    ) -> Result<InstalledPluginRecord, String> {
+        let plugin_id = self
+            .find_plugin_id_by_source(id_or_source)
+            .unwrap_or_else(|| id_or_source.to_string());
+        {
+            let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
+            let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) else {
+                return Err(format!("插件不存在: {plugin_id}"));
+            };
+            item.native_addon_approved = approved;
+        }
+        self.save_registry();
+        if let Ok(mut set) = self.native_addon_approvals.write() {
+            if approved {
+                set.insert(plugin_id.clone());
+            } else {
+                set.remove(&plugin_id);
+            }
+        }
+        let mut recs = self.records.write().map_err(|_| "插件注册表写入失败".to_string())?;
+        let rec = recs
+            .get_mut(&plugin_id)
+            .ok_or_else(|| format!("插件未加载: {plugin_id}"))?;
+        if rec.has_native_addon {
+            rec.native_addon_approved = Some(approved);
+        }
+        Ok(rec.clone())
     }
 }

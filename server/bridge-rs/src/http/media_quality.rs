@@ -346,10 +346,15 @@ pub(crate) async fn resolve_track_qualities_payload(
     let mut qualities = normalize_qualities(&dynamic);
     let profile = rt.profile.as_ref();
     let profile_qualities = qualities_from_profile(profile);
+    let explicit_no_switch = dynamic
+        .get("supportsQualitySwitch")
+        .and_then(Value::as_bool)
+        .or_else(|| profile.and_then(|p| p.get("supportsQualitySwitch")).and_then(Value::as_bool))
+        == Some(false);
     if qualities.is_empty() {
         qualities = profile_qualities;
-    } else {
-        // 插件在 profile 中静态声明为不可用且不可选的档位，动态列表省略时仍置灰保留，供用户查看状态。
+    } else if !explicit_no_switch {
+        // 插件开启切换菜单且在 profile 中静态声明为不可用且不可选的档位，动态列表省略时仍置灰保留，供用户查看状态。
         let mut head = Vec::new();
         let mut tail = Vec::new();
         for (idx, q) in profile_qualities.into_iter().enumerate() {

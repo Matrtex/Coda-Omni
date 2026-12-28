@@ -5,6 +5,10 @@ use coda_bridge::http::{auth, create_router, BridgeState};
 use std::path::PathBuf;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(coda_bridge::runtime::native_addon_worker::WORKER_ARG) {
+        std::process::exit(coda_bridge::runtime::native_addon_worker::run_worker_from_stdio());
+    }
+
     // 在启动多线程运行时前读取并清除凭据环境变量，避免残留给子进程。
     let desktop_session = match DesktopSession::take_from_env() {
         Ok(s) => s,

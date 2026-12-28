@@ -149,6 +149,25 @@ pub(crate) async fn set_plugin_mode(
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct NativeAddonApprovalBody {
+    approved: bool,
+}
+
+pub(crate) async fn set_plugin_native_addon(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<NativeAddonApprovalBody>,
+) -> Response {
+    match st
+        .plugin_manager
+        .set_native_addon_approved(&id, body.approved)
+    {
+        Ok(plugin) => ok(json!({ "plugin": plugin })),
+        Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
+    }
+}
+
 pub(crate) async fn uninstall_plugin(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
