@@ -27,6 +27,11 @@ def format_bootstrap_error(boot: dict[str, Any]) -> str:
         return '当前自定义插件源暂不可用，请在高级扩展实验室点击「恢复自动发现」重置为默认社区源'
     return '检查更新失败，请检查网络或代理设置后重试'
 
+
+def format_bootstrap_exception(exc: Exception, *, repo_url: str = '', mode: str = 'community') -> str:
+    """将重置或切换自定义插件源时的底层异常脱敏映射为安全提示，禁止直接展示原始异常。"""
+    return format_bootstrap_error({'error': str(exc), 'repoUrl': repo_url, 'discoveryMode': mode})
+
 from .core.bridge_client import BridgeClient
 from .core.models import (
     ListeningRecord,
@@ -260,12 +265,15 @@ def main() -> int:
             try:
                 boot = self.bridge.set_bootstrap_config('', reset=True)
                 self.repo_entry.set_text('')
-                self.plugin_status_label.set_text(
-                    f'已恢复社区自动发现，找到 {len(boot.get("availablePlatforms", []))} 个扩展'
-                )
+                if str(boot.get('error') or '').strip() and not boot.get('stale'):
+                    self.plugin_status_label.set_text(format_bootstrap_error(boot))
+                else:
+                    self.plugin_status_label.set_text(
+                        f'已恢复社区自动发现，找到 {len(boot.get("availablePlatforms", []))} 个扩展'
+                    )
                 self.refresh_bridge()
             except Exception as exc:
-                self.plugin_status_label.set_text(f'恢复自动发现失败：{exc}')
+                self.plugin_status_label.set_text(format_bootstrap_exception(exc, mode='community'))
 
         def on_install_repo_platforms(self, _btn: object) -> None:
             url = self.repo_entry.get_text().strip()
@@ -279,7 +287,9 @@ def main() -> int:
                 )
                 self.refresh_bridge()
             except Exception as exc:
-                self.plugin_status_label.set_text(f'连接自定义源失败：{exc}')
+                self.plugin_status_label.set_text(
+                    format_bootstrap_exception(exc, repo_url=url, mode='custom')
+                )
 
         def on_pull_sync(self, _btn: object) -> None:
             pulled = self.bridge.pull_sync_liked_songs()

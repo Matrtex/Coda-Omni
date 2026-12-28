@@ -165,6 +165,45 @@ internal object DirectHttp {
         insecureLocalTls = insecureLocalTls,
     )
 
+    /** 禁用自动重定向并逐跳校验 Location（协议、无凭据、安全主机/IP、最多 5 跳），防 30x 重定向 SSRF。 */
+    fun sendSafeCatalog(
+        url: String,
+        allowLoopback: Boolean,
+        connectTimeoutMs: Int = 12_000,
+        readTimeoutMs: Int = 25_000,
+        progress: ((Long, Long) -> Unit)? = null,
+        maxHops: Int = 5,
+    ): DirectHttpResponse? {
+        var current = url.trim()
+        for (hop in 0..maxHops) {
+            if (!CommunityPluginDiscovery.isSafeCatalogUrl(current, allowLoopback)) {
+                throw IllegalStateException("目标地址不允许（SSRF 防护）")
+            }
+            val resp = send(
+                method = "GET",
+                url = current,
+                contentType = null,
+                bodyBytes = null,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+                followRedirects = false,
+                progress = progress,
+            ) ?: return null
+            if (resp.code in 300..399 && !resp.location.isNullOrBlank()) {
+                if (hop >= maxHops) throw IllegalStateException("重定向次数过多，已拒绝请求")
+                val next = runCatching { java.net.URI(current).resolve(resp.location.trim()).toString() }
+                    .getOrElse { throw IllegalStateException("重定向地址无效，已拒绝请求") }
+                if (!CommunityPluginDiscovery.isSafeCatalogUrl(next, allowLoopback)) {
+                    throw IllegalStateException("重定向目标地址不允许（SSRF 防护）")
+                }
+                current = next
+                continue
+            }
+            return resp
+        }
+        throw IllegalStateException("重定向次数过多，已拒绝请求")
+    }
+
     /** 系统的 disconnect 可能等待底层读锁。先唤醒宿主回调，再在后台关闭旧连接。 */
     suspend fun <T> awaitPluginRequest(
         signal: Job?,

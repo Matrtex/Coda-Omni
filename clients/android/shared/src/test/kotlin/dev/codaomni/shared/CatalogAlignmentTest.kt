@@ -37,6 +37,24 @@ class CatalogAlignmentTest {
                         else -> reply.toByteArray()
                     }
                     val output = it.getOutputStream()
+                    when (path) {
+                        "/redir-private" -> {
+                            output.write("HTTP/1.1 302 Found\r\nLocation: http://192.168.1.10/evil.codaplugin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            return@use
+                        }
+                        "/redir-file" -> {
+                            output.write("HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            return@use
+                        }
+                        "/redir-userinfo" -> {
+                            output.write("HTTP/1.1 302 Found\r\nLocation: https://user:pass@example.com/a.codaplugin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            return@use
+                        }
+                        "/redir-loop" -> {
+                            output.write("HTTP/1.1 302 Found\r\nLocation: /redir-loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            return@use
+                        }
+                    }
                     output.write("HTTP/1.1 200 OK\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                     output.write(bytes)
                 }
@@ -192,6 +210,14 @@ class CatalogAlignmentTest {
             assertNotNull(res.error)
         } finally {
             if (old == null) System.clearProperty(key) else System.setProperty(key, old)
+        }
+
+        // 4. 30x 重定向跳往私网、file://、含凭据地址或超限循环时，目录拉取与包下载均必须 fail-closed 阻断。
+        for (path in listOf("/redir-private", "/redir-file", "/redir-userinfo", "/redir-loop")) {
+            val catErr = runCatching { PluginZipInstaller.fetchHubCatalog(storage, "$base$path") }.exceptionOrNull()
+            assertNotNull("fetchHubCatalog 应阻断 $path", catErr)
+            val dlErr = runCatching { PluginZipInstaller.installFromUrl(storage, "$base$path", duoSha) }.exceptionOrNull()
+            assertNotNull("installFromUrl 应阻断 $path", dlErr)
         }
     }
 }

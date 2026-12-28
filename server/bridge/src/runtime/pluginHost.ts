@@ -11,7 +11,7 @@ import type {
   PluginLogEntry,
   PluginRepoFeed,
 } from '@coda-omni/core';
-import { isLoopbackUrl, isSafeExternalUrl } from '../http/requestUtils.js';
+import { fetchWithSafeRedirects, isLoopbackUrl, isSafeExternalUrl } from '../http/requestUtils.js';
 import { extractZipBuffer } from '../installer/zip.js';
 import { isNewerSemver } from '../installer/pluginVersion.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
@@ -353,7 +353,7 @@ export class PluginHostManager {
         throw new Error('不允许从内网或受限地址下载插件（SSRF 防护）');
       }
       try {
-        const res = await fetch(target, { signal: AbortSignal.timeout(30_000) });
+        const res = await fetchWithSafeRedirects(target, (u) => this.isAllowedCatalogUrl(u), 30_000);
         if (!res.ok) throw new Error(`下载插件失败: HTTP ${res.status}`);
         return await this.installFromZip(Buffer.from(await res.arrayBuffer()), expectedSha256, catalog);
       } catch (err) {
@@ -444,7 +444,7 @@ export class PluginHostManager {
     if (!this.isAllowedCatalogUrl(url)) {
       throw new Error('当前插件源指向本地或内网地址并被安全规则拦截，请在高级选项留空重置为默认社区源');
     }
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    const res = await fetchWithSafeRedirects(url, (u) => this.isAllowedCatalogUrl(u), 15_000);
     if (!res.ok) throw new Error(`拉取插件源失败: HTTP ${res.status}`);
     const data = (await res.json()) as { name?: string; plugins?: Array<Record<string, unknown>> };
     if (!data || typeof data !== 'object' || !Array.isArray(data.plugins) || data.plugins.length === 0) {

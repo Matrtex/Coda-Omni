@@ -324,13 +324,17 @@ async fn run_coda_fetch(
     if !crate::runtime::cookie_jar::is_safe_external_url(&final_url) && !allow_loopback {
         return Err(("ssrf-blocked", "目标地址不允许（SSRF 防护）".to_string()));
     }
-    let client = if !follow_redirects || insecure_local {
-        state
-            .network
-            .build_specialized_client(state.overseas, &final_url, follow_redirects, insecure_local)
-            .map_err(|e| ("network", e))?
+    let client = if insecure_local {
+        state.network.build_specialized_client(state.overseas, &final_url, follow_redirects, true).map_err(|e| ("network", e))?
+    } else if allow_loopback {
+        state.network.controlled_loopback_client(follow_redirects).map_err(|e| ("network", e))?
     } else {
-        state.network.client_for_plugin(state.overseas, &final_url)
+        state.network.preflight_proxy_target_dns(state.overseas, &final_url).await.map_err(|e| ("ssrf-blocked", e))?;
+        if !follow_redirects {
+            state.network.build_specialized_client(state.overseas, &final_url, false, false).map_err(|e| ("network", e))?
+        } else {
+            state.network.client_for_plugin(state.overseas, &final_url)
+        }
     };
     let mut req = client
         .request(method, &final_url)
@@ -417,38 +421,26 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         return Err(("ssrf-blocked", "目标地址不允许（SSRF 防护）".to_string()));
     }
     let method = reqwest::Method::from_bytes(
-        args.get("method")
-            .and_then(|v| v.as_str())
-            .unwrap_or("GET")
-            .to_ascii_uppercase()
-            .as_bytes(),
+        args.get("method").and_then(|v| v.as_str()).unwrap_or("GET").to_ascii_uppercase().as_bytes(),
     )
     .unwrap_or(reqwest::Method::GET);
     let mut headers = HeaderMap::new();
     if let Some(hmap) = args.get("headers").and_then(|v| v.as_object()) {
         for (k, v) in hmap {
-            let kl = k.to_ascii_lowercase();
-            if kl == "host" || kl == "content-length" || kl == "connection" {
-                continue;
-            }
+            if matches!(k.to_ascii_lowercase().as_str(), "host" | "content-length" | "connection") { continue; }
             if let (Ok(hn), Some(vs)) = (HeaderName::from_bytes(k.as_bytes()), v.as_str()) {
-                if let Ok(hv) = HeaderValue::from_str(vs) {
-                    headers.insert(hn, hv);
-                }
+                if let Ok(hv) = HeaderValue::from_str(vs) { headers.insert(hn, hv); }
             }
         }
     }
-    let timeout_ms = args
-        .get("timeoutMs")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(10_000)
-        .clamp(1000, 30_000);
-    let mut req = state
-        .network
-        .client_for_plugin(state.overseas, raw_url)
-        .request(method, raw_url)
-        .headers(headers)
-        .timeout(Duration::from_millis(timeout_ms));
+    let timeout_ms = args.get("timeoutMs").and_then(|v| v.as_u64()).unwrap_or(10_000).clamp(1000, 30_000);
+    let q_client = if allow_loopback {
+        state.network.controlled_loopback_client(true).map_err(|e| ("network", e))?
+    } else {
+        state.network.preflight_proxy_target_dns(state.overseas, raw_url).await.map_err(|e| ("ssrf-blocked", e))?;
+        state.network.client_for_plugin(state.overseas, raw_url)
+    };
+    let mut req = q_client.request(method, raw_url).headers(headers).timeout(Duration::from_millis(timeout_ms));
     if let Some(b) = args.get("body").and_then(|v| v.as_str()) {
         req = req.body(b.to_string());
     } else if let Some(b64) = args.get("bodyBase64").and_then(|v| v.as_str()) {

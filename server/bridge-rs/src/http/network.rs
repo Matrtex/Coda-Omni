@@ -1,12 +1,13 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
 use super::network_sys::{
-    build_http_client, build_http_client_with_read_timeout, detect_system_proxy_coalesced,
-    extract_proxy_host, is_loopback_url, local_loopback_override, redact_proxy_url,
+    build_http_client, build_loopback_direct_client, detect_system_proxy_coalesced,
+    extract_proxy_host, is_loopback_url, local_loopback_override, preflight_proxy_dns,
+    redact_proxy_url,
 };
 pub use super::network_sys::{
     detect_system_proxy, detect_system_proxy_fresh, is_loopback_url as is_loopback_url_for_catalog,
-    is_overseas_host,
+    is_overseas_host, preflight_proxy_dns_with,
 };
 use super::{err_resp, ok, BridgeState};
 use axum::extract::State;
@@ -136,9 +137,8 @@ impl NetworkProxyManager {
             .unwrap_or_default();
 
         let direct_client = build_http_client(None)?;
-        let loopback_stream_client =
-            build_http_client_with_read_timeout(None, Duration::from_secs(60))
-                .unwrap_or_else(|_| direct_client.clone());
+        let loopback_stream_client = build_loopback_direct_client(Duration::from_secs(60), true)
+            .unwrap_or_else(|_| direct_client.clone());
         let effective = resolve_effective_proxy_url(&loaded);
         let proxied_client = build_http_client(effective.as_deref())
             .unwrap_or_else(|_| direct_client.clone());
@@ -183,6 +183,20 @@ impl NetworkProxyManager {
     pub fn current_config(&self) -> NetworkProxyConfig { self.config.read().map(|g| g.clone()).unwrap_or_default() }
     pub fn direct_client(&self) -> reqwest::Client { self.direct_client.clone() }
     pub fn loopback_stream_client(&self) -> reqwest::Client { self.loopback_stream_client.clone() }
+    pub fn controlled_loopback_client(&self, follow_redirects: bool) -> Result<reqwest::Client, String> {
+        if follow_redirects { Ok(self.loopback_stream_client.clone()) } else { build_loopback_direct_client(Duration::from_secs(20), false) }
+    }
+    pub fn will_use_proxy(&self, overseas: bool, raw_url: &str) -> bool {
+        if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) { return false; }
+        let cfg = self.current_config();
+        if cfg.mode == "direct" || !(cfg.scope == "global" || overseas || is_overseas_host(raw_url)) { return false; }
+        if cfg.mode == "system" { self.sync_system_proxy(false); }
+        self.proxied_client.read().map(|g| g.0.is_some()).unwrap_or(false)
+    }
+    pub async fn preflight_proxy_target_dns(&self, overseas: bool, raw_url: &str) -> Result<(), String> {
+        if !self.will_use_proxy(overseas, raw_url) { return Ok(()); }
+        preflight_proxy_dns(raw_url).await
+    }
     pub fn overseas_client(&self) -> reqwest::Client {
         if self.current_config().mode == "direct" { return self.direct_client.clone(); }
         self.sync_system_proxy(false);
@@ -322,6 +336,7 @@ impl NetworkProxyManager {
         if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) && !is_loopback_url(raw_url) {
             return Err("目标地址不允许（SSRF 防护）".to_string());
         }
+        self.preflight_proxy_target_dns(false, raw_url).await?;
         let send_once = |client: reqwest::Client| {
             let mut req = client.get(raw_url).timeout(timeout);
             for (k, v) in headers { req = req.header(*k, *v); }

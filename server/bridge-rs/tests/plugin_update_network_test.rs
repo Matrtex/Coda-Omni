@@ -5,7 +5,8 @@ use coda_bridge::http::discovery::{
     is_valid_sha256_hex, parse_semver_segments, validate_catalog_feed,
 };
 use coda_bridge::http::network::{
-    detect_system_proxy_fresh, is_overseas_host, NetworkProxyConfig, NetworkProxyManager,
+    detect_system_proxy_fresh, is_overseas_host, preflight_proxy_dns_with, NetworkProxyConfig,
+    NetworkProxyManager,
 };
 use coda_bridge::routes::{create_router, BridgeState};
 use coda_bridge::runtime::cookie_jar::is_safe_external_url;
@@ -396,6 +397,74 @@ module.exports.activate = function (coda) {
         "global 代理下插件访问私网必须被 SSRF 拦截: {fetch_res:?}"
     );
     assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "私网请求绝不可触达上游代理");
+
+    // 3. 代理路径 DNS 预检：公网域名若解析到私网/回环/IPv4-mapped IPv6，必须 fail-closed 拒绝；公网 IP 放行。
+    for bad_addr in ["192.168.1.10:80", "127.0.0.1:443", "[::ffff:10.0.0.1]:443"] {
+        let addr: std::net::SocketAddr = bad_addr.parse().unwrap();
+        let err = preflight_proxy_dns_with("https://rebind.example.test/api", move |_, _| async move {
+            Ok(vec![addr])
+        })
+        .await
+        .unwrap_err();
+        assert!(err.contains("SSRF"), "解析到 {bad_addr} 必须被 DNS 预检阻断: {err}");
+    }
+    let pub_addr: std::net::SocketAddr = "93.184.216.34:443".parse().unwrap();
+    preflight_proxy_dns_with("https://public.example.test/api", move |_, _| async move {
+        Ok(vec![pub_addr])
+    })
+    .await
+    .expect("公网解析结果应通过 DNS 预检");
+
+    // 4. 受控 loopback（plugin.json 显式声明 127.0.0.1，非 insecureLocalTls）即使在 global 代理下也应通过专用直连客户端可达且不走代理。
+    let local_server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local_port = local_server.local_addr().unwrap().port();
+    let local_task = tokio::spawn(async move {
+        let (mut sock, _) = local_server.accept().await.unwrap();
+        let mut buf = [0u8; 512];
+        let _ = sock.read(&mut buf).await;
+        let _ = sock
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nloop-pong")
+            .await;
+    });
+    let lb_manifest = json!({
+        "coda": 1,
+        "id": "lb-ok",
+        "name": "受控回环",
+        "version": "1.0.0",
+        "main": "index.js",
+        "permissions": ["net"],
+        "hosts": ["127.0.0.1"],
+        "sources": [{ "id": "lb-ok", "name": "受控回环" }]
+    })
+    .to_string();
+    let lb_script = format!(
+        r#"
+module.exports.activate = function (coda) {{
+  coda.sources.register({{
+    id: 'lb-ok',
+    capabilities: {{
+      'search@1': {{
+        async searchSongs() {{
+          const res = await coda.net.fetch('http://127.0.0.1:{local_port}/ping');
+          return {{ items: [{{ id: '1', title: await res.text() }}] }};
+        }}
+      }}
+    }}
+  }});
+}};
+"#
+    );
+    let lb_zip = build_zip(&[("plugin.json", &lb_manifest), ("index.js", &lb_script)]);
+    let lb_rec = state.plugin_manager.install_from_zip(&lb_zip, None).await.unwrap();
+    assert!(lb_rec.active);
+    let lb_res = state
+        .plugin_manager
+        .invoke_capability("lb-ok", "search@1", "searchSongs", &[json!({ "keyword": "x" })])
+        .await
+        .expect("显式声明 127.0.0.1 的受控回环在 global 代理模式下仍应直连可达");
+    assert_eq!(lb_res["items"][0]["title"], "loop-pong");
+    assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "受控回环直连绝不可触达上游代理");
+    let _ = local_task.await;
 
     proxy_task.abort();
     let _ = std::fs::remove_dir_all(&dir);

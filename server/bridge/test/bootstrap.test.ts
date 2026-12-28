@@ -9,7 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createZipBuffer } from '../src/installer/zip.js';
-import { deriveFallbackDownloadUrls } from '../src/runtime/pluginHost.js';
+import { isSafeExternalUrl } from '../src/http/requestUtils.js';
+import { deriveFallbackDownloadUrls, PluginHostManager } from '../src/runtime/pluginHost.js';
 import { createBridgeServer } from '../src/server.js';
 
 test('刷新失败保留目录并明确过期，强制重装仍须核对真实版本', async () => {
@@ -161,6 +162,55 @@ test('Node Bridge 默认阻断本地回环目录并返回 local_repo_blocked 引
     assert.match(body.error ?? '', /本地或内网地址/);
   } finally {
     await bridge.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Node Bridge 拦截 IPv4-mapped IPv6 与 30x 私网/超限重定向 SSRF', async () => {
+  // 1. IPv4-mapped IPv6（点分与 hex 归一化形态）全部拦截，公网正常放行。
+  for (const blocked of [
+    'http://[::ffff:192.168.1.1]/catalog.json',
+    'http://[::ffff:127.0.0.1]:47900/catalog.json',
+    'http://[::ffff:10.0.0.1]/a.codaplugin',
+    'http://[::ffff:169.254.169.254]/latest/meta-data/',
+    'http://[::ffff:172.16.0.5]/internal',
+    'http://[::ffff:100.64.0.1]/cgnat',
+    'http://[::ffff:c0a8:101]/hex-mapped',
+  ]) {
+    assert.equal(isSafeExternalUrl(blocked), false, `应拦截 ${blocked}`);
+  }
+  assert.equal(isSafeExternalUrl('https://cdn.jsdelivr.net/gh/demo/pack@main/dist/catalog.json'), true);
+
+  // 2. 30x 重定向跳往私网、IPv4-mapped IPv6、含凭据地址或超过最大跳数时全部 fail-closed。
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-bootstrap-redir-'));
+  const pm = new PluginHostManager(dataDir, { allowLoopbackCatalog: true });
+  const redirServer = http.createServer((req, res) => {
+    if (req.url === '/to-private') {
+      res.writeHead(302, { Location: 'http://192.168.1.10/secret.codaplugin' }).end();
+    } else if (req.url === '/to-mapped') {
+      res.writeHead(302, { Location: 'http://[::ffff:10.0.0.1]/secret.codaplugin' }).end();
+    } else if (req.url === '/to-userinfo') {
+      res.writeHead(302, { Location: 'https://user:pass@example.com/a.codaplugin' }).end();
+    } else if (req.url === '/loop') {
+      res.writeHead(302, { Location: '/loop' }).end();
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  redirServer.listen(0, '127.0.0.1');
+  await once(redirServer, 'listening');
+  try {
+    const addr = redirServer.address();
+    assert.ok(addr && typeof addr !== 'string');
+    const base = `http://127.0.0.1:${addr.port}`;
+    const validSha = 'a'.repeat(64);
+    await assert.rejects(() => pm.fetchRepoFeed(`${base}/to-private`), /SSRF/);
+    await assert.rejects(() => pm.fetchRepoFeed(`${base}/to-mapped`), /SSRF/);
+    await assert.rejects(() => pm.installFromUrl(`${base}/to-private`, validSha), /SSRF/);
+    await assert.rejects(() => pm.installFromUrl(`${base}/to-userinfo`, validSha), /SSRF/);
+    await assert.rejects(() => pm.fetchRepoFeed(`${base}/loop`), /重定向次数过多/);
+  } finally {
+    redirServer.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

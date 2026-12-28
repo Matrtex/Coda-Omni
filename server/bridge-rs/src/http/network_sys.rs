@@ -121,6 +121,57 @@ pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, Str
     build_http_client_with_read_timeout(proxy_url, HTTP_READ_TIMEOUT)
 }
 
+/// 为已通过白名单与安全边界校验的受控本机回环流构建专用直连客户端（不走代理、不挂外链 DNS 拦截器）。
+pub fn build_loopback_direct_client(
+    read_timeout: Duration,
+    follow_redirects: bool,
+) -> Result<reqwest::Client, String> {
+    let redirect = if follow_redirects {
+        crate::runtime::cookie_jar::safe_external_redirect_policy()
+    } else {
+        reqwest::redirect::Policy::none()
+    };
+    reqwest::Client::builder()
+        .user_agent("Coda-Omni/0.1 (Noncommercial)")
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .read_timeout(read_timeout)
+        .redirect(redirect)
+        .no_proxy()
+        .build()
+        .map_err(|e| format!("初始化本机回环 HTTP 客户端失败: {e}"))
+}
+
+/// 代理路径 DNS 预检（可注入解析器便于单测）：解析出任意私网/回环/受限 IP 立即 fail-closed 拒绝。
+pub async fn preflight_proxy_dns_with<F, Fut>(raw_url: &str, lookup: F) -> Result<(), String>
+where
+    F: FnOnce(String, u16) -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<Vec<std::net::SocketAddr>>>,
+{
+    if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) {
+        return Err("目标地址不允许（SSRF 防护）".to_string());
+    }
+    let parsed = reqwest::Url::parse(raw_url).map_err(|_| "无效的目标地址".to_string())?;
+    let Some(url::Host::Domain(domain)) = parsed.host() else {
+        return Ok(());
+    };
+    let host = domain.trim_end_matches('.').to_string();
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    if let Ok(Ok(addrs)) = tokio::time::timeout(Duration::from_secs(2), lookup(host, port)).await {
+        crate::runtime::cookie_jar::filter_safe_resolved_addrs(addrs)
+            .map_err(|_| "目标域名解析到内网或受限地址（SSRF 防护）".to_string())?;
+    }
+    Ok(())
+}
+
+/// 在通过上游代理转发前对目标域名执行安全 DNS 预检，阻断解析至私网/回环的 DNS 绕过。
+pub async fn preflight_proxy_dns(raw_url: &str) -> Result<(), String> {
+    preflight_proxy_dns_with(raw_url, |host, port| async move {
+        let iter = tokio::net::lookup_host((host.as_str(), port)).await?;
+        Ok(iter.collect())
+    })
+    .await
+}
+
 /// 支持自定义读空闲超时的防 SSRF 客户端构建器（供本机解码流放宽首包等待时间）。
 pub fn build_http_client_with_read_timeout(
     proxy_url: Option<&str>,

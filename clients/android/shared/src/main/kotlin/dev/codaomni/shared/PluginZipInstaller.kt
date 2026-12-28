@@ -153,7 +153,13 @@ internal object PluginZipInstaller {
             if (!CommunityPluginDiscovery.isSafeCatalogUrl(target, allowLoopback)) {
                 throw IllegalStateException("插件下载地址不受信任，已拒绝安装")
             }
-            val resp = DirectHttp.send("GET", target, null, null, connectTimeoutMs = 12_000, readTimeoutMs = 25_000, progress = progress)
+            val resp = DirectHttp.sendSafeCatalog(
+                url = target,
+                allowLoopback = allowLoopback,
+                connectTimeoutMs = 12_000,
+                readTimeoutMs = 25_000,
+                progress = progress,
+            )
             if (resp != null && resp.code in 200..299 && resp.bytes.isNotEmpty()) {
                 return installFromZipBytes(storage, resp.bytes, expectedSha256, expectedId)
             }
@@ -338,7 +344,12 @@ internal object PluginZipInstaller {
         if (!CommunityPluginDiscovery.isSafeCatalogUrl(normalized, allowLoopback)) {
             throw IllegalStateException("插件目录地址不受信任，请使用 HTTPS 地址")
         }
-        val resp = DirectHttp.get(normalized, connectTimeoutMs = 8_000, readTimeoutMs = 12_000)
+        val resp = DirectHttp.sendSafeCatalog(
+            url = normalized,
+            allowLoopback = allowLoopback,
+            connectTimeoutMs = 8_000,
+            readTimeoutMs = 12_000,
+        )
             ?: throw IllegalStateException("无法连接插件中心，请检查网络或目录地址")
         if (resp.code !in 200..299) {
             throw IllegalStateException("插件中心返回 HTTP ${resp.code}")
