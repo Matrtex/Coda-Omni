@@ -544,6 +544,21 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
             let handle = args.get("handle").and_then(|v| v.as_str()).unwrap_or("");
             Ok(Value::Bool(store.discard(&state.plugin_id, handle)))
         }
+        "media_blob_publish_local" => {
+            let store = state.media_blobs.as_ref().ok_or(("unsupported", "当前沙盒未启用本地音频通道".to_string()))?;
+            let rel = args.get("relativePath").and_then(|v| v.as_str()).unwrap_or("");
+            let mime = args.get("mimeType").and_then(|v| v.as_str());
+            let ttl_ms = args.get("ttlMs").and_then(|v| v.as_u64());
+            let (done, expires_at) = store
+                .publish_local_file(&state.plugin_id, rel, mime, ttl_ms)
+                .map_err(|e| ("media", e))?;
+            Ok(json!({
+                "url": done.url,
+                "mimeType": done.mime_type,
+                "size": done.size,
+                "expiresAt": expires_at,
+            }))
+        }
         other => Err(("unsupported", format!("未知宿主同步调用: {other}"))),
     }
 }

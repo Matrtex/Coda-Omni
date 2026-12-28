@@ -118,7 +118,8 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().is_empty())
                 .unwrap_or(true);
-            if (profile.is_none() || missing_avatar)
+            let need_refresh = profile.is_none() || (missing_avatar && !sess.profile_checked);
+            if need_refresh
                 && inspect.get("hasProfile").and_then(|v| v.as_bool()).unwrap_or(false)
             {
                 let (p, m) = fetch_profile_and_membership(st, source_id, &sess.credentials).await;
@@ -126,6 +127,8 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
                     st.auth_store.update_current_profile(source_id, &scope, p.clone(), m.clone());
                     profile = p.or(profile);
                     membership = m.or(membership);
+                } else if profile.is_some() {
+                    st.auth_store.mark_profile_checked(source_id, &scope);
                 }
             }
         } else if !inspect["webLoginAuthorizeUrl"].is_string()

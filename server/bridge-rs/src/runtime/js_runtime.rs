@@ -1,10 +1,10 @@
 // QuickJS 独立隔离沙盒执行器：为每个插件或洛雪脚本启动独立轻量 Actor，支持异步 Promise 与超时保护。
 
-use crate::runtime::host_net::{coda_fetch, handle_async_op};
+use crate::runtime::host_async::coda_async_op;
+use crate::runtime::host_net::coda_fetch;
 use crate::runtime::host_ops::{handle_sync_op, SandboxState};
 use crate::runtime::shims::{BASE_POLYFILL_JS, CODA_SHIM_JS, LX_SHIM_JS, QPLUG_SHIM_JS};
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use rquickjs::function::Async;
 use rquickjs::prelude::Func;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Promise};
 use serde_json::Value;
@@ -327,14 +327,8 @@ pub async fn spawn_sandbox_actor(
                             )
                             .map_err(|e| format_js_error(&ctx, e))?;
 
-                        let async_fn = Function::new(
-                            ctx.clone(),
-                            Async(move |op: String, args_json: String| {
-                                let st = state_async.clone();
-                                async move { Ok::<String, rquickjs::Error>(handle_async_op(st, op, args_json).await) }
-                            }),
-                        )
-                        .map_err(|e| format_js_error(&ctx, e))?;
+                        let async_fn = coda_async_op(ctx.clone(), state_async.clone())
+                            .map_err(|e| format_js_error(&ctx, e))?;
                         globals
                             .set("__host_async", async_fn)
                             .map_err(|e| format_js_error(&ctx, e))?;

@@ -178,6 +178,7 @@ impl PluginSlot {
         running.actor = Some(Arc::new(actor));
         running.last_used = Some(Instant::now());
         self.schedule_release(IDLE_TIME);
+        crate::runtime::native_addon::spawn_prewarm_if_approved(state);
         manager.push_log(
             &self.entry.id,
             "info",
@@ -444,8 +445,9 @@ impl PluginManager {
         kept
     }
 
-    /// 原子清除指定插件的内存授权映射、持久化注册表授权字段及加载态记录，确保任何校验失配 fail-closed。
+    /// 原子清除指定插件的内存授权映射、持久化注册表授权字段、常驻子进程及加载态记录，确保任何校验失配 fail-closed。
     fn revoke_native_approval(&self, plugin_id: &str, persist: bool) {
+        crate::runtime::native_addon::shutdown_plugin_worker(plugin_id);
         if let Ok(mut map) = self.native_addon_approvals.write() {
             map.remove(plugin_id);
         }
@@ -555,6 +557,9 @@ impl PluginManager {
             } else {
                 map.remove(&plugin_id);
             }
+        }
+        if !approved {
+            crate::runtime::native_addon::shutdown_plugin_worker(&plugin_id);
         }
         let mut recs = self.records.write().map_err(|_| "插件注册表写入失败".to_string())?;
         let rec = recs

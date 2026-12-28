@@ -327,4 +327,28 @@ mod tests {
         assert_eq!(o.plugins[0].epoch, "2");
         assert_eq!(o.take_suspended_source().as_deref(), Some("a"));
     }
+
+    #[test]
+    fn avatarless_profile_refresh_with_stable_epoch_never_suspends_active_playback() {
+        let mut o = Online::default();
+        o.replace_plugins(vec![Plugin {
+            id: "a".into(),
+            package: "a".into(),
+            enabled: true,
+            ..Default::default()
+        }]);
+        o.playing_source = "a".into();
+        let summary = json!({"platforms":[{
+            "source":{"id":"a","pluginId":"a"},
+            "auth":{"loggedIn":true,"updatedAt":1001,"profile":{"nickname":"无头像用户","storefront":"CN"}}
+        }]});
+        o.replace_accounts(&summary);
+        assert!(o.take_suspended_source().is_none());
+        // 再次刷新资料摘要且会话纪元保持不变时，不得中断正在播放的曲目。
+        o.replace_accounts(&summary);
+        assert!(o.take_suspended_source().is_none());
+        assert!(o.take_invalidated_source().is_none());
+        assert_eq!(o.playing_source, "a");
+        assert_eq!(o.plugins[0].epoch, "1001");
+    }
 }

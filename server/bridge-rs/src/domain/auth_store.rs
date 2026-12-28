@@ -29,6 +29,9 @@ pub struct SavedAuthSession {
     // 插件更新后可能拒绝旧会话，只暂停本进程的授权，不覆盖磁盘记录。
     #[serde(skip)]
     restore_failed: bool,
+    // 标记本进程周期内已尝试补全一次缺失头像的资料，避免无头像平台每次刷新反复联网重查。
+    #[serde(skip)]
+    pub(crate) profile_checked: bool,
 }
 
 pub struct AuthSessionStore {
@@ -129,6 +132,7 @@ impl AuthSessionStore {
                     updated_at: now_ms(),
                     web_binding: grant.map(|(_, binding)| binding),
                     restore_failed: false,
+                    profile_checked: false,
                 },
             );
         } else {
@@ -154,21 +158,43 @@ impl AuthSessionStore {
         profile: Option<Value>,
         membership: Option<Value>,
     ) {
+        let mut changed = false;
         if let Ok(mut map) = self.sessions.write() {
             if !scope.current() {
                 return;
             }
             if let Some(entry) = map.get_mut(source_id) {
-                if profile.is_some() {
-                    entry.profile = profile;
+                entry.profile_checked = true;
+                if let Some(next_profile) = profile {
+                    if entry.profile.as_ref() != Some(&next_profile) {
+                        entry.profile = Some(next_profile);
+                        changed = true;
+                    }
                 }
-                if membership.is_some() {
-                    entry.membership = membership;
+                if let Some(next_membership) = membership {
+                    if entry.membership.as_ref() != Some(&next_membership) {
+                        entry.membership = Some(next_membership);
+                        changed = true;
+                    }
                 }
-                entry.updated_at = now_ms();
+                // 资料/会员补全属于同一会话纪元，严禁覆写 updated_at 误触客户端强停当前播放流。
             }
         }
-        self.persist();
+        if changed {
+            self.persist();
+        }
+    }
+
+    /// 标记指定会话已完成一次缺失头像的资料补全探测，避免无头像平台在后续状态刷新时反复联网重查。
+    pub(crate) fn mark_profile_checked(&self, source_id: &str, scope: &Scope) {
+        if let Ok(mut map) = self.sessions.write() {
+            if !scope.current() {
+                return;
+            }
+            if let Some(entry) = map.get_mut(source_id) {
+                entry.profile_checked = true;
+            }
+        }
     }
 
     pub fn remove(&self, source_id: &str) {
