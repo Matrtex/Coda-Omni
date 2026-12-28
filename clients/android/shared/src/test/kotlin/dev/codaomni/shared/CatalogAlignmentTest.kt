@@ -14,7 +14,8 @@ class CatalogAlignmentTest {
     private val base = "http://127.0.0.1:${server.localPort}"
     private val storage = MemoryDirectStorage()
     private val engine = LocalPluginEngine(storage)
-    private val catalog = """{"plugins":[{"id":"duo","version":"2.0.0","url":"/duo"}]}"""
+    private val duoSha = DirectHttp.sha256Hex(dualPackage())
+    private val catalog = """{"plugins":[{"id":"duo","version":"2.0.0","url":"/duo","sha256":"$duoSha"}]}"""
     @Volatile private var reply = "{}"
 
     private val serverThread = thread(isDaemon = true) {
@@ -88,7 +89,7 @@ class CatalogAlignmentTest {
                 PluginZipInstaller.fetchHubCatalog(storage, "$base/catalog.json")
             }
             assertNotNull(discover().error)
-            reply = """{"items":[{"full_name":"demo/hub"}],"plugins":[{"id":"duo","url":"/duo"}]}"""
+            reply = """{"items":[{"full_name":"demo/hub"}],"plugins":[{"id":"duo","url":"/duo","sha256":"$duoSha"}]}"""
             val success = discover()
             assertEquals("duo", success.items.single().id)
             reply = """{"items":[{}]}"""
@@ -139,5 +140,58 @@ class CatalogAlignmentTest {
         assertFalse(stale.items.single().updateAvailable)
         stopServer()
         assertTrue(client.importLxScript("sample").message.contains("不可达"))
+    }
+
+    @Test
+    fun catalogRejectsFileSchemeMissingShaTamperedCacheAndQueryMirrors() {
+        // 1. 禁止对含 query / userinfo / fragment 的地址派生第三方镜像。
+        assertTrue(
+            CommunityPluginDiscovery.deriveFallbackDownloadUrls(
+                "https://cdn.jsdelivr.net/gh/demo/pack@main/dist/a.codaplugin?token=secret",
+            ).isEmpty(),
+        )
+        assertTrue(
+            CommunityPluginDiscovery.deriveFallbackDownloadUrls(
+                "https://user:pass@raw.githubusercontent.com/demo/pack/main/dist/a.codaplugin",
+            ).isEmpty(),
+        )
+        assertTrue(
+            CommunityPluginDiscovery.deriveFallbackDownloadUrls(
+                "https://raw.githubusercontent.com/demo/pack/main/dist/a.codaplugin#frag",
+            ).isEmpty(),
+        )
+
+        // 2. 禁止 catalog 使用 file://、公网明文 http:// 或缺失/畸形 SHA-256。
+        assertEquals("", PluginZipInstaller.resolveRelativeUrl("https://cdn.example.test/catalog.json", "file:///etc/passwd"))
+        reply = """{"plugins":[{"id":"evil","version":"1.0.0","url":"file:///etc/passwd","sha256":"$duoSha"}]}"""
+        assertNotNull(runCatching { PluginZipInstaller.fetchHubCatalog(storage, "$base/catalog.json") }.exceptionOrNull())
+
+        reply = """{"plugins":[{"id":"no-sha","version":"1.0.0","url":"/duo"}]}"""
+        assertNotNull(runCatching { PluginZipInstaller.fetchHubCatalog(storage, "$base/catalog.json") }.exceptionOrNull())
+
+        assertNotNull(
+            runCatching { PluginZipInstaller.installFromUrl(storage, "$base/duo", null) }.exceptionOrNull(),
+        )
+        assertNotNull(
+            runCatching { PluginZipInstaller.installFromUrl(storage, "$base/duo", "not-a-sha") }.exceptionOrNull(),
+        )
+
+        // 3. 篡改缓存中的 file:// 或缺失 SHA 条目时，读缓存必须 fail-closed 拒绝，不能绕过校验。
+        val poisoned = """{"fetchedAt":${System.currentTimeMillis()},"catalogName":"坏缓存","plugins":[{"id":"evil","url":"file:///tmp/evil.codaplugin","sha256":"$duoSha"}]}"""
+        storage.putString("coda_community_catalog_cache_v2", poisoned)
+        val noShaCache = """{"fetchedAt":${System.currentTimeMillis()},"catalogName":"无摘要缓存","plugins":[{"id":"evil","url":"https://cdn.jsdelivr.net/gh/demo/pack@main/dist/a.codaplugin","sha256":""}]}"""
+        assertFalse(CommunityPluginDiscovery.isSafeCatalogUrl("file:///tmp/evil.codaplugin", allowLoopback = true))
+        assertFalse(CommunityPluginDiscovery.isSafeCatalogUrl("http://cdn.example.test/a.codaplugin", allowLoopback = false))
+        assertFalse(CommunityPluginDiscovery.isSafeCatalogUrl("https://192.168.1.10/a.codaplugin", allowLoopback = false))
+        storage.putString("coda_community_catalog_cache_v2", noShaCache)
+        val key = "coda.discovery.api.url"
+        val old = System.setProperty(key, "http://127.0.0.1:1/unreachable")
+        try {
+            val res = CommunityPluginDiscovery.discover(storage, forceRefresh = false)
+            assertTrue(res.items.isEmpty())
+            assertNotNull(res.error)
+        } finally {
+            if (old == null) System.clearProperty(key) else System.setProperty(key, old)
+        }
     }
 }

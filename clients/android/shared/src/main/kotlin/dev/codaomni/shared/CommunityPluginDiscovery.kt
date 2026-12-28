@@ -29,6 +29,43 @@ internal object CommunityPluginDiscovery {
         return s.length == 64 && s.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
     }
 
+    fun isValidPluginId(id: String): Boolean {
+        val s = id.trim()
+        return s.isNotEmpty() && s.length <= 64 && s != "." && s != ".." && s.matches(Regex("[a-zA-Z0-9._-]+"))
+    }
+
+    fun isLoopbackUrl(rawUrl: String): Boolean = runCatching {
+        val uri = URI(rawUrl.trim())
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.trim('[', ']')?.trimEnd('.')?.lowercase().orEmpty()
+        host == "127.0.0.1" || host == "localhost" || host == "::1" || host.startsWith("127.")
+    }.getOrDefault(false)
+
+    /** 校验扩展目录与下载/图标地址：禁止 file://、凭据、私网及公网明文 HTTP（仅本机回环测试显式放行）。 */
+    fun isSafeCatalogUrl(rawUrl: String, allowLoopback: Boolean = false): Boolean = runCatching {
+        val uri = URI(rawUrl.trim())
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (uri.rawUserInfo != null) return false
+        val host = uri.host?.trim('[', ']')?.trimEnd('.')?.lowercase().orEmpty()
+        if (host.isEmpty()) return false
+        val loopback = host == "localhost" || host.endsWith(".localhost") || host.startsWith("localhost.") ||
+            host == "::1" || host == "0.0.0.0" || host.startsWith("127.")
+        if (loopback) {
+            return allowLoopback && (scheme == "http" || scheme == "https")
+        }
+        if (scheme != "https") return false
+        if (host.endsWith(".local") || host.endsWith(".internal") ||
+            host.startsWith("10.") || host.startsWith("169.254.") || host.startsWith("192.168.") ||
+            Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host) ||
+            Regex("^100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.").containsMatchIn(host) ||
+            Regex("^(fc|fd|fe[89ab])[0-9a-f]{0,2}:", RegexOption.IGNORE_CASE).containsMatchIn(host)
+        ) {
+            return false
+        }
+        true
+    }.getOrDefault(false)
+
     fun isDisclaimerAccepted(storage: DirectStorage): Boolean =
         storage.getString(DISCLAIMER_KEY) == "1"
 
@@ -37,11 +74,22 @@ internal object CommunityPluginDiscovery {
     }
 
     private fun parseGithubCdnCoords(rawUrl: String): List<String>? {
-        val trimmed = rawUrl.trim()
-        for (host in JSDELIVR_MIRROR_HOSTS) {
-            val prefix = "https://$host/gh/"
-            if (trimmed.startsWith(prefix)) {
-                val rest = trimmed.removePrefix(prefix)
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
+        // 禁止对含查询参数、凭据、片段或非标准端口的地址派生第三方镜像，防止签名或令牌泄露。
+        if (!uri.scheme.equals("https", ignoreCase = true) ||
+            uri.rawUserInfo != null ||
+            uri.rawQuery != null ||
+            uri.rawFragment != null ||
+            uri.port != -1
+        ) {
+            return null
+        }
+        val host = uri.host?.trimEnd('.')?.lowercase() ?: return null
+        val rawPath = uri.rawPath ?: return null
+        val coords = when {
+            host in JSDELIVR_MIRROR_HOSTS -> {
+                if (!rawPath.startsWith("/gh/")) return null
+                val rest = rawPath.removePrefix("/gh/")
                 val slash1 = rest.indexOf('/')
                 if (slash1 <= 0) return null
                 val owner = rest.substring(0, slash1)
@@ -54,16 +102,19 @@ internal object CommunityPluginDiscovery {
                 if (at <= 0 || pathInRepo.isEmpty()) return null
                 val repo = repoAtRef.substring(0, at)
                 val ref = repoAtRef.substring(at + 1)
-                if (repo.isEmpty() || ref.isEmpty()) return null
-                return listOf(owner, repo, ref, pathInRepo)
+                listOf(owner, repo, ref, pathInRepo)
             }
+            host == "raw.githubusercontent.com" -> {
+                val parts = rawPath.removePrefix("/").split('/', limit = 4)
+                if (parts.size != 4) return null
+                parts
+            }
+            else -> return null
         }
-        val rawPrefix = "https://raw.githubusercontent.com/"
-        if (trimmed.startsWith(rawPrefix)) {
-            val parts = trimmed.removePrefix(rawPrefix).split('/', limit = 4)
-            if (parts.size == 4 && parts.all { it.isNotEmpty() }) return parts
-        }
-        return null
+        if (coords.any { it.isEmpty() }) return null
+        val pathSegs = coords[3].split('/')
+        if (pathSegs.any { it.isEmpty() || it == ".." }) return null
+        return coords
     }
 
     fun deriveFallbackDownloadUrls(rawUrl: String): List<String> {
@@ -317,18 +368,29 @@ internal object CommunityPluginDiscovery {
     private fun loadCached(storage: DirectStorage, url: String): Pair<Boolean, BootstrapCatalogModel>? {
         val raw = storage.getString(cacheKey(url))?.trim().orEmpty()
         if (raw.isEmpty()) return null
+        val apiOverride = System.getProperty("coda.discovery.api.url")?.trim().orEmpty()
+        val allowLoopback = (url.isNotEmpty() && isLoopbackUrl(url)) ||
+            (url.isEmpty() && apiOverride.isNotEmpty() && isLoopbackUrl(apiOverride))
         return runCatching {
             val root = JSONObject(raw)
             val fetchedAt = root.optLong("fetchedAt", 0L)
             val fresh = System.currentTimeMillis() - fetchedAt in 0 until CACHE_TTL_MS
             val name = root.optString("catalogName", "社区扩展目录")
-            val arr = root.optJSONArray("plugins") ?: JSONArray()
+            val arr = root.optJSONArray("plugins") ?: return null
             val items = buildList {
                 for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id")
-                    val url = o.optString("url")
-                    if (id.isBlank() || url.isBlank()) continue
+                    val o = arr.optJSONObject(i) ?: return null
+                    val id = o.optString("id").trim()
+                    val itemUrl = o.optString("url").trim()
+                    val sha = o.optString("sha256").trim()
+                    if (!isValidPluginId(id) ||
+                        !isSafeCatalogUrl(itemUrl, allowLoopback) ||
+                        !isValidSha256Hex(sha)
+                    ) {
+                        return null
+                    }
+                    val rawIcon = o.optString("iconUrl").trim()
+                    val safeIcon = rawIcon.takeIf { it.isNotEmpty() && isSafeCatalogUrl(it, allowLoopback) }
                     val bArr = o.optJSONArray("authBadges")
                     val badges = buildList {
                         if (bArr != null) {
@@ -347,10 +409,10 @@ internal object CommunityPluginDiscovery {
                             description = o.optString("description", ""),
                             brandColor = o.optString("brandColor", "#5E9EFF"),
                             glyph = o.optString("glyph", "♪"),
-                            iconUrl = o.optString("iconUrl").ifBlank { null },
+                            iconUrl = safeIcon,
                             authBadges = badges,
-                            url = url,
-                            sha256 = o.optString("sha256").ifBlank { null },
+                            url = itemUrl,
+                            sha256 = sha,
                             order = o.optInt("order", 100),
                         ),
                     )

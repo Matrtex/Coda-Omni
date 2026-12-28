@@ -3,9 +3,29 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
+from typing import Any
+
+_LOCAL_OR_PRIVATE_HINT_RE = re.compile(
+    r'SSRF|内网|本地|localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|::1',
+    re.IGNORECASE,
+)
+
+
+def format_bootstrap_error(boot: dict[str, Any]) -> str:
+    """将插件目录加载错误脱敏映射为明确引导文案，禁止向界面透出内网 URL。"""
+    code = str(boot.get('errorCode') or '').strip()
+    err = str(boot.get('error') or '').strip()
+    repo = str(boot.get('repoUrl') or '').strip()
+    mode = str(boot.get('discoveryMode') or '').strip()
+    if code == 'local_repo_blocked' or _LOCAL_OR_PRIVATE_HINT_RE.search(err) or _LOCAL_OR_PRIVATE_HINT_RE.search(repo):
+        return '当前插件源指向本地或内网地址并被安全规则拦截，请在高级扩展实验室点击「恢复自动发现」重置为默认社区源'
+    if mode == 'custom' or code == 'custom_repo_failed':
+        return '当前自定义插件源暂不可用，请在高级扩展实验室点击「恢复自动发现」重置为默认社区源'
+    return '检查更新失败，请检查网络或代理设置后重试'
 
 from .core.bridge_client import BridgeClient
 from .core.models import (
@@ -230,7 +250,7 @@ def main() -> int:
             render_catalog_list(Gtk, self, items)
             err = str(boot.get('error') or '').strip()
             if err and not boot.get('stale'):
-                self.plugin_status_label.set_text(f'检查更新失败：{err}')
+                self.plugin_status_label.set_text(format_bootstrap_error(boot))
             else:
                 self.plugin_status_label.set_text(
                     f'已刷新「{boot.get("catalogName", "社区扩展目录")}」，发现 {len(items)} 个扩展'

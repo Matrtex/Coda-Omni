@@ -56,6 +56,9 @@ pub fn validate_catalog_feed(
         .get("plugins")
         .and_then(|v| v.as_array())
         .ok_or("插件目录缺少有效的 plugins 列表")?;
+    if raw_plugins.is_empty() {
+        return Err("插件目录为空，已拒绝加载".to_string());
+    }
     let name = obj
         .get("name")
         .and_then(|v| v.as_str())
@@ -93,6 +96,15 @@ pub fn validate_catalog_feed(
             return Err(format!("插件 {id} 下载地址不受信任，已拒绝加载"));
         }
         entry.insert("url".to_string(), Value::String(abs_dl.to_string()));
+
+        if let Some(ver_val) = entry.get("version") {
+            match ver_val.as_str() {
+                Some(s) if parse_semver_segments(s).is_some() => {}
+                _ => {
+                    return Err(format!("插件 {id} 版本号格式无效，已拒绝加载"));
+                }
+            }
+        }
 
         if let Some(sha_val) = entry.get("sha256") {
             match sha_val.as_str() {
@@ -135,16 +147,32 @@ pub fn validate_catalog_feed(
     }))
 }
 
-/// 严格按语义化版本号段比较：仅当远端版本严格高于本地版本时返回 true，防止陈旧 CDN 目录触发降级覆盖。
-pub fn is_newer_semver(remote: &str, local: &str) -> bool {
-    fn parse(v: &str) -> Vec<u64> {
-        let core = v.trim().trim_start_matches(['v', 'V']).split(['-', '+']).next().unwrap_or("");
-        core.split('.')
-            .map(|seg| seg.trim().parse::<u64>().unwrap_or(0))
-            .collect()
+/// 严格解析语义化版本号数字段，拒绝空段或非数字段（不再将非法段静默归零）。
+pub fn parse_semver_segments(v: &str) -> Option<Vec<u64>> {
+    let trimmed = v.trim();
+    let stripped = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let core = stripped.split(['-', '+']).next().unwrap_or("");
+    if core.is_empty() {
+        return None;
     }
-    let r = parse(remote);
-    let l = parse(local);
+    let mut segs = Vec::new();
+    for seg in core.split('.') {
+        if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        segs.push(seg.parse::<u64>().ok()?);
+    }
+    (!segs.is_empty()).then_some(segs)
+}
+
+/// 严格按语义化版本号段比较：任一版本非法返回 false；仅远端严格高于本地返回 true。
+pub fn is_newer_semver(remote: &str, local: &str) -> bool {
+    let (Some(r), Some(l)) = (parse_semver_segments(remote), parse_semver_segments(local)) else {
+        return false;
+    };
     let max_len = r.len().max(l.len());
     for i in 0..max_len {
         let rv = *r.get(i).unwrap_or(&0);
@@ -157,40 +185,49 @@ pub fn is_newer_semver(remote: &str, local: &str) -> bool {
 }
 
 fn parse_github_cdn_coords(raw_url: &str) -> Option<(String, String, String, String)> {
-    let trimmed = raw_url.trim();
-    for host in JSDELIVR_MIRROR_HOSTS {
-        let prefix = format!("https://{host}/gh/");
-        if let Some(rest) = trimmed.strip_prefix(&prefix) {
-            let (owner, rest_after_owner) = rest.split_once('/')?;
-            let (repo_and_ref, path_in_repo) = rest_after_owner.split_once('/')?;
-            let (repo, git_ref) = repo_and_ref.split_once('@')?;
-            if !owner.is_empty() && !repo.is_empty() && !git_ref.is_empty() && !path_in_repo.is_empty() {
-                return Some((
-                    owner.to_string(),
-                    repo.to_string(),
-                    git_ref.to_string(),
-                    path_in_repo.to_string(),
-                ));
-            }
-            return None;
-        }
+    let parsed = Url::parse(raw_url.trim()).ok()?;
+    // 禁止对含查询参数、凭据、片段或非标准端口的地址派生第三方镜像，防止签名或令牌泄露。
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.port().is_some()
+    {
+        return None;
     }
-    if let Some(rest) = trimmed.strip_prefix("https://raw.githubusercontent.com/") {
+    let host = parsed
+        .host_str()?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let path = parsed.path();
+    let (owner, repo, git_ref, path_in_repo) = if JSDELIVR_MIRROR_HOSTS.contains(&host.as_str()) {
+        let rest = path.strip_prefix("/gh/")?;
+        let (owner, rest_after_owner) = rest.split_once('/')?;
+        let (repo_and_ref, path_in_repo) = rest_after_owner.split_once('/')?;
+        let (repo, git_ref) = repo_and_ref.split_once('@')?;
+        (owner, repo, git_ref, path_in_repo)
+    } else if host == "raw.githubusercontent.com" {
+        let rest = path.strip_prefix('/')?;
         let mut parts = rest.splitn(4, '/');
-        let owner = parts.next()?;
-        let repo = parts.next()?;
-        let git_ref = parts.next()?;
-        let path_in_repo = parts.next()?;
-        if !owner.is_empty() && !repo.is_empty() && !git_ref.is_empty() && !path_in_repo.is_empty() {
-            return Some((
-                owner.to_string(),
-                repo.to_string(),
-                git_ref.to_string(),
-                path_in_repo.to_string(),
-            ));
-        }
+        (parts.next()?, parts.next()?, parts.next()?, parts.next()?)
+    } else {
+        return None;
+    };
+    if owner.is_empty()
+        || repo.is_empty()
+        || git_ref.is_empty()
+        || path_in_repo.is_empty()
+        || path_in_repo.split('/').any(|s| s == ".." || s.is_empty())
+    {
+        return None;
     }
-    None
+    Some((
+        owner.to_string(),
+        repo.to_string(),
+        git_ref.to_string(),
+        path_in_repo.to_string(),
+    ))
 }
 
 /// 推导全部受信任多节点镜像备用地址（jsDelivr 多边缘节点 + GitHub Raw），提升国内免 VPN 可达性。

@@ -1,8 +1,8 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
 use super::network_sys::{
-    build_http_client, build_http_client_with_read_timeout, extract_proxy_host, is_loopback_url,
-    local_loopback_override, redact_proxy_url,
+    build_http_client, build_http_client_with_read_timeout, detect_system_proxy_coalesced,
+    extract_proxy_host, is_loopback_url, local_loopback_override, redact_proxy_url,
 };
 pub use super::network_sys::{
     detect_system_proxy, detect_system_proxy_fresh, is_loopback_url as is_loopback_url_for_catalog,
@@ -18,7 +18,7 @@ use serde_json::json;
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
@@ -122,6 +122,7 @@ pub struct NetworkProxyManager {
     direct_client: reqwest::Client,
     loopback_stream_client: reqwest::Client,
     proxied_client: RwLock<(Option<String>, reqwest::Client)>,
+    proxy_rebuild_lock: Mutex<()>,
     io_handle: RwLock<Option<tokio::runtime::Handle>>,
 }
 
@@ -148,6 +149,7 @@ impl NetworkProxyManager {
             direct_client,
             loopback_stream_client,
             proxied_client: RwLock::new((effective, proxied_client)),
+            proxy_rebuild_lock: Mutex::new(()),
             io_handle: RwLock::new(tokio::runtime::Handle::try_current().ok()),
         })
     }
@@ -194,7 +196,7 @@ impl NetworkProxyManager {
     pub fn client_for_source(&self, _source_id: &str) -> reqwest::Client { self.domestic_client() }
 
     pub fn client_for_plugin(&self, overseas: bool, raw_url: &str) -> reqwest::Client {
-        if is_loopback_url(raw_url) {
+        if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) {
             return self.direct_client.clone();
         }
         if overseas || is_overseas_host(raw_url) {
@@ -229,7 +231,7 @@ impl NetworkProxyManager {
             }
         } else {
             let mut proxy_host = None;
-            if !is_loopback_url(raw_url) {
+            if crate::runtime::cookie_jar::is_safe_external_url(raw_url) {
                 let cfg = self.current_config();
                 let should_proxy = cfg.mode != "direct"
                     && (cfg.scope == "global" || overseas || is_overseas_host(raw_url));
@@ -257,7 +259,7 @@ impl NetworkProxyManager {
     }
 
     pub fn client_for_url(&self, raw_url: &str) -> reqwest::Client {
-        if is_loopback_url(raw_url) {
+        if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) {
             return self.direct_client.clone();
         }
         if is_overseas_host(raw_url) {
@@ -290,6 +292,8 @@ impl NetworkProxyManager {
 
     fn apply_detected_system_proxy(&self, effective: Option<String>) -> bool {
         if self.proxied_client.read().map(|g| g.0 == effective).unwrap_or(false) { return false; }
+        let _rebuild = self.proxy_rebuild_lock.lock().ok();
+        if self.proxied_client.read().map(|g| g.0 == effective).unwrap_or(false) { return false; }
         if let Ok(client) = build_http_client(effective.as_deref()) {
             if let Ok(mut guard) = self.proxied_client.write() {
                 *guard = (effective, client);
@@ -299,7 +303,7 @@ impl NetworkProxyManager {
         false
     }
 
-    /// 跟随系统代理模式下按 TTL（或强制）同步系统代理，仅在代理变更时重建客户端以保留连接池。
+    /// 跟随系统代理模式下按 TTL（或强制）同步系统代理，单飞互斥防惊群且仅在变更时重建客户端。
     pub fn sync_system_proxy(&self, force: bool) -> bool {
         if self.current_config().mode != "system" { return false; }
         let effective = if force { detect_system_proxy_fresh() } else { detect_system_proxy() };
@@ -308,26 +312,35 @@ impl NetworkProxyManager {
 
     pub fn refresh_system_proxy(&self) { let _ = self.sync_system_proxy(true); }
 
-    /// 发起 GET 并在系统代理开关切换导致连接失败/超时时立即重探系统代理并自动重试一次。
+    /// 发起 GET：先强制校验外链安全边界（防私网经代理绕过），系统代理故障时合并刷新并重试一次。
     pub async fn get_with_proxy_retry(
         &self,
         raw_url: &str,
         headers: &[(&str, &str)],
         timeout: Duration,
-    ) -> Result<reqwest::Response, reqwest::Error> {
+    ) -> Result<reqwest::Response, String> {
+        if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) && !is_loopback_url(raw_url) {
+            return Err("目标地址不允许（SSRF 防护）".to_string());
+        }
         let send_once = |client: reqwest::Client| {
             let mut req = client.get(raw_url).timeout(timeout);
             for (k, v) in headers { req = req.header(*k, *v); }
             req.send()
         };
+        let used_proxy = self.proxied_client.read().ok().and_then(|g| g.0.clone());
         match send_once(self.client_for_url(raw_url)).await {
             Ok(resp) => Ok(resp),
             Err(err) if (err.is_connect() || err.is_timeout()) && self.current_config().mode == "system" => {
-                let fresh = tokio::task::spawn_blocking(detect_system_proxy_fresh).await.unwrap_or(None);
-                if !self.apply_detected_system_proxy(fresh) { return Err(err); }
-                send_once(self.client_for_url(raw_url)).await
+                let fresh = tokio::task::spawn_blocking(|| {
+                    detect_system_proxy_coalesced(Duration::from_millis(500))
+                })
+                .await
+                .unwrap_or(None);
+                let _ = self.apply_detected_system_proxy(fresh.clone());
+                if fresh == used_proxy { return Err(err.to_string()); }
+                send_once(self.client_for_url(raw_url)).await.map_err(|e| e.to_string())
             }
-            Err(err) => Err(err),
+            Err(err) => Err(err.to_string()),
         }
     }
 }

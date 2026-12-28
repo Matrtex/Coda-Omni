@@ -18,12 +18,15 @@ export interface BridgeServerOptions {
   port?: number;
   host?: string;
   dataDir?: string;
+  allowLoopbackCatalog?: boolean;
 }
 
 export async function createBridgeServer(options: BridgeServerOptions = {}) {
   const dataDir = options.dataDir ?? path.resolve(process.cwd(), '.coda-omni-data');
   const syncPath = path.join(dataDir, 'sync-snapshot.json');
-  const pluginManager = new PluginHostManager(dataDir);
+  const pluginManager = new PluginHostManager(dataDir, {
+    allowLoopbackCatalog: Boolean(options.allowLoopbackCatalog),
+  });
   const lxManager = new LxCustomSourceManager(dataDir);
   const authStore = new NodeAuthSessionStore(dataDir);
 

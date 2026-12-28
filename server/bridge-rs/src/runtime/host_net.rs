@@ -318,6 +318,12 @@ async fn run_coda_fetch(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let insecure_local = req_insecure_local && is_insecure_local_tls_url(&parsed);
+    let allow_loopback = insecure_local
+        || (crate::runtime::cookie_jar::hosts_allow_loopback_ip(&state.hosts)
+            && crate::runtime::cookie_jar::is_controlled_loopback_stream_url(&final_url));
+    if !crate::runtime::cookie_jar::is_safe_external_url(&final_url) && !allow_loopback {
+        return Err(("ssrf-blocked", "目标地址不允许（SSRF 防护）".to_string()));
+    }
     let client = if !follow_redirects || insecure_local {
         state
             .network
@@ -404,6 +410,11 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         let safe_url = crate::runtime::log_sanitize::sanitize_url_for_log(raw_url);
         state.push_log("warn", format!("host-denied: {safe_url} 不在 networkDomains 白名单中"));
         return Err(("host-denied", format!("目标地址不在 networkDomains 白名单中: {safe_url}")));
+    }
+    let allow_loopback = crate::runtime::cookie_jar::hosts_allow_loopback_ip(&state.hosts)
+        && crate::runtime::cookie_jar::is_controlled_loopback_stream_url(raw_url);
+    if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) && !allow_loopback {
+        return Err(("ssrf-blocked", "目标地址不允许（SSRF 防护）".to_string()));
     }
     let method = reqwest::Method::from_bytes(
         args.get("method")

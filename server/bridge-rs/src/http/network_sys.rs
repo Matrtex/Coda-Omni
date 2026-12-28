@@ -9,6 +9,7 @@ const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(20);
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1,0.0.0.0";
 
 static SYS_PROXY_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+static SYS_PROXY_REFRESH_LOCK: Mutex<()> = Mutex::new(());
 
 fn host_matches_domain(host: &str, domain: &str) -> bool {
     host == domain
@@ -25,7 +26,10 @@ pub fn is_loopback_url(raw_url: &str) -> bool {
     let Some(host) = parsed.host_str() else {
         return false;
     };
-    let low = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let low = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     if low == "localhost" || low.starts_with("localhost.") || low == "::1" || low == "0.0.0.0" {
         return true;
     }
@@ -35,7 +39,7 @@ pub fn is_loopback_url(raw_url: &str) -> bool {
     false
 }
 
-/// 识别需优先走代理通道的海外平台与媒体 CDN 域名（封面/音频/更新源）。
+/// 识别需优先走代理通道的海外平台与媒体 CDN 域名（封面/音频/更新源），归一化去除尾部点。
 pub fn is_overseas_host(raw_url: &str) -> bool {
     if is_loopback_url(raw_url) {
         return false;
@@ -43,7 +47,12 @@ pub fn is_overseas_host(raw_url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(raw_url) else {
         return false;
     };
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let host = parsed
+        .host_str()
+        .unwrap_or("")
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     const DOMAINS: &[&str] = &[
         "github.com",
         "githubusercontent.com",
@@ -197,21 +206,40 @@ fn detect_system_proxy_uncached() -> Option<String> {
     None
 }
 
-/// 带短时 TTL 缓存的系统代理探测，避免高频请求在异步线程上反复阻塞调用 reg.exe。
+/// 带短时 TTL 缓存与单飞互斥的系统代理探测，避免并发缓存失效惊群重复调用 reg.exe。
 pub fn detect_system_proxy() -> Option<String> {
+    detect_system_proxy_coalesced(SYS_PROXY_CACHE_TTL)
+}
+
+/// 按最小刷新间隔合并并发代理探测（用于故障重试防惊群）。
+pub fn detect_system_proxy_coalesced(min_age: Duration) -> Option<String> {
     let now = Instant::now();
     if let Ok(guard) = SYS_PROXY_CACHE.lock() {
         if let Some((at, ref cached)) = *guard {
-            if now.duration_since(at) < SYS_PROXY_CACHE_TTL {
+            if now.duration_since(at) < min_age {
                 return cached.clone();
             }
         }
     }
-    detect_system_proxy_fresh()
+    let _singleflight = SYS_PROXY_REFRESH_LOCK.lock().ok();
+    let now = Instant::now();
+    if let Ok(guard) = SYS_PROXY_CACHE.lock() {
+        if let Some((at, ref cached)) = *guard {
+            if now.duration_since(at) < min_age {
+                return cached.clone();
+            }
+        }
+    }
+    let fresh = detect_system_proxy_uncached();
+    if let Ok(mut guard) = SYS_PROXY_CACHE.lock() {
+        *guard = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
 }
 
-/// 强制重新探测系统代理并刷新缓存。
+/// 强制重新探测系统代理并刷新缓存（受单飞互斥保护）。
 pub fn detect_system_proxy_fresh() -> Option<String> {
+    let _singleflight = SYS_PROXY_REFRESH_LOCK.lock().ok();
     let fresh = detect_system_proxy_uncached();
     if let Ok(mut guard) = SYS_PROXY_CACHE.lock() {
         *guard = Some((Instant::now(), fresh.clone()));
@@ -289,6 +317,11 @@ mod tests {
         assert!(is_overseas_host("https://gcore.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
         assert!(is_overseas_host("https://demo.github.io/pack/catalog.json"));
         assert!(is_overseas_host("https://demo.pages.dev/catalog.json"));
+        assert!(is_overseas_host("https://github.com./owner/repo"));
+        assert!(is_overseas_host("https://cdn.jsdelivr.net./gh/demo/pack@main/dist/catalog.json"));
+        assert!(!is_overseas_host("https://evil-github.com/owner/repo"));
+        assert!(!is_overseas_host("https://github.com.evil.test/owner/repo"));
+        assert!(!is_overseas_host("https://evil-jsdelivr.net/gh/demo/pack"));
         assert!(!is_overseas_host("http://127.0.0.1:10808/api"));
         assert!(!is_overseas_host("https://p1.music.126.net/cover.jpg"));
     }

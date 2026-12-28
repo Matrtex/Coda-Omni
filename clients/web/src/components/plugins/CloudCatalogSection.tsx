@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronUp, Download, Globe, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 import { bridgeApi, type BootstrapPayload, type BootstrapPlatformItem } from '../../services/bridgeApi';
+import { formatBootstrapError } from '../../services/bridge/bootstrapError';
 import { PlatformLogo } from '../common/CodaIcons';
 import { GlassButton, GlassCard } from '../common/LiquidGlassUI';
 
@@ -278,9 +279,8 @@ export const CloudCatalogSection: React.FC = () => {
           <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
             {loading
               ? '正在通过开放社区协议自动发现扩展目录…'
-              : bootstrap?.error
-                ? bootstrap.error
-                : '暂未拉取到社区扩展目录。请检查网络或代理设置后点击右上角「刷新目录」，也可展开下方「自定义源 / 深链」手动指定扩展地址。'}
+              : formatBootstrapError(bootstrap) ??
+                '暂未拉取到社区扩展目录。请检查网络或代理设置后点击右上角「刷新目录」，也可展开下方「自定义源 / 深链」手动指定扩展地址。'}
           </div>
           {!loading && isCustom && bootstrap?.error && (
             <div style={{ marginTop: 10 }}>

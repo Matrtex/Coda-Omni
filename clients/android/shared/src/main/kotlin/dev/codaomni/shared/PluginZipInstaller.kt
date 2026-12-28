@@ -50,11 +50,13 @@ internal object PluginZipInstaller {
 
     fun resolveRelativeUrl(baseUrl: String, candidate: String?): String {
         val raw = candidate?.trim().orEmpty()
-        if (raw.isEmpty()) return ""
-        if (raw.startsWith("http://", true) || raw.startsWith("https://", true) || raw.startsWith("file://", true)) {
-            return raw
+        if (raw.isEmpty() || raw.startsWith("file://", true)) return ""
+        val resolved = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) {
+            raw
+        } else {
+            runCatching { URI(baseUrl).resolve(raw).toString() }.getOrDefault("")
         }
-        return runCatching { URI(baseUrl).resolve(raw).toString() }.getOrDefault(raw)
+        return if (resolved.startsWith("http://", true) || resolved.startsWith("https://", true)) resolved else ""
     }
 
     fun loadInstalledPlugins(storage: DirectStorage): List<InstalledLocalPlugin> {
@@ -137,15 +139,19 @@ internal object PluginZipInstaller {
         progress: ((Long, Long) -> Unit)? = null,
         expectedId: String? = null,
     ): InstalledLocalPlugin {
+        if (!CommunityPluginDiscovery.isValidSha256Hex(expectedSha256)) {
+            throw IllegalStateException("插件包缺少有效的 64 位 SHA-256 摘要，已拒绝安装")
+        }
+        val primary = url.trim()
+        val allowLoopback = CommunityPluginDiscovery.isLoopbackUrl(primary)
         val candidates = buildList {
-            add(url.trim())
-            addAll(CommunityPluginDiscovery.deriveFallbackDownloadUrls(url))
+            add(primary)
+            addAll(CommunityPluginDiscovery.deriveFallbackDownloadUrls(primary))
         }
         var lastError: Throwable? = null
-        for ((idx, target) in candidates.withIndex()) {
-            if (idx > 0 && !CommunityPluginDiscovery.isValidSha256Hex(expectedSha256)) {
-                lastError = IllegalStateException("镜像回退要求有效的 64 位 SHA-256 摘要，已拒绝不安全下载")
-                break
+        for (target in candidates) {
+            if (!CommunityPluginDiscovery.isSafeCatalogUrl(target, allowLoopback)) {
+                throw IllegalStateException("插件下载地址不受信任，已拒绝安装")
             }
             val resp = DirectHttp.send("GET", target, null, null, connectTimeoutMs = 12_000, readTimeoutMs = 25_000, progress = progress)
             if (resp != null && resp.code in 200..299 && resp.bytes.isNotEmpty()) {
@@ -328,6 +334,10 @@ internal object PluginZipInstaller {
     fun fetchHubCatalog(storage: DirectStorage, rawRepoUrl: String): BootstrapCatalogModel {
         val normalized = normalizeCatalogUrl(rawRepoUrl)
         if (normalized.isBlank()) return BootstrapCatalogModel(false, "", "", emptyList())
+        val allowLoopback = CommunityPluginDiscovery.isLoopbackUrl(normalized)
+        if (!CommunityPluginDiscovery.isSafeCatalogUrl(normalized, allowLoopback)) {
+            throw IllegalStateException("插件目录地址不受信任，请使用 HTTPS 地址")
+        }
         val resp = DirectHttp.get(normalized, connectTimeoutMs = 8_000, readTimeoutMs = 12_000)
             ?: throw IllegalStateException("无法连接插件中心，请检查网络或目录地址")
         if (resp.code !in 200..299) {
@@ -343,7 +353,11 @@ internal object PluginZipInstaller {
                 val row = arr.optJSONObject(i) ?: error("插件目录条目无效")
                 val id = row.optCleanString("id")
                 val dl = resolveRelativeUrl(normalized, row.optCleanString("url"))
-                if (id.isEmpty() || dl.isEmpty()) error("目录条目缺少标识或下载地址")
+                if (!CommunityPluginDiscovery.isValidPluginId(id) ||
+                    !CommunityPluginDiscovery.isSafeCatalogUrl(dl, allowLoopback)
+                ) {
+                    error("目录条目标识或下载地址不受信任")
+                }
                 val ver = row.optString("version", "1.0.0")
                 val inst = installedMap[id]
                 val badgesArr = row.optJSONArray("authBadges")
@@ -356,8 +370,12 @@ internal object PluginZipInstaller {
                     }
                 }
                 val rawSha = row.optString("sha256").trim()
-                if (rawSha.isNotEmpty() && !CommunityPluginDiscovery.isValidSha256Hex(rawSha)) {
-                    error("目录条目 SHA-256 格式无效")
+                if (!CommunityPluginDiscovery.isValidSha256Hex(rawSha)) {
+                    error("目录条目缺少有效的 64 位 SHA-256 摘要")
+                }
+                val resolvedIcon = resolveRelativeUrl(normalized, row.optString("iconUrl"))
+                val safeIcon = resolvedIcon.takeIf {
+                    it.isNotBlank() && CommunityPluginDiscovery.isSafeCatalogUrl(it, allowLoopback)
                 }
                 add(
                     PluginRepoEntryModel(
@@ -369,10 +387,10 @@ internal object PluginZipInstaller {
                         description = row.optString("description", "按需下载至本地沙盒运行"),
                         brandColor = row.optString("brandColor", "#5E9EFF"),
                         glyph = row.optString("glyph", "♪"),
-                        iconUrl = resolveRelativeUrl(normalized, row.optString("iconUrl")).ifBlank { null },
+                        iconUrl = safeIcon,
                         authBadges = badges,
                         url = dl,
-                        sha256 = rawSha.ifBlank { null },
+                        sha256 = rawSha,
                         order = row.optInt("order", 100),
                         installed = inst != null,
                         updateAvailable = inst != null && compareSemver(ver, inst.version) > 0,

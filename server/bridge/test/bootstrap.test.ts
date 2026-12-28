@@ -1,6 +1,7 @@
 // 使用隔离的本机模拟目录验证更新提示、过期缓存、版本保护与升级回执。
 
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -8,11 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createZipBuffer } from '../src/installer/zip.js';
+import { deriveFallbackDownloadUrls } from '../src/runtime/pluginHost.js';
 import { createBridgeServer } from '../src/server.js';
 
 test('刷新失败保留目录并明确过期，强制重装仍须核对真实版本', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-bootstrap-test-'));
-  const bridge = await createBridgeServer({ port: 0, host: '127.0.0.1', dataDir });
+  const bridge = await createBridgeServer({ port: 0, host: '127.0.0.1', dataDir, allowLoopbackCatalog: true });
   const { port } = await bridge.start();
   const base = `http://127.0.0.1:${port}/api`;
   const id = 'sample-plugin';
@@ -34,16 +36,25 @@ test('刷新失败保留目录并明确过期，强制重装仍须核对真实�
   let available = true;
   let version = '1.0.0';
   let downloads = 0;
+  const buildPkg = () =>
+    createZipBuffer([
+      { name: 'plugin.json', data: JSON.stringify({ ...manifest, version: packageVersion }) },
+      { name: 'index.js', data: script },
+    ]);
+  let omitSha = false;
   const catalog = http.createServer((req, res) => {
     if (req.url === '/catalog.json') {
       if (!available) res.writeHead(502).end();
-      else res.end(JSON.stringify({ plugins: [{ id, version, url: 'mock.codaplugin' }] }));
+      else {
+        const sha256 = crypto.createHash('sha256').update(buildPkg()).digest('hex');
+        const entry = omitSha
+          ? { id, version, url: 'mock.codaplugin' }
+          : { id, version, url: 'mock.codaplugin', sha256 };
+        res.end(JSON.stringify({ plugins: [entry] }));
+      }
     } else {
       downloads++;
-      res.end(createZipBuffer([
-        { name: 'plugin.json', data: JSON.stringify({ ...manifest, version: packageVersion }) },
-        { name: 'index.js', data: script },
-      ]));
+      res.end(buildPkg());
     }
   });
   catalog.listen(0, '127.0.0.1');
@@ -109,8 +120,46 @@ test('刷新失败保留目录并明确过期，强制重装仍须核对真实�
     const current = (await bootstrap()).availablePlatforms[0];
     assert.equal(current?.installedVersion, '1.1.0');
     assert.equal(current?.updateAvailable, false);
+
+    // 缺失 SHA-256 时必须 fail-closed 拒绝安装。
+    omitSha = true;
+    const noSha = await connect();
+    assert.deepEqual(noSha.installed, []);
+    assert.match(noSha.failed[0]?.error ?? '', /SHA-256/);
+    await assert.rejects(() => bridge.pluginManager.installFromUrl(`http://127.0.0.1:${address.port}/mock.codaplugin`, undefined), /SHA-256/);
+    await assert.rejects(() => bridge.pluginManager.installFromUrl(`http://127.0.0.1:${address.port}/mock.codaplugin`, 'bad-sha'), /SHA-256/);
+
+    // 含 query/userinfo 的 URL 禁止派生第三方镜像。
+    assert.deepEqual(
+      deriveFallbackDownloadUrls('https://cdn.jsdelivr.net/gh/demo/pack@main/dist/a.codaplugin?sig=secret'),
+      []
+    );
+    assert.deepEqual(
+      deriveFallbackDownloadUrls('https://user:pass@raw.githubusercontent.com/demo/pack/main/dist/a.codaplugin'),
+      []
+    );
   } finally {
     catalog.close();
+    await bridge.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Node Bridge 默认阻断本地回环目录并返回 local_repo_blocked 引导', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-bootstrap-ssrf-'));
+  fs.writeFileSync(
+    path.join(dataDir, 'bootstrap.json'),
+    JSON.stringify({ repoUrl: 'http://127.0.0.1:47900/catalog.json', disclaimerAccepted: true })
+  );
+  const bridge = await createBridgeServer({ port: 0, host: '127.0.0.1', dataDir });
+  const { port } = await bridge.start();
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/bootstrap?refresh=1`);
+    const body = (await res.json()) as { errorCode?: string; error?: string; stale?: boolean };
+    assert.equal(body.stale, false);
+    assert.equal(body.errorCode, 'local_repo_blocked');
+    assert.match(body.error ?? '', /本地或内网地址/);
+  } finally {
     await bridge.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

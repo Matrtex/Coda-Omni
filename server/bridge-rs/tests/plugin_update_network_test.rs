@@ -1,15 +1,18 @@
 // 验证插件更新多源镜像回退、目录与 SHA-256 严格校验、系统代理自动刷新以及本地开发源 SSRF 拦截提示。
 
 use coda_bridge::http::discovery::{
-    derive_fallback_download_urls, is_valid_sha256_hex, validate_catalog_feed,
+    derive_fallback_download_url, derive_fallback_download_urls, is_newer_semver,
+    is_valid_sha256_hex, parse_semver_segments, validate_catalog_feed,
 };
 use coda_bridge::http::network::{
-    detect_system_proxy_fresh, is_overseas_host, NetworkProxyManager,
+    detect_system_proxy_fresh, is_overseas_host, NetworkProxyConfig, NetworkProxyManager,
 };
 use coda_bridge::routes::{create_router, BridgeState};
 use coda_bridge::runtime::cookie_jar::is_safe_external_url;
 use serde_json::{json, Value};
 use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex as AsyncMutex;
@@ -59,7 +62,33 @@ fn derives_multi_cdn_mirror_urls_and_validates_catalog_fail_closed() {
     assert!(!is_valid_sha256_hex("short"));
     assert!(!is_valid_sha256_hex(&"z".repeat(64)));
 
-    // 非法 SHA-256、内网下载地址、非法插件 ID 均必须 fail-closed 拒绝。
+    // 含 query、userinfo、fragment 或自定义端口的 URL 严禁派生第三方镜像。
+    for sensitive in [
+        "https://cdn.jsdelivr.net/gh/demo-org/demo-pack@main/dist/a.codaplugin?token=secret",
+        "https://user:pass@raw.githubusercontent.com/demo-org/demo-pack/main/dist/a.codaplugin",
+        "https://raw.githubusercontent.com/demo-org/demo-pack/main/dist/a.codaplugin#frag",
+        "https://cdn.jsdelivr.net:8443/gh/demo-org/demo-pack@main/dist/a.codaplugin",
+    ] {
+        assert!(derive_fallback_download_urls(sensitive).is_empty(), "{sensitive}");
+        assert!(derive_fallback_download_url(sensitive).is_none(), "{sensitive}");
+    }
+
+    // 空目录、非法版本段、非法 SHA-256、内网下载地址、非法插件 ID 均必须 fail-closed 拒绝。
+    let empty_feed = json!({ "name": "空源", "plugins": [] });
+    assert!(validate_catalog_feed(primary, empty_feed, is_safe_external_url).is_err());
+
+    let bad_ver = json!({
+        "name": "测试源",
+        "plugins": [{ "id": "demo", "version": "1.abc.0", "url": "packages/demo.codaplugin" }]
+    });
+    assert!(validate_catalog_feed(primary, bad_ver, is_safe_external_url).is_err());
+    assert!(parse_semver_segments("1.abc.0").is_none());
+    assert!(parse_semver_segments("1..2").is_none());
+    assert!(!is_newer_semver("abc", "0.0.0"));
+    assert!(!is_newer_semver("1.0.0", "bad"));
+    assert!(!is_newer_semver("1..2", "1.0.0"));
+    assert!(is_newer_semver("1.4.1", "1.3.1"));
+
     let bad_sha = json!({
         "name": "测试源",
         "plugins": [{ "id": "demo", "url": "packages/demo.codaplugin", "sha256": "not-a-sha" }]
@@ -97,11 +126,16 @@ fn derives_multi_cdn_mirror_urls_and_validates_catalog_fail_closed() {
     );
     assert!(p0.get("iconUrl").is_none());
 
-    // 智能分流域名覆盖 jsDelivr 多节点与 GitHub Pages。
+    // 智能分流域名覆盖 jsDelivr 多节点、GitHub Pages 及尾点归一化，同时拒绝伪造后缀域名。
     assert!(is_overseas_host(primary));
     assert!(is_overseas_host(mirrors[0].as_str()));
     assert!(is_overseas_host(mirrors[1].as_str()));
     assert!(is_overseas_host("https://demo-org.github.io/pack/catalog.json"));
+    assert!(is_overseas_host("https://github.com./owner/repo"));
+    assert!(is_overseas_host("https://cdn.jsdelivr.net./gh/demo/pack@main/dist/catalog.json"));
+    assert!(!is_overseas_host("https://evil-github.com/owner/repo"));
+    assert!(!is_overseas_host("https://github.com.evil.test/owner/repo"));
+    assert!(!is_overseas_host("https://evil-jsdelivr.net/gh/demo/pack"));
 }
 
 #[tokio::test]
@@ -270,5 +304,158 @@ async fn insecure_local_tls_and_ssrf_redirects_remain_blocked() {
     assert!(err.to_string().contains("SSRF") || err.is_redirect(), "意外错误: {err}");
 
     let _ = server.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn global_proxy_blocks_private_ip_ssrf_in_fetch_and_retry_without_hitting_proxy() {
+    let dir = std::env::temp_dir().join(format!("coda-global-ssrf-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 启动计数模拟代理：如果私网请求被错误转发给上游代理，计数将 > 0。
+    let proxy_hits = Arc::new(AtomicUsize::new(0));
+    let proxy_hits_clone = proxy_hits.clone();
+    let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_port = proxy_listener.local_addr().unwrap().port();
+    let proxy_task = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = proxy_listener.accept().await {
+            proxy_hits_clone.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 512];
+            let _ = sock.read(&mut buf).await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nleak")
+                .await;
+        }
+    });
+
+    let state = BridgeState::new(dir.clone()).unwrap();
+    state
+        .network
+        .update_config(NetworkProxyConfig {
+            mode: "custom".into(),
+            protocol: "http".into(),
+            host: "127.0.0.1".into(),
+            port: proxy_port,
+            scope: "global".into(),
+            ..Default::default()
+        })
+        .unwrap();
+
+    // 1. get_with_proxy_retry 对非回环私网/云元数据目标必须直接 fail-closed，绝不转发代理。
+    for target in [
+        "http://192.168.1.10/secret",
+        "http://10.0.0.1/admin",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://metadata.internal/token",
+    ] {
+        let err = state
+            .network
+            .get_with_proxy_retry(target, &[], Duration::from_secs(2))
+            .await
+            .unwrap_err();
+        assert!(err.contains("SSRF"), "私网地址 {target} 未被拦截: {err}");
+    }
+
+    // 2. 插件沙盒 coda.fetch 即使 hosts 声明了通配符或私网 IP，在 global/overseas 代理下也必须被拦截。
+    let manifest = json!({
+        "coda": 1,
+        "id": "ssrf-probe",
+        "name": "私网探测",
+        "version": "1.0.0",
+        "overseas": true,
+        "main": "index.js",
+        "permissions": ["net"],
+        "hosts": ["*"],
+        "sources": [{ "id": "ssrf-probe", "name": "私网探测" }]
+    })
+    .to_string();
+    let script = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'ssrf-probe',
+    capabilities: {
+      'search@1': {
+        async searchSongs() {
+          await coda.net.fetch('http://192.168.1.10:8080/secret');
+          return { items: [] };
+        }
+      }
+    }
+  });
+};
+"#;
+    let zip_bytes = build_zip(&[("plugin.json", &manifest), ("index.js", script)]);
+    let rec = state.plugin_manager.install_from_zip(&zip_bytes, None).await.unwrap();
+    assert!(rec.active);
+    let fetch_res = state
+        .plugin_manager
+        .invoke_capability("ssrf-probe", "search@1", "searchSongs", &[json!({ "keyword": "x" })])
+        .await;
+    assert!(
+        fetch_res.as_ref().err().is_some_and(|e| e.contains("SSRF")),
+        "global 代理下插件访问私网必须被 SSRF 拦截: {fetch_res:?}"
+    );
+    assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "私网请求绝不可触达上游代理");
+
+    proxy_task.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn concurrent_system_proxy_refresh_coalesces_cleanly() {
+    let _guard = PROXY_ENV_LOCK.lock().await;
+    let prev_https = std::env::var("HTTPS_PROXY").ok();
+    let dir = std::env::temp_dir().join(format!("coda-proxy-conc-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let dead = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_port = dead.local_addr().unwrap().port();
+    drop(dead);
+    std::env::set_var("HTTPS_PROXY", format!("http://127.0.0.1:{dead_port}"));
+    let _ = detect_system_proxy_fresh();
+    let mgr = Arc::new(NetworkProxyManager::new(&dir).unwrap());
+
+    let live = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let live_port = live.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        for _ in 0..8 {
+            if let Ok((mut sock, _)) = live.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 512];
+                    let _ = sock.read(&mut buf).await;
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                        .await;
+                });
+            }
+        }
+    });
+
+    std::env::set_var("HTTPS_PROXY", format!("http://127.0.0.1:{live_port}"));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let m = mgr.clone();
+        handles.push(tokio::spawn(async move {
+            let r = m
+                .get_with_proxy_retry(
+                    "http://cdn.jsdelivr.net/gh/demo/pack@main/dist/catalog.json",
+                    &[],
+                    Duration::from_secs(5),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r.status().as_u16(), 200);
+        }));
+    }
+    for h in handles {
+        h.await.unwrap();
+    }
+
+    server.abort();
+    match prev_https {
+        Some(v) => std::env::set_var("HTTPS_PROXY", v),
+        None => std::env::remove_var("HTTPS_PROXY"),
+    }
+    let _ = detect_system_proxy_fresh();
     let _ = std::fs::remove_dir_all(&dir);
 }

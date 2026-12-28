@@ -5,7 +5,7 @@ import path from 'node:path';
 import type http from 'node:http';
 import { URL } from 'node:url';
 import { isNewerSemver } from '../installer/pluginVersion.js';
-import type { PluginHostManager } from '../runtime/pluginHost.js';
+import { isValidSha256Hex, type PluginHostManager } from '../runtime/pluginHost.js';
 import { type NodeAuthSessionStore, restoreNodeSavedSessions } from './authRoutes.js';
 
 const COMMUNITY_PLUGIN_TOPIC = 'coda-omni-plugin';
@@ -350,6 +350,9 @@ export async function tryHandleBootstrapRoutes(
         availablePlatforms: enrichPlatforms(pluginManager, feed.plugins, stale),
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const localBlocked = Boolean(repoUrl && !pluginManager.isAllowedCatalogUrl(repoUrl)) || /SSRF|内网/.test(msg);
+      const errorCode = localBlocked ? 'local_repo_blocked' : repoUrl ? 'custom_repo_failed' : 'discovery_failed';
       sendJson(res, 200, {
         configured: Boolean(repoUrl),
         stale: false,
@@ -360,7 +363,10 @@ export async function tryHandleBootstrapRoutes(
         disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
         connectedCount,
         availablePlatforms: [],
-        error: err instanceof Error ? err.message : String(err),
+        error: localBlocked
+          ? '当前插件源指向本地或内网地址并被安全规则拦截，请在高级选项留空重置为默认社区源'
+          : msg,
+        errorCode,
       });
     }
     return true;
@@ -453,6 +459,10 @@ export async function tryHandleBootstrapRoutes(
       const version = typeof item.version === 'string' ? item.version : undefined;
       if (version && item.installedVersion && isNewerSemver(String(item.installedVersion), version)) {
         failed.push({ id, error: '目录版本低于已安装版本，已保留本机插件' });
+        continue;
+      }
+      if (!isValidSha256Hex(item.sha256)) {
+        failed.push({ id, error: '插件目录条目缺少有效的 64 位 SHA-256 摘要，已拒绝安装' });
         continue;
       }
       try {
