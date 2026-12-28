@@ -31,6 +31,7 @@ pub enum Panel {
     Delete(usize),
     RemovePlugin(usize),
     Disclaimer,
+    AppUpdate,
     Flip,
     Sleep,
 }
@@ -430,6 +431,13 @@ impl Model {
             self.shell.leaving = true;
         }
     }
+    pub(super) fn handle_desktop_update(&mut self, refresh: bool) {
+        if !refresh && self.shell.panel == Some(Panel::AppUpdate) {
+            self.hide_panel();
+        }
+        self.online.update_desktop(refresh);
+    }
+
     pub fn escape(&mut self) {
         if self.stage.open && self.shell.droplet.is_open() {
             self.shell.droplet.close();

@@ -1,4 +1,4 @@
-"""构建独立 Windows 原生测试版并用安装引擎核对完整载荷与增量恢复。"""
+"""构建独立 Windows 原生测试版并用安装引擎核对完整载荷与文件清单。"""
 
 from __future__ import annotations
 

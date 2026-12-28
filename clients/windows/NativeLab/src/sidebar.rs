@@ -546,6 +546,15 @@ impl Scene {
             16.,
             hover_tint,
             light,
-        )
+        )?;
+        if m.online.release.has_offer() {
+            self.p.fill(
+                rect(settings_r.right - 8., settings_r.top + 3., 6., 6.),
+                3.,
+                0xfa2d48,
+                0.95,
+            );
+        }
+        Ok(())
     }
 }

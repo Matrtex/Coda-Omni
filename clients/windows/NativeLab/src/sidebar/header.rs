@@ -6,7 +6,7 @@ impl Scene {
         let c = ink(m);
         self.sidebar_backdrop(rect(0., 0., 240., top), light);
 
-        // 1. 顶部纯净品牌标识与插件更新徽标。
+        // 1. 顶部纯净品牌标识、插件更新徽标与应用新版本醒目入口。
         let updates = {
             let n = m.online.update_count();
             if n > 0 {
@@ -15,8 +15,13 @@ impl Scene {
                 m.online.catalog.iter().filter(|p| p.update).count()
             }
         };
+        let has_app_update = m.online.release.has_offer();
         self.p.logo(rect(20., 16., 30., 30.), light)?;
-        let title_w = if updates != 0 { 92. } else { 161. };
+        let title_w = if updates != 0 || has_app_update {
+            92.
+        } else {
+            161.
+        };
         self.p.text(
             "Coda-Omni",
             rect(59., 15., title_w, 31.),
@@ -37,6 +42,16 @@ impl Scene {
                 rect(152., 18., 74., 25.),
                 &badge,
                 Cmd::Go(Page::Sources),
+            )?;
+        } else if has_app_update {
+            let badge_r = rect(152., 18., 74., 25.);
+            self.p.fill(badge_r, 12.5, 0xfa2d48, if light { 0.14 } else { 0.24 });
+            label(
+                &self.p,
+                m,
+                badge_r,
+                "发现新版",
+                Cmd::Pop(Panel::AppUpdate),
             )?;
         }
 

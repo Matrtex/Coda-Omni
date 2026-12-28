@@ -313,7 +313,14 @@ impl Scene {
             self.p
                 .text(sub, rect(ix + 60., y0 + 28., sw, 18.), 12., Text, c, 0.62)?;
             self.settings_pill(m, rects[0], action, Cmd::DesktopUpdate(false), true, busy)?;
-            self.settings_pill(m, rects[1], refresh, Cmd::DesktopUpdate(true), false, busy)?;
+            self.settings_pill(
+                m,
+                rects[1],
+                refresh,
+                Cmd::DesktopUpdate(true),
+                false,
+                m.online.release.refresh_busy,
+            )?;
         }
 
         let box_y = y0 + 62.;

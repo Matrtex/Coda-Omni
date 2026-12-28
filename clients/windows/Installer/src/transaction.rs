@@ -10,8 +10,19 @@ use std::{
 };
 use windows::{
     core::HSTRING,
-    Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS},
+    Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT, MOVE_FILE_FLAGS},
 };
+
+fn schedule_delete_on_reboot(path: &Path) -> bool {
+    unsafe {
+        MoveFileExW(
+            &HSTRING::from(path.as_os_str()),
+            None,
+            MOVEFILE_DELAY_UNTIL_REBOOT,
+        )
+        .is_ok()
+    }
+}
 
 fn move_once(source: &Path, dest: &Path) -> Result<()> {
     // 不允许替换目标，避免并发出现的文件被覆盖。
@@ -97,7 +108,7 @@ impl Batch {
         );
     }
 
-    pub fn finish(mut self, result: Result<()>) -> Result<()> {
+    pub fn finish(mut self, result: Result<()>) -> Result<Vec<String>> {
         if let Err(error) = result {
             self.own_image = None;
             self.prune.clear();
@@ -117,7 +128,8 @@ impl Batch {
                     .join("、"),
                 failures.join("\n")
             );
-            self.clean().context(format!("{error:#}；回滚后清理失败"))?;
+            self.clean_rollback()
+                .context(format!("{error:#}；回滚后清理失败"))?;
             return Err(error);
         }
         let published = self
@@ -127,28 +139,64 @@ impl Batch {
             .collect::<std::collections::HashSet<_>>();
         self.cleanup.retain(|path| !published.contains(path));
         self.cleanup.append(&mut self.discarded);
-        self.clean().context("操作已提交，但未能清理全部暂存文件")
+        Ok(self.clean_post_commit())
     }
 
-    fn clean(&mut self) -> Result<()> {
+    fn clean_rollback(&mut self) -> Result<()> {
         let mut pending = Vec::new();
         for path in &self.cleanup {
-            if self.own_image.as_ref() == Some(path) {
-                continue;
-            }
             if let Err(error) = fs::remove_file(path) {
                 if error.kind() != ErrorKind::NotFound {
                     pending.push(path.clone());
                 }
             }
         }
-        if let Some(path) = &self.own_image {
-            defer_uninstaller(path)?;
-        }
         self.prune.append(&mut self.scratch);
         self.dirs.release(std::mem::take(&mut self.prune));
         ensure!(pending.is_empty(), "无法清理 {}", pending[0].display());
         Ok(())
+    }
+
+    fn clean_post_commit(&mut self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for path in &self.cleanup {
+            if self.own_image.as_ref() == Some(path) {
+                continue;
+            }
+            let removed = match fs::remove_file(path) {
+                Ok(()) => true,
+                Err(error) if error.kind() == ErrorKind::NotFound => true,
+                Err(_) => {
+                    thread::sleep(Duration::from_millis(50));
+                    match fs::remove_file(path) {
+                        Ok(()) => true,
+                        Err(e) if e.kind() == ErrorKind::NotFound => true,
+                        Err(_) => false,
+                    }
+                }
+            };
+            if !removed {
+                let queued = schedule_delete_on_reboot(path);
+                let note = if queued {
+                    "已登记重启后清理"
+                } else {
+                    "暂被占用，可稍后手动删除"
+                };
+                warnings.push(format!("暂存文件 {} {note}", path.display()));
+            }
+        }
+        if let Some(path) = &self.own_image {
+            if let Err(error) = defer_uninstaller(path) {
+                let _ = schedule_delete_on_reboot(path);
+                warnings.push(format!(
+                    "卸载程序副本 {} 延迟清理启动失败：{error:#}",
+                    path.display()
+                ));
+            }
+        }
+        self.prune.append(&mut self.scratch);
+        self.dirs.release(std::mem::take(&mut self.prune));
+        warnings
     }
 }
 
@@ -193,10 +241,17 @@ fn defer_uninstaller(image: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn run(operation: impl FnOnce(&mut Batch) -> Result<()>) -> Result<()> {
+pub fn run_with_warnings(operation: impl FnOnce(&mut Batch) -> Result<()>) -> Result<Vec<String>> {
     let mut batch = Batch::default();
     let result = operation(&mut batch);
     batch.finish(result)
+}
+
+pub fn run(operation: impl FnOnce(&mut Batch) -> Result<()>) -> Result<()> {
+    for warning in run_with_warnings(operation)? {
+        eprintln!("{}: {warning}", crate::PRODUCT);
+    }
+    Ok(())
 }
 
 pub const LOCK_WAIT: Duration = Duration::from_secs(12);

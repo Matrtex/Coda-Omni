@@ -1,4 +1,4 @@
-// 正式通道更新由用户触发，只执行与版本、发行清单、路径和文件摘要完全一致的安装器。
+// 正式通道应用版本自动限频检查与用户确认更新：只接受官方完整包，确认后才下载校验并静默重启。
 use super::{engine::Group, Online, Result};
 use crate::product::{BRIDGE_DATA, LAB, VERSION};
 use serde_json::{json, Value};
@@ -11,16 +11,34 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) const APP_STARTUP_CHECK_DELAY: Duration = Duration::from_secs(4);
+pub(super) const APP_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+pub(super) const APP_RETRY_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum InFlight {
+    AutoCheck,
+    ManualCheck,
+    Downloading,
+}
+
 #[derive(Default)]
 pub struct Release {
     pub busy: bool,
+    pub refresh_busy: bool,
     pub message: String,
     pub notes: String,
     offer: Option<Offer>,
     pub exit: bool,
+    in_flight: Option<InFlight>,
+    manual_requested: bool,
+    next_check: Option<Instant>,
+    prompted_version: Option<String>,
+    pending_prompt: bool,
+    notice: Option<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Offer {
     version: String,
     url: String,
@@ -31,6 +49,7 @@ struct Offer {
 
 const BAD: &str = "更新包与发行清单不一致，请重新检查更新";
 const FAILED: &str = "无法验证或启动安装器，当前版本仍可使用";
+const NO_MANIFEST: &str = "当前安装目录缺少安装清单，请使用官方完整安装包修复重装";
 const CHECK: &str = "检查更新失败，请稍后重试";
 const ORIGIN: &str = "https://github.com/Matrtex/Coda-Omni/releases/download";
 
@@ -47,16 +66,29 @@ fn version(raw: &str) -> Option<[u16; 3]> {
     parts.next().is_none().then_some(result)
 }
 
+fn check_url(current: &str) -> String {
+    format!("/api/update/check?platform=windows&currentVersion={current}")
+}
+
 fn digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn extract_notes(data: &Value) -> String {
+    data["releaseNotes"]
+        .as_str()
+        .unwrap_or("")
+        .lines()
+        .map(|line| line.trim().trim_start_matches(['-', ' ']))
+        .find(|s| !s.is_empty() && !s.starts_with('#'))
+        .unwrap_or("")
+        .replace("**", "")
+        .chars()
+        .take(180)
+        .collect()
+}
+
 impl Offer {
-    fn full_for(&self, delta: &Self) -> bool {
-        delta.name.ends_with(".codadelta")
-            && self.name.ends_with("-Full-Setup.exe")
-            && self.version == delta.version
-    }
     fn parse(data: &Value, current: &str) -> Result<Option<Self>> {
         if data["ok"] != true || data["currentVersion"] != current {
             return Err(CHECK);
@@ -72,15 +104,10 @@ impl Offer {
         let name = data["assetName"].as_str().ok_or(BAD)?;
         let sha = data["assetSha256"].as_str().ok_or(BAD)?;
         let size = data["assetSize"].as_u64().ok_or(BAD)?;
-        let prefix = format!("Coda-Omni-{latest}-Windows-x64-");
-        let suffix = name.strip_prefix(&prefix).ok_or(BAD)?;
-        let delta = suffix
-            .strip_prefix("from-")
-            .and_then(|s| s.strip_suffix(".codadelta"))
-            .is_some_and(digest);
+        let expected_name = format!("Coda-Omni-{latest}-Windows-x64-Full-Setup.exe");
         let url = format!("{ORIGIN}/v{latest}/{name}");
         if data["hasUpdate"] != true
-            || (suffix != "Full-Setup.exe" && !delta)
+            || name != expected_name
             || data["assetUrl"] != url
             || !digest(sha)
             || !(1..=512 * 1024 * 1024).contains(&size)
@@ -97,7 +124,7 @@ impl Offer {
     }
 
     fn verified(&self, dir: &Path, status: &Value) -> Result<(File, PathBuf)> {
-        let path = dir.join(&self.name).with_extension("exe");
+        let path = dir.join(&self.name);
         if status["assetName"] != self.name
             || status["version"] != self.version
             || status["state"] != "ready"
@@ -105,15 +132,19 @@ impl Offer {
             || status["filePath"].as_str().map(Path::new) != Some(&path)
             || status["downloadedBytes"] != self.size
         {
+            crate::diag_log::log_warn("update", "verified rejected: status metadata mismatch");
             return Err(BAD);
         }
         for target in [dir, path.as_path()] {
-            if fs::symlink_metadata(target)
-                .map_err(|_| FAILED)?
-                .file_attributes()
-                & 0x400
-                != 0
-            {
+            let meta = fs::symlink_metadata(target).map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("verified metadata failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?;
+            if meta.file_attributes() & 0x400 != 0 {
+                crate::diag_log::log_warn("update", "verified rejected: reparse point detected");
                 return Err(FAILED);
             }
         }
@@ -122,14 +153,37 @@ impl Offer {
             .read(true)
             .share_mode(1)
             .open(&path)
-            .map_err(|_| FAILED)?;
-        if file.metadata().map_err(|_| FAILED)?.len() != self.size {
+            .map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("verified open failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?;
+        let actual_len = file
+            .metadata()
+            .map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("verified stat failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?
+            .len();
+        if actual_len != self.size {
+            crate::diag_log::log_warn("update", "verified rejected: downloaded file size mismatch");
             return Err(BAD);
         }
         let mut hash = Sha256::new();
         let mut buf = [0; 65536];
         loop {
-            let n = file.read(&mut buf).map_err(|_| FAILED)?;
+            let n = file.read(&mut buf).map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("verified read failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?;
             if n == 0 {
                 break;
             }
@@ -141,13 +195,14 @@ impl Offer {
             .map(|n| format!("{n:02x}"))
             .collect::<String>();
         if self.sha != actual {
+            crate::diag_log::log_warn("update", "verified rejected: downloaded sha256 mismatch");
             return Err(BAD);
         }
         Ok((file, path))
     }
 }
 
-fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<Release> {
+fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<()> {
     let payload = json!({"url":package.url,"assetName":package.name,"version":package.version});
     if task.http.post("/api/update/download", &payload)?["ok"] != true {
         return Err("下载失败，请重新检查更新");
@@ -177,11 +232,22 @@ fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<Re
             return Err("下载中断，请重新检查更新");
         }
         let (_guard, path) = package.verified(dir, &status)?;
-        let exe = std::env::current_exe().map_err(|_| FAILED)?;
-        let folder = exe.parent().ok_or(FAILED)?;
-        if !task.active() || !folder.join("coda-manifest.json").is_file() {
+        let exe = std::env::current_exe().map_err(|e| {
+            crate::diag_log::log_warn(
+                "update",
+                &format!("install current_exe failed: os={:?}", e.raw_os_error()),
+            );
+            FAILED
+        })?;
+        let folder = exe.parent().ok_or_else(|| {
+            crate::diag_log::log_warn("update", "install aborted: executable has no parent dir");
+            FAILED
+        })?;
+        if !task.active() {
+            crate::diag_log::log_warn("update", "install aborted: update task cancelled");
             return Err(FAILED);
         }
+        check_install_manifest(folder)?;
         let mut arg = std::ffi::OsString::from("/DIR=");
         arg.push(folder);
         std::process::Command::new(path)
@@ -189,15 +255,52 @@ fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<Re
             .arg("/RESTART")
             .arg(arg)
             .spawn()
-            .map_err(|_| FAILED)?;
-        return Ok(Release {
-            exit: true,
-            message: "校验通过，正在重启…".into(),
-            ..Default::default()
-        });
+            .map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("install spawn failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?;
+        return Ok(());
     }
     Err("下载超时，请重新检查更新")
 }
+
+pub(super) fn check_install_manifest(folder: &Path) -> Result<()> {
+    let manifest_path = folder.join("coda-manifest.json");
+    match fs::symlink_metadata(&manifest_path) {
+        Ok(meta) if meta.file_attributes() & 0x400 == 0 && meta.file_type().is_file() => Ok(()),
+        Ok(meta) => {
+            let kind = if meta.file_attributes() & 0x400 != 0 {
+                "reparse_point"
+            } else if meta.is_dir() {
+                "directory"
+            } else {
+                "non_regular_file"
+            };
+            crate::diag_log::log_warn("update", &format!("install blocked: manifest kind={kind}"));
+            Err(FAILED)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::diag_log::log_warn("update", "install blocked: missing coda-manifest.json");
+            Err(NO_MANIFEST)
+        }
+        Err(e) => {
+            let tag = if e.kind() == std::io::ErrorKind::PermissionDenied {
+                "permission_denied"
+            } else {
+                "metadata_error"
+            };
+            crate::diag_log::log_warn(
+                "update",
+                &format!("install blocked: manifest {tag} os={:?}", e.raw_os_error()),
+            );
+            Err(FAILED)
+        }
+    }
+}
+
 impl Release {
     pub fn action(&self) -> &'static str {
         if self.busy {
@@ -208,189 +311,276 @@ impl Release {
             "检查更新"
         }
     }
+
+    pub fn has_offer(&self) -> bool {
+        self.offer.is_some()
+    }
+
+    pub fn prompt_summary(&self) -> String {
+        match &self.offer {
+            Some(p) => format!(
+                "Coda-Omni v{} 已发布（完整安装包 {:.2} MB）",
+                p.version,
+                p.size as f64 / 1e6
+            ),
+            None => "发现新版本，确认后将下载并校验完整安装包".into(),
+        }
+    }
+
+    pub(super) fn schedule_startup_check(&mut self) {
+        if !LAB && self.next_check.is_none() {
+            self.next_check = Some(Instant::now() + APP_STARTUP_CHECK_DELAY);
+        }
+    }
+
+    /// Bridge 断开重连时保留本次会话已提示版本，避免重启网关后重复弹窗。
+    pub(super) fn after_disconnect(&mut self) -> Self {
+        Self {
+            prompted_version: self.prompted_version.take(),
+            ..Default::default()
+        }
+    }
+
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    pub fn take_prompt(&mut self) -> bool {
+        if !self.pending_prompt {
+            return false;
+        }
+        let Some(ver) = self.offer.as_ref().map(|o| o.version.clone()) else {
+            self.pending_prompt = false;
+            return false;
+        };
+        self.pending_prompt = false;
+        if self.prompted_version.as_deref() == Some(ver.as_str()) {
+            return false;
+        }
+        self.prompted_version = Some(ver);
+        true
+    }
+
+    fn finish_check(&mut self, result: Result<Option<Offer>>, notes: String) {
+        let was_manual = self.in_flight == Some(InFlight::ManualCheck) || self.manual_requested;
+        self.in_flight = None;
+        self.manual_requested = false;
+        self.busy = false;
+        match result {
+            Ok(Some(offer)) => {
+                self.next_check = Some(Instant::now() + APP_CHECK_INTERVAL);
+                self.message = format!(
+                    "发现 v{}，下载大小 {:.2} MB",
+                    offer.version,
+                    offer.size as f64 / 1e6
+                );
+                self.notes = notes;
+                let already_prompted =
+                    self.prompted_version.as_deref() == Some(offer.version.as_str());
+                if was_manual {
+                    self.prompted_version = Some(offer.version.clone());
+                    self.pending_prompt = false;
+                } else if !already_prompted {
+                    self.pending_prompt = true;
+                }
+                self.offer = Some(offer);
+            }
+            Ok(None) => {
+                self.next_check = Some(Instant::now() + APP_CHECK_INTERVAL);
+                let had_offer = self.offer.take().is_some();
+                self.notes.clear();
+                self.pending_prompt = false;
+                if was_manual {
+                    self.message = format!("当前已是最新版本 v{VERSION}");
+                } else if had_offer {
+                    self.message.clear();
+                }
+            }
+            Err(msg) => {
+                self.next_check = Some(Instant::now() + APP_RETRY_INTERVAL);
+                if msg == BAD {
+                    // 远端标签仍在但有效官方 Full 已撤包/缺摘要时清除过期角标，区别于暂时离线。
+                    let had_offer = self.offer.take().is_some();
+                    self.notes.clear();
+                    self.pending_prompt = false;
+                    if !was_manual && had_offer {
+                        self.message.clear();
+                    }
+                }
+                if was_manual {
+                    self.message = msg.into();
+                }
+            }
+        }
+    }
+
+    fn finish_download(&mut self, result: Result<()>, backup: Offer) {
+        self.in_flight = None;
+        self.manual_requested = false;
+        self.busy = false;
+        self.pending_prompt = false;
+        match result {
+            Ok(()) => {
+                self.exit = true;
+                self.message = "校验通过，正在重启…".into();
+                self.notice = Some("校验通过，正在重启…".into());
+            }
+            Err(msg) => {
+                self.next_check = Some(Instant::now() + APP_RETRY_INTERVAL);
+                // 校验/清单不匹配时退回「检查更新」重查；网络中断或启动失败则保留更新入口便于直接重试。
+                if msg != BAD {
+                    self.offer = Some(backup);
+                }
+                self.message = msg.into();
+                self.notice = Some(msg.into());
+            }
+        }
+    }
 }
 
 impl Online {
-    pub fn update_desktop(&mut self, refresh: bool) {
-        if self.release.busy {
-            return;
+    pub fn take_app_update_prompt(&mut self) -> bool {
+        self.release.take_prompt()
+    }
+
+    pub fn take_release_notice(&mut self) -> Option<String> {
+        self.release.take_notice()
+    }
+
+    /// 正式通道（LAB=false）在 Bridge 就绪后按周期异步静默检查应用版本，独立于插件刷新，离线零打扰。
+    pub fn check_app_update_if_due(&mut self, visible: bool) -> bool {
+        self.check_app_update_if_due_at(visible, Instant::now(), LAB)
+    }
+
+    pub(super) fn check_app_update_if_due_at(
+        &mut self,
+        visible: bool,
+        now: Instant,
+        lab: bool,
+    ) -> bool {
+        if lab
+            || !visible
+            || !self.ready
+            || self.release.in_flight.is_some()
+            || self.release.exit
+        {
+            return false;
         }
-        if LAB && !refresh {
-            self.release.message = "测试通道不会安装正式版更新".into();
-            return;
-        }
-        let offer = if refresh {
-            None
-        } else {
-            self.release.offer.take()
+        let Some(next) = self.release.next_check else {
+            return false;
         };
-        self.release.busy = true;
-        self.release.message = if refresh {
-            "正在刷新插件…"
-        } else if offer.is_some() {
-            "正在下载更新…"
-        } else {
-            "正在检查新版本…"
+        if now < next {
+            return false;
         }
-        .into();
-        let dir = self.root.join(BRIDGE_DATA).join("updates");
-        let launched = self.submit(Group::Update, move |task| {
-            let process = || -> Result<Release> {
-                if refresh {
-                    let result = task.http.post("/api/update/hot-refresh", &json!({}))?;
-                    if result["ok"] != true {
-                        return Err("插件刷新失败");
-                    }
-                    return Ok(Release {
-                        message: "已刷新本机插件与配置".into(),
-                        ..Default::default()
-                    });
+        self.release.in_flight = Some(InFlight::AutoCheck);
+        self.release.manual_requested = false;
+        self.release.next_check = Some(now + APP_RETRY_INTERVAL);
+        let launched = self.submit_app_version_check();
+        if !launched {
+            self.release.in_flight = None;
+        }
+        launched
+    }
+
+    fn submit_app_version_check(&mut self) -> bool {
+        self.submit(Group::Update, move |task| {
+            let outcome = match task.http.get(&check_url(VERSION)) {
+                Ok(data) => {
+                    let notes = extract_notes(&data);
+                    (Offer::parse(&data, VERSION), notes)
                 }
-                let Some(package) = offer else {
-                    let data = task.http.get(&format!(
-                        "/api/update/check?platform=windows&currentVersion={VERSION}&delta=true"
-                    ))?;
-                    let mut ready = Release {
-                        offer: Offer::parse(&data, VERSION)?,
-                        ..Default::default()
-                    };
-                    ready.message = match &ready.offer {
-                        Some(p) => format!(
-                            "发现 v{}，下载大小 {:.2} MB",
-                            p.version,
-                            p.size as f64 / 1e6
-                        ),
-                        None => format!("当前已是最新版本 v{VERSION}"),
-                    };
-                    if ready.offer.is_some() {
-                        ready.notes = data["releaseNotes"]
-                            .as_str()
-                            .unwrap_or("")
-                            .lines()
-                            .map(|line| line.trim().trim_start_matches(['-', ' ']))
-                            .find(|s| !s.is_empty() && !s.starts_with('#'))
-                            .unwrap_or("")
-                            .replace("**", "")
-                            .chars()
-                            .take(180)
-                            .collect();
-                    }
-                    return Ok(ready);
-                };
-                let attempt = |package: &Offer| install(task, package, &dir);
-                let original = attempt(&package);
-                if original.is_ok() || !task.active() || !package.name.ends_with(".codadelta") {
-                    return original;
-                }
-                let data = task.http.get(&format!(
-                    "/api/update/check?platform=windows&currentVersion={VERSION}&delta=false"
-                ))?;
-                let full = Offer::parse(&data, VERSION)?.ok_or(BAD)?;
-                if !full.full_for(&package) {
-                    return Err(BAD);
-                }
-                task.deliver(|o| {
-                    o.release.message = "增量更新未完成，正在下载同版本完整安装包…".into()
-                })?;
-                attempt(&full)
+                Err(_) => (Err("暂时无法连接更新服务，请检查网络后重试"), String::new()),
             };
-            let result = process();
+            task.deliver(move |o| o.release.finish_check(outcome.0, outcome.1))
+        })
+    }
+
+    fn hot_refresh_plugins(&mut self) {
+        if self.release.refresh_busy {
+            return;
+        }
+        self.release.refresh_busy = true;
+        let launched = self.submit(Group::Mutation, move |task| {
+            let ok = task
+                .http
+                .post("/api/update/hot-refresh", &json!({}))
+                .is_ok_and(|res| res["ok"] == true);
             task.deliver(move |o| {
-                if refresh && result.is_ok() {
+                o.release.refresh_busy = false;
+                if ok {
                     o.sync_plugins();
+                    o.release.notice = Some("已刷新本机插件与配置".into());
+                } else {
+                    o.release.notice = Some("插件刷新失败".into());
                 }
-                o.release = result.unwrap_or_else(|message| Release {
-                    message: message.into(),
-                    ..Default::default()
-                });
             })
         });
         if !launched {
-            self.release = Release {
-                message: "插件服务尚未就绪，请稍后重试".into(),
-                ..Default::default()
-            };
+            self.release.refresh_busy = false;
+            self.release.notice = Some("插件服务尚未就绪，请稍后重试".into());
+        }
+    }
+
+    pub fn update_desktop(&mut self, refresh: bool) {
+        if refresh {
+            self.hot_refresh_plugins();
+            return;
+        }
+        if LAB {
+            self.release.message = "测试通道不会安装正式版更新".into();
+            return;
+        }
+        if self.release.exit {
+            return;
+        }
+        // 若后台自动检查正在进行，转为前台回报而不重复并发请求。
+        if self.release.in_flight == Some(InFlight::AutoCheck) {
+            self.release.manual_requested = true;
+            self.release.busy = true;
+            self.release.message = "正在检查新版本…".into();
+            return;
+        }
+        if self.release.in_flight.is_some() {
+            return;
+        }
+        let Some(package) = self.release.offer.take() else {
+            self.release.in_flight = Some(InFlight::ManualCheck);
+            self.release.manual_requested = true;
+            self.release.busy = true;
+            self.release.message = "正在检查新版本…".into();
+            self.release.next_check = Some(Instant::now() + APP_RETRY_INTERVAL);
+            if !self.submit_app_version_check() {
+                self.release.in_flight = None;
+                self.release.manual_requested = false;
+                self.release.busy = false;
+                self.release.message = "插件服务尚未就绪，请稍后重试".into();
+            }
+            return;
+        };
+        let version = package.version.clone();
+        self.release.in_flight = Some(InFlight::Downloading);
+        self.release.busy = true;
+        self.release.pending_prompt = false;
+        self.release.message = "正在下载更新…".into();
+        self.release.notice = Some(format!("正在下载 v{version} 完整安装包…"));
+        let dir = self.root.join(BRIDGE_DATA).join("updates");
+        let backup = package.clone();
+        let retry_offer = package.clone();
+        let launched = self.submit(Group::Update, move |task| {
+            let result = install(task, &package, &dir);
+            task.deliver(move |o| o.release.finish_download(result, retry_offer))
+        });
+        if !launched {
+            self.release.in_flight = None;
+            self.release.busy = false;
+            self.release.offer = Some(backup);
+            self.release.next_check = Some(Instant::now() + APP_RETRY_INTERVAL);
+            self.release.message = "插件服务尚未就绪，请稍后重试".into();
+            self.release.notice = Some("插件服务尚未就绪，请稍后重试".into());
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn candidate(suffix: &str) -> Value {
-        let name = format!("Coda-Omni-1.2.4-Windows-x64-{suffix}");
-        json!({"ok":true,"hasUpdate":true,"currentVersion":"1.2.3","latestVersion":"1.2.4",
-            "assetName":name,"assetSize":3,"assetUrl":format!("{ORIGIN}/v1.2.4/{name}"),
-            "assetSha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})
-    }
-    #[test]
-    fn fallback_is_same_release_full_only() {
-        let delta = Offer::parse(
-            &candidate(&format!("from-{}.codadelta", "d".repeat(64))),
-            "1.2.3",
-        )
-        .unwrap()
-        .unwrap();
-        let mut full = Offer::parse(&candidate("Full-Setup.exe"), "1.2.3")
-            .unwrap()
-            .unwrap();
-        assert!(full.full_for(&delta));
-        assert!(!delta.full_for(&delta));
-        full.version = "1.2.5".into();
-        assert!(!full.full_for(&delta));
-    }
-    #[test]
-    fn offline_does_not_claim_up_to_date() {
-        let mut result =
-            json!({"ok":true,"currentVersion":"1.2.3","latestVersion":"1.2.3","status":"offline"});
-        assert!(Offer::parse(&result, "1.2.3").is_err());
-        result["status"] = json!("up_to_date");
-        assert!(Offer::parse(&result, "1.2.3").unwrap().is_none());
-    }
-    #[test]
-    fn rejects_wrong_version_path_digest_or_project() {
-        for suffix in [
-            "Full-Setup.exe",
-            &format!("from-{}.codadelta", "d".repeat(64)),
-        ] {
-            let data = candidate(suffix);
-            assert!(Offer::parse(&data, "1.2.3").unwrap().is_some());
-            for key in [
-                "assetUrl",
-                "assetName",
-                "currentVersion",
-                "latestVersion",
-                "assetSha256",
-            ] {
-                let mut bad = data.clone();
-                bad[key] = json!("../other.exe");
-                assert!(Offer::parse(&bad, "1.2.3").is_err());
-            }
-        }
-        assert!(Offer::parse(&candidate("from-1.codadelta"), "1.2.3").is_err());
-    }
-    #[test]
-    fn verifies_download_before_handoff_and_blocks_replacement() {
-        for suffix in [
-            "Full-Setup.exe",
-            &format!("from-{}.codadelta", "a".repeat(64)),
-        ] {
-            let offer = Offer::parse(&candidate(suffix), "1.2.3").unwrap().unwrap();
-            let dir = std::env::temp_dir().join(format!("coda-update-{}", std::process::id()));
-            fs::create_dir(&dir).unwrap();
-            let path = dir.join(&offer.name).with_extension("exe");
-            fs::write(&path, b"abc").unwrap();
-            let mut status = json!({"assetName":offer.name,"state":"ready","version":offer.version,"sha256":offer.sha,"filePath":path,"downloadedBytes":3});
-            let guard = offer.verified(&dir, &status).unwrap();
-            assert!(fs::write(&path, b"xyz").is_err());
-            drop(guard);
-            status["filePath"] = json!(dir.join("unrelated.exe"));
-            assert!(offer.verified(&dir, &status).is_err());
-            status["filePath"] = json!(path);
-            fs::write(&path, b"xyz").unwrap();
-            assert!(offer.verified(&dir, &status).is_err());
-            fs::remove_file(path).unwrap();
-            fs::remove_dir(dir).unwrap();
-        }
-    }
-}
+#[path = "release_tests.rs"]
+mod tests;
