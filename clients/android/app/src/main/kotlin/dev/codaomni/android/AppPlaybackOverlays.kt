@@ -2,6 +2,7 @@
 
 package dev.codaomni.android
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
@@ -50,6 +51,7 @@ internal fun AppPlaybackOverlays(
         onRemoveIndex = { idx -> playback.removeFromQueue(idx) },
         onGoHome = onGoHome,
     )
+    BackHandler(enabled = queueSheetOpen, onBack = onDismissQueue)
 
     LaunchedEffect(nowPlayingOpen, playback.currentSong?.songKey, playback.isResolvingTrack, playback.catalogVersion) {
         if (nowPlayingOpen && !playback.isResolvingTrack) playback.loadQualities()
