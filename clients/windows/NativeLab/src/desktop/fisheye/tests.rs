@@ -120,9 +120,11 @@ fn plain_lrc_allocates_monotonic_proportional_timeline_across_segments() {
     assert_eq!(active_segment_index(&segs, 10.5), Some(0));
     assert_eq!(active_segment_index(&segs, 13.5), Some(1));
     assert_eq!(active_segment_index(&segs, 16.2), Some(2));
-    // 纯行级片段无伪逐字跨度，整段点亮。
+    // 纯行级片段无伪逐字跨度，采用 sung_cursor 平滑覆盖推进并在句末收敛至 1.0。
     assert!(segs[0].verbatim_span(11.0).is_none());
-    assert_eq!(segs[0].fallback_progress(11.0), 1.0);
+    let mid_p = segs[0].fallback_progress(11.0);
+    assert!(mid_p > 0.35 && mid_p < 0.65, "普通 LRC 句中应有平滑覆盖进度，实际={mid_p}");
+    assert_eq!(segs[0].fallback_progress(12.5), 1.0);
 }
 
 #[test]

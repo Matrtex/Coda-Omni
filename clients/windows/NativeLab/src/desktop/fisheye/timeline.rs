@@ -5,6 +5,7 @@ use super::{
     segment::{split_lyric_line, split_piece_by_measured_width, TextPiece},
 };
 use crate::media::{LyricWord, VerbatimSpan};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// 片段内重映射后的逐字音节时间窗。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,13 +62,21 @@ impl Segment {
         })
     }
 
-    /// 返回纯行级或逐字片段在指定时刻的 0..=1 进度（纯行级点亮即 1.0，不做虚假匀速扫光）。
+    /// 返回纯行级或逐字片段在指定时刻的 0..=1 进度；纯行级使用 sung_cursor 恢复平滑覆盖推进。
     pub fn fallback_progress(&self, seconds: f64) -> f32 {
         if !seconds.is_finite() || seconds < self.begin {
             return 0.0;
         }
         if self.words.is_empty() {
-            return 1.0;
+            let duration = if self.end.is_finite() && self.end > self.begin {
+                (self.end - self.begin) as f32
+            } else {
+                4.2
+            };
+            let count = self.text.graphemes(true).count().max(1);
+            let elapsed = (seconds - self.begin).max(0.0) as f32;
+            return (crate::motion::sung_cursor(count, elapsed, duration) / count as f32)
+                .clamp(0.0, 1.0);
         }
         let total = self.text.encode_utf16().count().max(1) as f32;
         for w in &self.words {

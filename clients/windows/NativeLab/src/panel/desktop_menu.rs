@@ -6,7 +6,7 @@ use crate::{
     interactions::{scaled, Kind},
     model::{Action, Model},
     paint::{Font::*, *},
-    shell::{Cmd, DesktopLyricsStyle, DESKTOP_FONT_SCALE_PRESETS},
+    shell::{Cmd, DesktopLyricsPreset, DesktopLyricsStyle, DESKTOP_FONT_SCALE_PRESETS},
     view::Scene,
 };
 use windows::core::Result;
@@ -18,8 +18,8 @@ const DIV_H: f32 = 9.;
 const SCALE_ROW_H: f32 = 34.;
 
 pub(super) fn desktop_lyrics_menu_dimensions() -> (f32, f32) {
-    // 2 样式行 + 分隔线 + 字号三档行 + 分隔线 + 开关行
-    (MENU_W, MENU_PAD * 2. + ROW_H * 3. + SCALE_ROW_H + DIV_H * 2.)
+    // 2 样式行 + 分隔线 + 3 配色预设行 + 分隔线 + 字号三档行 + 分隔线 + 开关行
+    (MENU_W, MENU_PAD * 2. + ROW_H * 6. + SCALE_ROW_H + DIV_H * 3.)
 }
 
 pub(super) fn desktop_lyrics_menu_bounds(scene_w: f32, scene_h: f32, m: &Model) -> Rect {
@@ -114,7 +114,61 @@ pub(super) fn render_desktop_lyrics_menu(scene: &mut Scene, m: &mut Model) -> Re
     );
     y += DIV_H;
 
-    // 2. 字号快捷三档（小 / 中 / 大）
+    // 2. 歌词配色预设（暖金护眼 / 纯净月白 / 清透青金）
+    let active_preset = m.shell.prefs.desktop_color_preset;
+    for preset in DesktopLyricsPreset::ALL {
+        let row = rect(row_x, y, row_w, ROW_H);
+        let action = Action::Do(Cmd::DesktopColorPreset(preset));
+        let (_, hover, press) = m.effect(Kind::Row, action, row);
+        let face = scaled(row, 1. - 0.012 * press, 0.);
+        let selected = active_preset == preset;
+        if selected || hover > 0.001 || press > 0.001 {
+            let base_a = if selected {
+                if light { 0.08 } else { 0.12 }
+            } else {
+                0.
+            };
+            p.fill(face, 8., fg, base_a + hover_a * hover + 0.05 * press);
+        }
+        let dot = rect(face.left + 12., face.top + (ROW_H - 9.) * 0.5, 9., 9.);
+        p.fill(dot, 4.5, preset.swatch(), 0.98);
+        p.edge(dot, 4.5, fg, if light { 0.24 } else { 0.30 });
+        p.text(
+            preset.label(),
+            rect(
+                face.left + 28.,
+                face.top,
+                (face.right - face.left - 54.).max(1.),
+                ROW_H,
+            ),
+            12.5,
+            if selected { Bold } else { Text },
+            fg,
+            fg_a,
+        )?;
+        if selected {
+            crate::glyphs::draw_checkmark(
+                &p.dc,
+                rect(face.right - 22., face.top + 10.5, 11., 10.),
+                rgba(0xfa2d48, 0.96),
+            )?;
+        }
+        if interactive {
+            m.register(row, action);
+        }
+        y += ROW_H;
+    }
+
+    // 分隔线 2
+    p.fill(
+        rect(r.left + 12., y + 4., (r.right - r.left - 24.).max(1.), 0.7),
+        0.,
+        fg,
+        if light { 0.09 } else { 0.12 },
+    );
+    y += DIV_H;
+
+    // 3. 字号快捷三档（小 / 中 / 大）
     let scale_top = y;
     p.text(
         "字号",

@@ -28,6 +28,9 @@ fn settings_copy_avoids_legacy_hot_terms_and_covers_all_modes() {
     assert!(animation_fps_desc(AnimationFps::Native).contains("240 Hz"));
     assert!(desktop_style_desc(crate::shell::DesktopLyricsStyle::Classic).contains("居中"));
     assert!(desktop_style_desc(crate::shell::DesktopLyricsStyle::LeftFisheye).contains("圆柱透视"));
+    assert!(desktop_preset_desc(crate::shell::DesktopLyricsPreset::WarmGold).contains("暖金"));
+    assert!(desktop_preset_desc(crate::shell::DesktopLyricsPreset::PureMoon).contains("纯白"));
+    assert!(desktop_preset_desc(crate::shell::DesktopLyricsPreset::ClearCyan).contains("青金"));
 
     let samples = [
         update_status_text("", "0.1.19"),

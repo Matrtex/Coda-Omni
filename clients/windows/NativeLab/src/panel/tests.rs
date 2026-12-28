@@ -335,6 +335,13 @@ fn player_bar_lyrics_button_right_click_opens_compact_style_menu_without_breakin
     assert_eq!(m.shell.prefs.desktop_style, DesktopLyricsStyle::LeftFisheye);
     assert_eq!(m.shell.panel, None);
 
+    // 再次右键并切换配色预设「清透青金」，立即生效并关闭菜单。
+    crate::platform::menu(&mut m, 914., 794.);
+    assert_eq!(m.shell.panel, Some(Panel::DesktopLyricsMenu));
+    m.command(Cmd::DesktopColorPreset(crate::shell::DesktopLyricsPreset::ClearCyan));
+    assert_eq!(m.shell.prefs.desktop_color_preset, crate::shell::DesktopLyricsPreset::ClearCyan);
+    assert_eq!(m.shell.panel, None);
+
     // 再次右键并选择字号「大」，立即生效并关闭菜单。
     crate::platform::menu(&mut m, 914., 794.);
     assert_eq!(m.shell.panel, Some(Panel::DesktopLyricsMenu));

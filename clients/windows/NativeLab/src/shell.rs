@@ -14,8 +14,8 @@ use crate::{
 };
 use std::{collections::HashMap, path::PathBuf};
 pub use prefs::{
-    normalize_desktop_font_scale, normalize_fisheye_size, DesktopLyricsStyle, Prefs,
-    DESKTOP_FONT_SCALE_PRESETS,
+    normalize_desktop_font_scale, normalize_fisheye_size, DesktopLyricsPreset, DesktopLyricsStyle,
+    Prefs, DESKTOP_FONT_SCALE_PRESETS,
 };
 pub use tween::{Marquee, Tween};
 
@@ -113,6 +113,7 @@ pub enum Cmd {
     Pin,
     Desktop,
     DesktopStyle(prefs::DesktopLyricsStyle),
+    DesktopColorPreset(prefs::DesktopLyricsPreset),
     DesktopFontScale(u16),
     Minimize,
     Maximize,

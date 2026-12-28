@@ -1,5 +1,6 @@
 // 左侧鱼眼桌面歌词状态同步器：缓存分词结果、驱动切行弹性弹簧与计算可见窗快照。
 
+mod blur;
 pub mod geometry;
 mod lexicon;
 pub mod render;
@@ -7,6 +8,8 @@ mod sample;
 pub mod segment;
 pub mod timeline;
 
+#[cfg(test)]
+mod polish_tests;
 #[cfg(test)]
 mod row_count_tests;
 #[cfg(test)]
@@ -240,6 +243,7 @@ impl Overlay {
             bounds,
             pos,
             &contrast_frame,
+            m.shell.prefs.desktop_color_preset,
             moved || display_changed || snap.line_changed || reset,
             base_interval,
         );
@@ -526,13 +530,7 @@ impl FisheyeState {
 
         let seg = &self.segments[cur];
         let active_span = (!m.demo()).then(|| seg.verbatim_span(seconds)).flatten();
-        let active_progress = if active_span.is_some() {
-            seg.fallback_progress(seconds)
-        } else if seconds >= seg.begin {
-            1.0
-        } else {
-            0.0
-        };
+        let active_progress = seg.fallback_progress(seconds);
 
         FisheyeSnapshot {
             revision: self.cache_rev,
