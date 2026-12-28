@@ -52,6 +52,9 @@ pub(super) fn request<'a>(plugin: &Plugin, input: &'a Input) -> Result<(&'static
     if !plugin.can_login || !plugin.methods.contains(&input.method) {
         return Err("插件未提供所选登录方式");
     }
+    if input.method == Method::Password && plugin.password_needs_native_addon_approval() {
+        return Err(crate::signin::NATIVE_ADDON_LOGIN_NOTICE);
+    }
     let account = input.account.trim();
     let country_code = input.country.as_str();
     match (&input.method, input.send_sms) {
@@ -232,7 +235,9 @@ pub(super) fn submit(
     plugin: &Plugin,
     mut input: Input,
 ) -> std::result::Result<SubmitOutcome, SubmitError> {
-    input.validate().map_err(SubmitError::from)?;
+    input
+        .validate_for(plugin.password_account_mode())
+        .map_err(SubmitError::from)?;
     let is_two_factor = input.is_two_factor_step();
     let (route, body) = request(plugin, &input).map_err(SubmitError::from)?;
     post_outcome(task, plugin, route, body, is_two_factor)

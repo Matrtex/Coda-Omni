@@ -6,7 +6,9 @@ use super::{
     transport::escape,
     valid_id, Online, Plugin, Result,
 };
-use crate::signin::{self, active, Choice, ManualOptions, Method};
+use crate::signin::{
+    self, active, Choice, ManualOptions, Method, PasswordAccountMode, NATIVE_ADDON_LOGIN_NOTICE,
+};
 use serde_json::Value;
 use std::path::Path;
 
@@ -65,6 +67,12 @@ fn manual_options(plugin: &Plugin) -> ManualOptions {
         web_host: host_of_https(&plugin.web_url),
         hint: plugin.web_hint.clone(),
         token_label: plugin.web_token_label.clone(),
+        password_mode: plugin.password_account_mode(),
+        native_addon_notice: if plugin.password_needs_native_addon_approval() {
+            NATIVE_ADDON_LOGIN_NOTICE.into()
+        } else {
+            String::new()
+        },
         ..Default::default()
     };
     if plugin.login_site().is_some() {
@@ -112,6 +120,8 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     p.web_hint.clear();
     p.web_token_label.clear();
     p.login_label.clear();
+    p.password_mode = PasswordAccountMode::Phone;
+    p.password_requires_native_addon = false;
     p.methods.clear();
     if p.lx || !p.enabled {
         return false;
@@ -196,7 +206,27 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     if a["localQuick"] == true {
         p.methods.push(Method::Local);
     }
-    if a["sms"] == true {
+    let has_sms = a["sms"] == true;
+    let has_two_step = a["twoStep"] == true;
+    let explicit_kind = match string(&a["passwordAccountKind"]).to_ascii_lowercase().as_str() {
+        "email" => Some(PasswordAccountMode::Email),
+        "phone" => Some(PasswordAccountMode::Phone),
+        "account" => Some(PasswordAccountMode::Account),
+        _ => None,
+    };
+    p.password_mode = match (a["requiresCountryCode"].as_bool(), explicit_kind) {
+        (Some(true), _) => PasswordAccountMode::Phone,
+        (Some(false), Some(PasswordAccountMode::Email)) => PasswordAccountMode::Email,
+        (Some(false), _) => PasswordAccountMode::Account,
+        (None, Some(kind)) => kind,
+        (None, None) if has_two_step && !has_sms => PasswordAccountMode::Email,
+        (None, None) if has_sms => PasswordAccountMode::Phone,
+        (None, None) => PasswordAccountMode::Account,
+    };
+    p.password_requires_native_addon = a["passwordRequiresNativeAddon"]
+        .as_bool()
+        .unwrap_or_else(|| has_two_step || p.web_hint.contains("原生"));
+    if has_sms {
         p.methods.push(Method::Sms);
     }
     if a["password"] == true {
@@ -358,6 +388,9 @@ impl SignIn {
             && self.plugin.entry == p.entry
             && self.plugin.web_url == p.web_url
             && self.plugin.player_origin == p.player_origin
+            && self.plugin.has_native_addon == p.has_native_addon
+            && self.plugin.native_addon_approved == p.native_addon_approved
+            && self.plugin.password_mode == p.password_mode
     }
 }
 

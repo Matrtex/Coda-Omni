@@ -39,6 +39,31 @@ pub(crate) enum Choice {
 pub(crate) const TWO_FACTOR_CODE_LABEL: &str = "双重认证验证码（4 至 8 位）";
 pub(crate) const TWO_FACTOR_DEFAULT_PROMPT: &str = "请输入 4 至 8 位数字验证码完成登录。";
 pub(crate) const TWO_FACTOR_CODE_ERR: &str = "请输入 4 至 8 位数字验证码";
+pub(crate) const NATIVE_ADDON_LOGIN_NOTICE: &str =
+    "此插件使用原生扩展模块进行登录，请先在平台卡片开启原生扩展授权";
+
+/// 通用密码登录账号输入形态，由插件 auth@1 声明决定是否展示区号输入框。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PasswordAccountMode {
+    #[default]
+    Phone,
+    Email,
+    Account,
+}
+
+impl PasswordAccountMode {
+    pub fn shows_country_code(self) -> bool {
+        matches!(self, Self::Phone)
+    }
+
+    pub fn account_label(self) -> &'static str {
+        match self {
+            Self::Phone => "手机号 / 邮箱",
+            Self::Email => "邮箱",
+            Self::Account => "邮箱 / 账号",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SubmitOutcome {
@@ -194,7 +219,12 @@ impl Input {
         self.method == Method::Password && !self.pending_token.trim().is_empty()
     }
 
+    #[cfg(test)]
     pub fn validate(&mut self) -> Result<()> {
+        self.validate_for(PasswordAccountMode::Phone)
+    }
+
+    pub fn validate_for(&mut self, mode: PasswordAccountMode) -> Result<()> {
         if self.send_sms && self.method != Method::Sms {
             return Err("请先选择短信验证");
         }
@@ -219,7 +249,9 @@ impl Input {
                 }
                 self.secret = code.to_owned();
                 let country = self.country.trim().trim_start_matches('+');
-                self.country = if country.is_empty() {
+                self.country = if !mode.shows_country_code() && country.is_empty() {
+                    String::new()
+                } else if country.is_empty() {
                     "86".into()
                 } else {
                     country.to_owned()
@@ -228,10 +260,24 @@ impl Input {
             Method::Password => {
                 let acct = self.account.trim();
                 if acct.is_empty() || self.secret.trim().is_empty() {
-                    return Err("请填写完整的账号和密码");
+                    return Err(if mode == PasswordAccountMode::Email {
+                        "请填写完整的邮箱和密码"
+                    } else {
+                        "请填写完整的账号和密码"
+                    });
                 }
                 let country = self.country.trim().trim_start_matches('+');
-                if acct.contains('@') {
+                if mode == PasswordAccountMode::Email {
+                    if !valid_email(acct) {
+                        return Err("请输入有效的邮箱地址");
+                    }
+                    self.country.clear();
+                } else if mode == PasswordAccountMode::Account {
+                    if acct.contains('@') && !valid_email(acct) {
+                        return Err("请输入有效的邮箱地址");
+                    }
+                    self.country.clear();
+                } else if acct.contains('@') {
                     if !valid_email(acct) {
                         return Err("请输入有效的邮箱地址");
                     }
@@ -283,6 +329,8 @@ pub(crate) struct ManualOptions {
     pub hint: String,
     pub token_label: String,
     pub password_warning: String,
+    pub password_mode: PasswordAccountMode,
+    pub native_addon_notice: String,
 }
 
 impl ManualOptions {

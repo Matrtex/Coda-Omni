@@ -531,16 +531,36 @@ pub const CODA_SHIM_JS: &str = r#"
       : (typeof auth.storeLoginVerify === 'function' ? 'storeLoginVerify' : null);
     var hasTwoStep = !!(twoStepBeginMethod && twoStepVerifyMethod);
     var hasPasswordLogin = typeof auth.passwordLogin === 'function';
+    var hasSms = typeof auth.sendSmsCode === 'function' && typeof auth.smsLogin === 'function';
+    var pwdFields = Array.isArray(auth.passwordFields) ? auth.passwordFields
+      : (auth.storeLogin && Array.isArray(auth.storeLogin.fields) ? auth.storeLogin.fields : []);
+    var rawKind = typeof auth.passwordAccountKind === 'string' ? auth.passwordAccountKind
+      : (typeof auth.accountKind === 'string' ? auth.accountKind : '');
+    rawKind = rawKind.trim().toLowerCase();
+    var hasEmailField = pwdFields.some(function (f) { return f && (f.type === 'email' || f.name === 'email'); });
+    var hasPhoneField = pwdFields.some(function (f) { return f && (f.type === 'tel' || f.name === 'phone' || f.name === 'countryCode'); });
+    var passwordAccountKind = (rawKind === 'email' || rawKind === 'phone' || rawKind === 'account') ? rawKind
+      : (hasEmailField && !hasPhoneField ? 'email'
+        : (hasPhoneField ? 'phone'
+          : (hasTwoStep && !hasSms ? 'email' : (hasSms ? 'phone' : 'account'))));
+    var requiresCountryCode = typeof auth.requiresCountryCode === 'boolean' ? auth.requiresCountryCode
+      : (typeof auth.passwordRequiresCountryCode === 'boolean' ? auth.passwordRequiresCountryCode : passwordAccountKind === 'phone');
+    var passwordRequiresNativeAddon = typeof auth.passwordRequiresNativeAddon === 'boolean' ? auth.passwordRequiresNativeAddon
+      : (typeof auth.requiresNativeAddon === 'boolean' ? auth.requiresNativeAddon
+        : !!(auth.storeLogin || hasTwoStep || (typeof auth.loginUi === 'string' && auth.loginUi.toLowerCase().indexOf('native') >= 0)));
     return JSON.stringify({
       ok: {
         supported: true,
         qr: typeof auth.createQr === 'function' && typeof auth.checkLogin === 'function',
-        sms: typeof auth.sendSmsCode === 'function' && typeof auth.smsLogin === 'function',
+        sms: hasSms,
         password: hasPasswordLogin || hasTwoStep,
         hasPasswordLogin: hasPasswordLogin,
         twoStep: hasTwoStep,
         twoStepBeginMethod: twoStepBeginMethod,
         twoStepVerifyMethod: twoStepVerifyMethod,
+        passwordAccountKind: passwordAccountKind,
+        requiresCountryCode: requiresCountryCode,
+        passwordRequiresNativeAddon: passwordRequiresNativeAddon,
         localQuick: typeof auth.detectLocalAccounts === 'function' && typeof auth.localQuickLogin === 'function',
         cookie: typeof auth.restoreSession === 'function' || typeof auth.credentialLogin === 'function',
         webLogin: !!(authorizeUrl || auth.webLoginUrl),

@@ -2,6 +2,15 @@
 use super::*;
 
 impl Form {
+    pub(super) unsafe fn apply_blocked_ui(&self) {
+        for id in [COUNTRY, ACCOUNT, SECRET, SUBMIT] {
+            if let Ok(field) = GetDlgItem(Some(self.hwnd), id) {
+                let _ = EnableWindow(field, false);
+            }
+        }
+        self.view.invalid.set(NOTICE);
+    }
+
     pub(super) unsafe fn busy(&self, loading: bool, lock_account: bool) {
         for id in [COUNTRY, ACCOUNT, SECRET, SUBMIT, PASTE, SEND, OPEN_WEB] {
             if let Ok(field) = GetDlgItem(Some(self.hwnd), id) {
@@ -22,6 +31,10 @@ impl Form {
         send_sms: bool,
         two_factor: &TwoFactorState,
     ) -> Option<Input> {
+        if *method == Method::Password && self.view.layout.is_blocked() {
+            self.status(&self.view.layout.blocked_notice, NOTICE);
+            return None;
+        }
         let mut input = if *method == Method::Password && two_factor.is_active() {
             Input {
                 method: Method::Password,
@@ -32,6 +45,17 @@ impl Form {
                 pending_token: two_factor.pending_token.clone().unwrap_or_default(),
             }
         } else {
+            let country = if *method == Method::Password {
+                if self.view.country_hidden.get() {
+                    String::new()
+                } else {
+                    GetDlgItem(Some(self.hwnd), COUNTRY)
+                        .map(|h| text(h))
+                        .unwrap_or_default()
+                }
+            } else {
+                "86".into()
+            };
             Input {
                 method: method.clone(),
                 send_sms,
@@ -45,18 +69,14 @@ impl Form {
                 } else {
                     text(self.field(SECRET))
                 },
-                country: if *method == Method::Password {
-                    text(self.field(COUNTRY))
-                } else {
-                    "86".into()
-                },
+                country,
                 pending_token: String::new(),
             }
         };
-        if let Err(err) = input.validate() {
+        if let Err(err) = input.validate_for(self.view.layout.password_mode) {
             let id = match method {
                 Method::Sms if crate::signin::number(&input.account).is_err() => ACCOUNT,
-                Method::Password => Self::invalid_field_for_password(&input, err),
+                Method::Password => self.invalid_field_for_password(&input, err),
                 _ => SECRET,
             };
             self.status(err, id);
@@ -109,14 +129,14 @@ impl Form {
         self.view.redraw_children(self.hwnd);
     }
 
-    pub(super) unsafe fn invalid_field_for_password(input: &Input, err: &str) -> i32 {
+    pub(super) unsafe fn invalid_field_for_password(&self, input: &Input, err: &str) -> i32 {
         if input.is_two_factor_step() {
             return SECRET;
         }
         if input.account.trim().is_empty() || err.contains("邮箱") {
             return ACCOUNT;
         }
-        if err.contains("国家") || err.contains("地区") {
+        if (err.contains("国家") || err.contains("地区")) && !self.view.country_hidden.get() {
             return COUNTRY;
         }
         SECRET

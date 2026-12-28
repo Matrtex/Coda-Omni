@@ -302,6 +302,9 @@ async fn two_step_2fa_challenge_does_not_persist_dirty_session_and_completes_on_
         .unwrap();
     assert_eq!(state0["password"], true);
     assert_eq!(state0["twoStep"], true);
+    assert_eq!(state0["passwordAccountKind"], "email");
+    assert_eq!(state0["requiresCountryCode"], false);
+    assert_eq!(state0["passwordRequiresNativeAddon"], true);
     assert_eq!(state0["loggedIn"], false);
 
     // 1. 错误密码及「无 ok==true 但 credentials 非空」均必须返回 401 且绝不落库会话。

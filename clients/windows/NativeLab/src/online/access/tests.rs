@@ -299,3 +299,70 @@ fn password_request_and_reply_handle_email_and_two_factor_challenge() {
     assert!(expired.reset_two_factor);
     assert_eq!(expired.message, "双重认证挑战已失效");
 }
+
+#[test]
+fn password_mode_and_native_addon_guard_follow_generic_auth_metadata() {
+    use crate::signin::{Input, PasswordAccountMode, NATIVE_ADDON_LOGIN_NOTICE};
+
+    // 1. 声明 sms + password（老国内平台插件，无新字段）保留手机区号模式。
+    let mut phone_plugin = plugin();
+    assert!(account(
+        &mut phone_plugin,
+        &summary(json!({"loggedIn": false, "supported": true, "sms": true, "password": true}))
+    ));
+    assert_eq!(phone_plugin.password_account_mode(), PasswordAccountMode::Phone);
+    assert!(manual_options(&phone_plugin).password_mode.shows_country_code());
+
+    // 2. 声明 twoStep + password（无 sms，老插件不改代码）自动识别为邮箱模式，隐藏 +86。
+    let mut email_plugin = plugin();
+    assert!(account(
+        &mut email_plugin,
+        &summary(json!({"loggedIn": false, "supported": true, "password": true, "twoStep": true}))
+    ));
+    assert_eq!(email_plugin.password_account_mode(), PasswordAccountMode::Email);
+    assert!(!manual_options(&email_plugin).password_mode.shows_country_code());
+
+    // 3. 显式声明 requiresCountryCode=false / passwordAccountKind=email 或 account 均生效。
+    let mut explicit_account = plugin();
+    assert!(account(
+        &mut explicit_account,
+        &summary(json!({
+            "loggedIn": false, "supported": true, "password": true,
+            "requiresCountryCode": false, "passwordAccountKind": "account"
+        }))
+    ));
+    assert_eq!(explicit_account.password_account_mode(), PasswordAccountMode::Account);
+
+    // 4. 声明 native-addon 且未授权时给出前置提示并拦截提交；授权后放行；显式不依赖原生能力则不误拦。
+    email_plugin.has_native_addon = true;
+    email_plugin.native_addon_approved = false;
+    assert!(email_plugin.password_needs_native_addon_approval());
+    assert_eq!(manual_options(&email_plugin).native_addon_notice, NATIVE_ADDON_LOGIN_NOTICE);
+    let email_input = Input {
+        method: Method::Password,
+        send_sms: false,
+        account: "listener@example.test".into(),
+        secret: "pw-1234".into(),
+        country: String::new(),
+        pending_token: String::new(),
+    };
+    assert_eq!(request(&email_plugin, &email_input).err(), Some(NATIVE_ADDON_LOGIN_NOTICE));
+
+    email_plugin.native_addon_approved = true;
+    assert!(!email_plugin.password_needs_native_addon_approval());
+    assert!(manual_options(&email_plugin).native_addon_notice.is_empty());
+    assert!(request(&email_plugin, &email_input).is_ok());
+
+    let mut non_native_pwd = plugin();
+    non_native_pwd.has_native_addon = true;
+    non_native_pwd.native_addon_approved = false;
+    assert!(account(
+        &mut non_native_pwd,
+        &summary(json!({
+            "loggedIn": false, "supported": true, "password": true,
+            "passwordRequiresNativeAddon": false
+        }))
+    ));
+    assert!(!non_native_pwd.password_needs_native_addon_approval());
+    assert!(request(&non_native_pwd, &email_input).is_ok());
+}

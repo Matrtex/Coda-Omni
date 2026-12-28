@@ -3,7 +3,10 @@ mod chrome;
 mod layout;
 mod paint;
 mod two_factor;
-use super::{active, Choice, Input, ManualOptions, Method, Result, SubmitError, SubmitOutcome, TwoFactorState};
+use super::{
+    active, Choice, Input, ManualOptions, Method, PasswordAccountMode, Result, SubmitError,
+    SubmitOutcome, TwoFactorState,
+};
 use layout::*;
 pub(crate) use layout::{px, work_area};
 pub(crate) use paint::Canvas;
@@ -54,6 +57,8 @@ struct View {
     tooltip: Cell<HWND>,
     details: HSTRING,
     invalid: Cell<i32>,
+    country_hidden: Cell<bool>,
+    line_h: Cell<i32>,
     font: Cell<HFONT>,
     dpi: Cell<u32>,
     #[cfg(test)]
@@ -129,19 +134,27 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             } else if matches!(code, EN_SETFOCUS | EN_KILLFOCUS) {
                 v.repaint_chrome(h);
                 let _ = InvalidateRect(Some(h), None, false);
-            } else if code == EN_CHANGE && v.invalid.replace(0) != 0 {
-                if let Ok(notice) = GetDlgItem(Some(h), NOTICE) {
-                    set(notice, &v.layout.hint);
+            } else if code == EN_CHANGE {
+                if id == ACCOUNT {
+                    v.sync_country_visibility(h);
                 }
-                v.repaint_chrome(h);
-                let _ = InvalidateRect(Some(h), None, false);
+                if !v.layout.is_blocked() && v.invalid.replace(0) != 0 {
+                    if let Ok(notice) = GetDlgItem(Some(h), NOTICE) {
+                        set(notice, &v.layout.hint);
+                    }
+                    v.repaint_chrome(h);
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
             }
         }
         WM_LBUTTONDOWN => {
             let (x, y) = (l.0 as i16 as i32, (l.0 >> 16) as i16 as i32);
             let off = px(v.inset(), v.dpi.get());
             for c in v.layout.controls.iter().filter(|c| c.edit()) {
-                let [left, top, width, height] = c.area.map(|d| px(d, v.dpi.get()));
+                let Some(area) = v.effective_area(c) else {
+                    continue;
+                };
+                let [left, top, width, height] = area.map(|d| px(d, v.dpi.get()));
                 let (left, top) = (left + off, top + off);
                 if (left..left + width).contains(&x) && (top..top + height).contains(&y) {
                     if let Ok(child) = GetDlgItem(Some(h), c.id) {
@@ -250,13 +263,15 @@ impl Form {
             .iter()
             .filter_map(|m| match m { Method::Account(_, label) => Some(label.clone()), _ => None })
             .collect();
+        let country_hidden = !layout.password_mode.shows_country_code();
         let view = Box::new(View {
             canvas: Canvas::new(light, layout.icon)?, chrome: RefCell::new(None),
             framed: Cell::new(framed), layout, name: name.to_string(),
             identity: identity.to_string(), web_url: manual.web_url.clone(), accounts,
             action: Cell::new(0), hovered: Cell::default(), focus: Cell::default(),
             tooltip: Cell::default(), details: HSTRING::from(format!("{name}\n{identity}")),
-            invalid: Cell::new(0), font: Cell::default(), dpi: Cell::new(dpi),
+            invalid: Cell::new(0), country_hidden: Cell::new(country_hidden),
+            line_h: Cell::new(18), font: Cell::default(), dpi: Cell::new(dpi),
             #[cfg(test)]
             drawn: RefCell::new(Vec::new()),
         });
@@ -283,6 +298,9 @@ impl Form {
             SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
         }
         form.view.resize(hwnd, GetDpiForWindow(hwnd).max(96), work, true)?;
+        if form.view.layout.is_blocked() {
+            form.apply_blocked_ui();
+        }
         Ok(form)
     }
 
@@ -299,7 +317,7 @@ impl Form {
 
     unsafe fn status(&self, message: &str, invalid: i32) {
         self.view.invalid.set(invalid);
-        if invalid != 0 {
+        if invalid != 0 && invalid != NOTICE {
             let _ = SetFocus(Some(self.field(invalid)));
         }
         set(self.field(NOTICE), message);
@@ -393,10 +411,14 @@ impl Form {
         recv: mpsc::Receiver<std::result::Result<SubmitOutcome, SubmitError>>,
     ) -> Result<Choice> {
         let method = methods.first().ok_or(FAILED)?;
-        let start = match method {
-            Method::Account(..) => LIST,
-            Method::Manual => SECRET,
-            _ => ACCOUNT,
+        let start = if self.view.layout.is_blocked() {
+            CANCEL
+        } else {
+            match method {
+                Method::Account(..) => LIST,
+                Method::Manual => SECRET,
+                _ => ACCOUNT,
+            }
         };
         let _guard = active::register(source_id, self.hwnd);
         let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
@@ -558,5 +580,7 @@ pub(crate) fn choose(
     })
 }
 
+#[cfg(test)]
+mod password_ux_tests;
 #[cfg(test)]
 mod tests;
