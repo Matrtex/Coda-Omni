@@ -426,7 +426,11 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
       if (!targetId) return;
       const option = findQualityOption(trackQualitiesRef.current, targetId);
       if (!option?.available || option.selectable === false) {
-        notify(option?.reason || '当前曲目暂不支持该音质档位');
+        notify(
+          option?.id.trim().toLowerCase() === 'alac'
+            ? '暂不可用'
+            : option?.reason || '当前曲目暂不支持该音质档位'
+        );
         return;
       }
       const active = getCurrentTrack(queueRef.current);

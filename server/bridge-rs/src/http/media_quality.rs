@@ -54,6 +54,17 @@ fn normalize_qualities(raw: &Value) -> Vec<Value> {
             next.insert("label".to_string(), Value::String(label.to_string()));
             next.entry("available".to_string()).or_insert(Value::Bool(true));
             next.entry("selectable".to_string()).or_insert(Value::Bool(true));
+            let disabled = next.get("available").and_then(Value::as_bool) == Some(false)
+                || next.get("selectable").and_then(Value::as_bool) == Some(false);
+            if id.eq_ignore_ascii_case("alac") && disabled {
+                let empty_reason = next
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.trim().is_empty());
+                if empty_reason {
+                    next.insert("reason".to_string(), Value::String("暂不可用".to_string()));
+                }
+            }
             Some(Value::Object(next))
         })
         .collect()
@@ -334,8 +345,27 @@ pub(crate) async fn resolve_track_qualities_payload(
 
     let mut qualities = normalize_qualities(&dynamic);
     let profile = rt.profile.as_ref();
+    let profile_qualities = qualities_from_profile(profile);
     if qualities.is_empty() {
-        qualities = qualities_from_profile(profile);
+        qualities = profile_qualities;
+    } else if !qualities.iter().any(|q| q["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case("alac"))) {
+        // 插件在 profile 中声明了不可用的 ALAC 无损档位时，动态列表省略它也不应隐藏，改为置灰保留。
+        if let Some((idx, alac)) = profile_qualities.iter().enumerate().find(|(_, q)| {
+            q["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case("alac"))
+                && (q["available"] == false || q["selectable"] == false)
+        }) {
+            let mut item = alac.clone();
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("available".to_string(), Value::Bool(false));
+                obj.insert("selectable".to_string(), Value::Bool(false));
+                obj.insert("reason".to_string(), Value::String("暂不可用".to_string()));
+            }
+            if idx == 0 {
+                qualities.insert(0, item);
+            } else {
+                qualities.push(item);
+            }
+        }
     }
     let supports_switch = !qualities.is_empty() && dynamic.get("supportsQualitySwitch")
         .and_then(Value::as_bool)
@@ -343,7 +373,8 @@ pub(crate) async fn resolve_track_qualities_payload(
         .unwrap_or(qualities.len() > 1);
     let default_quality = dynamic.get("defaultQuality").and_then(Value::as_str)
         .or_else(|| profile?.get("defaultQuality")?.as_str())
-        .filter(|id| qualities.iter().any(|q| q["id"].as_str() == Some(*id)))
+        .filter(|id| qualities.iter().any(|q| q["id"].as_str() == Some(*id) && q["available"] != false && q["selectable"] != false))
+        .or_else(|| qualities.iter().find(|q| q["available"] != false && q["selectable"] != false).and_then(|q| q.get("id")?.as_str()))
         .or_else(|| qualities.first()?.get("id")?.as_str());
 
     json!({

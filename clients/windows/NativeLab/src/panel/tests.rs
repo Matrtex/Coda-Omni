@@ -257,11 +257,51 @@ fn add_to_playlist_modal_lists_matching_cloud_created_playlists_and_handles_read
 fn quality_rows_localize_raw_api_keys_even_without_plugin_labels() {
     let mut m = Model::new();
     m.online.current_quality_id = "jyeffect".into();
-    m.online.qualities = vec!["standard".into(), "exhigh".into(), "jyeffect".into(), "jymaster".into()];
+    m.online.qualities = vec![
+        "standard".into(),
+        "aac-256".into(),
+        "exhigh".into(),
+        "jyeffect".into(),
+        "jymaster".into(),
+    ];
     let rows = build_quality_rows(&m);
     let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["标准", "极高", "高清臻音", "母带"]);
-    assert!(rows[2].selected);
+    assert_eq!(labels, ["标准", "AAC 256K", "极高", "高清臻音", "母带"]);
+    assert!(rows[3].selected);
+}
+
+#[test]
+fn disabled_alac_row_stays_visible_greyed_out_with_unavailable_tooltip() {
+    let mut m = Model::new();
+    m.online.current_quality_id = "aac-256".into();
+    m.online.qualities = vec!["aac-256".into(), "higher".into()];
+    m.online.quality_options = vec![
+        QualityOption {
+            id: "alac".into(),
+            label: "alac".into(),
+            badge: "暂停".into(),
+            available: false,
+            selectable: false,
+            ..Default::default()
+        },
+        QualityOption {
+            id: "aac-256".into(),
+            label: "aac-256".into(),
+            badge: "VIP".into(),
+            available: true,
+            selectable: true,
+            ..Default::default()
+        },
+    ];
+    let rows = build_quality_rows(&m);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].label, "无损 ALAC");
+    assert_eq!(rows[0].cmd_index, None);
+    assert_eq!(rows[0].right, "暂不可用");
+    assert_eq!(rows[0].tooltip, "暂不可用");
+    assert_eq!(rows[1].label, "AAC 256K");
+    assert_eq!(rows[1].cmd_index, Some(0));
+    assert!(rows[1].selected);
 }
 
 #[test]

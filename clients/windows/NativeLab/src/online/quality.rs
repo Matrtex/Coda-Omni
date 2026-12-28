@@ -96,15 +96,21 @@ pub(super) fn parse_options(parent: &Value, key: &str) -> Vec<QualityOption> {
             continue;
         }
         let label = string(&item["label"]);
+        let available = item["available"] != false;
+        let selectable = item["selectable"] != false;
+        let mut reason = string(&item["reason"]);
+        if id.eq_ignore_ascii_case("alac") && (!available || !selectable) && reason.is_empty() {
+            reason = "暂不可用".to_owned();
+        }
         list.push(QualityOption {
             label: if label.is_empty() { id.clone() } else { label },
             id,
             detail: string(&item["detail"]),
             badge: string(&item["badge"]),
-            available: item["available"] != false,
-            selectable: item["selectable"] != false,
+            available,
+            selectable,
             requires_vip: item["requiresVip"] == true,
-            reason: string(&item["reason"]),
+            reason,
         });
     }
     list
@@ -117,11 +123,28 @@ pub(super) fn parse_catalog(root: &Value) -> QualityCatalog {
     if options.is_empty() && profile.is_object() {
         options = parse_options(profile, "qualities");
     } else if profile.is_object() {
-        // 动态项只有内部编号时仅补同源名称，不改变可选性或会员要求。
+        // 动态项只有内部编号时仅补同源名称；若静态 profile 声明了置灰 ALAC 且动态列表省略它，则保留置灰展示。
         let levels = parse_options(profile, "qualities");
         for opt in options.iter_mut().filter(|q| q.label.eq_ignore_ascii_case(&q.id)) {
             if let Some(level) = levels.iter().find(|l| l.id == opt.id) {
                 opt.label.clone_from(&level.label);
+            }
+        }
+        if !options.iter().any(|q| q.id.eq_ignore_ascii_case("alac")) {
+            if let Some((idx, alac)) = levels
+                .iter()
+                .enumerate()
+                .find(|(_, q)| q.id.eq_ignore_ascii_case("alac") && (!q.available || !q.selectable))
+            {
+                let mut disabled = alac.clone();
+                disabled.available = false;
+                disabled.selectable = false;
+                disabled.reason = "暂不可用".to_owned();
+                if idx == 0 {
+                    options.insert(0, disabled);
+                } else {
+                    options.push(disabled);
+                }
             }
         }
     }

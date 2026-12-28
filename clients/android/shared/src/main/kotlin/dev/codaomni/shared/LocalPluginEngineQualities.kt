@@ -36,13 +36,17 @@ internal fun parseTrackQualityOption(obj: JSONObject?, source: QualityTierOption
         .ifBlank {
             if (bitrate > 0) "${bitrate}k" else source?.tag.orEmpty()
         }
+    val available = obj.optBoolean("available", true)
+    val selectable = obj.optBoolean("selectable", true)
+    val rawReason = obj.optCleanStringOrNull("reason")
+    val reason = rawReason ?: if (id.equals("alac", ignoreCase = true) && (!available || !selectable)) "暂不可用" else null
     return QualityTierOption(
         id = id,
         label = label,
         tag = tag,
-        available = obj.optBoolean("available", true),
-        selectable = obj.optBoolean("selectable", true),
-        reason = obj.optCleanStringOrNull("reason"),
+        available = available,
+        selectable = selectable,
+        reason = reason,
         bitrateKbps = bitrate,
         requiresVip = obj.optBoolean("requiresVip", source?.requiresVip ?: false),
     )
@@ -69,11 +73,24 @@ internal fun parseTrackQualitiesJson(
     fallbackSourceName: String = "",
     profile: JSONObject? = root?.optJSONObject("profile"),
 ): TrackQualitiesModel {
-    val source = profile?.optJSONArray("qualities").parseTiers().associateBy { it.id }
-    val rows = root?.optJSONArray("qualities").parseTiers(source)
+    val profileTiers = profile?.optJSONArray("qualities").parseTiers()
+    val source = profileTiers.associateBy { it.id }
+    val dynamicRows = root?.optJSONArray("qualities").parseTiers(source)
         .ifEmpty { root?.optJSONArray("items").parseTiers(source) }
         .ifEmpty { root?.optJSONArray("availableQualities").parseTiers(source) }
-        .ifEmpty { source.values.toList() }
+    val rows = if (dynamicRows.isEmpty()) {
+        profileTiers
+    } else if (dynamicRows.none { it.id.equals("alac", ignoreCase = true) }) {
+        val alacIdx = profileTiers.indexOfFirst { it.id.equals("alac", ignoreCase = true) && (!it.available || !it.selectable) }
+        if (alacIdx >= 0) {
+            val disabledAlac = profileTiers[alacIdx].copy(available = false, selectable = false, reason = "暂不可用")
+            if (alacIdx == 0) listOf(disabledAlac) + dynamicRows else dynamicRows + disabledAlac
+        } else {
+            dynamicRows
+        }
+    } else {
+        dynamicRows
+    }
     val declared = root?.optCleanStringOrNull("defaultQuality") ?: profile?.optCleanStringOrNull("defaultQuality")
     val enabled = profile?.optBoolean("supportsQualitySwitch", true) ?: true
     return TrackQualitiesModel(

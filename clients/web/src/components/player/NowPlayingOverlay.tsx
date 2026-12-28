@@ -56,6 +56,7 @@ export const NowPlayingOverlay: React.FC = () => {
     updatePreferences,
     sleepTimerEndsAt,
     setSleepTimerMinutes,
+    notify,
   } = useApp();
   const { positionMs, durationMs } = usePlaybackProgress();
 
@@ -346,6 +347,9 @@ export const NowPlayingOverlay: React.FC = () => {
                   sourceName={qualitySourceName}
                   unavailable={Boolean(unavailableMessage)}
                   onSelect={(qualityId) => void switchQuality(qualityId)}
+                  onUnavailableSelect={(opt) =>
+                    notify(opt.id.trim().toLowerCase() === 'alac' ? '暂不可用' : opt.reason || '暂不可用')
+                  }
                 />
 
                 <span style={{ textAlign: 'right' }}>-{formatDuration(remainMs)}</span>

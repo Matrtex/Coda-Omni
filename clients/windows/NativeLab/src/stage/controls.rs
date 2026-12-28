@@ -33,7 +33,9 @@ pub(crate) fn localized_quality_label<'a>(id: &str, label: &'a str) -> &'a str {
     match name.unwrap_or(id.trim()).to_ascii_lowercase().as_str() {
         "standard" | "128k" | "low" => "标准",
         "higher" | "192k" | "medium" => "较高",
+        "aac-256" | "aac256" | "aac_256" => "AAC 256K",
         "exhigh" | "high" | "320k" | "hq" => "极高",
+        "alac" => "无损 ALAC",
         "lossless" | "sq" | "flac" => "无损",
         "hires" | "hr" | "hi-res" | "hi_res" | "flac24bit" => "Hi-Res",
         "jyeffect" | "effect" | "surround" => "高清臻音",

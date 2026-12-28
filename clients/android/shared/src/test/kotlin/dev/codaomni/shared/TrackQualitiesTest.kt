@@ -72,8 +72,9 @@ class TrackQualitiesTest {
     @Test
     fun aliasesAreLocalizedWithoutChangingTheProtocolId() {
         val groups = mapOf(
-            "标准" to "standard 128k low", "较高" to "higher 192k medium", "极高" to "exhigh high 320k hq",
-            "无损" to "lossless sq flac", "Hi-Res" to "hires hr hi-res hi_res flac24bit",
+            "标准" to "standard 128k low", "较高" to "higher 192k medium", "AAC 256K" to "aac-256 aac256 aac_256",
+            "极高" to "exhigh high 320k hq", "无损 ALAC" to "alac", "无损" to "lossless sq flac",
+            "Hi-Res" to "hires hr hi-res hi_res flac24bit",
             "高清臻音" to "jyeffect effect surround", "全景声" to "sky atmos dolby spatial immersive",
             "母带" to "jymaster master",
         )
@@ -151,5 +152,43 @@ class TrackQualitiesTest {
         cache.invalidate()
         assertNull(cache.stream(song, "", true))
         assertTrue(runCatching { cache.saveStream(0, song, "", true, audio) }.isFailure)
+    }
+
+    @Test
+    fun disabledAlacStaysVisibleAndOverseasResolveTimeoutIsRelaxed() {
+        val result = parseTrackQualitiesJson(
+            JSONObject(
+                """
+                {
+                  "supportsQualitySwitch": true,
+                  "defaultQuality": "aac-256",
+                  "qualities": [
+                    {"id": "aac-256", "label": "aac-256", "badge": "VIP", "available": true, "selectable": true},
+                    {"id": "higher", "label": "官方试听预览", "badge": "预览", "available": true, "selectable": true}
+                  ],
+                  "profile": {
+                    "qualities": [
+                      {"id": "alac", "label": "alac", "badge": "暂停", "available": false, "selectable": false},
+                      {"id": "aac-256", "label": "AAC 256K", "available": true, "selectable": true},
+                      {"id": "higher", "label": "官方试听预览", "available": true, "selectable": true}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+            "demo",
+        )
+        assertEquals(listOf("alac", "aac-256", "higher"), result.menuQualities.map { it.id })
+        assertEquals("无损 ALAC", result.menuQualities[0].label)
+        assertFalse(result.menuQualities[0].available)
+        assertFalse(result.menuQualities[0].selectable)
+        assertEquals("暂不可用", result.menuQualities[0].reason)
+        assertEquals("AAC 256K", result.menuQualities[1].label)
+        assertEquals("aac-256", result.defaultQuality)
+        assertEquals(listOf("aac-256", "higher"), result.playbackTiers("", true))
+
+        assertEquals(STANDARD_AUDIO_RESOLVE_TIMEOUT_MS, resolveAudioTimeoutMs(overseas = false, catalog = null))
+        assertEquals(EXTENDED_AUDIO_RESOLVE_TIMEOUT_MS, resolveAudioTimeoutMs(overseas = true, catalog = null))
+        assertEquals(EXTENDED_AUDIO_RESOLVE_TIMEOUT_MS, resolveAudioTimeoutMs(overseas = false, catalog = result))
     }
 }

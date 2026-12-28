@@ -34,7 +34,9 @@ fn anchored(w: f32, h: f32, anchor: Rect, width: f32, height: f32) -> Rect {
 
 fn subtitle(q: &QualityOption) -> String {
     if !q.available || !q.selectable {
-        return if q.reason.is_empty() {
+        return if q.id.trim().eq_ignore_ascii_case("alac") {
+            "暂不可用".into()
+        } else if q.reason.is_empty() {
             "当前不可用".into()
         } else {
             q.reason.clone()
@@ -190,8 +192,15 @@ impl Scene {
         let c = ink(m);
         self.p
             .fill(r, 18., if m.light { 0xffffff } else { 0x1a1b20 }, 0.64);
+        let mut hovered_tip = None;
         let result = if panel == Panel::PlatformQuality {
-            self.platform_levels(m, i, r)
+            match self.platform_levels(m, i, r) {
+                Ok(tip) => {
+                    hovered_tip = tip;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
         } else {
             let enabled = m.online.plugins[i].enabled;
             let danger = if m.light { 0xcc2539 } else { 0xff606e };
@@ -226,10 +235,13 @@ impl Scene {
             Ok(())
         };
         self.p.pop();
+        if let Some((anchor, tip)) = hovered_tip {
+            draw_disabled_tooltip(&self.p, anchor, &tip, m.light, self.w, self.h)?;
+        }
         result
     }
 
-    fn platform_levels(&self, m: &mut Model, i: usize, r: Rect) -> Result<()> {
+    fn platform_levels(&self, m: &mut Model, i: usize, r: Rect) -> Result<Option<(Rect, String)>> {
         let c = ink(m);
         let w = r.right - r.left;
         let p = &m.online.plugins[i];
@@ -257,6 +269,7 @@ impl Scene {
         }
         self.p.clip(clip);
         let start = (offset / ROW).floor() as usize;
+        let mut hovered_tip = None;
         for n in start..count {
             let y = top + n as f32 * ROW - offset;
             if y >= bottom {
@@ -269,11 +282,22 @@ impl Scene {
             let q = opt.map(|idx| &m.online.plugins[i].levels[idx]);
             let enabled = q.is_none_or(|v| v.available && v.selectable);
             let detail = q.map_or_else(|| "自动匹配账号和歌曲".to_owned(), subtitle);
+            let disabled_tip = (!enabled)
+                .then(|| q.map(|lv| disabled_quality_tooltip(&lv.id, &lv.reason)))
+                .flatten();
+            let area = menu_hit(item, clip);
             let (face, h, d) = if enabled {
-                let area = menu_hit(item, clip);
                 m.register(area, action);
                 m.effect(Kind::Row, action, item)
             } else {
+                if area.bottom > area.top {
+                    m.register(area, Action::Do(Cmd::Block));
+                    if inside(area, m.cursor.0, m.cursor.1) {
+                        if let Some(tip) = disabled_tip {
+                            hovered_tip = Some((area, tip));
+                        }
+                    }
+                }
                 (item, 0., 0.)
             };
             let name = opt.map_or("最高可用", |idx| {
@@ -335,7 +359,7 @@ impl Scene {
             c,
             0.59,
         )?;
-        Ok(())
+        Ok(hovered_tip)
     }
 }
 

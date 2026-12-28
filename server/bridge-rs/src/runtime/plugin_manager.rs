@@ -32,6 +32,7 @@ pub struct SourceRuntimeEntry {
     pub icon_url: Option<String>,
     pub order: i32,
     pub overseas: bool,
+    pub allow_loopback_stream: bool,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
     pub profile: Option<Value>,

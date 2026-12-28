@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import type { TrackQualityOption } from '@coda-omni/core';
+import { getQualityDisplayName, type TrackQualityOption } from '@coda-omni/core';
 
 interface QualityPickerPopoverProps {
   badgeText: string;
@@ -11,6 +11,7 @@ interface QualityPickerPopoverProps {
   sourceName?: string;
   unavailable?: boolean;
   onSelect: (qualityId: string) => void;
+  onUnavailableSelect?: (option: TrackQualityOption) => void;
 }
 
 export const QualityPickerPopover: React.FC<QualityPickerPopoverProps> = ({
@@ -20,6 +21,7 @@ export const QualityPickerPopover: React.FC<QualityPickerPopoverProps> = ({
   sourceName,
   unavailable = false,
   onSelect,
+  onUnavailableSelect,
 }) => {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -73,26 +75,37 @@ export const QualityPickerPopover: React.FC<QualityPickerPopoverProps> = ({
           {qualities.map((opt) => {
             const canSelect = opt.available && opt.selectable !== false;
             const isSelected = normalizedActive === opt.id.trim();
+            const isAlac = opt.id.trim().toLowerCase() === 'alac';
+            const disabledTip = isAlac ? '暂不可用' : opt.reason?.trim() || '暂不可用';
+            const labelText =
+              opt.label && opt.label.trim().toLowerCase() !== opt.id.trim().toLowerCase()
+                ? opt.label
+                : getQualityDisplayName(opt.id);
             const tag = opt.badge || opt.detail || (opt.bitrateKbps ? `${opt.bitrateKbps}k` : '');
             return (
               <button
                 key={opt.id}
                 type="button"
-                disabled={!canSelect}
+                aria-disabled={!canSelect}
                 className={`np-quality-option ${isSelected ? 'active' : ''} ${!canSelect ? 'disabled' : ''}`}
                 aria-pressed={isSelected}
-                title={canSelect ? opt.detail || opt.label : opt.reason || '当前曲目暂不支持此档位'}
-                onClick={() => {
-                  if (!canSelect) return;
+                title={canSelect ? opt.detail || labelText : disabledTip}
+                data-tooltip={!canSelect ? disabledTip : undefined}
+                onClick={(e) => {
+                  if (!canSelect) {
+                    e.preventDefault();
+                    onUnavailableSelect?.(opt);
+                    return;
+                  }
                   setOpen(false);
                   onSelect(opt.id);
                 }}
               >
                 <span className="np-quality-option-left">
                   <span className="np-quality-dot" style={{ opacity: isSelected ? 1 : 0 }} aria-hidden="true" />
-                  <span>{opt.label}</span>
+                  <span>{labelText}</span>
                 </span>
-                <span className="np-quality-tag">{canSelect ? tag : opt.reason || '不可用'}</span>
+                <span className="np-quality-tag">{canSelect ? tag : disabledTip}</span>
               </button>
             );
           })}

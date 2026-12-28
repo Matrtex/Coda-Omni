@@ -128,13 +128,13 @@ impl<'a> PlaybackSession<'a> {
             .get("matchedSourceId")
             .and_then(Value::as_str)
             .unwrap_or(self.source);
-        let overseas = self
+        let (overseas, allow_loopback_host) = self
             .st
             .plugin_manager
             .get_source_runtime(provider_id)
-            .map(|rt| rt.overseas)
-            .unwrap_or(false);
-        attach_proxy_ticket(self.st, &mut audio, scope.clone(), overseas);
+            .map(|rt| (rt.overseas, rt.allow_loopback_stream))
+            .unwrap_or((false, false));
+        attach_proxy_ticket(self.st, &mut audio, scope.clone(), overseas, allow_loopback_host);
         let mut payload = json!({
             "status":if trial {"trial_only"} else {"playable"},
             "audio":audio,
@@ -156,7 +156,13 @@ impl<'a> PlaybackSession<'a> {
     }
 }
 
-fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value, scope: Scope, overseas: bool) {
+fn attach_proxy_ticket(
+    st: &BridgeState,
+    audio: &mut Value,
+    scope: Scope,
+    overseas: bool,
+    allow_loopback_host: bool,
+) {
     let Some(obj) = audio.as_object_mut() else {
         return;
     };
@@ -178,9 +184,11 @@ fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value, scope: Scope, overse
             }
         }
     }
+    let allow_loopback =
+        allow_loopback_host && crate::runtime::cookie_jar::is_controlled_loopback_stream_url(&url);
     let ticket = st
         .proxy_tickets
-        .issue_scoped_overseas(url, map, scope, overseas);
+        .issue_scoped_audio(url, map, scope, overseas, allow_loopback);
     obj.insert(
         "proxiedUrl".to_string(),
         Value::String(format!("/api/proxy/audio?ticket={ticket}")),

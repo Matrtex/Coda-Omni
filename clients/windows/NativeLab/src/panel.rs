@@ -2,6 +2,7 @@
 mod dialogs;
 mod platform_menu;
 mod popovers;
+mod quality_tooltip;
 mod sign_in;
 
 use crate::{
@@ -16,8 +17,10 @@ use crate::{
     widgets::*,
 };
 use dialogs::*;
-pub(crate) use popovers::{build_quality_rows, quality_source_name};
 use popovers::*;
+pub(crate) use quality_tooltip::{
+    build_quality_rows, disabled_quality_tooltip, draw_disabled_tooltip, quality_source_name,
+};
 use windows::core::Result;
 
 pub(crate) fn input_pill(w: f32, h: f32) -> Rect {
@@ -496,9 +499,10 @@ impl Scene {
         );
         p.clip(clip);
         let cursor = m.hotspots.len();
+        let mut hovered_tip: Option<(Rect, String)> = None;
         match panel {
             Sources => render_sources_body(p, m, r, light, &mut t, start)?,
-            Quality => render_quality_body(p, m, r, light, &mut t, start)?,
+            Quality => hovered_tip = render_quality_body(p, m, r, light, &mut t, start)?,
             Queue => render_queue_body(p, m, r, x, w, light, &mut t, start)?,
             Comments => render_comments_body(p, m, r, x, w, light, &mut t, start)?,
             Quit => render_quit_body(p, m, x, w, t, c, light)?,
@@ -521,6 +525,9 @@ impl Scene {
         m.shell.scroll_to = m.shell.scroll_to.min(m.shell.panel_limit);
         p.unclip();
         p.pop();
+        if let Some((anchor, tip)) = hovered_tip {
+            draw_disabled_tooltip(p, anchor, &tip, light, right, height)?;
+        }
         Ok(())
     }
 }

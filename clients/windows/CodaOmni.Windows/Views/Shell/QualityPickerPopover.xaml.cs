@@ -140,6 +140,9 @@ public partial class QualityPickerPopover : UserControl
         {
             var isSelected = string.Equals(opt.Id, currentQuality, StringComparison.Ordinal);
             var canClick = opt.Available && opt.Selectable;
+            var disabledTip = string.Equals(opt.Id, "alac", StringComparison.OrdinalIgnoreCase)
+                ? "暂不可用"
+                : (string.IsNullOrWhiteSpace(opt.Reason) ? "暂不可用" : opt.Reason);
             var btn = new Button
             {
                 Tag = opt.Id,
@@ -148,14 +151,14 @@ public partial class QualityPickerPopover : UserControl
                 Padding = new Thickness(10, 0, 10, 0),
                 IsEnabled = canClick,
                 Opacity = canClick ? 1.0 : 0.45,
-                ToolTip = string.IsNullOrWhiteSpace(opt.Reason) ? opt.Detail : opt.Reason,
+                ToolTip = canClick ? (string.IsNullOrWhiteSpace(opt.Reason) ? opt.Detail : opt.Reason) : disabledTip,
             };
             ToolTipService.SetShowOnDisabled(btn, true);
             btn.Click += OnOptionClick;
 
             var dock = new DockPanel { LastChildFill = true };
-            var rightText = !canClick && !string.IsNullOrWhiteSpace(opt.Reason)
-                ? opt.Reason
+            var rightText = !canClick
+                ? disabledTip
                 : (!string.IsNullOrWhiteSpace(opt.Badge) ? opt.Badge : opt.Detail);
             var sub = new TextBlock
             {

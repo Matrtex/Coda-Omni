@@ -121,6 +121,7 @@
 
 .np-quality-option.disabled,
 .np-quality-option:disabled {
+  position: relative;
   opacity: 0.42;
   cursor: not-allowed;
 }
@@ -128,6 +129,39 @@
 .np-quality-option.disabled:hover,
 .np-quality-option:disabled:hover {
   background: transparent;
+}
+
+.np-quality-option.disabled[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 4px);
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(20, 21, 28, 0.96);
+  border: 0.75px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+  z-index: 4;
+}
+
+.np-quality-option.disabled[data-tooltip]:first-of-type::after {
+  top: calc(100% + 4px);
+  bottom: auto;
+  transform: translateY(-3px);
+}
+
+.np-quality-option.disabled[data-tooltip]:hover::after,
+.np-quality-option.disabled[data-tooltip]:focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .np-quality-option-left {

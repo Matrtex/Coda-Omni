@@ -93,6 +93,39 @@ pub fn is_safe_external_url(raw: &str) -> bool {
     }
 }
 
+/// 校验插件清单 hosts 是否显式声明本机回环 IP `127.0.0.1`（不接受 `*` 通配符或域名）。
+pub fn hosts_allow_loopback_ip(hosts: &[String]) -> bool {
+    hosts.iter().any(|h| h.trim() == "127.0.0.1")
+}
+
+/// 校验目标 URL 是否为受控的本机 127.0.0.1 音频流地址（仅允许显式端口与非桥接自身代理路径）。
+pub fn is_controlled_loopback_stream_url(raw: &str) -> bool {
+    let Ok(u) = Url::parse(raw) else {
+        return false;
+    };
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return false;
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        return false;
+    }
+    let Some(Host::Ipv4(v4)) = u.host() else {
+        return false;
+    };
+    if v4 != std::net::Ipv4Addr::LOCALHOST {
+        return false;
+    }
+    if u.port().is_none_or(|p| p == 0) {
+        return false;
+    }
+    !u.path().starts_with("/api/proxy/")
+}
+
+/// 校验插件音频地址安全性：默认仅放行公网外链，仅在插件显式声明 127.0.0.1 时放行受控本机流。
+pub fn is_safe_plugin_audio_url(raw: &str, allow_loopback_host: bool) -> bool {
+    is_safe_external_url(raw) || (allow_loopback_host && is_controlled_loopback_stream_url(raw))
+}
+
 /// 为外链 HTTP 客户端构造防 SSRF 的逐跳重定向策略，拒绝任意 3xx 跳转至内网/环回/元数据地址。
 pub fn safe_external_redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {

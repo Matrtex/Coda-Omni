@@ -70,12 +70,13 @@ fn classify_probe_headers(headers: &reqwest::header::HeaderMap, target_duration_
     AudioProbeStatus::Valid
 }
 
-/// 轻量校验远端音频流：支持海外代理，并在 HEAD 返回 403/405 时改用 Range 0-1 探测，避免误杀仅允许 GET 的签名 CDN。
+/// 轻量校验远端音频流：支持海外代理与声明 127.0.0.1 的受控本机流，并在 HEAD 返回 403/405 时改用 Range 0-1 探测。
 async fn probe_audio_stream_validity(
     st: &BridgeState,
     audio: &Value,
     target_duration_ms: i64,
     overseas: bool,
+    allow_loopback: bool,
 ) -> AudioProbeStatus {
     if is_trial_audio(audio) {
         return AudioProbeStatus::TrialClip;
@@ -87,7 +88,7 @@ async fn probe_audio_stream_validity(
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
         return AudioProbeStatus::Valid;
     }
-    if !crate::runtime::cookie_jar::is_safe_external_url(url) {
+    if !crate::runtime::cookie_jar::is_safe_plugin_audio_url(url, allow_loopback) {
         return AudioProbeStatus::Unusable;
     }
     if lower.contains(".example.")
@@ -112,9 +113,7 @@ async fn probe_audio_stream_validity(
         }
         req
     };
-    let Ok(resp) = apply_headers(client.head(url)).send().await else {
-        return AudioProbeStatus::Valid;
-    };
+    let Ok(resp) = apply_headers(client.head(url)).send().await else { return AudioProbeStatus::Valid; };
     let code = resp.status().as_u16();
     if matches!(code, 404 | 410) {
         return AudioProbeStatus::Unusable;
@@ -257,7 +256,7 @@ async fn resolve_from_single_plugin(
                         }
                         obj.entry("resolvedBy").or_insert_with(|| Value::String(rt.name.clone()));
                     }
-                    match probe_audio_stream_validity(st, &audio, effective_dur, rt.overseas).await {
+                    match probe_audio_stream_validity(st, &audio, effective_dur, rt.overseas, rt.allow_loopback_stream).await {
                         AudioProbeStatus::Unusable if best_available => continue,
                         AudioProbeStatus::Unusable => {
                             return Err(("unavailable", format!("{} 返回的音频流无效或受版权限制", rt.name)));

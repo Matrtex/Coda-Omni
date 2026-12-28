@@ -231,6 +231,7 @@ impl PluginSlot {
                     icon_url: icon_url.clone(),
                     order,
                     overseas: parsed.overseas,
+                    allow_loopback_stream: crate::runtime::cookie_jar::hosts_allow_loopback_ip(&parsed.hosts),
                     capabilities: source.capabilities.clone(),
                     foreign_songs: source.foreign_songs,
                     profile: profile.clone(),
