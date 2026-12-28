@@ -363,11 +363,12 @@ impl PluginManager {
         let target_dir = self.plugins_dir.join(&parsed.id);
         write_entries_to_dir(&entries, prefix, &target_dir)?;
 
+        let pkg_sha = crate::runtime::native_addon::compute_disk_package_sha256(&target_dir)?;
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&target_dir, &parsed.permissions, &parsed.native_addons).ok().flatten();
-        let approval = self.keep_native_approval(&parsed.id, &sha256, binary_sha.as_deref());
+        let approval = self.keep_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(), sha256, directory: target_dir.to_string_lossy().into_owned(),
+            installed_at: now_ms(), sha256: pkg_sha, directory: target_dir.to_string_lossy().into_owned(),
             is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval,
         };
         if let Ok(mut meta) = self.meta.write() {
@@ -427,7 +428,7 @@ impl PluginManager {
         let raw_bytes = fs::read(&manifest_path).map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
         let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 格式无效".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
-        let dir_sha = sha256_hex(&raw_bytes);
+        let dir_sha = crate::runtime::native_addon::compute_disk_package_sha256(&resolved)?;
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
         let approval = self.keep_native_approval(&parsed.id, &dir_sha, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {

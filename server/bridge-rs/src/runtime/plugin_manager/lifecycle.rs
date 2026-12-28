@@ -310,8 +310,14 @@ impl PluginManager {
             return Err("插件 ID 与注册表不一致".into());
         }
         let has_native_addon = !parsed.native_addons.is_empty();
+        let dir_path = Path::new(&entry.directory);
+        let disk_package_sha =
+            crate::runtime::native_addon::compute_disk_package_sha256(dir_path).ok();
+        let package_hash_matches = disk_package_sha
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&entry.sha256));
         let verified_binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(
-            Path::new(&entry.directory),
+            dir_path,
             &parsed.permissions,
             &parsed.native_addons,
         )
@@ -320,7 +326,7 @@ impl PluginManager {
         let valid_approval = entry
             .native_addon_approval
             .as_ref()
-            .filter(|_| entry.native_addon_approved)
+            .filter(|_| entry.native_addon_approved && package_hash_matches)
             .filter(|rec| {
                 verified_binary_sha.as_deref().is_some_and(|bin_sha| {
                     rec.plugin_id == parsed.id
@@ -329,21 +335,12 @@ impl PluginManager {
                 })
             })
             .cloned();
-        if let Ok(mut map) = self.native_addon_approvals.write() {
-            if let Some(ref rec) = valid_approval {
+        if let Some(ref rec) = valid_approval {
+            if let Ok(mut map) = self.native_addon_approvals.write() {
                 map.insert(entry.id.clone(), rec.clone());
-            } else {
-                map.remove(&entry.id);
             }
-        }
-        if entry.native_addon_approved && valid_approval.is_none() {
-            if let Ok(mut meta) = self.meta.write() {
-                if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == entry.id) {
-                    item.native_addon_approved = false;
-                    item.native_addon_approval = None;
-                }
-            }
-            self.save_registry();
+        } else {
+            self.revoke_native_approval(&entry.id, entry.native_addon_approved || entry.native_addon_approval.is_some());
         }
         let approved_now = valid_approval.is_some();
         let record = InstalledPluginRecord {
@@ -447,7 +444,36 @@ impl PluginManager {
         kept
     }
 
-    /// 显式开启或撤销指定插件的原生动态库（native-addon）执行授权并立即同步至运行时与持久化注册表。
+    /// 原子清除指定插件的内存授权映射、持久化注册表授权字段及加载态记录，确保任何校验失配 fail-closed。
+    fn revoke_native_approval(&self, plugin_id: &str, persist: bool) {
+        if let Ok(mut map) = self.native_addon_approvals.write() {
+            map.remove(plugin_id);
+        }
+        if persist {
+            let mut changed = false;
+            if let Ok(mut meta) = self.meta.write() {
+                if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
+                    if item.native_addon_approved || item.native_addon_approval.is_some() {
+                        item.native_addon_approved = false;
+                        item.native_addon_approval = None;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                self.save_registry();
+            }
+        }
+        if let Ok(mut recs) = self.records.write() {
+            if let Some(rec) = recs.get_mut(plugin_id) {
+                if rec.has_native_addon {
+                    rec.native_addon_approved = Some(false);
+                }
+            }
+        }
+    }
+
+    /// 显式开启或撤销指定插件的原生动态库（native-addon）执行授权，严格核验当前磁盘包哈希与原生二进制哈希。
     pub fn set_native_addon_approved(
         &self,
         id_or_source: &str,
@@ -468,11 +494,28 @@ impl PluginManager {
 
         let approval_record = if approved {
             let dir = PathBuf::from(&entry.directory);
-            let raw_manifest = fs::read(dir.join("plugin.json"))
-                .map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
+            let disk_pkg_sha = match crate::runtime::native_addon::compute_disk_package_sha256(&dir) {
+                Ok(sha) => sha,
+                Err(e) => {
+                    self.revoke_native_approval(&plugin_id, true);
+                    return Err(format!("计算磁盘插件包摘要失败，拒绝授权: {e}"));
+                }
+            };
+            if !disk_pkg_sha.eq_ignore_ascii_case(&entry.sha256) {
+                self.revoke_native_approval(&plugin_id, true);
+                return Err("磁盘插件包内容与已安装摘要不匹配，已清除授权并拒绝启用".to_string());
+            }
+            let raw_manifest = fs::read(dir.join("plugin.json")).map_err(|e| {
+                self.revoke_native_approval(&plugin_id, true);
+                format!("读取 plugin.json 失败: {e}")
+            })?;
             let parsed = parse_and_validate_manifest(
-                serde_json::from_slice(&raw_manifest).map_err(|_| "plugin.json 解析失败")?,
-            )?;
+                serde_json::from_slice(&raw_manifest).map_err(|_| {
+                    self.revoke_native_approval(&plugin_id, true);
+                    "plugin.json 解析失败".to_string()
+                })?,
+            )
+            .inspect_err(|_| self.revoke_native_approval(&plugin_id, true))?;
             let bin_sha = match crate::runtime::native_addon::compute_verified_addon_sha256(
                 &dir,
                 &parsed.permissions,
@@ -480,18 +523,17 @@ impl PluginManager {
             ) {
                 Ok(Some(sha)) => sha,
                 Ok(None) => {
+                    self.revoke_native_approval(&plugin_id, true);
                     return Err("当前平台未声明可授权的原生扩展二进制模块".to_string());
                 }
                 Err(e) => {
-                    if let Ok(mut map) = self.native_addon_approvals.write() {
-                        map.remove(&plugin_id);
-                    }
+                    self.revoke_native_approval(&plugin_id, true);
                     return Err(format!("原生扩展校验失败，拒绝授权: {e}"));
                 }
             };
             Some(NativeAddonApproval {
                 plugin_id: plugin_id.clone(),
-                package_sha256: entry.sha256.clone(),
+                package_sha256: disk_pkg_sha,
                 native_binary_sha256: bin_sha,
             })
         } else {

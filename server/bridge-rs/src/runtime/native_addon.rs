@@ -143,6 +143,55 @@ fn verify_addon_file_and_hash(
     Ok((canon_addon, actual_sha))
 }
 
+/// 按确定性相对路径顺序实算磁盘插件目录完整包内容（含 plugin.json、脚本与原生二进制）的 SHA-256；遇符号链接即 fail-closed。
+pub fn compute_disk_package_sha256(plugin_dir: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+
+    let canon_root =
+        fs::canonicalize(plugin_dir).map_err(|e| format!("插件目录不可访问: {e}"))?;
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let mut stack: Vec<(String, PathBuf)> = vec![(String::new(), canon_root.clone())];
+    while let Some((prefix, cur_dir)) = stack.pop() {
+        let entries = fs::read_dir(&cur_dir).map_err(|e| format!("遍历插件目录失败: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("读取插件目录项失败: {e}"))?;
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("读取插件文件元数据失败: {e}"))?;
+            if meta.file_type().is_symlink() {
+                return Err(format!("插件目录包含禁止的符号链接: {}", path.display()));
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            };
+            if meta.is_dir() {
+                stack.push((rel, path));
+            } else if meta.is_file() {
+                let canon_file = fs::canonicalize(&path)
+                    .map_err(|e| format!("解析插件文件路径失败: {e}"))?;
+                if !canon_file.starts_with(&canon_root) {
+                    return Err(format!("插件文件路径越界: {rel}"));
+                }
+                files.push((rel, canon_file));
+            }
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hasher = Sha256::new();
+    for (rel, path) in files {
+        let bytes = fs::read(&path).map_err(|e| format!("读取插件文件失败 ({rel}): {e}"))?;
+        hasher.update(rel.as_bytes());
+        hasher.update([0u8]);
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+        hasher.update([0xffu8]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
 /// 实算并校验当前平台原生动态库二进制的 SHA-256，供安装、重启加载与授权绑定原子核验使用。
 pub fn compute_verified_addon_sha256(
     plugin_dir: &Path,
