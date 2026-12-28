@@ -4,7 +4,7 @@ use crate::desktop::contrast::Surface;
 
 impl Bitmap {
     // 调用方已在本线程完成 GdiFlush，顶向下的 32 位 DIB 每行恰为 width 个像素。
-    pub(super) unsafe fn pixel(&self, x: i32, y: i32) -> Option<u32> {
+    pub(in crate::desktop) unsafe fn pixel(&self, x: i32, y: i32) -> Option<u32> {
         if self.bits.is_null() || !(0..self.width).contains(&x) || !(0..self.height).contains(&y) {
             return None;
         }

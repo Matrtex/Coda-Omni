@@ -9,6 +9,21 @@ use windows::Win32::{
     UI::{Accessibility::*, WindowsAndMessaging::*},
 };
 
+pub(super) trait ContrastSurface {
+    fn sample_surface(&self, bounds: RECT, pos: POINT) -> Option<[Surface; 2]>;
+    fn apply_ink(&mut self, ink: [Ink; 2]) -> bool;
+}
+
+impl ContrastSurface for Canvas {
+    fn sample_surface(&self, bounds: RECT, pos: POINT) -> Option<[Surface; 2]> {
+        self.sample(bounds, pos)
+    }
+
+    fn apply_ink(&mut self, ink: [Ink; 2]) -> bool {
+        self.set_ink(ink)
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -295,9 +310,9 @@ impl Adaptive {
         self.covered = true;
     }
 
-    pub fn update(
+    pub fn update<S: ContrastSurface>(
         &mut self,
-        canvas: &mut Canvas,
+        canvas: &mut S,
         bounds: RECT,
         pos: POINT,
         frame: &Frame,
@@ -315,7 +330,7 @@ impl Adaptive {
             self.schedule.pending = true;
         } else if self.schedule.due(now, event) {
             self.animate = animations();
-            if let Some(sample) = canvas.sample(bounds, pos) {
+            if let Some(sample) = canvas.sample_surface(bounds, pos) {
                 // 同步取样不排队。读回期间前台又改变则丢弃，下一次只读取最新位置。
                 if unsafe { GetForegroundWindow() } == foreground {
                     self.surface = sample;
@@ -347,7 +362,7 @@ impl Adaptive {
             IDLE_MS
         };
         (
-            canvas.set_ink(self.fade.shown),
+            canvas.apply_ink(self.fade.shown),
             if interval == 0 {
                 wake
             } else {

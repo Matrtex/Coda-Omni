@@ -12,7 +12,7 @@ use crate::{
     paint::{inside, Rect},
 };
 use std::{collections::HashMap, path::PathBuf};
-pub use prefs::Prefs;
+pub use prefs::{DesktopLyricsStyle, Prefs};
 pub use tween::{Marquee, Tween};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -92,6 +92,7 @@ pub enum Cmd {
     Tray,
     Pin,
     Desktop,
+    DesktopStyle(prefs::DesktopLyricsStyle),
     Minimize,
     Maximize,
     Close,

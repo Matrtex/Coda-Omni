@@ -26,6 +26,8 @@ fn settings_copy_avoids_legacy_hot_terms_and_covers_all_modes() {
     assert!(animation_fps_desc(AnimationFps::Fps60).contains("60 Hz"));
     assert!(animation_fps_desc(AnimationFps::Fps120).contains("120 Hz"));
     assert!(animation_fps_desc(AnimationFps::Native).contains("240 Hz"));
+    assert!(desktop_style_desc(crate::shell::DesktopLyricsStyle::Classic).contains("居中"));
+    assert!(desktop_style_desc(crate::shell::DesktopLyricsStyle::LeftFisheye).contains("圆柱透视"));
 
     let samples = [
         update_status_text("", "0.1.18"),

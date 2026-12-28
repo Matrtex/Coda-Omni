@@ -13,6 +13,7 @@ use windows::Win32::{
 
 pub(super) const CENTERS: [f32; 5] = [-58.5, -31.5, -4.5, 32.5, 58.5];
 pub(super) const UNLOCK_CMD: u8 = 7;
+pub(super) const TOGGLE_STYLE_CMD: u8 = 8;
 pub(super) const LOCKED_DWELL_MS: u64 = 400;
 pub(super) const SINGLE_HEIGHT: f32 = 98.;
 pub(super) const DOUBLE_HEIGHT: f32 = 124.;

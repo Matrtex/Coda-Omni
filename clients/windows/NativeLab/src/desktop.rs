@@ -1,21 +1,25 @@
 // 独立透明桌面歌词窗，跟随当前时间轴和主题，支持多屏拖动、迷你工具栏与锁定穿透。
 
 mod contrast;
+mod fisheye;
 mod layout;
 mod render;
 
-use crate::model::{Action, Model};
+use crate::{
+    model::{Action, Model},
+    shell::{Cmd, DesktopLyricsStyle},
+};
 use layout::{
     anchor_from_rect, button, clamp, clamp_anchor_to_work, current_line, hover_button,
     hover_from_cursor, locked_timer_interval_ms, monitor_work_and_dpi, next_progress, pt_in_rect,
-    quantize_hover, quantize_progress, resolve_anchor, timer_interval_ms, LockedDwell, UNLOCK_CMD,
+    quantize_hover, quantize_progress, timer_interval_ms, LockedDwell, TOGGLE_STYLE_CMD,
+    UNLOCK_CMD,
 };
 #[cfg(test)]
-use layout::{button_at, current, follow, unlock_button_at, CENTERS, LOCKED_DWELL_MS};
+use layout::{button_at, current, follow, resolve_anchor, unlock_button_at, CENTERS, LOCKED_DWELL_MS};
 use render::{Canvas, Frame};
 use std::{
     cell::Cell,
-    fs,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -125,6 +129,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             state.hover_btn = 0;
             state.tracking = false;
         }
+        WM_RBUTTONUP if !state.locked_mode => state.command = TOGGLE_STYLE_CMD,
         WM_DPICHANGED | WM_DISPLAYCHANGE => state.display_changed = true,
         WM_CLOSE => state.command = 5,
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -204,6 +209,10 @@ impl Desktop {
                 self.set_locked(false);
                 m.shell.notice("桌面歌词已解锁");
             }
+            TOGGLE_STYLE_CMD => {
+                let next = m.shell.prefs.desktop_style.toggle();
+                m.command(Cmd::DesktopStyle(next));
+            }
             _ => {}
         }
         if let Some(w) = self.window.as_mut() {
@@ -222,7 +231,9 @@ impl Desktop {
 
 struct Overlay {
     hwnd: HWND,
+    style: DesktopLyricsStyle,
     canvas: Option<Canvas>,
+    fisheye: fisheye::FisheyeRuntime,
     contrast: contrast::Adaptive,
     placement: layout::Placement,
     file: Option<PathBuf>,
@@ -244,20 +255,9 @@ struct Overlay {
 
 impl Overlay {
     fn open(file: Option<PathBuf>) -> Result<Self> {
-        let saved = file
-            .as_ref()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|v| serde_json::from_slice::<(i32, i32)>(&v).ok());
-        let (primary_work, primary_dpi) = monitor_work_and_dpi(POINT::default());
-        let safe = saved.map_or(
-            POINT {
-                x: (primary_work.left + primary_work.right) / 2,
-                y: primary_work.bottom - 132 * primary_dpi as i32 / 96,
-            },
-            |(x, y)| POINT { x, y },
-        );
-        let (work, dpi) = monitor_work_and_dpi(safe);
-        let anchor = resolve_anchor(saved, work, dpi);
+        let style = DesktopLyricsStyle::Classic;
+        let anchor = fisheye::load_anchor(file.as_deref(), style);
+        let (work, dpi) = monitor_work_and_dpi(anchor);
         let init_size = SIZE {
             cx: (232 * dpi as i32) / 96,
             cy: (98 * dpi as i32) / 96,
@@ -300,7 +300,9 @@ impl Overlay {
         INPUT.set(Gesture::default());
         Ok(Self {
             hwnd,
+            style,
             canvas: None,
+            fisheye: fisheye::FisheyeRuntime::default(),
             contrast: contrast::Adaptive::new(),
             placement: layout::Placement::default(),
             file,
@@ -381,9 +383,9 @@ impl Overlay {
             return;
         }
         self.anchor = next;
-        if let Some(file) = &self.file {
+        if let Some(file) = fisheye::anchor_path(self.file.as_deref(), self.style) {
             if let Ok(bytes) = serde_json::to_vec(&(self.anchor.x, self.anchor.y)) {
-                crate::async_save::save_atomic(file.clone(), bytes);
+                crate::async_save::save_atomic(file, bytes);
             }
         }
     }
@@ -450,11 +452,15 @@ impl Overlay {
         if moved {
             self.save_anchor(bounds);
         }
+        self.sync_style(m.shell.prefs.desktop_style);
         let (hover_moving, over_unlock) = self.pointer(locked, down, bounds);
         let active_lyrics = m.playing() && !m.lines().is_empty();
         if down == 6 {
             self.set_timer(timer_interval_ms(hover_moving, active_lyrics, 0.5, 0.5));
             return Ok(());
+        }
+        if self.style == DesktopLyricsStyle::LeftFisheye {
+            return self.update_fisheye(m, locked, down, hover_btn, moved, display_changed, bounds, hover_moving, over_unlock);
         }
         let (work, mon_dpi) = monitor_work_and_dpi(self.anchor);
         let dpi = mon_dpi.max(96);
@@ -564,12 +570,7 @@ impl Overlay {
         if reset || display_changed {
             unsafe {
                 let _ = SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
+                    self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
             }

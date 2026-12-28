@@ -29,25 +29,25 @@ const TRANSLATION_Y: f32 = 96.;
 #[cfg(test)]
 mod tests;
 
-fn point(x: f32, y: f32) -> Vector2 {
+pub(super) fn point(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
-fn color(argb: u32, opacity: f32) -> D2D1_COLOR_F {
+pub(super) fn color(argb: u32, opacity: f32) -> D2D1_COLOR_F {
     rgba(argb & 0xFFFFFF, opacity * ((argb >> 24) as f32 / 255.))
 }
 
-struct Bitmap {
-    dc: HDC,
-    bitmap: HBITMAP,
+pub(super) struct Bitmap {
+    pub(super) dc: HDC,
+    pub(super) bitmap: HBITMAP,
     old: HGDIOBJ,
-    bits: *const u32,
-    width: i32,
-    height: i32,
+    pub(super) bits: *const u32,
+    pub(super) width: i32,
+    pub(super) height: i32,
 }
 
 impl Bitmap {
-    fn new(w: i32, h: i32) -> Result<Self> {
+    pub(super) fn new(w: i32, h: i32) -> Result<Self> {
         unsafe {
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -156,6 +156,116 @@ const UNLOCK_ICON_PATH: &str = concat!(
     "V 18.2 H 12.8 V 16.6 C 13.3,16.3 13.6,15.8 13.6,15.2 C 13.6,14.3 12.9,13.6 12,13.6 Z"
 );
 
+pub(super) fn create_toolbar_icons(d2d: &ID2D1Factory) -> Result<Vec<(ID2D1PathGeometry, f32)>> {
+    let mut icons: Vec<(ID2D1PathGeometry, f32)> = [
+        ("prev", 13.),
+        ("play", 14.5),
+        ("next", 13.),
+        ("lock", 12.),
+        ("close", 11.),
+        ("pause", 14.5),
+    ]
+    .iter()
+    .map(|&(key, size)| {
+        let d = glyphs::ICONS
+            .iter()
+            .find(|(k, _)| *k == key)
+            .ok_or_else(Error::empty)?
+            .1;
+        Ok((glyphs::path(d2d, d)?, size))
+    })
+    .collect::<Result<_>>()?;
+    icons.push((glyphs::path(d2d, UNLOCK_ICON_PATH)?, 13.5));
+    Ok(icons)
+}
+
+pub(super) fn draw_toolbar_chrome(
+    t: &ID2D1DCRenderTarget,
+    contours: &crate::paint::Contours,
+    icons: &[(ID2D1PathGeometry, f32)],
+    width: f32,
+    height: f32,
+    f: &Frame,
+) -> Result<()> {
+    let h = f.hover;
+    let pill = |x, y, w, h, r| contours.get(crate::paint::rect(x, y, w, h), r);
+    let solid = |argb: u32, alpha: f32| unsafe {
+        t.CreateSolidColorBrush(&color(argb, alpha), None)
+    };
+    unsafe {
+        // 锁定态悬停驻留：仅在顶部居中呈现一枚轻量圆形解锁图标，不铺设整窗底板。
+        if f.unlock_alpha > 0.001 {
+            let ua = f.unlock_alpha.clamp(0., 1.);
+            let cx = width * 0.5;
+            let cy = 22.;
+            let btn = pill(cx - 14., cy - 14., 28., 28., 14.)?;
+            let bg = if f.unlock_press {
+                0xd810141e
+            } else if f.unlock_hover {
+                0xc8141824
+            } else {
+                0xa612151e
+            };
+            t.FillGeometry(&btn, &solid(bg, ua)?, None);
+            t.DrawGeometry(&btn, &solid(0x34ffffff, ua)?, 0.85, None);
+            let (icon, size) = &icons[6];
+            let pen = solid(0xffffffff, 0.96 * ua)?;
+            let mut prior = windows_numerics::Matrix3x2::default();
+            t.GetTransform(&mut prior);
+            t.SetTransform(&(transform(*size / 24., cx - *size * 0.5, cy - *size * 0.5) * prior));
+            t.FillGeometry(icon, &pen, None);
+            t.SetTransform(&prior);
+            return Ok(());
+        }
+        let outer = pill(4., 2., width - 8., height - 4., 16.)?;
+        // 极低透明度仅保留未锁定时歌词区域鼠标命中，锁定时由窗口样式真正穿透。
+        t.FillGeometry(&outer, &solid(0x01000000, 1.)?, None);
+        if h < 0.001 {
+            return Ok(());
+        }
+        // 网易云风格一体化柔雾深色悬停底板：移除嵌套双层外框，内嵌集成顶栏按钮与柔和圆底反馈。
+        let backdrop = plate(f.light);
+        t.FillGeometry(&outer, &solid(backdrop, h)?, None);
+        t.DrawGeometry(&outer, &solid(0x1cffffff, h)?, 0.75, None);
+        let pen = solid(0xffffffff, 0.92 * h)?;
+        for (i, &dx) in super::layout::CENTERS.iter().enumerate() {
+            let idx = if i == 1 && f.playing { 5 } else { i };
+            let (icon, size) = &icons[idx];
+            let mid = width * 0.5 + dx;
+            let btn = (i + 1) as u8;
+            let radius = if i == 1 { 13. } else { 12. };
+            if f.pressed == btn {
+                t.FillGeometry(
+                    &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
+                    &solid(0x3affffff, h)?,
+                    None,
+                );
+            } else if f.hovered == btn {
+                t.FillGeometry(
+                    &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
+                    &solid(0x22ffffff, h)?,
+                    None,
+                );
+            }
+            let mut prior = windows_numerics::Matrix3x2::default();
+            t.GetTransform(&mut prior);
+            let offset = transform(*size / 24., mid - *size * 0.5, 22. - *size * 0.5);
+            t.SetTransform(&(offset * prior));
+            t.FillGeometry(icon, &pen, None);
+            t.SetTransform(&prior);
+        }
+        let sep_x = width * 0.5 + 14.0;
+        t.DrawLine(
+            point(sep_x, 15.5),
+            point(sep_x, 28.5),
+            &solid(0xffffffff, 0.16 * h)?,
+            1.,
+            None,
+        );
+    }
+    Ok(())
+}
+
 pub(super) struct Frame {
     pub progress: f32,
     pub hover: f32,
@@ -205,25 +315,7 @@ impl Canvas {
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let scale = dpi as f32 / 96.;
             let buffer = Bitmap::new((limit * scale).ceil() as i32, (DOUBLE_HEIGHT * scale).ceil() as i32)?;
-            let mut icons: Vec<(ID2D1PathGeometry, f32)> = [
-                ("prev", 13.),
-                ("play", 14.5),
-                ("next", 13.),
-                ("lock", 12.),
-                ("close", 11.),
-                ("pause", 14.5),
-            ]
-            .iter()
-            .map(|&(key, size)| {
-                let d = glyphs::ICONS
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .ok_or_else(Error::empty)?
-                    .1;
-                Ok((glyphs::path(&d2d, d)?, size))
-            })
-            .collect::<Result<_>>()?;
-            icons.push((glyphs::path(&d2d, UNLOCK_ICON_PATH)?, 13.5));
+            let icons = create_toolbar_icons(&d2d)?;
             Ok(Self {
                 contours: crate::paint::Contours::new(d2d),
                 primary: label(&factory, "", PRIMARY_SIZE, limit)?,
@@ -323,81 +415,7 @@ impl Canvas {
     }
 
     fn toolbar(&self, f: &Frame) -> Result<()> {
-        let h = f.hover;
-        let t = &self.target;
-        let pill = |x, y, w, h, r| self.contours.get(crate::paint::rect(x, y, w, h), r);
-        unsafe {
-            // 锁定态悬停驻留：仅在顶部居中呈现一枚轻量圆形解锁图标，不铺设整窗底板。
-            if f.unlock_alpha > 0.001 {
-                let ua = f.unlock_alpha.clamp(0., 1.);
-                let cx = self.width * 0.5;
-                let cy = 22.;
-                let btn = pill(cx - 14., cy - 14., 28., 28., 14.)?;
-                let bg = if f.unlock_press {
-                    0xd810141e
-                } else if f.unlock_hover {
-                    0xc8141824
-                } else {
-                    0xa612151e
-                };
-                t.FillGeometry(&btn, &self.solid(bg, ua)?, None);
-                t.DrawGeometry(&btn, &self.solid(0x34ffffff, ua)?, 0.85, None);
-                let (icon, size) = &self.icons[6];
-                let pen = self.solid(0xffffffff, 0.96 * ua)?;
-                let mut prior = windows_numerics::Matrix3x2::default();
-                t.GetTransform(&mut prior);
-                t.SetTransform(&(transform(*size / 24., cx - *size * 0.5, cy - *size * 0.5) * prior));
-                t.FillGeometry(icon, &pen, None);
-                t.SetTransform(&prior);
-                return Ok(());
-            }
-            let outer = pill(4., 2., self.width - 8., self.height - 4., 16.)?;
-            // 极低透明度仅保留未锁定时歌词区域鼠标命中，锁定时由窗口样式真正穿透。
-            t.FillGeometry(&outer, &self.solid(0x01000000, 1.)?, None);
-            if h < 0.001 {
-                return Ok(());
-            }
-            // 网易云风格一体化柔雾深色悬停底板：移除嵌套双层外框，内嵌集成顶栏按钮与柔和圆底反馈。
-            let backdrop = plate(f.light);
-            t.FillGeometry(&outer, &self.solid(backdrop, h)?, None);
-            t.DrawGeometry(&outer, &self.solid(0x1cffffff, h)?, 0.75, None);
-            let pen = self.solid(0xffffffff, 0.92 * h)?;
-            for (i, &dx) in super::layout::CENTERS.iter().enumerate() {
-                let idx = if i == 1 && f.playing { 5 } else { i };
-                let (icon, size) = &self.icons[idx];
-                let mid = self.width * 0.5 + dx;
-                let btn = (i + 1) as u8;
-                let radius = if i == 1 { 13. } else { 12. };
-                if f.pressed == btn {
-                    t.FillGeometry(
-                        &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
-                        &self.solid(0x3affffff, h)?,
-                        None,
-                    );
-                } else if f.hovered == btn {
-                    t.FillGeometry(
-                        &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
-                        &self.solid(0x22ffffff, h)?,
-                        None,
-                    );
-                }
-                let mut prior = windows_numerics::Matrix3x2::default();
-                t.GetTransform(&mut prior);
-                let offset = transform(*size / 24., mid - *size * 0.5, 22. - *size * 0.5);
-                t.SetTransform(&(offset * prior));
-                t.FillGeometry(icon, &pen, None);
-                t.SetTransform(&prior);
-            }
-            let sep_x = self.width * 0.5 + 14.0;
-            t.DrawLine(
-                point(sep_x, 15.5),
-                point(sep_x, 28.5),
-                &self.solid(0xffffffff, 0.16 * h)?,
-                1.,
-                None,
-            );
-        }
-        Ok(())
+        draw_toolbar_chrome(&self.target, &self.contours, &self.icons, self.width, self.height, f)
     }
 
     pub fn set_ink(&mut self, ink: [Ink; 2]) -> bool {

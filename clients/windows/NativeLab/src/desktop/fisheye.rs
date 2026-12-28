@@ -1,0 +1,447 @@
+// 左侧鱼眼桌面歌词状态同步器：缓存分词结果、驱动切行弹性弹簧与计算可见窗快照。
+
+pub mod geometry;
+mod lexicon;
+pub mod render;
+pub mod segment;
+pub mod timeline;
+
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    desktop::{
+        layout::{
+            clamp, clamp_anchor_to_work, locked_timer_interval_ms, monitor_work_and_dpi,
+            next_progress, quantize_hover, quantize_progress, timer_interval_ms, UNLOCK_CMD,
+        },
+        render::Frame,
+        Overlay,
+    },
+    media::VerbatimSpan,
+    model::{LyricsState, Model},
+    shell::DesktopLyricsStyle,
+};
+use geometry::{
+    default_fisheye_anchor, quantize_pop, quantize_scroll, window_dimensions, Spring,
+    ACTIVE_REST_SCALE,
+};
+use render::FisheyeCanvas;
+use segment::MAX_DISPLAY_UNITS;
+use timeline::{active_segment_index, build_segments, Segment};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use windows::{
+    core::{Error, Result},
+    Win32::{
+        Foundation::{POINT, RECT, SIZE},
+        UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+        },
+    },
+};
+
+pub(super) fn anchor_path(classic_file: Option<&Path>, style: DesktopLyricsStyle) -> Option<PathBuf> {
+    let base = classic_file?;
+    match style {
+        DesktopLyricsStyle::Classic => Some(base.to_path_buf()),
+        DesktopLyricsStyle::LeftFisheye => Some(base.with_file_name("desktop-fisheye.json")),
+    }
+}
+
+pub(super) fn load_anchor(classic_file: Option<&Path>, style: DesktopLyricsStyle) -> POINT {
+    let saved = anchor_path(classic_file, style)
+        .and_then(|p| fs::read(p).ok())
+        .and_then(|v| serde_json::from_slice::<(i32, i32)>(&v).ok());
+    let (primary_work, primary_dpi) = monitor_work_and_dpi(POINT::default());
+    match style {
+        DesktopLyricsStyle::Classic => {
+            let safe = saved.map_or(
+                POINT {
+                    x: (primary_work.left + primary_work.right) / 2,
+                    y: primary_work.bottom - 132 * primary_dpi as i32 / 96,
+                },
+                |(x, y)| POINT { x, y },
+            );
+            let (work, dpi) = monitor_work_and_dpi(safe);
+            crate::desktop::layout::resolve_anchor(saved, work, dpi)
+        }
+        DesktopLyricsStyle::LeftFisheye => {
+            let (_, _, init_size) = window_dimensions(primary_work, primary_dpi);
+            let fallback = default_fisheye_anchor(primary_work, primary_dpi, init_size);
+            let safe = saved.map_or(fallback, |(x, y)| POINT { x, y });
+            let (work, dpi) = monitor_work_and_dpi(safe);
+            let (_, _, size) = window_dimensions(work, dpi);
+            clamp_anchor_to_work(safe, size, work, dpi)
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct FisheyeRuntime {
+    pub(super) state: FisheyeState,
+    pub(super) canvas: Option<FisheyeCanvas>,
+    last_key: (u64, Option<usize>, i32, u16),
+}
+
+impl FisheyeRuntime {
+    pub(super) fn reset(&mut self) {
+        self.state.reset();
+        self.canvas = None;
+        self.last_key = (0, None, i32::MIN, u16::MAX);
+    }
+}
+
+impl Overlay {
+    pub(super) fn sync_style(&mut self, style: DesktopLyricsStyle) {
+        if self.style == style {
+            return;
+        }
+        self.style = style;
+        self.anchor = load_anchor(self.file.as_deref(), style);
+        self.canvas = None;
+        self.fisheye.reset();
+        self.contrast.defer();
+        self.redraw = true;
+    }
+
+    /// 驱动左侧鱼眼单帧同步、弹性弹簧推进、静息零重绘判定与分层窗提交。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn update_fisheye(
+        &mut self,
+        m: &Model,
+        locked: bool,
+        down: u8,
+        hover_btn: u8,
+        moved: bool,
+        display_changed: bool,
+        bounds: RECT,
+        hover_moving: bool,
+        over_unlock: bool,
+    ) -> Result<()> {
+        let (work, mon_dpi) = monitor_work_and_dpi(self.anchor);
+        let dpi = mon_dpi.max(96);
+        if display_changed {
+            self.redraw = true;
+            let cur_size = SIZE {
+                cx: (bounds.right - bounds.left).max(1),
+                cy: (bounds.bottom - bounds.top).max(1),
+            };
+            self.anchor = clamp_anchor_to_work(self.anchor, cur_size, work, dpi);
+        }
+        let reset = self
+            .fisheye
+            .canvas
+            .as_ref()
+            .is_none_or(|c| !c.matches(dpi, work));
+        if reset {
+            if self.fisheye.canvas.is_some() {
+                self.contrast.defer();
+            }
+            self.fisheye.canvas = Some(FisheyeCanvas::new(dpi, work)?);
+        }
+        let snap = self.fisheye.state.sync(m, Instant::now());
+        let (canvas_size, target) = {
+            let canvas = self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?;
+            let target = match (snap.active_index, snap.active_span) {
+                (Some(idx), Some(span)) => {
+                    canvas.pixel_progress_for_span(snap.revision, idx, &snap.active_text, span)?
+                }
+                _ => snap.active_progress,
+            };
+            (canvas.size, target)
+        };
+        let progress = next_progress(
+            self.frame.progress,
+            target,
+            self.clock.elapsed().as_secs_f32(),
+            snap.line_changed,
+            m.playing(),
+        );
+        let active_lyrics = m.playing() && !m.lines().is_empty();
+        let animating = hover_moving || snap.animating;
+        let base_interval = if locked {
+            locked_timer_interval_ms(
+                animating,
+                self.dwell.dwelling_or_visible(),
+                active_lyrics,
+                progress,
+                target,
+            )
+        } else {
+            timer_interval_ms(animating, active_lyrics, progress, target)
+        };
+        let pos = clamp(self.anchor, canvas_size, work, dpi);
+        let hovered = if !locked && self.hover { hover_btn } else { 0 };
+        let unlock_alpha = if locked { self.dwell.alpha } else { 0.0 };
+        let unlock_press = locked && down == UNLOCK_CMD;
+        let frame = Frame {
+            progress,
+            hover: self.opacity,
+            unlock_alpha,
+            unlock_hover: over_unlock,
+            unlock_press,
+            playing: m.playing(),
+            light: m.light,
+            pressed: down,
+            hovered,
+        };
+        let (recolored, interval) = self.contrast.update(
+            self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?,
+            bounds,
+            pos,
+            &frame,
+            moved || display_changed || snap.line_changed || reset,
+            base_interval,
+        );
+        self.set_timer(interval);
+        let state_changed = self.frame.light != m.light
+            || (self.opacity == 0.0 && self.frame.hover > 0.0)
+            || self.frame.playing != m.playing()
+            || self.frame.pressed != down
+            || self.frame.hovered != hovered
+            || self.frame.unlock_hover != over_unlock
+            || self.frame.unlock_press != unlock_press;
+        let progress_q = quantize_progress(progress, canvas_size.cx as f32);
+        let hover_q = quantize_hover(self.opacity);
+        let unlock_q = quantize_hover(unlock_alpha);
+        let fisheye_key = (
+            snap.revision,
+            snap.active_index,
+            quantize_scroll(snap.scroll_pos),
+            quantize_pop(snap.pop_scale),
+        );
+        let unchanged =
+            !reset && !moved && !snap.line_changed && !self.redraw && !state_changed && !recolored;
+        if unchanged
+            && self.last_progress_q == progress_q
+            && self.last_hover_q == hover_q
+            && self.last_unlock_q == unlock_q
+            && self.fisheye.last_key == fisheye_key
+            && pos.x == bounds.left
+            && pos.y == bounds.top
+        {
+            return Ok(());
+        }
+        let min_gap = if animating { 14 } else { 30 };
+        if unchanged && self.clock.elapsed() < Duration::from_millis(min_gap) {
+            return Ok(());
+        }
+        self.clock = Instant::now();
+        self.redraw = false;
+        self.last_progress_q = progress_q;
+        self.last_hover_q = hover_q;
+        self.last_unlock_q = unlock_q;
+        self.fisheye.last_key = fisheye_key;
+        self.frame = frame;
+        let canvas = self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?;
+        canvas.present(self.hwnd, pos, &self.frame, &snap)?;
+        if reset || display_changed {
+            unsafe {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 可见窗口中的单条鱼眼行摘要。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisibleRow {
+    pub index: usize,
+    pub text: String,
+}
+
+/// 渲染单帧所需的完整鱼眼快照（纯数据，便于单测与跳过无变化帧）。
+#[derive(Clone, Debug)]
+pub struct FisheyeSnapshot {
+    pub revision: u64,
+    pub rows: Vec<VisibleRow>,
+    pub active_index: Option<usize>,
+    pub active_text: String,
+    pub active_translation: String,
+    pub active_span: Option<VerbatimSpan>,
+    pub active_progress: f32,
+    pub scroll_pos: f32,
+    pub pop_scale: f32,
+    pub animating: bool,
+    pub line_changed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CacheKey {
+    lyrics_revision: u64,
+    demo: bool,
+    show_lyrics: bool,
+    line_count: usize,
+    first_len: usize,
+}
+
+pub(super) struct FisheyeState {
+    cache_key: Option<CacheKey>,
+    cache_rev: u64,
+    segments: Vec<Segment>,
+    active_index: Option<usize>,
+    scroll: Spring,
+    pop: Spring,
+    last_step: Option<Instant>,
+}
+
+impl Default for FisheyeState {
+    fn default() -> Self {
+        Self {
+            cache_key: None,
+            cache_rev: 0,
+            segments: Vec::new(),
+            active_index: None,
+            scroll: Spring::scroll(0.0),
+            pop: Spring::pop(),
+            last_step: None,
+        }
+    }
+}
+
+impl FisheyeState {
+    pub(super) fn reset(&mut self) {
+        self.active_index = None;
+        self.scroll = Spring::scroll(0.0);
+        self.pop = Spring::pop();
+        self.last_step = None;
+    }
+
+    fn ensure_segments(&mut self, m: &Model) {
+        let lines = m.lines();
+        let key = CacheKey {
+            lyrics_revision: m.media.lyrics_revision,
+            demo: m.demo(),
+            show_lyrics: m.shell.prefs.show_lyrics,
+            line_count: lines.len(),
+            first_len: lines.first().map_or(0, |(_, t)| t.len()),
+        };
+        if self.cache_key == Some(key) {
+            return;
+        }
+        self.cache_key = Some(key);
+        self.cache_rev = self.cache_rev.wrapping_add(1).max(1);
+        if m.demo() {
+            self.segments = build_segments(lines, &[], &[], |_| &[], &[], false, MAX_DISPLAY_UNITS);
+        } else {
+            self.segments = build_segments(
+                lines,
+                &m.media.lyric_end,
+                &m.media.translations,
+                |i| m.media.line_words(i),
+                m.media.backing_indices(),
+                m.shell.prefs.show_lyrics,
+                MAX_DISPLAY_UNITS,
+            );
+        }
+        self.active_index = None;
+    }
+
+    /// 同步播放时间轴、推进弹性切行弹簧并生成可见窗口快照；静息后自动收敛 `animating == false`。
+    pub(super) fn sync(&mut self, m: &Model, now: Instant) -> FisheyeSnapshot {
+        self.ensure_segments(m);
+        if self.segments.is_empty() {
+            self.active_index = None;
+            self.scroll.snap(0.0);
+            self.pop.snap(ACTIVE_REST_SCALE);
+            self.last_step = Some(now);
+            let placeholder = match m.lyrics_state() {
+                LyricsState::Loading(_) => "正在加载歌词…",
+                LyricsState::Ready | LyricsState::Empty(_) => "暂无同步歌词",
+            };
+            return FisheyeSnapshot {
+                revision: self.cache_rev,
+                rows: vec![VisibleRow {
+                    index: 0,
+                    text: placeholder.to_owned(),
+                }],
+                active_index: Some(0),
+                active_text: placeholder.to_owned(),
+                active_translation: String::new(),
+                active_span: None,
+                active_progress: 0.0,
+                scroll_pos: 0.0,
+                pop_scale: ACTIVE_REST_SCALE,
+                animating: false,
+                line_changed: false,
+            };
+        }
+
+        let seconds = m.smooth_time() + m.shell.prefs.offset as f64 * 0.5;
+        let cur = active_segment_index(&self.segments, seconds).unwrap_or(0);
+        let prev = self.active_index;
+        let line_changed = prev != Some(cur);
+        self.active_index = Some(cur);
+
+        let dt = self
+            .last_step
+            .map_or(0.016, |t| now.saturating_duration_since(t).as_secs_f32());
+        self.last_step = Some(now);
+
+        if line_changed {
+            let jump = prev.map_or(usize::MAX, |p| p.abs_diff(cur));
+            if !m.playing() || prev.is_none() || jump > 4 {
+                self.scroll.snap(cur as f32);
+                self.pop.snap(ACTIVE_REST_SCALE);
+            } else {
+                self.scroll.set_target(cur as f32);
+                self.pop.trigger_pop();
+            }
+        } else if !m.playing() && (self.scroll.moving() || self.pop.moving()) {
+            // 暂停后立即收敛停表，严守低配核显静息零重绘红线。
+            self.scroll.snap(cur as f32);
+            self.pop.snap(ACTIVE_REST_SCALE);
+        }
+
+        let scroll_moving = self.scroll.step(dt);
+        let pop_moving = self.pop.step(dt);
+        let animating = scroll_moving || pop_moving;
+
+        let center = self.scroll.value.round().clamp(0.0, (self.segments.len() - 1) as f32) as usize;
+        let start = center.saturating_sub(3);
+        let end = (center + 3).min(self.segments.len() - 1);
+        let rows = (start..=end)
+            .map(|idx| VisibleRow {
+                index: idx,
+                text: self.segments[idx].text.clone(),
+            })
+            .collect();
+
+        let seg = &self.segments[cur];
+        let active_span = (!m.demo()).then(|| seg.verbatim_span(seconds)).flatten();
+        let active_progress = if active_span.is_some() {
+            seg.fallback_progress(seconds)
+        } else if seconds >= seg.begin {
+            1.0
+        } else {
+            0.0
+        };
+
+        FisheyeSnapshot {
+            revision: self.cache_rev,
+            rows,
+            active_index: Some(cur),
+            active_text: seg.text.clone(),
+            active_translation: seg.translation.clone(),
+            active_span,
+            active_progress,
+            scroll_pos: self.scroll.value,
+            pop_scale: self.pop.value,
+            animating,
+            line_changed,
+        }
+    }
+}

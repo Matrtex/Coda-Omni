@@ -4,6 +4,31 @@ use crate::model::Model;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// 桌面悬浮歌词呈现样式，默认经典居中，可选左侧鱼眼圆柱透视堆叠。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopLyricsStyle {
+    #[default]
+    Classic,
+    LeftFisheye,
+}
+
+impl DesktopLyricsStyle {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "经典居中",
+            Self::LeftFisheye => "左侧鱼眼",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Classic => Self::LeftFisheye,
+            Self::LeftFisheye => Self::Classic,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -13,6 +38,7 @@ pub struct Prefs {
     pub exit: bool,
     pub pinned: bool,
     pub desktop: bool,
+    pub desktop_style: DesktopLyricsStyle,
     pub hotkeys: bool,
     pub seconds: f64,
     pub platform_qualities: HashMap<String, String>,
@@ -40,6 +66,7 @@ impl Default for Prefs {
             exit: false,
             pinned: false,
             desktop: false,
+            desktop_style: DesktopLyricsStyle::Classic,
             hotkeys: false,
             compact: false,
             seconds: 0.,
@@ -94,6 +121,17 @@ impl Model {
                         cache.configure(self.shell.prefs.audio_cache_enabled, norm);
                     }
                     self.save();
+                }
+                true
+            }
+            Cmd::DesktopStyle(style) => {
+                if self.shell.prefs.desktop_style != style {
+                    self.shell.prefs.desktop_style = style;
+                    self.save();
+                    self.shell.notice(match style {
+                        DesktopLyricsStyle::Classic => "桌面歌词已切换为经典居中模式",
+                        DesktopLyricsStyle::LeftFisheye => "桌面歌词已切换为左侧鱼眼模式",
+                    });
                 }
                 true
             }
