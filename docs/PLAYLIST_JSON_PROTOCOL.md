@@ -1,6 +1,6 @@
 # Coda-Omni 全端统一歌单 JSON 协议与适配边界（v1）
 
-本协议定义 Coda-Omni 所有客户端之间离线交换自建歌单的统一版本化 JSON 契约，覆盖事项 #87（Issue #55）与事项 #121。
+本协议定义 Coda-Omni 所有客户端之间离线交换自建歌单的统一版本化 JSON 契约，覆盖事项 #87（Issue #55）、事项 #121 与事项 #149（自建歌单自选封面）。
 
 - **Schema 标识**：`coda-omni.playlist-exchange`
 - **当前版本**：`schemaVersion = 1`
@@ -52,7 +52,7 @@
 
 ### 字段约定
 
-- **歌单对象**：`id`（稳定唯一标识）、`title`（1–100 字符、无控制字符）、`description`（可选）、`coverUrl`（仅允许纯净 `http://` 或 `https://`）、`createdAt` / `updatedAt`（Unix 毫秒时间戳）、`songs`（有序曲目引用数组）。
+- **歌单对象**：`id`（稳定唯一标识）、`title`（1–100 字符、无控制字符）、`description`（可选）、`coverUrl`（仅允许纯净 `http://` 或 `https://`）、`coverImage`（可选离线自选封面对象，见第五节）、`createdAt` / `updatedAt`（Unix 毫秒时间戳）、`songs`（有序曲目引用数组）。
 - **曲目引用对象**：`id`（字符串，保留 53 位以上及 64 位无符号大整数精度）+ `sourceId` + `title` 必填；`artists` / `artistText`、`album` / `albumName`、`durationMs`、`coverUrl`、`kind`（`song | cloud | local`）、`data`（仅允许非敏感目录检索扩展字段）可选。
 
 ---
@@ -108,3 +108,23 @@
 | **安卓快应用（QuickApp）** | `miniapps/quickapp/` | **无本地歌单 CRUD UI** | **仅共享 `Song` 引用与 `/api/sync` 边界** | 明确边界：轻客户端播控与快照边界，歌单文件交换由完整原生端负责 |
 | **鸿蒙元服务（HarmonyOS Atomic）** | `miniapps/harmonyos-atomic/` | **无本地歌单 CRUD UI** | **仅共享 `Song` 引用与 `/api/sync` 边界** | 明确边界：元服务与 2×4 卡片专注轻量播放与快照拉取，不承担歌单文件管理 |
 | **Bridge 网关（Node / Rust）** | `server/bridge/` & `server/bridge-rs/` | **无端侧文件入口** | **仅透传快照（离线导出不经过 Bridge）** | 明确边界：歌单 JSON 导入导出为纯离线端侧能力，不经由 Bridge 传输 |
+
+---
+
+## 五、自建歌单自选封面协议与各端覆盖（事项 #149）
+
+1. **可选字段与向后兼容**：
+   - 在 `playlist` 对象中增加可选字段 `coverImage: { mimeType, width, height, dataBase64 }`（允许的 `mimeType`：`image/jpeg`、`image/png`、`image/webp`）。
+   - 缺少 `coverImage` 的旧 v1 / 旧版 WPF / Web / Android JSON 文件完全兼容，按原默认封面规则渲染。
+2. **尺寸、体积、总量与隐私约束**：
+   - 端侧选图后统一**解码原始像素 -> 1:1 居中裁剪 -> 缩放到 <= 512×512 -> 重编码为干净 JPEG（<= 128 KiB）**，彻底剥离 EXIF / GPS / XMP / ICC / PNG `tEXt` 元数据；**绝不存储或导出本机图片路径**。
+   - 导入与导出均强制校验：单图 `1 <= width, height <= 512`、解码后字节数 **<= 128 KiB**、Base64 严格合法且魔数与真实像素宽高必须与声明完全一致；单份 JSON 内所有内嵌封面解码总量 **<= 4 MiB**；额外字段（如夹带 `localPath`）或损坏/超限封面一律**明确拒绝，绝不静默丢图**。
+   - **默认不上传服务器**：自选封面仅随本地持久化与离线歌单 JSON 迁移；Web 端推送 Bridge `/api/sync` 时默认剥离 `coverImage`，其他端 `/api/sync` 仅同步「我喜欢」曲目，均不上传自选封面。
+   - 取消选图或选择坏图/非图片时提示错误并**完整保留原封面**；移除封面后立即恢复默认封面并离线持久化。
+3. **各端实现覆盖**：
+   - **Web / PWA**：`LibraryPage`（新建时选图、1:1 预览、更换、移除）+ `DetailPage`（编辑时自选/更换/恢复默认封面），同步 `NavigationShell` / `LibraryPage` / `DetailPage` / `HomePage` / `CoverFlowPage`，离线 `localStorage` 持久化，`/api/sync` 默认剥离。
+   - **Windows NativeLab（Rust）**：`panel.rs` 新建歌单浮层（1:1 预览、自选/更换/移除）+ `pages/library.rs` 详情头（自选/更换/移除）+ WIC 解码重编码（`playlist_cover.rs`），同步侧栏、集合页大卡/小卡、详情头，`session.json` 原子落盘离线持久化。
+   - **Windows WPF（C#）**：`SidebarView` 内联新建栏（1:1 预览、自选/更换/移除）+ `LibraryPageView` 详情头（自选/更换/移除）+ WIC 解码重编码（`PlaylistCoverService.cs`），同步侧栏、首页、集合页、详情页、3D 封面流，`playlists.json` 原子落盘离线持久化。
+   - **Android 手机端（`:shared` + `:app`）**：`PlaylistEditor` 新建/编辑弹窗与歌单详情头支持 SAF 选图、1:1 方形预览、更换与移除恢复默认；`PlaylistCoverCodec` 解码重编码去元数据；`PlaylistStore` 缓存暂存草稿封面支持 Activity 重建保活与 `playlists.json` 原子离线持久化。
+   - **Linux（Python）**：`core/playlist_cover.py` 与 `core/playlist_exchange.py` 完成协议层编解码、魔数/尺寸/总量校验与跨端往返支持（暂无 GTK4 自建歌单管理 UI）。
+   - **Wear OS / 小程序 / 快应用 / 鸿蒙元服务**：无本地自建歌单编辑入口，不新增选图 UI，保持既有共享模型与 `/api/sync` 边界。

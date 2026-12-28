@@ -75,6 +75,22 @@
     {
       "name": "empty-song-entry",
       "raw": "{\"songs\":[{}]}"
+    },
+    {
+      "name": "cover-image-corrupt-bytes",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"坏封面\",\"coverImage\":{\"mimeType\":\"image/jpeg\",\"width\":64,\"height\":64,\"dataBase64\":\"bm90LWFuLWltYWdl\"},\"songs\":[]}]}"
+    },
+    {
+      "name": "cover-image-oversized-dimension",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"超尺寸封面\",\"coverImage\":{\"mimeType\":\"image/png\",\"width\":513,\"height\":512,\"dataBase64\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\"},\"songs\":[]}]}"
+    },
+    {
+      "name": "cover-image-dimension-mismatch",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"尺寸欺骗封面\",\"coverImage\":{\"mimeType\":\"image/png\",\"width\":64,\"height\":64,\"dataBase64\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\"},\"songs\":[]}]}"
+    },
+    {
+      "name": "cover-image-extra-local-path-field",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"夹带路径封面\",\"coverImage\":{\"mimeType\":\"image/png\",\"width\":1,\"height\":1,\"dataBase64\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\",\"localPath\":\"C:/Users/alice/cover.png\"},\"songs\":[]}]}"
     }
   ]
 }

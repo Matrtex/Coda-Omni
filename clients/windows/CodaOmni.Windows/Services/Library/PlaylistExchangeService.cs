@@ -141,7 +141,7 @@ public static class PlaylistExchangeService
         return obj;
     }
 
-    private static JsonObject ToPortablePlaylist(UserPlaylistItem pl, long nowMs)
+    private static JsonObject ToPortablePlaylist(UserPlaylistItem pl, long nowMs, ref int totalCoverBytes)
     {
         var title = PlaylistSanitizeHelper.CleanText(pl.Name, 100);
         if (string.IsNullOrEmpty(title)) throw new InvalidDataException("歌单标题不能为空");
@@ -161,19 +161,34 @@ public static class PlaylistExchangeService
         if (!string.IsNullOrEmpty(desc)) obj["description"] = desc;
         var cover = PlaylistSanitizeHelper.SanitizeCoverUrl(pl.CoverUrl);
         if (cover is not null) obj["coverUrl"] = cover;
+        if (pl.CoverImage is not null)
+        {
+            var (validCover, byteLen) = PlaylistCoverService.Validate(pl.CoverImage);
+            totalCoverBytes += byteLen;
+            if (totalCoverBytes > PlaylistCoverService.TotalMaxBytes)
+                throw new InvalidDataException("歌单内嵌封面总大小超出 4 MiB 限制");
+            obj["coverImage"] = new JsonObject
+            {
+                ["mimeType"] = validCover.MimeType,
+                ["width"] = validCover.Width,
+                ["height"] = validCover.Height,
+                ["dataBase64"] = validCover.DataBase64,
+            };
+        }
         return obj;
     }
 
     public static string EncodeSingle(UserPlaylistItem playlist, long? nowMs = null)
     {
         var ts = nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var totalCovers = 0;
         var root = new JsonObject
         {
             ["schema"] = SchemaId,
             ["schemaVersion"] = SchemaVersion,
             ["kind"] = "playlist",
             ["exportedAt"] = ts,
-            ["playlists"] = new JsonArray(ToPortablePlaylist(playlist, ts)),
+            ["playlists"] = new JsonArray(ToPortablePlaylist(playlist, ts, ref totalCovers)),
         };
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
@@ -181,8 +196,9 @@ public static class PlaylistExchangeService
     public static string EncodeAll(IEnumerable<UserPlaylistItem> playlists, long? nowMs = null)
     {
         var ts = nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var totalCovers = 0;
         var arr = new JsonArray();
-        foreach (var pl in playlists.Where(p => !p.IsCloud)) arr.Add(ToPortablePlaylist(pl, ts));
+        foreach (var pl in playlists.Where(p => !p.IsCloud)) arr.Add(ToPortablePlaylist(pl, ts, ref totalCovers));
         var root = new JsonObject
         {
             ["schema"] = SchemaId,
@@ -320,6 +336,7 @@ public static class PlaylistExchangeService
         }
 
         var parsed = new List<UserPlaylistItem>();
+        var totalCoverBytes = 0;
         foreach (var item in rows)
         {
             if (item is not JsonObject map) throw new InvalidDataException("歌单条目必须为对象");
@@ -339,6 +356,15 @@ public static class PlaylistExchangeService
                 ? PlaylistSanitizeHelper.CleanText(ds, 2000) : string.Empty;
             var cover = obj["coverUrl"] is JsonValue cv && cv.TryGetValue<string>(out var cs)
                 ? PlaylistSanitizeHelper.SanitizeCoverUrl(cs) : null;
+            PlaylistCoverImage? coverImage = null;
+            if (obj.TryGetPropertyValue("coverImage", out var coverImgNode) && coverImgNode is not null)
+            {
+                var (validatedCover, byteLen) = PlaylistCoverService.ValidateJsonNode(coverImgNode);
+                totalCoverBytes += byteLen;
+                if (totalCoverBytes > PlaylistCoverService.TotalMaxBytes)
+                    throw new InvalidDataException("歌单内嵌封面总大小超出 4 MiB 限制");
+                coverImage = validatedCover;
+            }
             parsed.Add(new UserPlaylistItem
             {
                 Id = id,
@@ -347,6 +373,7 @@ public static class PlaylistExchangeService
                 Name = title,
                 Copywriter = desc,
                 CoverUrl = cover,
+                CoverImage = coverImage,
                 IsCloud = false,
                 Songs = songs,
                 TrackCount = songs.Count,
@@ -419,6 +446,7 @@ public static class PlaylistExchangeService
                 Name = p.Name,
                 Copywriter = p.Copywriter,
                 CoverUrl = p.CoverUrl,
+                CoverImage = p.CoverImage,
                 IsCloud = false,
                 Songs = deduped,
                 TrackCount = deduped.Count,
@@ -446,6 +474,7 @@ public static class PlaylistExchangeService
                     Name = item.Name,
                     Copywriter = item.Copywriter,
                     CoverUrl = item.CoverUrl,
+                    CoverImage = item.CoverImage,
                     IsCloud = false,
                     Songs = cleanSongs,
                     TrackCount = cleanSongs.Count,
@@ -472,6 +501,11 @@ public static class PlaylistExchangeService
             if (string.IsNullOrWhiteSpace(target.CoverUrl) && !string.IsNullOrWhiteSpace(item.CoverUrl))
             {
                 target.CoverUrl = item.CoverUrl;
+                metaChanged = true;
+            }
+            if (target.CoverImage is null && item.CoverImage is not null)
+            {
+                target.CoverImage = item.CoverImage;
                 metaChanged = true;
             }
             target.TrackCount = target.Songs.Count;

@@ -80,4 +80,15 @@ test('Web 端可无损读写统一 v1 单/全量歌单、cloud+大整数与重�
   const exactPad = PLAYLIST_EXCHANGE_MAX_BYTES - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
   assert.equal(decodePlaylistExchange(prefix + 'a'.repeat(exactPad) + suffix).length, 1);
   assert.throws(() => decodePlaylistExchange(prefix + 'a'.repeat(exactPad + 1) + suffix));
+
+  // 自选封面迁移往返与默认不随同步快照上传
+  const customCoverRaw = fs.readFileSync(path.join(FIXTURES_DIR, 'v1-custom-cover.json'), 'utf-8');
+  const customLists = decodePlaylistExchange(customCoverRaw);
+  assert.equal(customLists.length, 1);
+  assert.equal(customLists[0]!.coverImage?.width, 64);
+  const customExport = encodeSinglePlaylistExchange(customLists[0]!, 1735349600000);
+  assert.deepEqual(decodePlaylistExchange(customExport)[0]!.coverImage, customLists[0]!.coverImage);
+  // 模拟 Bridge /api/sync 快照构建剥离 coverImage
+  const syncPlaylists = customLists.map(({ coverImage: _offline, ...rest }) => rest);
+  assert.equal('coverImage' in syncPlaylists[0]!, false);
 });

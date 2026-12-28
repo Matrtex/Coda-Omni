@@ -213,7 +213,7 @@ public partial class CoverFlowPageView : UserControl
                 Id = $"upl-{pl.PlaylistKey}",
                 Title = pl.Name,
                 Subtitle = pl.SubtitleLine,
-                CoverUrl = pl.CoverUrl ?? pl.Songs.FirstOrDefault()?.CoverUrl,
+                CoverUrl = pl.DisplayCoverUrl ?? pl.Songs.FirstOrDefault()?.CoverUrl,
                 Songs = pl.Songs.ToList(),
                 SourcePlaylist = pl,
                 FallbackGlyph = "♫",

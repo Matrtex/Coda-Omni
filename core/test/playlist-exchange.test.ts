@@ -156,3 +156,52 @@ test('大整数 ID 无损保留、cloud/song 同 ID 并存及 URL userinfo/敏�
   assert.equal((leaked[0]!.songs[0]!.data?.nested as Record<string, unknown>)?.keepNested, 'ok-nested');
   assert.deepEqual(leaked[0]!.songs[0]!.data?.items, ['safe-item']);
 });
+
+test('自选封面 coverImage 随歌单迁移往返、兼容旧文件、限制单图与 4 MiB 总量且绝不静默丢图', () => {
+  const custom = decodePlaylistExchange(readFixture('v1-custom-cover.json'));
+  assert.equal(custom.length, 1);
+  assert.ok(custom[0]!.coverImage, '应保留有效 coverImage');
+  assert.equal(custom[0]!.coverImage!.mimeType, 'image/png');
+  assert.equal(custom[0]!.coverImage!.width, 64);
+  assert.equal(custom[0]!.coverImage!.height, 64);
+
+  const reEncoded = encodeSinglePlaylistExchange(custom[0]!, 1735349600000);
+  const reDecoded = decodePlaylistExchange(reEncoded);
+  assert.deepEqual(reDecoded[0]!.coverImage, custom[0]!.coverImage);
+
+  // 冲突合并：已有封面不被覆盖，无封面歌单可采纳导入封面
+  const noCover = { ...custom[0]!, coverImage: undefined };
+  const adopted = mergeLocalPlaylists([noCover], custom, 1735349700000);
+  assert.deepEqual(adopted.playlists[0]!.coverImage, custom[0]!.coverImage);
+  assert.equal(adopted.mergedPlaylists, 1);
+
+  // 超出单文件 4 MiB 总封面预算必须拒绝（绝不静默丢图）
+  const validPng1x1 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const rawPng = Buffer.from(validPng1x1, 'base64');
+  // 构造约 110 KiB 的合法 PNG（在 IEND 后或用合法大 IDAT 前构造合法尺寸 1x1 填充，保证每张 <= 128 KiB，40 张 > 4 MiB）
+  const padBytes = Buffer.concat([rawPng, Buffer.alloc(110 * 1024)]);
+  const bigCover = {
+    mimeType: 'image/png' as const,
+    width: 1,
+    height: 1,
+    dataBase64: padBytes.toString('base64'),
+  };
+  const many = Array.from({ length: 40 }, (_, i) => ({
+    id: `pl-cov-${i}`,
+    title: `封面预算-${i}`,
+    coverImage: bigCover,
+    createdAt: 1,
+    updatedAt: 1,
+    songs: [],
+  }));
+  assert.throws(() => encodeAllPlaylistsExchange(many, 1), /总大小超出限制/);
+  const overBudgetJson = JSON.stringify({
+    schema: PLAYLIST_EXCHANGE_SCHEMA,
+    schemaVersion: PLAYLIST_EXCHANGE_VERSION,
+    kind: 'playlists',
+    exportedAt: 1,
+    playlists: many,
+  });
+  assert.throws(() => decodePlaylistExchange(overBudgetJson), /总大小超出限制/);
+});

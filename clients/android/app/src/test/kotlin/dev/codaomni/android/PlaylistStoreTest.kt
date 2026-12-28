@@ -97,4 +97,81 @@ class PlaylistStoreTest {
         assertEquals(1, recreatedStore.lists.size)
         assertEquals("pl-recreate", recreatedStore.lists[0].id)
     }
+
+    @Test
+    fun customCoverCodecStripsMetadataPersistsOfflineAndSurvivesRecreation() = runBlocking {
+        val ctx = context()
+        ctx.filesDir.listFiles()?.filter { it.name.startsWith("playlists") }?.forEach { it.delete() }
+
+        // 生成带 tEXt 敏感元数据的非方形 160x100 PNG 样图，验证 1:1 裁剪、去元数据与坏图保护
+        val bmp = android.graphics.Bitmap.createBitmap(160, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(42, 128, 220))
+        val rawOut = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, rawOut)
+        bmp.recycle()
+        val pngBytes = injectPngTextChunk(rawOut.toByteArray(), "GPS=39.9,116.4 /Users/alice/secret.png")
+
+        val cover = PlaylistCoverCodec.processLocalCoverBytes(pngBytes)
+        assertEquals("image/jpeg", cover.mimeType)
+        assertEquals(100, cover.width)
+        assertEquals(100, cover.height)
+        val decodedJpeg = dev.codaomni.shared.PlaylistCoverValidator.decodeBase64Strict(cover.dataBase64)
+        val jpegText = String(decodedJpeg, Charsets.ISO_8859_1)
+        assertFalse(jpegText.contains("GPS=39.9"))
+        assertFalse(jpegText.contains("alice"))
+        assertFalse(jpegText.contains("tEXt"))
+
+        // 坏图拒绝解码
+        assertThrows(Exception::class.java) {
+            PlaylistCoverCodec.processLocalCoverBytes("not-an-image".toByteArray())
+        }
+
+        // 草稿封面跨重建保活 + 离线重启持久化 + 移除恢复默认
+        val store1 = PlaylistStore(ctx, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)) {}
+        store1.awaitInit()
+        val draftToken = store1.stageDraftCover(cover)
+        val store2 = PlaylistStore(ctx, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)) {}
+        store2.awaitInit()
+        val recoveredDraft = requireNotNull(store2.readDraftCover(draftToken))
+        assertEquals(cover, recoveredDraft)
+        store2.clearDraftCover(draftToken)
+        assertNull(store2.readDraftCover(draftToken))
+
+        store2.edit("save-cover") {
+            listOf(LocalPlaylist("封面歌单", emptyList(), id = "pl-cov", coverImage = recoveredDraft))
+        }.join()
+        val restarted = PlaylistStore(ctx, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)) {}
+        restarted.awaitInit()
+        assertEquals(cover, restarted.lists.single().coverImage)
+
+        restarted.edit("clear-cover") { all -> all.map { it.copy(coverImage = null) } }.join()
+        val afterClear = PlaylistStore(ctx, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)) {}
+        afterClear.awaitInit()
+        assertNull(afterClear.lists.single().coverImage)
+    }
+
+    private fun injectPngTextChunk(png: ByteArray, text: String): ByteArray {
+        val iendOffset = png.size - 12
+        val body = ("Comment\u0000$text").toByteArray(Charsets.UTF_8)
+        val type = "tEXt".toByteArray(Charsets.US_ASCII)
+        val crc = java.util.zip.CRC32().apply {
+            update(type)
+            update(body)
+        }.value
+        val out = java.io.ByteArrayOutputStream()
+        out.write(png, 0, iendOffset)
+        val len = body.size
+        out.write((len ushr 24) and 0xFF)
+        out.write((len ushr 16) and 0xFF)
+        out.write((len ushr 8) and 0xFF)
+        out.write(len and 0xFF)
+        out.write(type)
+        out.write(body)
+        out.write(((crc ushr 24) and 0xFF).toInt())
+        out.write(((crc ushr 16) and 0xFF).toInt())
+        out.write(((crc ushr 8) and 0xFF).toInt())
+        out.write((crc and 0xFF).toInt())
+        out.write(png, iendOffset, 12)
+        return out.toByteArray()
+    }
 }

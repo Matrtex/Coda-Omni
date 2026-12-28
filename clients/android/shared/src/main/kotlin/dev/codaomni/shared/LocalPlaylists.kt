@@ -16,6 +16,7 @@ data class LocalPlaylist(
     val updatedAt: Long = createdAt,
     val description: String = "",
     val coverUrl: String? = null,
+    val coverImage: PlaylistCoverImage? = null,
 ) {
     fun update(rows: List<SongModel>) = copy(songs = rows.distinctBy { it.songKey }, updatedAt = System.currentTimeMillis())
 }
@@ -37,11 +38,13 @@ fun mergePlaylists(existing: List<LocalPlaylist>, incoming: List<LocalPlaylist>)
             val merged = (old.songs + list.songs).distinctBy { it.songKey }
             val nextDesc = old.description.ifBlank { list.description }
             val nextCover = old.coverUrl?.takeIf { it.isNotBlank() } ?: list.coverUrl
-            if (merged.size > old.songs.size || nextDesc != old.description || nextCover != old.coverUrl) {
+            val nextCoverImg = old.coverImage ?: list.coverImage
+            if (merged.size > old.songs.size || nextDesc != old.description || nextCover != old.coverUrl || nextCoverImg != old.coverImage) {
                 result[index] = old.copy(
                     songs = merged,
                     description = nextDesc,
                     coverUrl = nextCover,
+                    coverImage = nextCoverImg,
                     updatedAt = System.currentTimeMillis(),
                 )
             }
@@ -112,7 +115,7 @@ object PlaylistJson {
         return obj
     }
 
-    private fun playlistJson(list: LocalPlaylist, privateFile: Boolean): JSONObject = JSONObject().apply {
+    private fun playlistJson(list: LocalPlaylist, privateFile: Boolean, totalCoverBytes: IntArray): JSONObject = JSONObject().apply {
         put("id", list.id)
         put("title", list.title)
         if (privateFile) {
@@ -124,6 +127,16 @@ object PlaylistJson {
         if (desc.isNotEmpty() || privateFile) put("description", desc)
         val cover = if (privateFile) list.coverUrl else PlaylistSanitize.sanitizeCoverUrl(list.coverUrl)
         if (!cover.isNullOrBlank()) put("coverUrl", cover)
+        list.coverImage?.let { cov ->
+            val (validated, byteLen) = PlaylistCoverValidator.validate(cov)
+            if (!privateFile) {
+                totalCoverBytes[0] += byteLen
+                require(totalCoverBytes[0] <= PlaylistCoverValidator.TOTAL_MAX_BYTES) {
+                    "歌单内嵌封面总大小超出 4 MiB 限制"
+                }
+            }
+            put("coverImage", PlaylistCoverValidator.toJson(validated))
+        }
         put("createdAt", list.createdAt)
         put("updatedAt", list.updatedAt)
         put("songs", JSONArray().apply { list.songs.distinctBy { it.songKey }.forEach { put(portableSongJson(it, privateFile)) } })
@@ -131,27 +144,32 @@ object PlaylistJson {
 
     fun exportSong(song: SongModel): String = portableSongJson(song, false).toString()
 
-    fun encodeSingle(playlist: LocalPlaylist, exportedAt: Long = System.currentTimeMillis()): String =
-        JSONObject()
+    fun encodeSingle(playlist: LocalPlaylist, exportedAt: Long = System.currentTimeMillis()): String {
+        val budget = intArrayOf(0)
+        return JSONObject()
             .put("schema", SCHEMA)
             .put("schemaVersion", SCHEMA_VERSION)
             .put("kind", "playlist")
             .put("exportedAt", exportedAt)
-            .put("playlists", JSONArray().put(playlistJson(playlist, false)))
+            .put("playlists", JSONArray().put(playlistJson(playlist, false, budget)))
             .toString(2)
+    }
 
-    fun encodeAll(lists: List<LocalPlaylist>, exportedAt: Long = System.currentTimeMillis()): String =
-        JSONObject()
+    fun encodeAll(lists: List<LocalPlaylist>, exportedAt: Long = System.currentTimeMillis()): String {
+        val budget = intArrayOf(0)
+        return JSONObject()
             .put("schema", SCHEMA)
             .put("schemaVersion", SCHEMA_VERSION)
             .put("kind", "playlists")
             .put("exportedAt", exportedAt)
-            .put("playlists", JSONArray().apply { lists.forEach { put(playlistJson(it, false)) } })
+            .put("playlists", JSONArray().apply { lists.forEach { put(playlistJson(it, false, budget)) } })
             .toString(2)
+    }
 
     fun encode(lists: List<LocalPlaylist>, privateFile: Boolean = false): String =
         if (privateFile) {
-            JSONArray().apply { lists.forEach { put(playlistJson(it, true)) } }.toString()
+            val budget = intArrayOf(0)
+            JSONArray().apply { lists.forEach { put(playlistJson(it, true, budget)) } }.toString()
         } else {
             encodeAll(lists)
         }
@@ -346,6 +364,7 @@ object PlaylistJson {
         if (lists.length() == 0) return emptyList()
         val first = lists.getJSONObject(0).normalized()
         if (!first.has("songs") && !first.has("tracks")) return listOf(LocalPlaylist("导入的歌曲", songs(lists, privateFile)))
+        var totalCoverBytes = 0
         val result = (0 until lists.length()).mapNotNull { i ->
             val list = lists.getJSONObject(i).normalized()
             if (list.optBoolean("isCloud")) return@mapNotNull null
@@ -353,6 +372,16 @@ object PlaylistJson {
             require(!title.isNullOrBlank() && title.length <= 100 && title.none { it.isISOControl() })
             val rows = list.optJSONArray("songs") ?: list.getJSONArray("tracks")
             val created = list.optLong("createdAt", System.currentTimeMillis())
+            val coverImg = if (list.has("coverImage") && !list.isNull("coverImage")) {
+                val (validated, byteLen) = PlaylistCoverValidator.validateJson(list.get("coverImage"))
+                if (!privateFile) {
+                    totalCoverBytes += byteLen
+                    require(totalCoverBytes <= PlaylistCoverValidator.TOTAL_MAX_BYTES) {
+                        "歌单内嵌封面总大小超出 4 MiB 限制"
+                    }
+                }
+                validated
+            } else null
             LocalPlaylist(
                 title = title,
                 songs = songs(rows, privateFile),
@@ -361,6 +390,7 @@ object PlaylistJson {
                 updatedAt = list.optLong("updatedAt", created),
                 description = PlaylistSanitize.cleanText(list.optCleanString("description"), 2000),
                 coverUrl = if (privateFile) list.optCleanStringOrNull("coverUrl") else PlaylistSanitize.sanitizeCoverUrl(list.optCleanStringOrNull("coverUrl")),
+                coverImage = coverImg,
             )
         }
         return mergePlaylists(emptyList(), result)

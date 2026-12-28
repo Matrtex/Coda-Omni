@@ -12,6 +12,32 @@ public sealed partial class MainViewModel
     public Visibility IsLocalPlaylistHeaderVisibility =>
         ActivePlaylist is { IsCloud: false } ? Visibility.Visible : Visibility.Collapsed;
 
+    public Visibility HasLocalPlaylistCoverVisibility =>
+        ActivePlaylist is { IsCloud: false, CoverImage: not null } ? Visibility.Visible : Visibility.Collapsed;
+
+    public string LocalPlaylistCoverButtonLabel =>
+        ActivePlaylist is { IsCloud: false, CoverImage: not null } ? "更换封面" : "自选封面";
+
+    public void SetLocalPlaylistCover(UserPlaylistItem playlist, PlaylistCoverImage? coverImage)
+    {
+        if (playlist.IsCloud) return;
+        var cleanCover = coverImage is not null ? PlaylistCoverService.Validate(coverImage).Cover : null;
+        var prev = playlist.CoverImage;
+        playlist.CoverImage = cleanCover;
+        try
+        {
+            if (!SuppressSettingsSave) _library.SaveLocalPlaylists(_localPlaylists);
+        }
+        catch
+        {
+            playlist.CoverImage = prev;
+            throw;
+        }
+        RebuildUserPlaylists();
+        NotifyLibraryViewChanged();
+        StatusMessage = cleanCover is not null ? "已更新歌单封面（仅离线保存）" : "已移除自选封面，恢复默认封面";
+    }
+
     public string ExportSingleLocalPlaylistJson(UserPlaylistItem playlist) =>
         PlaylistExchangeService.EncodeSingle(playlist);
 

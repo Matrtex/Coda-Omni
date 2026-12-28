@@ -47,6 +47,8 @@ pub(super) struct PlaylistMeta {
     pub(super) id: String,
     pub(super) description: String,
     pub(super) cover_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cover_image: Option<super::playlist_cover::PlaylistCoverImage>,
     pub(super) created_at: u64,
     pub(super) updated_at: u64,
 }
@@ -324,6 +326,7 @@ impl Media {
                     id: p.id.clone(),
                     description: p.description.clone(),
                     cover_url: p.cover_url.clone(),
+                    cover_image: p.cover_image.clone(),
                     created_at: p.created_at,
                     updated_at: p.updated_at,
                 })
@@ -519,6 +522,11 @@ impl Media {
                         if !m.id.is_empty() { pl.id = m.id.clone(); }
                         pl.description = m.description.clone();
                         pl.cover_url = m.cover_url.clone();
+                        if let Some(cov) = m.cover_image.as_ref() {
+                            if super::playlist_cover::validate_cover_struct(cov).is_ok() {
+                                pl.cover_image = Some(cov.clone());
+                            }
+                        }
                         if m.created_at > 0 { pl.created_at = m.created_at; }
                         if m.updated_at > 0 { pl.updated_at = m.updated_at; }
                     }

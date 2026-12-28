@@ -138,7 +138,7 @@ impl Scene {
                 r
             }
             None if m.shell.ttl > 0. || m.shell.edit.is_some_and(|kind| kind != Edit::Search) => {
-                rect(self.w * 0.14, self.h * 0.48 - 114., self.w * 0.72, 230.)
+                rect(self.w * 0.14, self.h * 0.48 - 134., self.w * 0.72, 276.)
             }
             None if m.shell.chrome.v > 0. => rect(self.w - 192., 1., 191., 48.),
             None => return None,
@@ -176,7 +176,12 @@ impl Scene {
             m.shell.track_menu_hotspot_base = None;
         }
         if let Some(kind) = m.shell.edit.filter(|kind| *kind != Edit::Search) {
-            let r = rect((self.w - 492.) / 2., (self.h - 160.) / 2., 492., 160.);
+            let create = kind == Edit::Create;
+            let r = if create {
+                rect((self.w - 492.) / 2., (self.h - 160.) / 2., 492., 224.)
+            } else {
+                rect((self.w - 492.) / 2., (self.h - 160.) / 2., 492., 160.)
+            };
             self.gpu.surface(r, 22., m.light, 1., Variant::Panel, 0.)?;
             let heading = match kind {
                 Edit::Search => "搜索歌曲、歌手、专辑",
@@ -184,7 +189,7 @@ impl Scene {
                 Edit::LxUrl => "导入洛雪音源 · 输入可信的 HTTPS 脚本直链",
                 Edit::Hub => "输入插件源地址",
                 Edit::Proxy => "输入代理地址",
-                Edit::Create => "输入新歌单名称",
+                Edit::Create => "输入新歌单名称（可选 1:1 离线封面）",
                 Edit::Rename(_) => "修改歌单名称",
             };
             self.p.text(
@@ -195,9 +200,37 @@ impl Scene {
                 ink(m),
                 0.95,
             )?;
+            if create {
+                let preview = rect(r.left + 25., r.top + 114., 52., 52.);
+                let draft_cover = m.shell.draft_playlist_cover.clone();
+                let mut drawn = false;
+                if let Some(ref cov) = draft_cover {
+                    drawn = self.p.draw_cover_image(cov, preview, 10., 1.)?;
+                }
+                if !drawn {
+                    self.p.water(preview, 10., m.light, 0.7)?;
+                    self.p.text("\u{e8d6}", preview, 22., Icon, ink(m), 0.62)?;
+                }
+                label(
+                    &self.p,
+                    m,
+                    rect(r.left + 90., r.top + 123., 96., 34.),
+                    if draft_cover.is_some() { "更换封面" } else { "自选封面" },
+                    Cmd::PickDraftCover,
+                )?;
+                if draft_cover.is_some() {
+                    label(
+                        &self.p,
+                        m,
+                        rect(r.left + 194., r.top + 123., 92., 34.),
+                        "移除封面",
+                        Cmd::ClearDraftCover,
+                    )?;
+                }
+            }
             self.p.text(
                 "Enter 确认    ·    Esc 取消",
-                rect(r.left + 25., r.bottom - 46., 438., 28.),
+                rect(r.left + 25., r.bottom - 40., 438., 26.),
                 12.,
                 Text,
                 ink(m),

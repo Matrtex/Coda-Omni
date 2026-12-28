@@ -11,6 +11,7 @@ pub use super::playlist_sanitize::{
 use super::{
     favorites::now_ms,
     playlist_codec::dedupe_songs,
+    playlist_cover::{validate_cover_struct, PlaylistCoverImage},
     playlist_sanitize::{clean_text, sanitize_data_map},
     profile::StoredStream,
     stream::{parse_stream_key, stream_key_for},
@@ -23,6 +24,42 @@ use std::{
 };
 
 impl Media {
+    pub fn set_playlist_cover(
+        &mut self,
+        p: usize,
+        cover: Option<PlaylistCoverImage>,
+    ) -> Result<(), String> {
+        if let Some(ref cov) = cover {
+            validate_cover_struct(cov)?;
+        }
+        if self.profile.is_some() && (self.restoring || self.block_save) {
+            return Err("本地歌单存档当前不可写，已保留原封面".into());
+        }
+        let Some(prev) = self.playlists.get(p).map(|pl| (pl.cover_image.clone(), pl.updated_at)) else {
+            return Err("未找到指定的本地歌单".into());
+        };
+        if prev.0 == cover {
+            return Ok(());
+        }
+        if let Some(pl) = self.playlists.get_mut(p) {
+            pl.cover_image = cover;
+            pl.updated_at = now_ms();
+        }
+        if self.profile.is_some() {
+            if let Err(err) = self.flush_session_now() {
+                if let Some(pl) = self.playlists.get_mut(p) {
+                    pl.cover_image = prev.0;
+                    pl.updated_at = prev.1;
+                }
+                return Err(err);
+            }
+        } else {
+            self.changed();
+        }
+        self.bump_lists();
+        Ok(())
+    }
+
     pub fn move_playlist_track(&mut self, p: usize, from: usize, to: usize) -> bool {
         let Some(list) = self.playlists.get_mut(p) else {
             return false;
@@ -134,6 +171,7 @@ impl Media {
             description: (!playlist.description.trim().is_empty())
                 .then(|| clean_text(&playlist.description, 2000)),
             cover_url: sanitize_portable_cover_url(&playlist.cover_url),
+            cover_image: playlist.cover_image.clone(),
             created_at,
             updated_at,
             songs: dedupe_songs(songs),
@@ -256,6 +294,7 @@ impl Media {
                     name: item.title,
                     description: item.description.unwrap_or_default(),
                     cover_url: item.cover_url.unwrap_or_default(),
+                    cover_image: item.cover_image,
                     created_at: item.created_at,
                     updated_at: item.updated_at,
                     tracks: resolved_tracks,
@@ -286,6 +325,12 @@ impl Media {
             if existing.cover_url.trim().is_empty() {
                 if let Some(cover) = item.cover_url {
                     existing.cover_url = cover;
+                    meta_changed = true;
+                }
+            }
+            if existing.cover_image.is_none() {
+                if let Some(cover_img) = item.cover_image {
+                    existing.cover_image = Some(cover_img);
                     meta_changed = true;
                 }
             }

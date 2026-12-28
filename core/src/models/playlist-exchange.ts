@@ -1,7 +1,15 @@
 // 全端统一版本化歌单 JSON 编解码、旧格式兼容、混合来源去重合并与坏文件保护。
 
 import { formatAlbumName, formatArtists, getSongKey } from './music.js';
-import type { AlbumRef, ArtistCredit, JSONValue, LocalPlaylist, Song } from './music.js';
+import type { AlbumRef, ArtistCredit, JSONValue, LocalPlaylist, PlaylistCoverImage, Song } from './music.js';
+import {
+  PLAYLIST_COVER_MAX_BYTES,
+  PLAYLIST_COVER_MAX_DIMENSION,
+  PLAYLIST_COVER_TOTAL_MAX_BYTES,
+  playlistCoverImageToDataUri,
+  probeImageDimensions,
+  validatePlaylistCoverImage,
+} from './playlist-cover.js';
 import {
   PLAYLIST_EXCHANGE_MAX_BYTES,
   PLAYLIST_EXCHANGE_MAX_DEPTH,
@@ -14,10 +22,16 @@ import {
 } from './playlist-sanitize.js';
 
 export {
+  PLAYLIST_COVER_MAX_BYTES,
+  PLAYLIST_COVER_MAX_DIMENSION,
+  PLAYLIST_COVER_TOTAL_MAX_BYTES,
   PLAYLIST_EXCHANGE_MAX_BYTES,
   PLAYLIST_EXCHANGE_MAX_DEPTH,
+  playlistCoverImageToDataUri,
+  probeImageDimensions,
   sanitizePortableCoverUrl,
   sanitizePortableData,
+  validatePlaylistCoverImage,
 };
 
 export const PLAYLIST_EXCHANGE_SCHEMA = 'coda-omni.playlist-exchange' as const;
@@ -44,6 +58,7 @@ export interface PortablePlaylistEntry {
   title: string;
   description?: string;
   coverUrl?: string;
+  coverImage?: PlaylistCoverImage;
   createdAt: number;
   updatedAt: number;
   songs: PortableSongRef[];
@@ -215,7 +230,11 @@ function songToPortable(song: Song): PortableSongRef {
   return ref;
 }
 
-function playlistToPortable(playlist: LocalPlaylist, fallbackNow: number): PortablePlaylistEntry {
+function playlistToPortable(
+  playlist: LocalPlaylist,
+  fallbackNow: number,
+  coverBudget: { totalBytes: number }
+): PortablePlaylistEntry {
   const title = normalizePlaylistTitle(playlist.title);
   const id = cleanText(playlist.id, 256) || `pl-${fallbackNow}`;
   const createdAt =
@@ -237,17 +256,26 @@ function playlistToPortable(playlist: LocalPlaylist, fallbackNow: number): Porta
   if (description) entry.description = description;
   const coverUrl = sanitizePortableCoverUrl(playlist.coverUrl);
   if (coverUrl) entry.coverUrl = coverUrl;
+  if (playlist.coverImage !== undefined && playlist.coverImage !== null) {
+    const validated = validatePlaylistCoverImage(playlist.coverImage);
+    coverBudget.totalBytes += validated.byteLength;
+    if (coverBudget.totalBytes > PLAYLIST_COVER_TOTAL_MAX_BYTES) {
+      throw new Error(`歌单内嵌封面总大小超出限制（最大 ${PLAYLIST_COVER_TOTAL_MAX_BYTES / (1024 * 1024)} MiB）`);
+    }
+    entry.coverImage = validated.cover;
+  }
   return entry;
 }
 
 /** 导出单个本地歌单为全端统一 v1 JSON。 */
 export function encodeSinglePlaylistExchange(playlist: LocalPlaylist, now = Date.now()): string {
+  const budget = { totalBytes: 0 };
   const payload: PlaylistExchangeEnvelopeV1 = {
     schema: PLAYLIST_EXCHANGE_SCHEMA,
     schemaVersion: PLAYLIST_EXCHANGE_VERSION,
     kind: 'playlist',
     exportedAt: Math.round(now),
-    playlists: [playlistToPortable(playlist, Math.round(now))],
+    playlists: [playlistToPortable(playlist, Math.round(now), budget)],
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -255,12 +283,13 @@ export function encodeSinglePlaylistExchange(playlist: LocalPlaylist, now = Date
 /** 导出全部本地歌单为全端统一 v1 JSON。 */
 export function encodeAllPlaylistsExchange(playlists: LocalPlaylist[], now = Date.now()): string {
   const ts = Math.round(now);
+  const budget = { totalBytes: 0 };
   const payload: PlaylistExchangeEnvelopeV1 = {
     schema: PLAYLIST_EXCHANGE_SCHEMA,
     schemaVersion: PLAYLIST_EXCHANGE_VERSION,
     kind: 'playlists',
     exportedAt: ts,
-    playlists: playlists.map((pl) => playlistToPortable(pl, ts)),
+    playlists: playlists.map((pl) => playlistToPortable(pl, ts, budget)),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -320,6 +349,7 @@ function parsePlaylistArray(rows: unknown[], fallbackNow: number): LocalPlaylist
     ];
   }
   const parsed: LocalPlaylist[] = [];
+  let totalCoverBytes = 0;
   for (let i = 0; i < rows.length; i++) {
     const item = rows[i];
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('歌单条目必须为对象');
@@ -343,9 +373,19 @@ function parsePlaylistArray(rows: unknown[], fallbackNow: number): LocalPlaylist
         : createdAt;
     const description = cleanText(obj.description, 2000);
     const coverUrl = sanitizePortableCoverUrl(obj.coverUrl);
+    let coverImage: PlaylistCoverImage | undefined;
+    if ('coverImage' in obj && obj.coverImage !== undefined && obj.coverImage !== null) {
+      const validated = validatePlaylistCoverImage(obj.coverImage);
+      totalCoverBytes += validated.byteLength;
+      if (totalCoverBytes > PLAYLIST_COVER_TOTAL_MAX_BYTES) {
+        throw new Error(`歌单内嵌封面总大小超出限制（最大 ${PLAYLIST_COVER_TOTAL_MAX_BYTES / (1024 * 1024)} MiB）`);
+      }
+      coverImage = validated.cover;
+    }
     const playlist: LocalPlaylist = { id, title, createdAt, updatedAt, songs };
     if (description) playlist.description = description;
     if (coverUrl) playlist.coverUrl = coverUrl;
+    if (coverImage) playlist.coverImage = coverImage;
     parsed.push(playlist);
   }
   return mergeLocalPlaylists([], parsed, fallbackNow).playlists;
@@ -437,13 +477,18 @@ export function mergeLocalPlaylists(
     const songDelta = mergedSongs.length - prev.songs.length;
     const nextDescription = prev.description?.trim() ? prev.description : item.description;
     const nextCoverUrl = prev.coverUrl?.trim() ? prev.coverUrl : item.coverUrl;
-    const metaChanged = nextDescription !== prev.description || nextCoverUrl !== prev.coverUrl;
+    const nextCoverImage = prev.coverImage ?? item.coverImage;
+    const metaChanged =
+      nextDescription !== prev.description ||
+      nextCoverUrl !== prev.coverUrl ||
+      nextCoverImage !== prev.coverImage;
 
     if (songDelta > 0 || metaChanged) {
       result[idx] = {
         ...prev,
         description: nextDescription,
         coverUrl: nextCoverUrl,
+        coverImage: nextCoverImage,
         updatedAt: Math.max(prev.updatedAt, ts),
         songs: mergedSongs,
       };

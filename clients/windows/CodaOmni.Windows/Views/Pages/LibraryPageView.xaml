@@ -82,6 +82,14 @@
                     </Grid>
                     <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
                             Visibility="{Binding IsLocalPlaylistHeaderVisibility}"
+                            Click="OnPickCurrentPlaylistCoverClick" Content="{Binding LocalPlaylistCoverButtonLabel}"
+                            ToolTip="选择本地图片作为离线歌单封面（1:1 居中裁剪并去除元数据）" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
+                            Visibility="{Binding HasLocalPlaylistCoverVisibility}"
+                            Click="OnClearCurrentPlaylistCoverClick" Content="移除封面"
+                            ToolTip="移除自选封面并恢复默认封面" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
+                            Visibility="{Binding IsLocalPlaylistHeaderVisibility}"
                             Click="OnExportCurrentPlaylistClick" Content="导出 JSON"
                             ToolTip="导出当前自建歌单为全端统一 JSON 文件" />
                     <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"

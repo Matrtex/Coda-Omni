@@ -7,6 +7,7 @@ import type { Song } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
 import { buildProxiedImageUrl } from '../services/bridgeApi';
 import { generateCoverDataUri } from '../services/localAudio';
+import { resolveLocalPlaylistCover } from '../services/playlistCover';
 import { GlassButton, GlassCard } from '../components/common/LiquidGlassUI';
 
 interface CoverFlowDeck {
@@ -51,7 +52,7 @@ export const CoverFlowPage: React.FC = () => {
         title: pl.title,
         subtitle: `${pl.songs.length} 首歌曲`,
         coverUrl:
-          buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) || generateCoverDataUri(pl.title, 'Playlist'),
+          buildProxiedImageUrl(resolveLocalPlaylistCover(pl)) || generateCoverDataUri(pl.title, 'Playlist'),
         songs: pl.songs,
       });
     }

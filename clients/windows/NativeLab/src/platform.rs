@@ -279,7 +279,7 @@ impl Host {
             return self.handle_search_click(x, y, m);
         } else {
             let (x, y) = point();
-            if m.hit(x, y) == Some(Action::Theme) {
+            if matches!(m.hit(x, y), Some(Action::Theme | Action::Do(Cmd::PickDraftCover | Cmd::ClearDraftCover))) {
                 return false;
             }
             // 原生文字区之外的圆角和留白也属于输入框，点击只恢复焦点。
@@ -300,6 +300,7 @@ impl Host {
         self.field = None;
         m.shell.edit = None;
         m.shell.edit_focused = false;
+        m.shell.draft_playlist_cover = None;
         let _ = SetFocus(Some(self.hwnd));
         true
     }
@@ -354,7 +355,7 @@ impl Host {
                     _ => {}
                 }
             }
-            Some(c @ (Cmd::ImportPlaylists | Cmd::ExportAllPlaylists | Cmd::ExportPlaylist(_))) => {
+            Some(c @ (Cmd::ImportPlaylists | Cmd::ExportAllPlaylists | Cmd::ExportPlaylist(_) | Cmd::PickDraftCover | Cmd::PickPlaylistCover(_))) => {
                 picker::handle_playlist_cmd(self.hwnd, m, c);
             }
             Some(Cmd::Input(kind)) => {

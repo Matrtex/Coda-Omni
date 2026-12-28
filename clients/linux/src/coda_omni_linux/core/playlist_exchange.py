@@ -9,6 +9,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .models import Song
+from .playlist_cover import (
+    PLAYLIST_COVER_MAX_BYTES,
+    PLAYLIST_COVER_MAX_DIMENSION,
+    PLAYLIST_COVER_TOTAL_MAX_BYTES,
+    PlaylistCoverImage,
+    cover_to_dict,
+    validate_cover_dict,
+    validate_cover_image,
+)
 from .playlist_sanitize import (
     PLAYLIST_EXCHANGE_MAX_BYTES,
     PLAYLIST_EXCHANGE_MAX_DEPTH,
@@ -29,6 +38,7 @@ class LocalPlaylist:
     songs: list[Song] = field(default_factory=list)
     description: str = ''
     cover_url: str | None = None
+    cover_image: PlaylistCoverImage | None = None
     created_at: int = field(default_factory=lambda: int(time.time() * 1000))
     updated_at: int = 0
 
@@ -129,7 +139,11 @@ def _song_to_portable(song: Song) -> dict[str, Any]:
     return out
 
 
-def _playlist_to_portable(playlist: LocalPlaylist, fallback_now: int) -> dict[str, Any]:
+def _playlist_to_portable(
+    playlist: LocalPlaylist,
+    fallback_now: int,
+    cover_budget: list[int],
+) -> dict[str, Any]:
     title = clean_text(playlist.title, 100)
     if not title:
         raise ValueError('歌单标题不能为空')
@@ -147,29 +161,37 @@ def _playlist_to_portable(playlist: LocalPlaylist, fallback_now: int) -> dict[st
     cover = sanitize_portable_cover_url(playlist.cover_url)
     if cover:
         out['coverUrl'] = cover
+    if playlist.cover_image is not None:
+        validated, byte_len = validate_cover_image(playlist.cover_image)
+        cover_budget[0] += byte_len
+        if cover_budget[0] > PLAYLIST_COVER_TOTAL_MAX_BYTES:
+            raise ValueError('歌单内嵌封面总大小超出 4 MiB 限制')
+        out['coverImage'] = cover_to_dict(validated)
     return out
 
 
 def encode_single_playlist(playlist: LocalPlaylist, exported_at: int | None = None) -> str:
     ts = int(exported_at if exported_at is not None else time.time() * 1000)
+    budget = [0]
     payload = {
         'schema': PLAYLIST_EXCHANGE_SCHEMA,
         'schemaVersion': PLAYLIST_EXCHANGE_VERSION,
         'kind': 'playlist',
         'exportedAt': ts,
-        'playlists': [_playlist_to_portable(playlist, ts)],
+        'playlists': [_playlist_to_portable(playlist, ts, budget)],
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
 def encode_all_playlists(playlists: list[LocalPlaylist], exported_at: int | None = None) -> str:
     ts = int(exported_at if exported_at is not None else time.time() * 1000)
+    budget = [0]
     payload = {
         'schema': PLAYLIST_EXCHANGE_SCHEMA,
         'schemaVersion': PLAYLIST_EXCHANGE_VERSION,
         'kind': 'playlists',
         'exportedAt': ts,
-        'playlists': [_playlist_to_portable(pl, ts) for pl in playlists],
+        'playlists': [_playlist_to_portable(pl, ts, budget) for pl in playlists],
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
@@ -259,6 +281,7 @@ def _parse_playlist_array(rows: list[Any], fallback_now: int) -> list[LocalPlayl
         ]
 
     parsed: list[LocalPlaylist] = []
+    total_cover_bytes = 0
     for idx, item in enumerate(rows):
         if not isinstance(item, dict):
             raise ValueError('歌单条目必须为对象')
@@ -280,6 +303,13 @@ def _parse_playlist_array(rows: list[Any], fallback_now: int) -> list[LocalPlayl
         created_at = int(created) if _is_strict_int(created) and created >= 0 else fallback_now
         updated = obj.get('updatedAt')
         updated_at = int(updated) if _is_strict_int(updated) and updated >= 0 else created_at
+        cover_img: PlaylistCoverImage | None = None
+        if 'coverImage' in obj and obj['coverImage'] is not None:
+            validated_cov, byte_len = validate_cover_dict(obj['coverImage'])
+            total_cover_bytes += byte_len
+            if total_cover_bytes > PLAYLIST_COVER_TOTAL_MAX_BYTES:
+                raise ValueError('歌单内嵌封面总大小超出 4 MiB 限制')
+            cover_img = validated_cov
         parsed.append(
             LocalPlaylist(
                 id=pid,
@@ -287,6 +317,7 @@ def _parse_playlist_array(rows: list[Any], fallback_now: int) -> list[LocalPlayl
                 songs=songs,
                 description=clean_text(obj.get('description'), 2000),
                 cover_url=sanitize_portable_cover_url(obj.get('coverUrl')),
+                cover_image=cover_img,
                 created_at=created_at,
                 updated_at=updated_at,
             )
@@ -355,6 +386,7 @@ def merge_playlists(
             songs=_dedupe_songs(list(p.songs)),
             description=p.description,
             cover_url=p.cover_url,
+            cover_image=p.cover_image,
             created_at=p.created_at,
             updated_at=p.updated_at,
         )
@@ -378,6 +410,7 @@ def merge_playlists(
                     songs=clean_songs,
                     description=item.description,
                     cover_url=item.cover_url,
+                    cover_image=item.cover_image,
                     created_at=item.created_at,
                     updated_at=item.updated_at,
                 )
@@ -400,6 +433,9 @@ def merge_playlists(
             meta_changed = True
         if not (old.cover_url or '').strip() and item.cover_url:
             old.cover_url = item.cover_url
+            meta_changed = True
+        if old.cover_image is None and item.cover_image is not None:
+            old.cover_image = item.cover_image
             meta_changed = True
         if delta > 0 or meta_changed:
             old.updated_at = max(old.updated_at, ts)

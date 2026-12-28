@@ -146,6 +146,31 @@ class LocalPlaylistsTest {
     }
 
     @Test
+    fun customCoverImageRoundTripPrivateRestartAndTotalBudget() {
+        val custom = PlaylistJson.decode(readFixture("v1-custom-cover.json"))
+        assertEquals(1, custom.size)
+        val cov = requireNotNull(custom[0].coverImage)
+        assertEquals("image/png", cov.mimeType)
+        assertEquals(64, cov.width)
+        assertEquals(64, cov.height)
+
+        val persisted = PlaylistJson.encode(custom, privateFile = true)
+        assertEquals(cov, PlaylistJson.decode(persisted, privateFile = true).single().coverImage)
+
+        val exported = PlaylistJson.encodeSingle(custom.single(), 1735349600000L)
+        assertEquals(cov, PlaylistJson.decode(exported).single().coverImage)
+
+        // 超过 4 MiB 总封面预算拒绝导出与解码（不静默丢图）
+        val tiny = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        )
+        val padded = tiny + ByteArray(110 * 1024)
+        val bigCover = PlaylistCoverImage("image/png", 1, 1, java.util.Base64.getEncoder().encodeToString(padded))
+        val many = (0 until 40).map { LocalPlaylist("预算-$it", emptyList(), id = "ov-$it", coverImage = bigCover) }
+        assertThrows(Exception::class.java) { PlaylistJson.encodeAll(many, 1L) }
+    }
+
+    @Test
     fun crossPlatformHandoffRoundTripHook() {
         val inPath = System.getenv("CODA_ROUNDTRIP_IN")
         val raw = if (!inPath.isNullOrBlank()) File(inPath).readText(Charsets.UTF_8) else readFixture("v1-single-mixed.json")

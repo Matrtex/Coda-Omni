@@ -7,6 +7,7 @@ import type {
   ListeningRecord,
   LocalPlaylist,
   Playlist,
+  PlaylistCoverImage,
   Song,
   UserPreferences,
 } from '@coda-omni/core';
@@ -43,7 +44,8 @@ export interface AppContextValue extends NavigationContextValue, Omit<PlaybackCo
   isSongLiked: (song: Song) => boolean;
   toggleLikeSong: (song: Song) => void;
   localPlaylists: LocalPlaylist[];
-  createLocalPlaylist: (title: string, description?: string) => LocalPlaylist;
+  createLocalPlaylist: (title: string, description?: string, coverImage?: PlaylistCoverImage | null) => LocalPlaylist;
+  setLocalPlaylistCover: (id: string, coverImage: PlaylistCoverImage | null) => void;
   renameLocalPlaylist: (id: string, title: string) => boolean;
   deleteLocalPlaylist: (id: string) => void;
   addSongToLocalPlaylist: (playlistId: string, song: Song) => void;
@@ -89,6 +91,7 @@ const AppFacadeBridge: React.FC<{
       toggleLikeSong: lib.toggleLikeSong,
       localPlaylists: lib.localPlaylists,
       createLocalPlaylist: lib.createLocalPlaylist,
+      setLocalPlaylistCover: lib.setLocalPlaylistCover,
       renameLocalPlaylist: lib.renameLocalPlaylist,
       deleteLocalPlaylist: lib.deleteLocalPlaylist,
       addSongToLocalPlaylist: lib.addSongToLocalPlaylist,

@@ -293,11 +293,22 @@ export interface ListeningRecord {
   completed: boolean;
 }
 
+export type PlaylistCoverMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
+
+/** 离线内嵌歌单自选封面（经解码重编码去元数据，不含本机路径，默认不上传服务器） */
+export interface PlaylistCoverImage {
+  mimeType: PlaylistCoverMimeType;
+  width: number;
+  height: number;
+  dataBase64: string;
+}
+
 export interface LocalPlaylist {
   id: string;
   title: string;
   description?: string;
   coverUrl?: string;
+  coverImage?: PlaylistCoverImage;
   createdAt: number;
   updatedAt: number;
   songs: Song[];

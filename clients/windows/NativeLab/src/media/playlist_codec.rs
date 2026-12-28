@@ -1,6 +1,10 @@
 // 全端统一版本化歌单 JSON（v1）数据结构、严格版本与旧格式解码、冲突合并与编码引擎。
 
 use super::{
+    playlist_cover::{
+        validate_cover_struct, validate_cover_value, PlaylistCoverImage,
+        PLAYLIST_COVER_TOTAL_MAX_BYTES,
+    },
     playlist_sanitize::{
         check_raw_limits, clean_text, quote_large_integer_id_fields, sanitize_data_map,
         sanitize_portable_cover_url,
@@ -92,6 +96,8 @@ pub struct ExchangePlaylist {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_image: Option<PlaylistCoverImage>,
     pub created_at: u64,
     pub updated_at: u64,
     pub songs: Vec<ExchangeSong>,
@@ -271,12 +277,14 @@ fn parse_playlist_array(rows: &[Value], fallback_now: u64) -> Result<Vec<Exchang
             title: "导入的歌曲".into(),
             description: None,
             cover_url: None,
+            cover_image: None,
             created_at: fallback_now,
             updated_at: fallback_now,
             songs: dedupe_songs(songs?),
         }]);
     }
     let mut parsed = Vec::new();
+    let mut total_cover_bytes = 0usize;
     for (idx, item) in rows.iter().enumerate() {
         let Value::Object(map) = item else { return Err("歌单条目必须为对象".into()) };
         let obj = normalize_map(map);
@@ -302,11 +310,23 @@ fn parse_playlist_array(rows: &[Value], fallback_now: u64) -> Result<Vec<Exchang
         };
         let created_at = obj.get("createdAt").and_then(Value::as_u64).unwrap_or(fallback_now);
         let updated_at = obj.get("updatedAt").and_then(Value::as_u64).unwrap_or(created_at);
+        let cover_image = match obj.get("coverImage") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let (cov, n) = validate_cover_value(v)?;
+                total_cover_bytes = total_cover_bytes.saturating_add(n);
+                if total_cover_bytes > PLAYLIST_COVER_TOTAL_MAX_BYTES {
+                    return Err("歌单内嵌封面总大小超出 4 MiB 限制".into());
+                }
+                Some(cov)
+            }
+        };
         parsed.push(ExchangePlaylist {
             id,
             title,
             description: opt_clean(&obj, "description", 2000),
             cover_url: obj.get("coverUrl").and_then(Value::as_str).and_then(sanitize_portable_cover_url),
+            cover_image,
             created_at,
             updated_at,
             songs: dedupe_songs(songs?),
@@ -422,6 +442,10 @@ pub fn merge_exchange_playlists(
             old.cover_url = item.cover_url.clone();
             meta_changed = true;
         }
+        if old.cover_image.is_none() && item.cover_image.is_some() {
+            old.cover_image = item.cover_image.clone();
+            meta_changed = true;
+        }
         if delta > 0 || meta_changed {
             old.updated_at = old.updated_at.max(now);
             summary.merged_playlists += 1;
@@ -431,8 +455,23 @@ pub fn merge_exchange_playlists(
     (result, summary)
 }
 
+fn validate_export_covers(playlists: &[ExchangePlaylist]) -> Result<(), String> {
+    let mut total = 0usize;
+    for pl in playlists {
+        if let Some(cov) = pl.cover_image.as_ref() {
+            let n = validate_cover_struct(cov)?;
+            total = total.saturating_add(n);
+            if total > PLAYLIST_COVER_TOTAL_MAX_BYTES {
+                return Err("歌单内嵌封面总大小超出 4 MiB 限制".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn encode_single_exchange_json(playlist: &ExchangePlaylist, now: u64) -> Result<String, String> {
     let slice = [playlist.clone()];
+    validate_export_covers(&slice)?;
     let env = ExchangeEnvelope {
         schema: PLAYLIST_EXCHANGE_SCHEMA,
         schema_version: PLAYLIST_EXCHANGE_VERSION,
@@ -444,6 +483,7 @@ pub fn encode_single_exchange_json(playlist: &ExchangePlaylist, now: u64) -> Res
 }
 
 pub fn encode_all_exchange_json(playlists: &[ExchangePlaylist], now: u64) -> Result<String, String> {
+    validate_export_covers(playlists)?;
     let env = ExchangeEnvelope {
         schema: PLAYLIST_EXCHANGE_SCHEMA,
         schema_version: PLAYLIST_EXCHANGE_VERSION,

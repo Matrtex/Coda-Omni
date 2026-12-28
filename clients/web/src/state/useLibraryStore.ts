@@ -9,8 +9,16 @@ import {
   getSongKey,
   mergeLocalPlaylists,
   moveListItem,
+  validatePlaylistCoverImage,
 } from '@coda-omni/core';
-import type { ListeningRecord, LocalPlaylist, Song, SyncSnapshot, UserPreferences } from '@coda-omni/core';
+import type {
+  ListeningRecord,
+  LocalPlaylist,
+  PlaylistCoverImage,
+  Song,
+  SyncSnapshot,
+  UserPreferences,
+} from '@coda-omni/core';
 import { bridgeApi } from '../services/bridgeApi';
 import { parseLocalFiles } from '../services/localAudio';
 
@@ -59,8 +67,12 @@ export function useLibraryStore(notify: (message: string) => void) {
   }, [likedSongs]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(localPlaylists));
-  }, [localPlaylists]);
+    try {
+      localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(localPlaylists));
+    } catch {
+      notify('保存歌单到本地存储失败，存储空间可能已满');
+    }
+  }, [localPlaylists, notify]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history.slice(0, 1000)));
@@ -110,11 +122,13 @@ export function useLibraryStore(notify: (message: string) => void) {
   );
 
   const createLocalPlaylist = useCallback(
-    (title: string, description?: string) => {
+    (title: string, description?: string, coverImage?: PlaylistCoverImage | null) => {
+      const cleanCover = coverImage ? validatePlaylistCoverImage(coverImage).cover : undefined;
       const created: LocalPlaylist = {
         id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: title.trim() || '新建歌单',
         description,
+        coverImage: cleanCover,
         createdAt: Date.now(),
         updatedAt: Date.now(),
         songs: [],
@@ -122,6 +136,26 @@ export function useLibraryStore(notify: (message: string) => void) {
       setLocalPlaylists((prev) => [created, ...prev]);
       notify(`已创建歌单「${created.title}」`);
       return created;
+    },
+    [notify]
+  );
+
+  const setLocalPlaylistCover = useCallback(
+    (id: string, coverImage: PlaylistCoverImage | null) => {
+      const validated = coverImage ? validatePlaylistCoverImage(coverImage).cover : undefined;
+      setLocalPlaylists((prev) =>
+        prev.map((pl) => {
+          if (pl.id !== id) return pl;
+          const next = { ...pl, updatedAt: Date.now() };
+          if (validated) {
+            next.coverImage = validated;
+          } else {
+            delete next.coverImage;
+          }
+          return next;
+        })
+      );
+      notify(validated ? '已更新歌单封面（仅离线保存）' : '已移除自选封面，恢复默认封面');
     },
     [notify]
   );
@@ -269,7 +303,8 @@ export function useLibraryStore(notify: (message: string) => void) {
       updatedAt: Date.now(),
       deviceId: getOrCreateDeviceId(),
       likedSongs,
-      playlists: localPlaylists,
+      // 自选封面默认仅离线保存，不随 Bridge 跨端快照上传到服务器。
+      playlists: localPlaylists.map(({ coverImage: _offlineCover, ...rest }) => rest),
       history: history.slice(0, 500),
       preferences,
       pluginSources: pluginRepos,
@@ -280,7 +315,15 @@ export function useLibraryStore(notify: (message: string) => void) {
 
   const applySnapshot = useCallback((snap: SyncSnapshot) => {
     if (Array.isArray(snap.likedSongs)) setLikedSongs(snap.likedSongs);
-    if (Array.isArray(snap.playlists)) setLocalPlaylists(snap.playlists);
+    if (Array.isArray(snap.playlists)) {
+      setLocalPlaylists((prev) => {
+        const prevCovers = new Map(prev.filter((p) => p.coverImage).map((p) => [p.id, p.coverImage!]));
+        return snap.playlists.map((pl) => {
+          const existingCover = pl.coverImage ?? prevCovers.get(pl.id);
+          return existingCover ? { ...pl, coverImage: existingCover } : pl;
+        });
+      });
+    }
     if (Array.isArray(snap.history)) setHistory(snap.history);
     if (snap.preferences) setPreferences((prev) => ({ ...prev, ...snap.preferences }));
   }, []);
@@ -319,6 +362,7 @@ export function useLibraryStore(notify: (message: string) => void) {
     toggleLikeSong,
     localPlaylists,
     createLocalPlaylist,
+    setLocalPlaylistCover,
     renameLocalPlaylist,
     deleteLocalPlaylist,
     addSongToLocalPlaylist,

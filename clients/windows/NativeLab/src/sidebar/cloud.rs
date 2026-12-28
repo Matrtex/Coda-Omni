@@ -504,11 +504,16 @@ impl Scene {
                 if let Some(hit) = clip_rect(r, top, bottom) {
                     let action = Action::Do(Cmd::Go(Page::Playlist(i)));
                     let active = !m.stage.open && m.page == Page::Playlist(i);
-                    let cover = m.media.playlists[i]
-                        .tracks
-                        .first()
-                        .copied()
-                        .map_or(PlaylistCover::None, PlaylistCover::Local);
+                    let embedded = m.media.playlists[i].cover_image.clone();
+                    let cover = if let Some(ref img) = embedded {
+                        PlaylistCover::Embedded(img)
+                    } else {
+                        m.media.playlists[i]
+                            .tracks
+                            .first()
+                            .copied()
+                            .map_or(PlaylistCover::None, PlaylistCover::Local)
+                    };
                     let name = m.media.playlists[i].name.clone();
                     let count = m.media.playlists[i].tracks.len().to_string();
                     self.sidebar_playlist_row(

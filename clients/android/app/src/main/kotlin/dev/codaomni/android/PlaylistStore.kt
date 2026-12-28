@@ -5,8 +5,11 @@ import android.content.Context
 import android.util.AtomicFile
 import androidx.compose.runtime.*
 import dev.codaomni.shared.LocalPlaylist
+import dev.codaomni.shared.PlaylistCoverImage
+import dev.codaomni.shared.PlaylistCoverValidator
 import dev.codaomni.shared.PlaylistJson
 import dev.codaomni.shared.SongModel
+import org.json.JSONObject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -139,6 +142,29 @@ internal class PlaylistStore(context: Context, private val scope: CoroutineScope
     }
 
     fun clearPendingExport(token: String?) {
+        if (token.isNullOrBlank()) return
+        resolveStageFile(token)?.delete()
+    }
+
+    /** 将创建/编辑歌单期间暂选的封面写入缓存并返回轻量令牌，防止系统选图期间 Activity 重建丢图。 */
+    fun stageDraftCover(cover: PlaylistCoverImage): String {
+        val (validated, _) = PlaylistCoverValidator.validate(cover)
+        exportStageDir.mkdirs()
+        val token = "cover-${UUID.randomUUID()}.json"
+        File(exportStageDir, token).writeText(PlaylistCoverValidator.toJson(validated).toString(), Charsets.UTF_8)
+        return token
+    }
+
+    fun readDraftCover(token: String?): PlaylistCoverImage? {
+        if (token.isNullOrBlank()) return null
+        val target = resolveStageFile(token) ?: return null
+        if (!target.isFile) return null
+        return runCatching {
+            PlaylistCoverValidator.validateJson(JSONObject(target.readText(Charsets.UTF_8))).first
+        }.getOrNull()
+    }
+
+    fun clearDraftCover(token: String?) {
         if (token.isNullOrBlank()) return
         resolveStageFile(token)?.delete()
     }

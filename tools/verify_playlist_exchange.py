@@ -114,15 +114,27 @@ def run_node_core_roundtrip(input_path: Path, out_single: Path, out_all: Path) -
         raise RuntimeError(f'Node Core 往返失败:\n{proc.stderr or proc.stdout}')
 
 
-def extract_signature(raw: str) -> list[tuple[str, str, list[tuple[str, str, str]]]]:
+def extract_signature(raw: str) -> list[tuple[str, str, str | None, list[tuple[str, str, str]]]]:
     lists = decode_playlist_exchange(raw, 1735344000000)
-    return [(pl.id, pl.title, [(s.normalized_kind, s.source_id, s.id) for s in pl.songs]) for pl in lists]
+    return [
+        (
+            pl.id,
+            pl.title,
+            (
+                f'{pl.cover_image.mime_type}:{pl.cover_image.width}x{pl.cover_image.height}:{pl.cover_image.data_base64}'
+                if pl.cover_image is not None
+                else None
+            ),
+            [(s.normalized_kind, s.source_id, s.id) for s in pl.songs],
+        )
+        for pl in lists
+    ]
 
 
 def verify_external_payload(
     path: Path,
     label: str,
-    expected_sig: list[tuple[str, str, list[tuple[str, str, str]]]],
+    expected_sig: list[tuple[str, str, str | None, list[tuple[str, str, str]]]],
     expected_kind: str,
 ) -> None:
     raw = path.read_text(encoding='utf-8')
@@ -145,15 +157,17 @@ def main() -> int:
     validate_v1_envelope((FIXTURES_DIR / 'v1-single-mixed.json').read_text(encoding='utf-8'), 'fixture-single', 'playlist')
     validate_v1_envelope((FIXTURES_DIR / 'v1-all-playlists.json').read_text(encoding='utf-8'), 'fixture-all', 'playlists')
     validate_v1_envelope((FIXTURES_DIR / 'v1-cloud-bigint-edge.json').read_text(encoding='utf-8'), 'fixture-cloud-bigint', 'playlist')
+    validate_v1_envelope((FIXTURES_DIR / 'v1-custom-cover.json').read_text(encoding='utf-8'), 'fixture-custom-cover', 'playlist')
 
-    # 2. 构造混合旧格式 + cloud/大整数 + 泄漏清洗合并基线
+    # 2. 构造混合旧格式 + cloud/大整数 + 泄漏清洗 + 自选封面合并基线
     base = decode_playlist_exchange((FIXTURES_DIR / 'v1-single-mixed.json').read_text(encoding='utf-8'), 1735344000000)
     wpf = decode_playlist_exchange((FIXTURES_DIR / 'legacy-wpf-playlists.json').read_text(encoding='utf-8'), 1735344000000)
     web = decode_playlist_exchange((FIXTURES_DIR / 'legacy-web-local-playlists.json').read_text(encoding='utf-8'), 1735344000000)
     android = decode_playlist_exchange((FIXTURES_DIR / 'legacy-android-array.json').read_text(encoding='utf-8'), 1735344000000)
     cloud_edge = decode_playlist_exchange((FIXTURES_DIR / 'v1-cloud-bigint-edge.json').read_text(encoding='utf-8'), 1735344000000)
     leak_edge = decode_playlist_exchange((FIXTURES_DIR / 'legacy-bigint-and-leaks.json').read_text(encoding='utf-8'), 1735344000000)
-    merged = merge_playlists(base, wpf + web + android + cloud_edge + leak_edge, 1735346000000).playlists
+    cover_edge = decode_playlist_exchange((FIXTURES_DIR / 'v1-custom-cover.json').read_text(encoding='utf-8'), 1735344000000)
+    merged = merge_playlists(base, wpf + web + android + cloud_edge + leak_edge + cover_edge, 1735346000000).playlists
 
     py_single = encode_single_playlist(merged[0], 1735346000000)
     py_all = encode_all_playlists(merged, 1735346000000)

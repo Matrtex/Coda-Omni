@@ -137,6 +137,33 @@
         }
       }
     },
+    "coverImage": {
+      "type": "object",
+      "required": ["mimeType", "width", "height", "dataBase64"],
+      "additionalProperties": false,
+      "properties": {
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp"]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "dataBase64": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 174764,
+          "pattern": "^[A-Za-z0-9+/]+=*$"
+        }
+      }
+    },
     "playlist": {
       "type": "object",
       "required": ["id", "title", "createdAt", "updatedAt", "songs"],
@@ -160,6 +187,9 @@
           "type": "string",
           "pattern": "^https?://",
           "maxLength": 2048
+        },
+        "coverImage": {
+          "$ref": "#/$defs/coverImage"
         },
         "createdAt": {
           "type": "integer",

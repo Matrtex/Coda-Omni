@@ -1,4 +1,4 @@
-// 使用系统选择器导入本地音乐、目录、插件包以及歌单 JSON 文件的打开与保存。
+// 使用系统选择器导入本地音乐、目录、插件包、歌单自选封面图片以及歌单 JSON 文件的打开与保存。
 use super::*;
 use std::os::windows::ffi::OsStringExt;
 
@@ -37,6 +37,12 @@ pub(super) unsafe fn pick(hwnd: HWND, c: Cmd) -> Result<Vec<PathBuf>> {
             Common::COMDLG_FILTERSPEC {
                 pszName: w!("音乐插件"),
                 pszSpec: w!("*.codaplugin;*.qplug;*.js"),
+            }
+        } else if matches!(c, Cmd::PickDraftCover | Cmd::PickPlaylistCover(_)) {
+            options &= !FOS_ALLOWMULTISELECT;
+            Common::COMDLG_FILTERSPEC {
+                pszName: w!("图片文件"),
+                pszSpec: w!("*.jpg;*.jpeg;*.png;*.webp;*.bmp"),
             }
         } else if c == Cmd::ImportPlaylists {
             options &= !FOS_ALLOWMULTISELECT;
@@ -142,6 +148,45 @@ pub(super) unsafe fn handle_playlist_cmd(hwnd: HWND, m: &mut Model, c: Cmd) {
                 _ => {}
             }
         }
+        Cmd::PickDraftCover => match pick(hwnd, Cmd::PickDraftCover) {
+            Ok(files) => {
+                if let Some(path) = files.into_iter().next() {
+                    match crate::media::playlist_cover::process_local_cover_file(&path) {
+                        Ok(cover) => {
+                            m.shell.draft_playlist_cover = Some(cover);
+                            m.shell.bump_ui_rev();
+                            m.shell.notice("已选定新建歌单封面预览");
+                        }
+                        Err(err) => m.shell.notice(format!("封面处理失败，已保留原封面：{err}")),
+                    }
+                }
+            }
+            Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => {
+                m.shell.notice("无法打开图片选择器");
+            }
+            _ => {}
+        },
+        Cmd::PickPlaylistCover(i) => match pick(hwnd, Cmd::PickPlaylistCover(i)) {
+            Ok(files) => {
+                if let Some(path) = files.into_iter().next() {
+                    match crate::media::playlist_cover::process_local_cover_file(&path) {
+                        Ok(cover) => match m.media.set_playlist_cover(i, Some(cover)) {
+                            Ok(()) => {
+                                m.shell.cached = None;
+                                m.shell.bump_ui_rev();
+                                m.shell.notice("已更新歌单封面（仅离线保存）");
+                            }
+                            Err(err) => m.shell.notice(err),
+                        },
+                        Err(err) => m.shell.notice(format!("封面处理失败，已保留原封面：{err}")),
+                    }
+                }
+            }
+            Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => {
+                m.shell.notice("无法打开图片选择器");
+            }
+            _ => {}
+        },
         _ => {}
     }
 }

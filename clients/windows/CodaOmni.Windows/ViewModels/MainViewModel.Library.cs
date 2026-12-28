@@ -118,16 +118,16 @@ public sealed partial class MainViewModel
         : playlist.IsCloud && !IsLoadingPlaylist && (playlist.TrackCount > ActivePlaylistTracks.Count || _activePlaylistHasMore)
             ? $"{playlist.SubtitleLine} · 已加载 {ActivePlaylistTracks.Count} 首"
             : playlist.SubtitleLine;
-    public string? LibraryCoverUrl => ActivePlaylist?.CoverUrl;
+    public string? LibraryCoverUrl => ActivePlaylist?.DisplayCoverUrl;
     public IEnumerable<SongItem> CurrentLibraryTracks => ActivePlaylist is null ? LikedSongs : ActivePlaylistTracks;
     public Visibility IsLikedHeaderVisibility => ActivePlaylist is null ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasPlaylistBackVisibility => ActivePlaylist is not null ? Visibility.Visible : Visibility.Collapsed;
     public Visibility IsPlaylistCoverVisibility =>
-        ActivePlaylist is not null && !string.IsNullOrWhiteSpace(ActivePlaylist.CoverUrl)
+        ActivePlaylist is not null && !string.IsNullOrWhiteSpace(ActivePlaylist.DisplayCoverUrl)
             ? Visibility.Visible
             : Visibility.Collapsed;
     public Visibility IsPlaylistFallbackVisibility =>
-        ActivePlaylist is not null && string.IsNullOrWhiteSpace(ActivePlaylist.CoverUrl)
+        ActivePlaylist is not null && string.IsNullOrWhiteSpace(ActivePlaylist.DisplayCoverUrl)
             ? Visibility.Visible
             : Visibility.Collapsed;
     public Visibility LikedInitialLoadingVisibility =>
@@ -314,21 +314,25 @@ public sealed partial class MainViewModel
         }
     }
 
-    public UserPlaylistItem? CreateLocalPlaylist(string rawName)
+    public UserPlaylistItem? CreateLocalPlaylist(string rawName, PlaylistCoverImage? coverImage = null)
     {
         var name = rawName.Trim();
         if (string.IsNullOrWhiteSpace(name)) return null;
+        var cleanCover = coverImage is not null ? PlaylistCoverService.Validate(coverImage).Cover : null;
         var item = new UserPlaylistItem
         {
             Id = $"local-{Guid.NewGuid():N}",
             SourceId = "local",
             SourceName = "本地歌单",
             Name = name,
+            CoverImage = cleanCover,
             IsCloud = false,
             Songs = new List<SongItem>(),
         };
+        var next = new List<UserPlaylistItem> { item };
+        next.AddRange(_localPlaylists);
+        if (!SuppressSettingsSave) _library.SaveLocalPlaylists(next);
         _localPlaylists.Insert(0, item);
-        if (!SuppressSettingsSave) _library.SaveLocalPlaylists(_localPlaylists);
         RebuildUserPlaylists();
         StatusMessage = $"已创建本地歌单「{name}」";
         return item;
@@ -353,6 +357,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(CurrentLibraryTracks));
         OnPropertyChanged(nameof(IsLikedHeaderVisibility));
         OnPropertyChanged(nameof(IsLocalPlaylistHeaderVisibility));
+        OnPropertyChanged(nameof(HasLocalPlaylistCoverVisibility));
+        OnPropertyChanged(nameof(LocalPlaylistCoverButtonLabel));
         OnPropertyChanged(nameof(HasPlaylistBackVisibility));
         OnPropertyChanged(nameof(IsPlaylistCoverVisibility));
         OnPropertyChanged(nameof(IsPlaylistFallbackVisibility));

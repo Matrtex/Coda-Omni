@@ -366,6 +366,53 @@ public partial class SidebarView : UserControl
         Vm.StatusMessage = "已刷新云端歌单";
     }
 
+    private CodaOmni.Windows.Services.PlaylistCoverImage? _draftNewPlaylistCover;
+
+    private void UpdateDraftNewPlaylistCoverPreview()
+    {
+        if (_draftNewPlaylistCover is null)
+        {
+            NewPlaylistCoverPreview.Visibility = Visibility.Collapsed;
+            NewPlaylistCoverFallback.Visibility = Visibility.Visible;
+            CodaOmni.Windows.Services.ArtworkImageHelper.SetCoverUrl(NewPlaylistCoverPreview, null);
+            PickNewPlaylistCoverBtn.Content = "自选封面";
+            ClearNewPlaylistCoverBtn.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            CodaOmni.Windows.Services.ArtworkImageHelper.SetCoverUrl(NewPlaylistCoverPreview, _draftNewPlaylistCover.ToDataUri());
+            NewPlaylistCoverPreview.Visibility = Visibility.Visible;
+            NewPlaylistCoverFallback.Visibility = Visibility.Collapsed;
+            PickNewPlaylistCoverBtn.Content = "更换封面";
+            ClearNewPlaylistCoverBtn.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnPickNewPlaylistCoverClick(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "图片文件 (*.jpg;*.jpeg;*.png;*.webp;*.bmp)|*.jpg;*.jpeg;*.png;*.webp;*.bmp",
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            _draftNewPlaylistCover = CodaOmni.Windows.Services.PlaylistCoverService.ProcessLocalCoverFile(dlg.FileName);
+            UpdateDraftNewPlaylistCoverPreview();
+            Vm?.ShowToast("已选定新建歌单封面预览");
+        }
+        catch (Exception ex)
+        {
+            Vm?.ShowToast($"封面处理失败，已保留原封面：{ex.Message}");
+        }
+    }
+
+    private void OnClearNewPlaylistCoverClick(object sender, RoutedEventArgs e)
+    {
+        _draftNewPlaylistCover = null;
+        UpdateDraftNewPlaylistCoverPreview();
+    }
+
     private void OnToggleNewPlaylistClick(object sender, RoutedEventArgs e)
     {
         var open = NewPlaylistBar.Visibility != Visibility.Visible;
@@ -373,6 +420,8 @@ public partial class SidebarView : UserControl
         if (open)
         {
             NewPlaylistNameBox.Text = string.Empty;
+            _draftNewPlaylistCover = null;
+            UpdateDraftNewPlaylistCoverPreview();
             NewPlaylistNameBox.Focus();
         }
     }
@@ -387,6 +436,8 @@ public partial class SidebarView : UserControl
         }
         else if (e.Key == Key.Escape)
         {
+            _draftNewPlaylistCover = null;
+            UpdateDraftNewPlaylistCoverPreview();
             NewPlaylistBar.Visibility = Visibility.Collapsed;
         }
     }
@@ -394,10 +445,12 @@ public partial class SidebarView : UserControl
     private async Task CreatePlaylistFromBoxAsync()
     {
         if (Vm is null) return;
-        var created = Vm.CreateLocalPlaylist(NewPlaylistNameBox.Text);
+        var created = Vm.CreateLocalPlaylist(NewPlaylistNameBox.Text, _draftNewPlaylistCover);
         if (created is not null)
         {
             NewPlaylistNameBox.Text = string.Empty;
+            _draftNewPlaylistCover = null;
+            UpdateDraftNewPlaylistCoverPreview();
             NewPlaylistBar.Visibility = Visibility.Collapsed;
             await Vm.OpenPlaylistAsync(created);
         }

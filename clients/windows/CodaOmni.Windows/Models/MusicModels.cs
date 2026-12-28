@@ -257,6 +257,7 @@ public sealed class AlbumItem
 public sealed class UserPlaylistItem : INotifyPropertyChanged
 {
     private bool _isNowPlaying;
+    private CodaOmni.Windows.Services.PlaylistCoverImage? _coverImage;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -294,6 +295,24 @@ public sealed class UserPlaylistItem : INotifyPropertyChanged
 
     [JsonPropertyName("coverUrl")]
     public string? CoverUrl { get; set; }
+
+    [JsonPropertyName("coverImage")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CodaOmni.Windows.Services.PlaylistCoverImage? CoverImage
+    {
+        get => _coverImage;
+        set
+        {
+            _coverImage = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CoverImage)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayCoverUrl)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CoverVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FallbackVisibility)));
+        }
+    }
+
+    [JsonIgnore]
+    public string? DisplayCoverUrl => _coverImage?.ToDataUri() ?? CoverUrl;
 
     [JsonPropertyName("trackCount")]
     public int TrackCount { get; set; }
@@ -402,11 +421,11 @@ public sealed class UserPlaylistItem : INotifyPropertyChanged
 
     [JsonIgnore]
     public System.Windows.Visibility CoverVisibility =>
-        string.IsNullOrWhiteSpace(CoverUrl) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+        string.IsNullOrWhiteSpace(DisplayCoverUrl) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
 
     [JsonIgnore]
     public System.Windows.Visibility FallbackVisibility =>
-        string.IsNullOrWhiteSpace(CoverUrl) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        string.IsNullOrWhiteSpace(DisplayCoverUrl) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 }
 
 public sealed class ListeningRecordItem

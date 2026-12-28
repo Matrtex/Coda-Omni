@@ -43,7 +43,13 @@ impl Model {
                 self.online.ensure_query(text, self.mosaic.library_only);
             }
             Edit::Create if !text.is_empty() => {
+                let draft_cover = self.shell.draft_playlist_cover.take();
                 if let Some(p) = self.media.create_playlist(text) {
+                    if let Some(cover) = draft_cover {
+                        if let Err(err) = self.media.set_playlist_cover(p, Some(cover)) {
+                            self.shell.notice(format!("歌单已创建，但封面保存失败：{err}"));
+                        }
+                    }
                     if let Some(Panel::Add(i)) = self.shell.panel {
                         self.media.add_to_playlist(p, i);
                     }

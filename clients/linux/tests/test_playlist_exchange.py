@@ -127,6 +127,39 @@ class TestLinuxPlaylistExchange(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_playlist_exchange(prefix + ('a' * (exact_pad + 1)) + suffix)
 
+    def test_custom_cover_roundtrip_and_total_budget(self) -> None:
+        custom = decode_playlist_exchange(read_fixture('v1-custom-cover.json'))
+        self.assertEqual(len(custom), 1)
+        self.assertIsNotNone(custom[0].cover_image)
+        self.assertEqual(custom[0].cover_image.width, 64)
+        reencoded = encode_single_playlist(custom[0], 1735349600000)
+        redecoded = decode_playlist_exchange(reencoded)
+        self.assertEqual(redecoded[0].cover_image, custom[0].cover_image)
+
+        import base64
+
+        tiny_png = base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        )
+        big_b64 = base64.b64encode(tiny_png + (b'\x00' * (110 * 1024))).decode('ascii')
+        over_budget = {
+            'schema': PLAYLIST_EXCHANGE_SCHEMA,
+            'schemaVersion': PLAYLIST_EXCHANGE_VERSION,
+            'kind': 'playlists',
+            'exportedAt': 1,
+            'playlists': [
+                {
+                    'id': f'p-{i}',
+                    'title': f'预算-{i}',
+                    'coverImage': {'mimeType': 'image/png', 'width': 1, 'height': 1, 'dataBase64': big_b64},
+                    'songs': [],
+                }
+                for i in range(40)
+            ],
+        }
+        with self.assertRaises(ValueError):
+            decode_playlist_exchange(json.dumps(over_budget))
+
 
 if __name__ == '__main__':
     unittest.main()

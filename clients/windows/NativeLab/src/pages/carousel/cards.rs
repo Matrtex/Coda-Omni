@@ -154,10 +154,12 @@ impl Scene {
         let side = r.right - r.left;
         let mut path = None;
         let mut cover = String::new();
+        let mut custom_cover = None;
         let mut badge = None;
         let (title, sub, action) = match item {
             Item::LocalList(i) => {
                 let list = &m.media.playlists[i];
+                custom_cover = list.cover_image.clone();
                 path = list.tracks.first().copied();
                 (
                     list.name.clone(),
@@ -187,7 +189,13 @@ impl Scene {
         let face = rect(r.left, r.top, side, side);
         let (raised, hover, _) = m.effect(Kind::Album, action, face);
         m.register(r, action);
-        self.draw_cover(m, path, &cover, raised, 14., 32.)?;
+        if let Some(ref cov) = custom_cover {
+            if !self.p.draw_cover_image(cov, raised, 14., 1.)? {
+                self.draw_cover(m, path, &cover, raised, 14., 32.)?;
+            }
+        } else {
+            self.draw_cover(m, path, &cover, raised, 14., 32.)?;
+        }
         if let Some((text, with_triangle)) = badge {
             self.draw_play_count_badge(raised, &text, with_triangle)?;
         }
@@ -300,10 +308,12 @@ impl Scene {
         let mut badge = None;
         let mut path = None;
         let mut cover = String::new();
+        let mut custom_cover = None;
         let mut source_id = String::new();
         let (title, sub, source, action) = match item {
             Item::LocalList(i) => {
                 let list = &m.media.playlists[i];
+                custom_cover = list.cover_image.clone();
                 path = list.tracks.first().copied();
                 (
                     list.name.clone(),
@@ -453,7 +463,13 @@ impl Scene {
         } else {
             14.
         };
-        self.draw_cover(m, path, &cover, image, radius, if mine { 18. } else { 30. })?;
+        if let Some(ref cov) = custom_cover {
+            if !self.p.draw_cover_image(cov, image, radius, 1.)? {
+                self.draw_cover(m, path, &cover, image, radius, if mine { 18. } else { 30. })?;
+            }
+        } else {
+            self.draw_cover(m, path, &cover, image, radius, if mine { 18. } else { 30. })?;
+        }
         if mine {
             let text_w = (raised.right - image.right - 20.).max(40.);
             let card_hovered = inside(r, m.cursor.0, m.cursor.1);

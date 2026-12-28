@@ -93,8 +93,17 @@ impl Scene {
         };
         if top + 148. > 0. {
             let art = rect(X, top, 148., 148.);
+            let local_custom_cover = match m.page {
+                Page::Playlist(i) => m.media.playlists.get(i).and_then(|p| p.cover_image.clone()),
+                _ => None,
+            };
             if liked {
                 self.p.liked_cover(art)?;
+            } else if let Some(ref custom) = local_custom_cover {
+                if !self.p.draw_cover_image(custom, art, 18., 1.)? {
+                    self.p.water(art, 18., m.light, 0.75)?;
+                    self.p.text("\u{e8d6}", art, 58., Icon, ink(m), 0.68)?;
+                }
             } else if let Some(cover) = m
                 .shell
                 .detail
@@ -160,24 +169,46 @@ impl Scene {
                     )?;
                 }
             } else if let Page::Playlist(i) = m.page {
+                let has_cover = local_custom_cover.is_some();
+                let mut bx = x + 130.;
                 label(
                     &self.p,
                     m,
-                    rect(x + 130., by, 80., 37.),
+                    rect(bx, by, 86., 37.),
+                    if has_cover { "更换封面" } else { "自选封面" },
+                    Cmd::PickPlaylistCover(i),
+                )?;
+                bx += 94.;
+                if has_cover {
+                    label(
+                        &self.p,
+                        m,
+                        rect(bx, by, 86., 37.),
+                        "移除封面",
+                        Cmd::ClearPlaylistCover(i),
+                    )?;
+                    bx += 94.;
+                }
+                label(
+                    &self.p,
+                    m,
+                    rect(bx, by, 76., 37.),
                     "重命名",
                     Cmd::Input(Edit::Rename(i)),
                 )?;
+                bx += 84.;
                 label(
                     &self.p,
                     m,
-                    rect(x + 218., by, 92., 37.),
+                    rect(bx, by, 90., 37.),
                     "导出 JSON",
                     Cmd::ExportPlaylist(i),
                 )?;
+                bx += 98.;
                 label(
                     &self.p,
                     m,
-                    rect(x + 318., by, 88., 37.),
+                    rect(bx, by, 86., 37.),
                     "删除歌单",
                     Cmd::Pop(Panel::Delete(i)),
                 )?;

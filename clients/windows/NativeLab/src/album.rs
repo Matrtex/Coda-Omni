@@ -34,6 +34,7 @@ pub struct Albums {
     loaded_revision: u64,
     stage: bokeh::Stage,
     loaded: HashMap<usize, Entry>,
+    custom_covers: RefCell<HashMap<u64, ID2D1Bitmap1>>,
     pending_meta: RefCell<HashMap<usize, (u64, bool)>>,
     frame: u64,
     wanted: RefCell<HashSet<usize>>,
@@ -53,6 +54,27 @@ const STARTUP_SLICE_FRAMES: u64 = 12;
 const STARTUP_UPLOAD_BUDGET: usize = 2;
 const STEADY_UPLOAD_BUDGET: usize = 6;
 impl Paint {
+    pub fn custom_cover_bitmap(
+        &self,
+        cover: &crate::media::playlist_cover::PlaylistCoverImage,
+    ) -> Option<ID2D1Bitmap1> {
+        let mut h = DefaultHasher::new();
+        cover.mime_type.hash(&mut h);
+        cover.data_base64.hash(&mut h);
+        let key = h.finish();
+        if let Some(bm) = self.albums.custom_covers.borrow().get(&key) {
+            return Some(bm.clone());
+        }
+        let pixels = crate::media::playlist_cover::decode_cover_pixels(cover)?;
+        let bm = upload(&self.dc, &pixels).ok()?;
+        let mut map = self.albums.custom_covers.borrow_mut();
+        if map.len() >= 64 {
+            map.clear();
+        }
+        map.insert(key, bm.clone());
+        Some(bm)
+    }
+
     pub fn queue_cover(&self, m: &Model, id: usize) {
         self.queue_cover_inner(m, id, false);
     }

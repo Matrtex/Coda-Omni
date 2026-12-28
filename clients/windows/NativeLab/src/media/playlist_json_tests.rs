@@ -268,3 +268,151 @@ fn cross_platform_handoff_roundtrip_hook() {
     assert_eq!(decode_exchange_json(&single, 1).unwrap().len(), 1);
     assert!(!decode_exchange_json(&all, 1).unwrap().is_empty());
 }
+
+fn synthetic_png_with_metadata(width: u32, height: u32, secret_text: &str) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &b in bytes {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+    fn adler32(bytes: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for &x in bytes {
+            a = (a + x as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+        (b << 16) | a
+    }
+    fn chunk(ctype: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + data.len());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(ctype);
+        out.extend_from_slice(data);
+        let mut crc_in = Vec::with_capacity(4 + data.len());
+        crc_in.extend_from_slice(ctype);
+        crc_in.extend_from_slice(data);
+        out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+        out
+    }
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    let mut raw = Vec::with_capacity((width as usize * 3 + 1) * height as usize);
+    for y in 0..height {
+        raw.push(0);
+        for x in 0..width {
+            raw.push(((x * 255) / width.max(1)) as u8);
+            raw.push(((y * 255) / height.max(1)) as u8);
+            raw.push((((x + y) * 127) / (width + height).max(1)) as u8);
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut offset = 0usize;
+    while offset < raw.len() {
+        let take = (raw.len() - offset).min(65535);
+        let final_flag = if offset + take == raw.len() { 1u8 } else { 0u8 };
+        zlib.push(final_flag);
+        let len = take as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + take]);
+        offset += take;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let mut text_chunk = b"Comment\0".to_vec();
+    text_chunk.extend_from_slice(secret_text.as_bytes());
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(&chunk(b"IHDR", &ihdr));
+    png.extend_from_slice(&chunk(b"tEXt", &text_chunk));
+    png.extend_from_slice(&chunk(b"IDAT", &zlib));
+    png.extend_from_slice(&chunk(b"IEND", &[]));
+    png
+}
+
+#[test]
+fn custom_cover_crops_strips_metadata_persists_offline_and_rejects_corrupt_or_oversized() {
+    use super::playlist_cover::{
+        decode_base64_strict, encode_base64, process_local_cover_bytes, process_local_cover_file,
+        PlaylistCoverImage, PLAYLIST_COVER_MAX_BYTES, PLAYLIST_COVER_MAX_DIMENSION,
+    };
+    let dir = Fixture::new();
+    let root = dir.0.join("cover-profile");
+    let sample_png = synthetic_png_with_metadata(640, 400, "GPS=39.9,116.4 C:\\Users\\alice\\secret.png");
+    let sample_path = dir.0.join("alice-photo.png");
+    std::fs::write(&sample_path, &sample_png).unwrap();
+
+    let cover = process_local_cover_file(&sample_path).unwrap();
+    assert_eq!(cover.mime_type, "image/jpeg");
+    assert_eq!(cover.width, 400);
+    assert_eq!(cover.height, 400);
+    assert!(cover.width <= PLAYLIST_COVER_MAX_DIMENSION);
+    let jpeg_bytes = decode_base64_strict(&cover.data_base64).unwrap();
+    assert!(jpeg_bytes.len() <= PLAYLIST_COVER_MAX_BYTES);
+    let jpeg_str = String::from_utf8_lossy(&jpeg_bytes);
+    for leaked in ["GPS=39.9", "alice", "secret.png", "tEXt", "Exif"] {
+        assert!(!jpeg_str.contains(leaked), "重编码封面不应残留元数据: {leaked}");
+    }
+
+    assert!(process_local_cover_bytes(b"corrupt-not-an-image").is_err());
+
+    let mut media = Media::default();
+    media.restore(root.clone());
+    wait(&mut media, |m| !m.importing);
+    let idx = media.create_playlist("自选封面歌单").unwrap();
+    media.set_playlist_cover(idx, Some(cover.clone())).unwrap();
+
+    let exported = media.export_single_playlist_json(idx).unwrap();
+    assert!(!exported.contains("alice-photo.png"));
+    assert!(exported.contains("\"coverImage\""));
+    let decoded = decode_exchange_json(&exported, 1).unwrap();
+    assert_eq!(decoded[0].cover_image.as_ref(), Some(&cover));
+
+    drop(media);
+    let mut restarted = Media::default();
+    restarted.restore(root.clone());
+    wait(&mut restarted, |m| !m.importing);
+    assert_eq!(restarted.playlists[0].cover_image.as_ref(), Some(&cover));
+
+    restarted.set_playlist_cover(0, None).unwrap();
+    drop(restarted);
+    let mut after_clear = Media::default();
+    after_clear.restore(root.clone());
+    wait(&mut after_clear, |m| !m.importing);
+    assert_eq!(after_clear.playlists[0].cover_image, None);
+
+    after_clear
+        .import_playlists_json(&read_fixture("v1-custom-cover.json"))
+        .unwrap();
+    let migrated = after_clear
+        .playlists
+        .iter()
+        .find(|p| p.id == "pl-custom-cover-001")
+        .unwrap();
+    assert_eq!(migrated.cover_image.as_ref().map(|c| (c.width, c.height)), Some((64, 64)));
+
+    // 4 MiB 单文件封面总量预算校验
+    let tiny_png = decode_base64_strict(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    )
+    .unwrap();
+    let mut padded = tiny_png;
+    padded.resize(padded.len() + 110 * 1024, 0);
+    let big_cov = PlaylistCoverImage {
+        mime_type: "image/png".into(),
+        width: 1,
+        height: 1,
+        data_base64: encode_base64(&padded),
+    };
+    let mut budget_media = Media::default();
+    for i in 0..40 {
+        let p = budget_media.create_playlist(&format!("预算-{i}")).unwrap();
+        budget_media.set_playlist_cover(p, Some(big_cov.clone())).unwrap();
+    }
+    assert!(budget_media.export_all_playlists_json().is_err());
+}

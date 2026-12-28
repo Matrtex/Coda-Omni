@@ -196,6 +196,67 @@ public static class PlaylistExchangeTests
         catch { oversizeThrew = true; }
         AssertTrue(oversizeThrew, "超过 16 MiB 拒绝解码");
 
+        // 5b. 事项 #149：自选封面生成样图去元数据、1:1 裁剪、离线重启持久化、移除恢复默认、坏图保原图与 4 MiB 总量校验
+        var samplePng = BuildSyntheticPngWithMetadata(640, 400, "GPS=39.9,116.4 C:\\Users\\alice\\secret.png");
+        var processedCover = PlaylistCoverService.ProcessLocalCoverBytes(samplePng);
+        AssertEqual(processedCover.MimeType, "image/jpeg", "自选封面重编码类型");
+        AssertEqual(processedCover.Width, 400, "非方形样图 1:1 居中裁剪宽");
+        AssertEqual(processedCover.Height, 400, "非方形样图 1:1 居中裁剪高");
+        var jpegBytes = PlaylistCoverService.DecodeBase64Strict(processedCover.DataBase64);
+        AssertTrue(jpegBytes.Length <= PlaylistCoverService.MaxBytes, "单张自选封面不超过 128 KiB");
+        var jpegLatin = Encoding.Latin1.GetString(jpegBytes);
+        foreach (var leaked in new[] { "GPS=39.9", "alice", "secret.png", "tEXt", "Exif" })
+        {
+            AssertTrue(!jpegLatin.Contains(leaked, StringComparison.Ordinal), $"重编码封面无元数据泄漏:{leaked}");
+        }
+
+        var badImgThrew = false;
+        try { PlaylistCoverService.ProcessLocalCoverBytes(Encoding.UTF8.GetBytes("not-a-valid-image")); }
+        catch { badImgThrew = true; }
+        AssertTrue(badImgThrew, "损坏图片拒绝解码");
+
+        var coverLists = PlaylistExchangeService.Decode(ReadFixture("v1-custom-cover.json"));
+        AssertEqual(coverLists.Count, 1, "共用自选封面样例解码");
+        AssertTrue(coverLists[0].CoverImage is not null, "共用样例保留 coverImage");
+        AssertEqual(coverLists[0].CoverImage!.Width, 64, "共用样例封面宽");
+
+        var coverDir = Path.Combine(Path.GetTempPath(), $"coda-wpf-cover-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(coverDir);
+        try
+        {
+            coverLists[0].CoverImage = processedCover;
+            var lib1 = new LocalLibraryService(coverDir);
+            lib1.SaveLocalPlaylists(coverLists);
+            var reloadedCover = new LocalLibraryService(coverDir).LoadLocalPlaylists();
+            AssertEqual(reloadedCover[0].CoverImage?.DataBase64, processedCover.DataBase64, "自选封面离线重启保留");
+
+            var exportedCoverJson = PlaylistExchangeService.EncodeSingle(reloadedCover[0], 1735349600000);
+            AssertTrue(!exportedCoverJson.Contains("alice", StringComparison.Ordinal), "导出 JSON 无本机路径");
+            AssertEqual(PlaylistExchangeService.Decode(exportedCoverJson)[0].CoverImage?.DataBase64, processedCover.DataBase64, "自选封面 JSON 往返一致");
+
+            reloadedCover[0].CoverImage = null;
+            lib1.SaveLocalPlaylists(reloadedCover);
+            AssertTrue(new LocalLibraryService(coverDir).LoadLocalPlaylists()[0].CoverImage is null, "移除封面恢复默认重启保留");
+        }
+        finally
+        {
+            try { Directory.Delete(coverDir, recursive: true); } catch { }
+        }
+
+        // 4 MiB 单文件总封面预算校验
+        var tinyPng = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        var padded = new byte[tinyPng.Length + 110 * 1024];
+        Buffer.BlockCopy(tinyPng, 0, padded, 0, tinyPng.Length);
+        var bigCover = new PlaylistCoverImage { MimeType = "image/png", Width = 1, Height = 1, DataBase64 = Convert.ToBase64String(padded) };
+        var overBudgetLists = Enumerable.Range(0, 40).Select(i => new CodaOmni.Windows.Models.UserPlaylistItem
+        {
+            Id = $"ov-{i}", Name = $"预算-{i}", CoverImage = bigCover, IsCloud = false, Songs = new()
+        }).ToList();
+        var budgetThrew = false;
+        try { PlaylistExchangeService.EncodeAll(overBudgetLists, 1); }
+        catch { budgetThrew = true; }
+        AssertTrue(budgetThrew, "超过 4 MiB 总封面预算拒绝导出");
+
         // 6. 跨端实时双向往返钩子
         var inPath = Environment.GetEnvironmentVariable("CODA_ROUNDTRIP_IN");
         var handoffRaw = !string.IsNullOrEmpty(inPath) ? File.ReadAllText(inPath, PlaylistSanitizeHelper.StrictUtf8) : ReadFixture("v1-single-mixed.json");
@@ -211,5 +272,89 @@ public static class PlaylistExchangeTests
         AssertEqual(PlaylistExchangeService.Decode(handoffAll).Count, handoffLists.Count, "跨端全部歌单再解码");
 
         return passed;
+    }
+
+    private static byte[] BuildSyntheticPngWithMetadata(int width, int height, string secretText)
+    {
+        static uint Crc32(byte[] data)
+        {
+            var crc = 0xFFFFFFFFu;
+            foreach (var b in data)
+            {
+                crc ^= b;
+                for (var i = 0; i < 8; i++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+            }
+            return ~crc;
+        }
+        static uint Adler32(byte[] data)
+        {
+            uint a = 1, b = 0;
+            foreach (var x in data) { a = (a + x) % 65521; b = (b + a) % 65521; }
+            return (b << 16) | a;
+        }
+        static void WriteBE32(Stream s, uint v)
+        {
+            s.WriteByte((byte)(v >> 24));
+            s.WriteByte((byte)(v >> 16));
+            s.WriteByte((byte)(v >> 8));
+            s.WriteByte((byte)v);
+        }
+        static void WriteChunk(Stream s, string type, byte[] data)
+        {
+            var tb = Encoding.ASCII.GetBytes(type);
+            WriteBE32(s, (uint)data.Length);
+            s.Write(tb, 0, 4);
+            s.Write(data, 0, data.Length);
+            var crcBuf = new byte[4 + data.Length];
+            Buffer.BlockCopy(tb, 0, crcBuf, 0, 4);
+            Buffer.BlockCopy(data, 0, crcBuf, 4, data.Length);
+            WriteBE32(s, Crc32(crcBuf));
+        }
+        using var ms = new MemoryStream();
+        ms.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+        using (var ihdr = new MemoryStream())
+        {
+            WriteBE32(ihdr, (uint)width);
+            WriteBE32(ihdr, (uint)height);
+            ihdr.Write(new byte[] { 8, 2, 0, 0, 0 });
+            WriteChunk(ms, "IHDR", ihdr.ToArray());
+        }
+        var textBytes = Encoding.UTF8.GetBytes("Comment\0" + secretText);
+        WriteChunk(ms, "tEXt", textBytes);
+        var raw = new byte[(width * 3 + 1) * height];
+        var pos = 0;
+        for (var y = 0; y < height; y++)
+        {
+            raw[pos++] = 0;
+            for (var x = 0; x < width; x++)
+            {
+                raw[pos++] = (byte)((x * 255) / Math.Max(1, width));
+                raw[pos++] = (byte)((y * 255) / Math.Max(1, height));
+                raw[pos++] = (byte)(((x + y) * 127) / Math.Max(1, width + height));
+            }
+        }
+        using (var z = new MemoryStream())
+        {
+            z.WriteByte(0x78);
+            z.WriteByte(0x01);
+            var off = 0;
+            while (off < raw.Length)
+            {
+                var take = Math.Min(65535, raw.Length - off);
+                z.WriteByte(off + take == raw.Length ? (byte)1 : (byte)0);
+                var len = (ushort)take;
+                var nlen = (ushort)~len;
+                z.WriteByte((byte)(len & 0xFF));
+                z.WriteByte((byte)(len >> 8));
+                z.WriteByte((byte)(nlen & 0xFF));
+                z.WriteByte((byte)(nlen >> 8));
+                z.Write(raw, off, take);
+                off += take;
+            }
+            WriteBE32(z, Adler32(raw));
+            WriteChunk(ms, "IDAT", z.ToArray());
+        }
+        WriteChunk(ms, "IEND", Array.Empty<byte>());
+        return ms.ToArray();
     }
 }
