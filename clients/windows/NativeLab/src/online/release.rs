@@ -307,11 +307,13 @@ impl Release {
             }
             Ok(None) => {
                 self.next_check = Some(Instant::now() + APP_CHECK_INTERVAL);
-                self.offer = None;
+                let had_offer = self.offer.take().is_some();
                 self.notes.clear();
                 self.pending_prompt = false;
                 if was_manual {
                     self.message = format!("当前已是最新版本 v{VERSION}");
+                } else if had_offer {
+                    self.message.clear();
                 }
             }
             Err(msg) => {
@@ -323,7 +325,7 @@ impl Release {
         }
     }
 
-    fn finish_download(&mut self, result: Result<()>) {
+    fn finish_download(&mut self, result: Result<()>, backup: Offer) {
         self.in_flight = None;
         self.manual_requested = false;
         self.busy = false;
@@ -335,6 +337,11 @@ impl Release {
                 self.notice = Some("校验通过，正在重启…".into());
             }
             Err(msg) => {
+                self.next_check = Some(Instant::now() + APP_RETRY_INTERVAL);
+                // 校验/清单不匹配时退回「检查更新」重查；网络中断或启动失败则保留更新入口便于直接重试。
+                if msg != BAD {
+                    self.offer = Some(backup);
+                }
                 self.message = msg.into();
                 self.notice = Some(msg.into());
             }
@@ -367,7 +374,6 @@ impl Online {
             || !self.ready
             || self.release.in_flight.is_some()
             || self.release.exit
-            || self.release.offer.is_some()
         {
             return false;
         }
@@ -470,14 +476,16 @@ impl Online {
         self.release.notice = Some(format!("正在下载 v{version} 完整安装包…"));
         let dir = self.root.join(BRIDGE_DATA).join("updates");
         let backup = package.clone();
+        let retry_offer = package.clone();
         let launched = self.submit(Group::Update, move |task| {
             let result = install(task, &package, &dir);
-            task.deliver(move |o| o.release.finish_download(result))
+            task.deliver(move |o| o.release.finish_download(result, retry_offer))
         });
         if !launched {
             self.release.in_flight = None;
             self.release.busy = false;
             self.release.offer = Some(backup);
+            self.release.next_check = Some(Instant::now() + APP_RETRY_INTERVAL);
             self.release.message = "插件服务尚未就绪，请稍后重试".into();
             self.release.notice = Some("插件服务尚未就绪，请稍后重试".into());
         }

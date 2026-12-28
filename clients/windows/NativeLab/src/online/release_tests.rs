@@ -359,32 +359,71 @@ fn auto_check_prompts_without_click_and_cancel_prevents_download_and_repeat() {
     m.shell.leaving = false;
     assert_eq!(srv.state.download_calls.load(Ordering::Acquire), 0);
 
-    // 即使 Bridge 重连后再次到点自动检查同一 0.1.19，也不会重复弹窗。
+    // 保留旧 offer（0.1.19）跨过 6 小时检查周期：
+    // 1) 同版本 0.1.19 到期复查仍保留入口，且 prompted_version 独立去重不重复弹窗。
+    let before_6h = Instant::now() + APP_CHECK_INTERVAL - Duration::from_secs(10);
+    assert!(!m.online.check_app_update_if_due_at(true, before_6h, false));
+    let after_6h_same = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, after_6h_same, false));
+    drain_model(&mut m);
+    assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 2);
+    assert_eq!(m.shell.panel, None);
+    assert!(m.online.release.has_offer());
+    assert!(m.online.release.prompt_summary().contains("v0.1.19"));
+
+    // 2) 即使 Bridge 重连后再次到点自动检查同一 0.1.19，也不会重复弹窗。
     m.online.simulate_disconnect();
     m.online
         .attach_mock_client(srv.port, root.clone(), "e".repeat(64));
     let due2 = Instant::now() + APP_STARTUP_CHECK_DELAY + Duration::from_secs(1);
     assert!(m.online.check_app_update_if_due_at(true, due2, false));
     drain_model(&mut m);
-    assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 2);
+    assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 3);
     assert_eq!(m.shell.panel, None);
     assert!(m.online.release.has_offer());
 
-    // 当服务端出现更新版本 0.1.20 且清掉旧 offer 后，会自动提示一次新版本。
+    // 3) 保留旧 offer（不手动清空）跨过 6 小时，远端发布更高版本 0.1.20：更新 offer 并仅弹一次。
     *srv.state.check_resp.lock().unwrap() =
         official_check_response(VERSION, "0.1.20", 3, DEMO_SHA);
-    m.online.release.offer = None;
-    let due3 = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
-    assert!(m.online.check_app_update_if_due_at(true, due3, false));
+    let after_6h_newer = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, after_6h_newer, false));
     drain_model(&mut m);
+    assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 4);
     assert_eq!(m.shell.panel, Some(Panel::AppUpdate));
     assert!(m.online.release.prompt_summary().contains("v0.1.20"));
+    // 取消 0.1.20 后再次跨 6 小时复查同版本 0.1.20，不会重复弹窗。
+    m.command(Cmd::Dismiss);
+    m.shell.panel = None;
+    m.shell.leaving = false;
+    let after_6h_same20 = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, after_6h_same20, false));
+    drain_model(&mut m);
+    assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 5);
+    assert_eq!(m.shell.panel, None);
+    assert!(m.online.release.has_offer());
+
+    // 4) 保留旧 offer 跨过 6 小时，远端撤回版本（返回 up_to_date / 无更新）：清除 offer 与角标。
+    *srv.state.check_resp.lock().unwrap() = json!({
+        "ok": true,
+        "status": "up_to_date",
+        "hasUpdate": false,
+        "currentVersion": VERSION,
+        "latestVersion": VERSION
+    });
+    let after_6h_retract = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, after_6h_retract, false));
+    drain_model(&mut m);
+    assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 6);
+    assert_eq!(m.shell.panel, None);
+    assert!(!m.online.release.has_offer());
+    assert_eq!(m.online.release.action(), "检查更新");
+    assert!(m.online.release.message.is_empty());
 
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
-fn confirm_downloads_verified_full_and_prevents_concurrent_downloads() {
+fn confirm_downloads_verified_full_and_recovers_on_launch_or_download_failure() {
     if LAB {
         return;
     }
@@ -403,18 +442,64 @@ fn confirm_downloads_verified_full_and_prevents_concurrent_downloads() {
     assert_eq!(m.shell.panel, Some(Panel::AppUpdate));
     assert_eq!(srv.state.download_calls.load(Ordering::Acquire), 0);
 
-    // 用户确认更新后才发起完整包下载，且连续双击不会并发下载。
+    // 1) 用户确认更新后才发起完整包下载，且连续双击不会并发下载。
     m.command(Cmd::DesktopUpdate(false));
     assert!(m.shell.leaving);
+    m.shell.panel = None;
+    m.shell.leaving = false;
     m.command(Cmd::DesktopUpdate(false));
     drain_model(&mut m);
     assert_eq!(srv.state.download_calls.load(Ordering::Acquire), 1);
     let downloaded = updates_dir.join("Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe");
     assert_eq!(fs::read(&downloaded).unwrap(), b"abc");
-    // 测试二进制同目录不含真实 coda-manifest.json，因此在校验通过后、启动安装器前安全停止。
+    // 测试二进制同目录不含真实 coda-manifest.json，因此在校验通过后、启动安装器前安全停止：
+    // 必须恢复 offer 入口便于重试，且重排 30 分钟退避复查（不会立即重复请求）。
     assert!(!m.online.release.exit);
     assert_eq!(m.online.release.message, FAILED);
+    assert!(m.online.release.has_offer());
+    assert_eq!(m.online.release.action(), "更新并重启");
+    let soon = Instant::now() + Duration::from_secs(60);
+    assert!(!m.online.check_app_update_if_due_at(true, soon, false));
+    let after_backoff = Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, after_backoff, false));
+    drain_model(&mut m);
+    assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 2);
+    assert_eq!(m.shell.panel, None);
+
+    // 2) 下载阶段中断（state=error）：恢复入口且重排 30 分钟退避。
+    *srv.state.download_state.lock().unwrap() = "error".into();
+    m.command(Cmd::DesktopUpdate(false));
+    drain_model(&mut m);
+    assert_eq!(srv.state.download_calls.load(Ordering::Acquire), 2);
+    assert_eq!(m.online.release.message, "下载中断，请重新检查更新");
+    assert!(m.online.release.has_offer());
+    assert_eq!(m.online.release.action(), "更新并重启");
+    assert!(!m.online.check_app_update_if_due_at(true, Instant::now() + Duration::from_secs(60), false));
+    let after_err_backoff = Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, after_err_backoff, false));
+    drain_model(&mut m);
+    assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 3);
+
+    // 3) 校验/清单不一致（BAD，例如文件摘要不匹配）：退回「检查更新」提供重查，并重排 30 分钟退避。
+    *srv.state.download_state.lock().unwrap() = "ready".into();
+    let bad_file = updates_dir.join("Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe");
+    // 篡改服务返回的校验文件大小以触发 BAD。
+    *srv.state.check_resp.lock().unwrap() =
+        official_check_response(VERSION, "0.1.19", 999, DEMO_SHA);
+    m.online.release.offer = None;
+    m.command(Cmd::DesktopUpdate(false));
+    drain_model(&mut m);
+    assert!(m.online.release.has_offer());
+    m.command(Cmd::DesktopUpdate(false));
+    drain_model(&mut m);
+    assert_eq!(m.online.release.message, BAD);
     assert!(!m.online.release.has_offer());
+    assert_eq!(m.online.release.action(), "检查更新");
+    assert!(bad_file.is_file());
+    assert!(!m.online.check_app_update_if_due_at(true, Instant::now() + Duration::from_secs(60), false));
+    let after_bad_backoff = Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, after_bad_backoff, false));
+    drain_model(&mut m);
 
     let _ = fs::remove_dir_all(root);
 }

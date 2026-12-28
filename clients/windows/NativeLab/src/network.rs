@@ -540,6 +540,10 @@ impl Model {
             self.shell.notice(msg);
             dirty = true;
         }
+        if self.shell.panel == Some(Panel::AppUpdate) && !self.online.release.has_offer() {
+            self.hide_panel();
+            dirty = true;
+        }
         if self.shell.panel.is_none()
             && self.shell.edit.is_none()
             && self.online.take_app_update_prompt()
