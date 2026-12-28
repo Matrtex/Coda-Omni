@@ -165,7 +165,55 @@ fn stale_hkcu_with_missing_or_empty_dir_reinstalls_and_allows_relocation() -> Re
         Ok(())
     });
     assert!(blocked.is_err());
+    assert!(blocked.unwrap_err().to_string().contains("非本产品文件"));
     assert_eq!(fs::read(non_empty_other.join("photo.jpg"))?, b"keep");
+
+    // 4) 原登记目录本身已被第三方文件占用且不含任何本产品文件：
+    //    归类为失效残留，默认目标回退至默认安装路径，直接覆盖该目录会明确报错保护第三方文件，重选新目录可顺利安装。
+    let third_party_entry = Entry {
+        path: non_empty_other.clone(),
+        version: "0.1.17".into(),
+        digests: Digests::Verified {
+            manifest: "e".repeat(64),
+            stub: "f".repeat(64),
+        },
+    };
+    let tp_health = diagnose(Some(&third_party_entry))?;
+    assert_eq!(tp_health, InstallHealth::StaleRegistration);
+    let fallback_dir = temp.path().join("default-coda");
+    assert_eq!(
+        resolve_target(None, Some(&third_party_entry), tp_health, || {
+            Ok(fallback_dir.clone())
+        })?,
+        fallback_dir
+    );
+    let blocked_in_place = transaction::run(|batch| {
+        install_files(
+            batch,
+            &pkg,
+            &silent_request(non_empty_other.clone()),
+            Some(&third_party_entry),
+            &|_, _| {},
+        )?;
+        Ok(())
+    });
+    assert!(blocked_in_place.is_err());
+    assert!(blocked_in_place
+        .unwrap_err()
+        .to_string()
+        .contains("非本产品文件"));
+    assert_eq!(fs::read(non_empty_other.join("photo.jpg"))?, b"keep");
+    transaction::run(|batch| {
+        install_files(
+            batch,
+            &pkg,
+            &silent_request(fallback_dir.clone()),
+            Some(&third_party_entry),
+            &|_, _| {},
+        )?;
+        Ok(())
+    })?;
+    assert_eq!(fs::read(fallback_dir.join(APP))?, b"app-18");
     assert_eq!(fs::read(user_data.join("preferences.json"))?, b"{\"dark\":true}");
     Ok(())
 }

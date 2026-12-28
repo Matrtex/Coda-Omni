@@ -26,7 +26,7 @@ pub enum RepairReason {
 pub enum InstallHealth {
     /// 无 HKCU 记录，执行全新安装。
     Fresh,
-    /// HKCU 有残留记录但安装目录不存在或为空，切换为重新安装并允许重选位置。
+    /// HKCU 有残留记录但安装目录不存在、为空或仅含非本产品文件，切换为重新安装并允许重选位置。
     StaleRegistration,
     /// 旧版无清单安装（v0.1.0–v0.1.8），执行旧版迁移。
     Legacy,
@@ -55,6 +55,20 @@ pub(crate) fn inspect(
     };
     let dir = &entry.path;
     if !batch.dirs.pin(dir, false)? || fs::read_dir(dir)?.next().is_none() {
+        return Ok(Inspection {
+            health: InstallHealth::StaleRegistration,
+            owned: Files::new(),
+        });
+    }
+    let has_product_files = [APP, "coda-bridge.exe", UNINSTALL, MANIFEST]
+        .iter()
+        .any(|name| match batch.dirs.existing(&dir.join(name)) {
+            Ok(Some(_)) => true,
+            Err(error) if is_locked(&error) => true,
+            _ => false,
+        });
+    if !has_product_files {
+        // 原登记目录仅含第三方无关文件、无任何本产品文件，按失效残留记录处理并防止覆盖第三方目录。
         return Ok(Inspection {
             health: InstallHealth::StaleRegistration,
             owned: Files::new(),
@@ -201,7 +215,13 @@ pub(crate) fn resolve_target(
     }
     match current {
         Some(entry) if health == InstallHealth::StaleRegistration => {
-            if drive_available(&entry.path) {
+            let reusable = drive_available(&entry.path)
+                && match fs::read_dir(&entry.path) {
+                    Ok(mut entries) => entries.next().is_none(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                    Err(_) => false,
+                };
+            if reusable {
                 Ok(entry.path.clone())
             } else {
                 default_dir()

@@ -422,9 +422,9 @@ fn confirm_downloads_verified_full_and_recovers_on_launch_or_download_failure() 
     let downloaded = updates_dir.join("Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe");
     assert_eq!(fs::read(&downloaded).unwrap(), b"abc");
     // 测试二进制同目录不含真实 coda-manifest.json，因此在校验通过后、启动安装器前安全停止：
-    // 必须恢复 offer 入口便于重试，且重排 30 分钟退避复查（不会立即重复请求）。
+    // 必须返回明确的缺失清单提示、恢复 offer 入口便于重试，且重排 30 分钟退避复查（不会立即重复请求）。
     assert!(!m.online.release.exit);
-    assert_eq!(m.online.release.message, FAILED);
+    assert_eq!(m.online.release.message, NO_MANIFEST);
     assert!(m.online.release.has_offer());
     assert_eq!(m.online.release.action(), "更新并重启");
     let soon = Instant::now() + Duration::from_secs(60);

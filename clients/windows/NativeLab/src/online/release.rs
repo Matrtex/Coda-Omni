@@ -49,6 +49,7 @@ struct Offer {
 
 const BAD: &str = "更新包与发行清单不一致，请重新检查更新";
 const FAILED: &str = "无法验证或启动安装器，当前版本仍可使用";
+const NO_MANIFEST: &str = "当前安装目录缺少安装清单，请使用官方完整安装包修复重装";
 const CHECK: &str = "检查更新失败，请稍后重试";
 const ORIGIN: &str = "https://github.com/Matrtex/Coda-Omni/releases/download";
 
@@ -131,15 +132,19 @@ impl Offer {
             || status["filePath"].as_str().map(Path::new) != Some(&path)
             || status["downloadedBytes"] != self.size
         {
+            crate::diag_log::log_warn("update", "verified rejected: status metadata mismatch");
             return Err(BAD);
         }
         for target in [dir, path.as_path()] {
-            if fs::symlink_metadata(target)
-                .map_err(|_| FAILED)?
-                .file_attributes()
-                & 0x400
-                != 0
-            {
+            let meta = fs::symlink_metadata(target).map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("verified metadata failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?;
+            if meta.file_attributes() & 0x400 != 0 {
+                crate::diag_log::log_warn("update", "verified rejected: reparse point detected");
                 return Err(FAILED);
             }
         }
@@ -148,14 +153,37 @@ impl Offer {
             .read(true)
             .share_mode(1)
             .open(&path)
-            .map_err(|_| FAILED)?;
-        if file.metadata().map_err(|_| FAILED)?.len() != self.size {
+            .map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("verified open failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?;
+        let actual_len = file
+            .metadata()
+            .map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("verified stat failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?
+            .len();
+        if actual_len != self.size {
+            crate::diag_log::log_warn("update", "verified rejected: downloaded file size mismatch");
             return Err(BAD);
         }
         let mut hash = Sha256::new();
         let mut buf = [0; 65536];
         loop {
-            let n = file.read(&mut buf).map_err(|_| FAILED)?;
+            let n = file.read(&mut buf).map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("verified read failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?;
             if n == 0 {
                 break;
             }
@@ -167,6 +195,7 @@ impl Offer {
             .map(|n| format!("{n:02x}"))
             .collect::<String>();
         if self.sha != actual {
+            crate::diag_log::log_warn("update", "verified rejected: downloaded sha256 mismatch");
             return Err(BAD);
         }
         Ok((file, path))
@@ -203,10 +232,27 @@ fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<()
             return Err("下载中断，请重新检查更新");
         }
         let (_guard, path) = package.verified(dir, &status)?;
-        let exe = std::env::current_exe().map_err(|_| FAILED)?;
-        let folder = exe.parent().ok_or(FAILED)?;
-        if !task.active() || !folder.join("coda-manifest.json").is_file() {
+        let exe = std::env::current_exe().map_err(|e| {
+            crate::diag_log::log_warn(
+                "update",
+                &format!("install current_exe failed: os={:?}", e.raw_os_error()),
+            );
+            FAILED
+        })?;
+        let folder = exe.parent().ok_or_else(|| {
+            crate::diag_log::log_warn("update", "install aborted: executable has no parent dir");
+            FAILED
+        })?;
+        if !task.active() {
+            crate::diag_log::log_warn("update", "install aborted: update task cancelled");
             return Err(FAILED);
+        }
+        if !folder.join("coda-manifest.json").is_file() {
+            crate::diag_log::log_warn(
+                "update",
+                "install blocked: missing coda-manifest.json in install dir",
+            );
+            return Err(NO_MANIFEST);
         }
         let mut arg = std::ffi::OsString::from("/DIR=");
         arg.push(folder);
@@ -215,7 +261,13 @@ fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<()
             .arg("/RESTART")
             .arg(arg)
             .spawn()
-            .map_err(|_| FAILED)?;
+            .map_err(|e| {
+                crate::diag_log::log_warn(
+                    "update",
+                    &format!("install spawn failed: os={:?}", e.raw_os_error()),
+                );
+                FAILED
+            })?;
         return Ok(());
     }
     Err("下载超时，请重新检查更新")

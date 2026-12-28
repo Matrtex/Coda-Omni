@@ -296,10 +296,12 @@ pub(crate) fn install_files(
         InstallHealth::Fresh | InstallHealth::StaleRegistration
     );
     if fresh_like && batch.dirs.pin(dir, false)? {
-        ensure!(
-            fs::read_dir(dir)?.next().is_none(),
+        let prompt = if inspection.health == InstallHealth::StaleRegistration {
+            "目标目录包含非本产品文件，请选择空目录或新建目录。"
+        } else {
             "首次安装请选择空目录或新建目录。"
-        );
+        };
+        ensure!(fs::read_dir(dir)?.next().is_none(), "{prompt}");
     }
     let base = (inspection.health == InstallHealth::Healthy)
         .then(|| current.map(|entry| entry.path.as_path()))

@@ -166,7 +166,7 @@ impl Wizard {
                     "重新安装",
                     "I",
                     format!(
-                        "版本 {version}   ·   原安装目录不存在或为空，将重新安装并保留个人数据"
+                        "版本 {version}   ·   原安装目录已失效或不含本程序，将重新安装并保留个人数据"
                     ),
                 ),
                 InstallHealth::Legacy => {
