@@ -76,7 +76,7 @@ fn contrast(rgb: u32, bg: u32) -> f64 {
 #[test]
 #[ignore = "需要 DirectWrite、内存背景和隐藏分层窗"]
 fn adaptive_ink_tracks_local_pixels_and_excludes_own_frame() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     win.frame.playing = true;
     for dpi in [96, 120, 144, 192] {
         let mut c = Canvas::new(dpi, 820.)?;
@@ -133,7 +133,7 @@ fn adaptive_ink_tracks_local_pixels_and_excludes_own_frame() -> Result<()> {
 #[test]
 #[ignore = "需要 DirectWrite、内存背景和隐藏分层窗"]
 fn paused_rapid_reversal_reaches_latest_ink_and_stops() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     win.lock(true);
     win.frame.playing = false;
     win.frame.progress = 0.57;
@@ -165,12 +165,12 @@ fn paused_rapid_reversal_reaches_latest_ink_and_stops() -> Result<()> {
 #[test]
 #[ignore = "需要内存背景和隐藏分层窗"]
 fn paused_overlay_resamples_when_moved_then_skips_idle_presents() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     let mut m = bilingual();
     m.media.seek(4.5);
     let (work, dpi) = layout::monitor_work_and_dpi(win.anchor);
     win.canvas = Some(Canvas::new(dpi, layout::width_limit(work, dpi))?);
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     let p = win.frame.progress;
     let mut bounds = RECT::default();
     unsafe { GetWindowRect(win.hwnd, &mut bounds)? };
@@ -178,10 +178,10 @@ fn paused_overlay_resamples_when_moved_then_skips_idle_presents() -> Result<()> 
     let bg = background(c, "white", true)?;
     unsafe { SetWindowOrgEx(bg.dc, bounds.left, bounds.top, None).ok()? };
     c.test_source = Some(bg.dc);
-    win.update(&m, false, 0, 0, true, false)?;
+    win.update(&m, false, 0, 0, true, false, false)?;
     for _ in 0..24 {
         std::thread::sleep(Duration::from_millis(16));
-        win.update(&m, false, 0, 0, false, false)?;
+        win.update(&m, false, 0, 0, false, false, false)?;
         assert_eq!(win.frame.progress, p);
     }
     let c = win.canvas.as_mut().unwrap();
@@ -190,12 +190,12 @@ fn paused_overlay_resamples_when_moved_then_skips_idle_presents() -> Result<()> 
     let last = win.clock;
     assert_eq!(win.timer_ms, crate::desktop::contrast::IDLE_MS);
     std::thread::sleep(Duration::from_millis(1020));
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.clock, last);
     // 模拟读回不可用，保留最近一次有效配色。
     win.canvas.as_mut().unwrap().test_source = None;
     std::thread::sleep(Duration::from_millis(1020));
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.clock, last);
     Ok(())
 }

@@ -96,7 +96,7 @@ pub fn handle_wheel(
         stage::droplet::StageDroplet,
     };
     let dismissed =
-        matches!(m.shell.panel, Some(Panel::Track(_))) && m.dismiss_track_menu_now();
+        m.shell.panel.is_some_and(Panel::is_context_menu) && m.dismiss_track_menu_now();
     if m.shell.edit == Some(Edit::Search)
         && m.mosaic.hot_strip_contains(m.cursor.0, m.cursor.1)
     {

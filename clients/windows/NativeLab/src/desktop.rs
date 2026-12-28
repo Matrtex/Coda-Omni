@@ -1,25 +1,29 @@
-// 独立透明桌面歌词窗，跟随当前时间轴和主题，支持多屏拖动、迷你工具栏与锁定穿透。
+// 独立透明桌面歌词窗，跟随当前时间轴和主题，支持经典/左侧鱼眼切换、边缘缩放、滚轮字号与锁定穿透。
 
 mod contrast;
 mod fisheye;
+mod input;
 mod layout;
 mod render;
 
 use crate::{
     model::{Action, Model},
-    shell::{Cmd, DesktopLyricsStyle},
+    shell::{normalize_desktop_font_scale, Cmd, DesktopLyricsStyle},
 };
 use layout::{
-    anchor_from_rect, button, clamp, clamp_anchor_to_work, current_line, hover_button,
-    hover_from_cursor, locked_timer_interval_ms, monitor_work_and_dpi, next_progress, pt_in_rect,
-    quantize_hover, quantize_progress, timer_interval_ms, LockedDwell, TOGGLE_STYLE_CMD,
+    anchor_from_rect, button, clamp, clamp_anchor_to_work, current_line, hover_from_cursor,
+    locked_timer_interval_ms, monitor_work_and_dpi, next_progress, pt_in_rect, quantize_hover,
+    quantize_progress, timer_interval_ms, LockedDwell, DRAG_CMD, FIT_LEFT_CMD, TOGGLE_STYLE_CMD,
     UNLOCK_CMD,
 };
 #[cfg(test)]
-use layout::{button_at, current, follow, resolve_anchor, unlock_button_at, CENTERS, LOCKED_DWELL_MS};
+use layout::{
+    button_at, button_at_mode, current, follow, resize_edge_at_dip, resolve_anchor,
+    unlock_button_at, EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, LOCKED_DWELL_MS,
+    TOOLBAR_CLASSIC, TOOLBAR_FISHEYE,
+};
 use render::{Canvas, Frame};
 use std::{
-    cell::Cell,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -28,117 +32,9 @@ use windows::{
     Win32::{
         Foundation::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*,
-        },
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
-
-#[derive(Clone, Copy, Default)]
-struct Gesture {
-    down: u8,
-    hover_btn: u8,
-    offset: POINT,
-    command: u8,
-    tracking: bool,
-    display_changed: bool,
-    locked_mode: bool,
-}
-
-thread_local! {
-    static INPUT:Cell<Gesture>=Cell::new(Gesture::default());
-}
-
-unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let _wndproc = crate::watchdog::WndProcGuard::enter();
-    let mut state = INPUT.get();
-    match msg {
-        WM_SETCURSOR if (lp.0 as u16 as u32) == HTCLIENT => {
-            let id = if state.down == 6 {
-                IDC_SIZEALL
-            } else if state.hover_btn != 0 {
-                IDC_HAND
-            } else {
-                IDC_ARROW
-            };
-            if let Ok(cursor) = LoadCursorW(None, id) {
-                SetCursor(Some(cursor));
-            }
-            return LRESULT(1);
-        }
-        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE => {
-            let mut pt = POINT::default();
-            let mut bounds = RECT::default();
-            if GetCursorPos(&mut pt).is_err() || GetWindowRect(hwnd, &mut bounds).is_err() {
-                return LRESULT(0);
-            }
-            if msg == WM_LBUTTONDOWN {
-                state.down = button(pt, bounds, state.locked_mode);
-                state.hover_btn = hover_button(pt, bounds, state.locked_mode);
-                state.offset = POINT {
-                    x: pt.x - bounds.left,
-                    y: pt.y - bounds.top,
-                };
-                if state.down != 0 {
-                    SetCapture(hwnd);
-                }
-            } else if msg == WM_LBUTTONUP {
-                if state.down != 0 && (state.down == 6 || state.down == button(pt, bounds, state.locked_mode)) {
-                    state.command = state.down;
-                }
-                state.down = 0;
-                state.hover_btn = hover_button(pt, bounds, state.locked_mode);
-                let _ = ReleaseCapture();
-            } else {
-                if !state.tracking {
-                    let mut track = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    if TrackMouseEvent(&mut track).is_ok() {
-                        state.tracking = true;
-                    }
-                }
-                if state.down == 6 && !state.locked_mode && GetCapture() == hwnd {
-                    state.hover_btn = 0;
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        pt.x - state.offset.x,
-                        pt.y - state.offset.y,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
-                    );
-                } else {
-                    state.hover_btn = hover_button(pt, bounds, state.locked_mode);
-                }
-            }
-        }
-        WM_MOUSELEAVE => {
-            state.tracking = false;
-            state.hover_btn = 0;
-        }
-        WM_CAPTURECHANGED | WM_CANCELMODE => {
-            if state.down == 6 {
-                state.command = 6;
-            }
-            state.down = 0;
-            state.hover_btn = 0;
-            state.tracking = false;
-        }
-        WM_RBUTTONUP if !state.locked_mode => state.command = TOGGLE_STYLE_CMD,
-        WM_DPICHANGED | WM_DISPLAYCHANGE => state.display_changed = true,
-        WM_CLOSE => state.command = 5,
-        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-        WM_ERASEBKGND => return LRESULT(1),
-        _ => return DefWindowProcW(hwnd, msg, wp, lp),
-    }
-    INPUT.set(state);
-    LRESULT(0)
-}
 
 #[derive(Default)]
 pub struct Desktop {
@@ -182,15 +78,17 @@ impl Desktop {
 
     fn update(&mut self, m: &mut Model) -> Result<bool> {
         if self.window.is_none() {
-            let mut w = Overlay::open(m.shell.folder.as_ref().map(|p| p.join("desktop.json")))?;
+            let mut w = Overlay::open(
+                m.shell.folder.as_ref().map(|p| p.join("desktop.json")),
+                m.shell.prefs.desktop_style,
+                m.shell.prefs.desktop_fisheye_size,
+            )?;
             w.lock(self.locked);
             self.window = Some(w);
         }
-        let mut state = INPUT.get();
-        let cmd = std::mem::take(&mut state.command);
-        let display_changed = std::mem::take(&mut state.display_changed);
-        INPUT.set(state);
-        match cmd {
+        let pending = input::take_pending();
+        let mut changed_ui = pending.command != 0;
+        match pending.command {
             1 => m.click(Action::Step(-1)),
             2 => m.click(Action::Toggle),
             3 => m.click(Action::Step(1)),
@@ -213,19 +111,45 @@ impl Desktop {
                 let next = m.shell.prefs.desktop_style.toggle();
                 m.command(Cmd::DesktopStyle(next));
             }
+            FIT_LEFT_CMD => {
+                if let Some(w) = self.window.as_mut() {
+                    w.fit_fisheye_left_half(m);
+                }
+            }
             _ => {}
         }
+        if pending.wheel_delta != 0 && !self.locked {
+            let step = (pending.wheel_delta as f32 / 120.0) * 0.05;
+            let raw = normalize_desktop_font_scale(m.shell.prefs.desktop_font_scale + step);
+            let next = (raw * 100.0).round() / 100.0;
+            if (m.shell.prefs.desktop_font_scale - next).abs() > 0.001 {
+                m.shell.prefs.desktop_font_scale = next;
+                m.save();
+                changed_ui = true;
+            }
+        }
         if let Some(w) = self.window.as_mut() {
+            if let Some(rect) = pending.resized_rect {
+                let (work, dpi) = monitor_work_and_dpi(anchor_from_rect(rect));
+                m.shell.prefs.desktop_fisheye_size =
+                    Some(fisheye::geometry::dip_size_from_rect(rect, dpi));
+                w.apply_resized_anchor(rect, work, dpi, pending.resize_finished);
+                changed_ui = true;
+            }
+            if pending.resize_finished {
+                m.save();
+            }
             w.update(
                 m,
                 self.locked,
-                state.down,
-                state.hover_btn,
-                cmd == 6,
-                display_changed,
+                pending.down,
+                pending.hover_btn,
+                pending.command == DRAG_CMD,
+                pending.display_changed,
+                pending.resizing,
             )?;
         }
-        Ok(cmd != 0)
+        Ok(changed_ui)
     }
 }
 
@@ -254,13 +178,26 @@ struct Overlay {
 }
 
 impl Overlay {
-    fn open(file: Option<PathBuf>) -> Result<Self> {
-        let style = DesktopLyricsStyle::Classic;
-        let anchor = fisheye::load_anchor(file.as_deref(), style);
+    #[cfg(test)]
+    fn open_classic(file: Option<PathBuf>) -> Result<Self> {
+        Self::open(file, DesktopLyricsStyle::Classic, None)
+    }
+
+    fn open(
+        file: Option<PathBuf>,
+        style: DesktopLyricsStyle,
+        saved_size: Option<(u16, u16)>,
+    ) -> Result<Self> {
+        let anchor = fisheye::load_anchor(file.as_deref(), style, saved_size);
         let (work, dpi) = monitor_work_and_dpi(anchor);
-        let init_size = SIZE {
-            cx: (232 * dpi as i32) / 96,
-            cy: (98 * dpi as i32) / 96,
+        let init_size = match style {
+            DesktopLyricsStyle::Classic => SIZE {
+                cx: (232 * dpi as i32) / 96,
+                cy: (98 * dpi as i32) / 96,
+            },
+            DesktopLyricsStyle::LeftFisheye => {
+                fisheye::geometry::resolve_fisheye_dimensions(work, dpi, saved_size).2
+            }
         };
         let init_pos = clamp(anchor, init_size, work, dpi);
         let title = HSTRING::from(format!("{} 桌面歌词", env!("APP_PRODUCT")));
@@ -275,7 +212,7 @@ impl Overlay {
                 hInstance: instance,
                 lpszClassName: class,
                 hIcon: crate::platform::app_icon()?,
-                lpfnWndProc: Some(procedure),
+                lpfnWndProc: Some(input::procedure),
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
                 ..Default::default()
             };
@@ -297,7 +234,7 @@ impl Overlay {
                 None,
             )?
         };
-        INPUT.set(Gesture::default());
+        input::reset(false, style == DesktopLyricsStyle::LeftFisheye);
         Ok(Self {
             hwnd,
             style,
@@ -321,6 +258,7 @@ impl Overlay {
                 unlock_press: false,
                 playing: false,
                 light: false,
+                fisheye: style == DesktopLyricsStyle::LeftFisheye,
                 pressed: 0,
                 hovered: 0,
             },
@@ -359,10 +297,7 @@ impl Overlay {
 
     fn lock(&mut self, locked: bool) {
         self.set_click_through(locked);
-        INPUT.set(Gesture {
-            locked_mode: locked,
-            ..Default::default()
-        });
+        input::reset(locked, self.style == DesktopLyricsStyle::LeftFisheye);
         self.dwell.reset();
         self.hover = false;
         self.opacity = 0.;
@@ -390,6 +325,22 @@ impl Overlay {
         }
     }
 
+    fn apply_resized_anchor(&mut self, r: RECT, work: RECT, dpi: u32, persist: bool) {
+        let size = SIZE {
+            cx: (r.right - r.left).max(1),
+            cy: (r.bottom - r.top).max(1),
+        };
+        self.anchor = clamp_anchor_to_work(anchor_from_rect(r), size, work, dpi);
+        self.redraw = true;
+        if persist {
+            if let Some(file) = fisheye::anchor_path(self.file.as_deref(), self.style) {
+                if let Ok(bytes) = serde_json::to_vec(&(self.anchor.x, self.anchor.y)) {
+                    crate::async_save::save_atomic(file, bytes);
+                }
+            }
+        }
+    }
+
     fn set_timer(&mut self, interval_ms: u32) {
         if self.timer_ms == interval_ms {
             return;
@@ -404,9 +355,10 @@ impl Overlay {
         self.timer_ms = interval_ms;
     }
 
-    fn pointer(&mut self, locked: bool, down: u8, bounds: RECT) -> (bool, bool) {
+    fn pointer(&mut self, locked: bool, down: u8, resizing: bool, bounds: RECT) -> (bool, bool) {
         let mut at = POINT::default();
         let cursor = unsafe { GetCursorPos(&mut at).map(|()| at) };
+        let fisheye = self.style == DesktopLyricsStyle::LeftFisheye;
         if locked {
             self.hover = false;
             self.opacity = 0.;
@@ -414,14 +366,17 @@ impl Overlay {
             let inside = cursor.as_ref().is_ok_and(|pt| pt_in_rect(*pt, bounds));
             let anim = self.dwell.step(inside, Instant::now());
             let over_unlock = self.dwell.alpha > 0.05
-                && cursor.as_ref().is_ok_and(|pt| button(*pt, bounds, true) == UNLOCK_CMD);
+                && cursor
+                    .as_ref()
+                    .is_ok_and(|pt| button(*pt, bounds, true, fisheye) == UNLOCK_CMD);
             // 仅当指针落于浮现的小解锁按钮（或按下期间）才临时解除 WS_EX_TRANSPARENT，其余区域始终穿透。
             self.set_click_through(!(over_unlock || down == UNLOCK_CMD));
             return (anim, over_unlock);
         }
         self.dwell.reset();
         self.set_click_through(false);
-        let hover = hover_from_cursor(cursor, down, |pt| unsafe {
+        let active_drag = if resizing { 1 } else { down };
+        let hover = hover_from_cursor(cursor, active_drag, |pt| unsafe {
             WindowFromPoint(pt) == self.hwnd
         });
         if self.hover != hover {
@@ -436,6 +391,7 @@ impl Overlay {
         (self.opacity != to, false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update(
         &mut self,
         m: &Model,
@@ -444,6 +400,7 @@ impl Overlay {
         hover_btn: u8,
         moved: bool,
         display_changed: bool,
+        resizing: bool,
     ) -> Result<()> {
         let mut bounds = RECT::default();
         unsafe {
@@ -452,19 +409,31 @@ impl Overlay {
         if moved {
             self.save_anchor(bounds);
         }
-        self.sync_style(m.shell.prefs.desktop_style);
-        let (hover_moving, over_unlock) = self.pointer(locked, down, bounds);
+        self.sync_style(m.shell.prefs.desktop_style, m.shell.prefs.desktop_fisheye_size);
+        input::sync_mode(locked, self.style == DesktopLyricsStyle::LeftFisheye);
+        let (hover_moving, over_unlock) = self.pointer(locked, down, resizing, bounds);
         let active_lyrics = m.playing() && !m.lines().is_empty();
-        if down == 6 {
+        if down == DRAG_CMD {
             self.set_timer(timer_interval_ms(hover_moving, active_lyrics, 0.5, 0.5));
             return Ok(());
         }
         if self.style == DesktopLyricsStyle::LeftFisheye {
-            return self.update_fisheye(m, locked, down, hover_btn, moved, display_changed, bounds, hover_moving, over_unlock);
+            return self.update_fisheye(
+                m,
+                locked,
+                down,
+                hover_btn,
+                moved,
+                display_changed,
+                bounds,
+                hover_moving,
+                over_unlock,
+            );
         }
         let (work, mon_dpi) = monitor_work_and_dpi(self.anchor);
         let dpi = mon_dpi.max(96);
         let limit = layout::width_limit(work, dpi);
+        let font_scale = normalize_desktop_font_scale(m.shell.prefs.desktop_font_scale);
         if display_changed {
             self.redraw = true;
             let cur_size = SIZE {
@@ -473,16 +442,15 @@ impl Overlay {
             };
             self.anchor = clamp_anchor_to_work(self.anchor, cur_size, work, dpi);
         }
-        let reset = self
-            .canvas
-            .as_ref()
-            .is_none_or(|c| c.dpi != dpi || c.limit != limit);
+        let reset = self.canvas.as_ref().is_none_or(|c| {
+            c.dpi != dpi || c.limit != limit || (c.font_scale - font_scale).abs() > 0.001
+        });
         if reset {
             if self.canvas.is_some() {
-                // 跨屏重建后旧字形掩码已失效，先提交新尺寸再取样。
+                // 跨屏或字号重建后旧字形掩码已失效，先提交新尺寸再取样。
                 self.contrast.defer();
             }
-            self.canvas = Some(Canvas::new(dpi, limit)?);
+            self.canvas = Some(Canvas::new_scaled(dpi, limit, font_scale)?);
         }
         let line = current_line(m);
         let (changed, canvas_size, target) = {
@@ -523,6 +491,7 @@ impl Overlay {
             unlock_press,
             playing: m.playing(),
             light: m.light,
+            fisheye: false,
             pressed: down,
             hovered,
         };

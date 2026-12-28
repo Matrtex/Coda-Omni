@@ -1,12 +1,11 @@
 // 在预乘透明位图上用 DirectWrite 和 Direct2D 绘制逐字原文、整句译文与玻璃工具条。
 
 use super::layout::{DOUBLE_HEIGHT, SINGLE_HEIGHT};
-use super::contrast::{plate, Ink};
+use super::contrast::Ink;
 mod sample;
-use crate::{
-    glyphs,
-    paint::{rgba, transform},
-};
+mod toolbar;
+pub(super) use toolbar::{create_toolbar_icons, draw_toolbar_chrome};
+use crate::paint::rgba;
 use windows::{
     core::{w, Error, Result},
     Win32::{
@@ -118,7 +117,7 @@ fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<
         glyphs.GetMetrics(&mut metrics)?;
         // 先按真实字宽适量缩小，达到可读下限再让 DirectWrite 在字形边界省略。
         let fit = ((width - 2.) / metrics.widthIncludingTrailingWhitespace.max(1.)).min(1.);
-        let min_size = if size == PRIMARY_SIZE { 24. } else { 18. };
+        let min_size = (size * 0.80).max(14.);
         let size = (size * fit).max(min_size);
         if fit < 1. {
             glyphs.SetFontSize(size, DWRITE_TEXT_RANGE { startPosition: 0, length: units.len() as u32 })?;
@@ -146,126 +145,6 @@ fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<
     }
 }
 
-/// 锁定态驻留浮现的解锁开锁图标路径（24×24 坐标系，与原生矢量风格一致）。
-const UNLOCK_ICON_PATH: &str = concat!(
-    "M 8,10 V 7.5 C 8,5.0 10.0,3.2 12.4,3.2 C 14.5,3.2 16.2,4.6 16.6,6.6 ",
-    "L 14.7,7.0 C 14.4,5.9 13.5,5.1 12.4,5.1 C 11.0,5.1 9.9,6.1 9.9,7.5 V 10 ",
-    "H 17.5 C 18.6,10 19.5,10.9 19.5,12 V 19 C 19.5,20.1 18.6,21 17.5,21 ",
-    "H 6.5 C 5.4,21 4.5,20.1 4.5,19 V 12 C 4.5,10.9 5.4,10 6.5,10 H 8 Z ",
-    "M 12,13.6 C 11.1,13.6 10.4,14.3 10.4,15.2 C 10.4,15.8 10.7,16.3 11.2,16.6 ",
-    "V 18.2 H 12.8 V 16.6 C 13.3,16.3 13.6,15.8 13.6,15.2 C 13.6,14.3 12.9,13.6 12,13.6 Z"
-);
-
-pub(super) fn create_toolbar_icons(d2d: &ID2D1Factory) -> Result<Vec<(ID2D1PathGeometry, f32)>> {
-    let mut icons: Vec<(ID2D1PathGeometry, f32)> = [
-        ("prev", 13.),
-        ("play", 14.5),
-        ("next", 13.),
-        ("lock", 12.),
-        ("close", 11.),
-        ("pause", 14.5),
-    ]
-    .iter()
-    .map(|&(key, size)| {
-        let d = glyphs::ICONS
-            .iter()
-            .find(|(k, _)| *k == key)
-            .ok_or_else(Error::empty)?
-            .1;
-        Ok((glyphs::path(d2d, d)?, size))
-    })
-    .collect::<Result<_>>()?;
-    icons.push((glyphs::path(d2d, UNLOCK_ICON_PATH)?, 13.5));
-    Ok(icons)
-}
-
-pub(super) fn draw_toolbar_chrome(
-    t: &ID2D1DCRenderTarget,
-    contours: &crate::paint::Contours,
-    icons: &[(ID2D1PathGeometry, f32)],
-    width: f32,
-    height: f32,
-    f: &Frame,
-) -> Result<()> {
-    let h = f.hover;
-    let pill = |x, y, w, h, r| contours.get(crate::paint::rect(x, y, w, h), r);
-    let solid = |argb: u32, alpha: f32| unsafe {
-        t.CreateSolidColorBrush(&color(argb, alpha), None)
-    };
-    unsafe {
-        // 锁定态悬停驻留：仅在顶部居中呈现一枚轻量圆形解锁图标，不铺设整窗底板。
-        if f.unlock_alpha > 0.001 {
-            let ua = f.unlock_alpha.clamp(0., 1.);
-            let cx = width * 0.5;
-            let cy = 22.;
-            let btn = pill(cx - 14., cy - 14., 28., 28., 14.)?;
-            let bg = if f.unlock_press {
-                0xd810141e
-            } else if f.unlock_hover {
-                0xc8141824
-            } else {
-                0xa612151e
-            };
-            t.FillGeometry(&btn, &solid(bg, ua)?, None);
-            t.DrawGeometry(&btn, &solid(0x34ffffff, ua)?, 0.85, None);
-            let (icon, size) = &icons[6];
-            let pen = solid(0xffffffff, 0.96 * ua)?;
-            let mut prior = windows_numerics::Matrix3x2::default();
-            t.GetTransform(&mut prior);
-            t.SetTransform(&(transform(*size / 24., cx - *size * 0.5, cy - *size * 0.5) * prior));
-            t.FillGeometry(icon, &pen, None);
-            t.SetTransform(&prior);
-            return Ok(());
-        }
-        let outer = pill(4., 2., width - 8., height - 4., 16.)?;
-        // 极低透明度仅保留未锁定时歌词区域鼠标命中，锁定时由窗口样式真正穿透。
-        t.FillGeometry(&outer, &solid(0x01000000, 1.)?, None);
-        if h < 0.001 {
-            return Ok(());
-        }
-        // 网易云风格一体化柔雾深色悬停底板：移除嵌套双层外框，内嵌集成顶栏按钮与柔和圆底反馈。
-        let backdrop = plate(f.light);
-        t.FillGeometry(&outer, &solid(backdrop, h)?, None);
-        t.DrawGeometry(&outer, &solid(0x1cffffff, h)?, 0.75, None);
-        let pen = solid(0xffffffff, 0.92 * h)?;
-        for (i, &dx) in super::layout::CENTERS.iter().enumerate() {
-            let idx = if i == 1 && f.playing { 5 } else { i };
-            let (icon, size) = &icons[idx];
-            let mid = width * 0.5 + dx;
-            let btn = (i + 1) as u8;
-            let radius = if i == 1 { 13. } else { 12. };
-            if f.pressed == btn {
-                t.FillGeometry(
-                    &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
-                    &solid(0x3affffff, h)?,
-                    None,
-                );
-            } else if f.hovered == btn {
-                t.FillGeometry(
-                    &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
-                    &solid(0x22ffffff, h)?,
-                    None,
-                );
-            }
-            let mut prior = windows_numerics::Matrix3x2::default();
-            t.GetTransform(&mut prior);
-            let offset = transform(*size / 24., mid - *size * 0.5, 22. - *size * 0.5);
-            t.SetTransform(&(offset * prior));
-            t.FillGeometry(icon, &pen, None);
-            t.SetTransform(&prior);
-        }
-        let sep_x = width * 0.5 + 14.0;
-        t.DrawLine(
-            point(sep_x, 15.5),
-            point(sep_x, 28.5),
-            &solid(0xffffffff, 0.16 * h)?,
-            1.,
-            None,
-        );
-    }
-    Ok(())
-}
-
 pub(super) struct Frame {
     pub progress: f32,
     pub hover: f32,
@@ -274,6 +153,7 @@ pub(super) struct Frame {
     pub unlock_press: bool,
     pub playing: bool,
     pub light: bool,
+    pub fisheye: bool,
     pub pressed: u8,
     pub hovered: u8,
 }
@@ -292,6 +172,7 @@ pub(super) struct Canvas {
     #[cfg(test)]
     pub test_source: Option<HDC>,
     pub dpi: u32,
+    pub font_scale: f32,
     pub width: f32,
     pub height: f32,
     pub size: SIZE,
@@ -299,7 +180,14 @@ pub(super) struct Canvas {
 }
 
 impl Canvas {
+    #[cfg(test)]
     pub fn new(dpi: u32, limit: f32) -> Result<Self> {
+        Self::new_scaled(dpi, limit, 1.0)
+    }
+
+    pub fn new_scaled(dpi: u32, limit: f32, font_scale: f32) -> Result<Self> {
+        let font_scale = crate::shell::normalize_desktop_font_scale(font_scale);
+        let max_h = Self::double_height_for(font_scale);
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -314,12 +202,13 @@ impl Canvas {
             })?;
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let scale = dpi as f32 / 96.;
-            let buffer = Bitmap::new((limit * scale).ceil() as i32, (DOUBLE_HEIGHT * scale).ceil() as i32)?;
+            let buffer = Bitmap::new((limit * scale).ceil() as i32, (max_h * scale).ceil() as i32)?;
             let icons = create_toolbar_icons(&d2d)?;
+            let p_size = PRIMARY_SIZE * font_scale;
             Ok(Self {
                 contours: crate::paint::Contours::new(d2d),
-                primary: label(&factory, "", PRIMARY_SIZE, limit)?,
-                translation: label(&factory, "", PRIMARY_SIZE * 0.75, limit)?,
+                primary: label(&factory, "", p_size, limit)?,
+                translation: label(&factory, "", p_size * 0.75, limit)?,
                 factory,
                 target,
                 buffer,
@@ -330,6 +219,7 @@ impl Canvas {
                 #[cfg(test)]
                 test_source: None,
                 dpi,
+                font_scale,
                 width: 0.,
                 height: 0.,
                 size: SIZE::default(),
@@ -338,17 +228,54 @@ impl Canvas {
         }
     }
 
+    fn single_height_for(font_scale: f32) -> f32 {
+        if (font_scale - 1.0).abs() < 0.001 {
+            SINGLE_HEIGHT
+        } else {
+            (40. + 58. * font_scale).ceil()
+        }
+    }
+
+    fn double_height_for(font_scale: f32) -> f32 {
+        if (font_scale - 1.0).abs() < 0.001 {
+            DOUBLE_HEIGHT
+        } else {
+            (40. + 84. * font_scale).ceil()
+        }
+    }
+
+    pub(super) fn primary_y(&self) -> f32 {
+        if (self.font_scale - 1.0).abs() < 0.001 {
+            PRIMARY_Y
+        } else {
+            36. + 24. * self.font_scale
+        }
+    }
+
+    pub(super) fn translation_y(&self) -> f32 {
+        if (self.font_scale - 1.0).abs() < 0.001 {
+            TRANSLATION_Y
+        } else {
+            36. + 60. * self.font_scale
+        }
+    }
+
     pub fn measure(&mut self, main: &str, aux: &str) -> Result<bool> {
         if self.width > 0. && main == self.primary.text && aux == self.translation.text {
             return Ok(false);
         }
         let available = self.limit - 40.;
-        self.primary = label(&self.factory, main, PRIMARY_SIZE, available)?;
+        let p_size = PRIMARY_SIZE * self.font_scale;
+        self.primary = label(&self.factory, main, p_size, available)?;
         self.translation = label(&self.factory, aux, self.primary.size * 0.75, available)?;
         self.width = (self.primary.width.max(self.translation.width) + 52.)
             .ceil()
             .clamp(232_f32.min(self.limit), self.limit);
-        self.height = if aux.is_empty() { SINGLE_HEIGHT } else { DOUBLE_HEIGHT };
+        self.height = if aux.is_empty() {
+            Self::single_height_for(self.font_scale)
+        } else {
+            Self::double_height_for(self.font_scale)
+        };
         let scale = self.dpi as f32 / 96.;
         self.size = SIZE {
             cx: (self.width * scale).ceil() as i32,
@@ -440,8 +367,8 @@ impl Canvas {
             t.BeginDraw();
             t.Clear(Some(&rgba(0, 0.)));
             for (label, y, base, rim, edge, opacity) in [
-                (&self.primary, PRIMARY_Y, self.ink[0].pending, self.ink[0], 1.0, 0.60),
-                (&self.translation, TRANSLATION_Y, self.ink[1].sub, self.ink[1], 0.8, 0.50),
+                (&self.primary, self.primary_y(), self.ink[0].pending, self.ink[0], 1.0, 0.60),
+                (&self.translation, self.translation_y(), self.ink[1].sub, self.ink[1], 0.8, 0.50),
             ] {
                 if label.text.is_empty() {
                     continue;
@@ -485,7 +412,7 @@ impl Canvas {
         }
         let at = point(
             (self.width - self.primary.width) * 0.5,
-            PRIMARY_Y - self.primary.height * 0.5,
+            self.primary_y() - self.primary.height * 0.5,
         );
         let p = f.progress.clamp(0., 1.);
         let ink = self.ink[0];

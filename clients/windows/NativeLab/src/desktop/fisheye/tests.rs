@@ -2,8 +2,10 @@
 
 use super::{
     geometry::{
-        default_fisheye_anchor, quantize_pop, quantize_scroll, row_matrix, row_transform,
-        window_dimensions, Spring, ACTIVE_REST_SCALE, VISIBLE_DISTANCE,
+        compute_resized_rect, default_fisheye_anchor, dip_size_from_rect,
+        immersive_left_dimensions, quantize_pop, quantize_scroll, resolve_fisheye_dimensions,
+        row_matrix, row_transform, window_dimensions, FisheyeMetrics, Spring, ACTIVE_REST_SCALE,
+        MAX_FISHEYE_WIDTH, MIN_FISHEYE_HEIGHT, MIN_FISHEYE_WIDTH, VISIBLE_DISTANCE,
     },
     lexicon::{char_display_width, grapheme_display_width, is_cjk, is_fullwidth},
     segment::{display_width, split_lyric_line, MAX_DISPLAY_UNITS},
@@ -11,12 +13,15 @@ use super::{
     FisheyeState,
 };
 use crate::{
-    desktop::tests::select_fixture,
+    desktop::{
+        layout::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP},
+        tests::select_fixture,
+    },
     model::Model,
     shell::{Cmd, DesktopLyricsStyle, Prefs},
 };
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{POINT, RECT};
 
 #[test]
 fn english_word_boundary_splitting_never_breaks_words_and_caps_width() {
@@ -279,17 +284,86 @@ fn desktop_style_preference_defaults_toggles_persists_and_places_left_anchor() {
     let legacy: Prefs = serde_json::from_str("{}").unwrap();
     assert_eq!(legacy.desktop_style, DesktopLyricsStyle::Classic);
 
-    // 左侧鱼眼默认锚点落在屏幕工作区左侧而非居中底边。
+    // 左侧鱼眼首次默认即自适应占满屏幕左半屏，锚点贴近工作区左侧且垂直居中。
     let work = RECT {
         left: 0,
         top: 0,
         right: 1920,
         bottom: 1040,
     };
-    let (_, _, size) = window_dimensions(work, 96);
+    let (w, h, size) = window_dimensions(work, 96);
+    assert!(w >= 800.0 && w <= 960.0, "1080p 左半屏宽应约 46%，实际 {w}");
+    assert!(h >= 850.0 && h <= 980.0, "1080p 左半屏高应约 88%，实际 {h}");
     let anchor = default_fisheye_anchor(work, 96, size);
-    assert!(anchor.x - size.cx / 2 <= 40);
-    assert!(anchor.y > 200 && anchor.y + size.cy < 900);
+    assert!(anchor.x - size.cx / 2 <= 24);
+    assert!((anchor.y + size.cy / 2 - 520).abs() <= 4);
+}
+
+#[test]
+fn fisheye_resize_clamping_immersive_left_and_adaptive_font_scaling() {
+    let work = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
+    // 1. 无自定义尺寸时采用左半屏沉浸尺寸，有自定义尺寸时精确还原并夹紧到工作区。
+    let (imm_w, imm_h, _) = immersive_left_dimensions(work, 96);
+    let (def_w, def_h, _) = resolve_fisheye_dimensions(work, 96, None);
+    assert_eq!((def_w, def_h), (imm_w, imm_h));
+    let (custom_w, custom_h, _) = resolve_fisheye_dimensions(work, 96, Some((420, 300)));
+    assert_eq!((custom_w, custom_h), (420.0, 300.0));
+
+    // 2. 拖拽右下角放大与左上角缩小时遵守最小/最大宽高且对边不动。
+    let start = RECT {
+        left: 20,
+        top: 80,
+        right: 420,
+        bottom: 380,
+    };
+    let enlarged = compute_resized_rect(
+        start,
+        POINT { x: 420, y: 380 },
+        POINT { x: 1600, y: 1500 },
+        EDGE_RIGHT | EDGE_BOTTOM,
+        work,
+        96,
+    );
+    assert_eq!((enlarged.left, enlarged.top), (20, 80));
+    assert_eq!(enlarged.right - enlarged.left, MAX_FISHEYE_WIDTH as i32);
+    assert!(enlarged.bottom <= work.bottom - 8);
+
+    let shrunk = compute_resized_rect(
+        start,
+        POINT { x: 20, y: 80 },
+        POINT { x: 400, y: 360 },
+        EDGE_LEFT | EDGE_TOP,
+        work,
+        96,
+    );
+    assert_eq!((shrunk.right, shrunk.bottom), (420, 380));
+    assert_eq!(shrunk.right - shrunk.left, MIN_FISHEYE_WIDTH as i32);
+    assert_eq!(shrunk.bottom - shrunk.top, MIN_FISHEYE_HEIGHT as i32);
+    assert_eq!(
+        dip_size_from_rect(shrunk, 96),
+        (MIN_FISHEYE_WIDTH as u16, MIN_FISHEYE_HEIGHT as u16)
+    );
+
+    // 3. 窗口放大与字号挡位同步放大字号与透视圆柱半径，且配置可持久化。
+    let small_m = FisheyeMetrics::compute(320.0, 220.0, 1.0);
+    let big_m = FisheyeMetrics::compute(imm_w, imm_h, 1.0);
+    let boosted_m = FisheyeMetrics::compute(imm_w, imm_h, 1.25);
+    assert!(big_m.base_font > small_m.base_font + 12.0);
+    assert!(big_m.radius_y > small_m.radius_y + 120.0);
+    assert!(boosted_m.base_font > big_m.base_font);
+
+    let mut m = Model::new();
+    m.command(Cmd::DesktopFontScale(125));
+    m.shell.prefs.desktop_fisheye_size = Some((460, 330));
+    let json = serde_json::to_string(&m.shell.prefs).unwrap();
+    let parsed: Prefs = serde_json::from_str(&json).unwrap();
+    assert!((parsed.desktop_font_scale - 1.25).abs() < 1e-5);
+    assert_eq!(parsed.desktop_fisheye_size, Some((460, 330)));
 }
 
 #[test]
@@ -421,13 +495,13 @@ fn fisheye_directwrite_narrow_column_resplits_wide_text_without_ellipsis() -> wi
         bottom: 600,
     };
     let canvas = FisheyeCanvas::new(96, narrow_work)?;
-    let max_fit_w = (canvas.max_text_width - 2.0).max(1.0);
+    let max_fit_w = (canvas.metrics.max_text_width - 2.0).max(1.0);
     let mut m = Model::new();
     m.media.lyrics = vec![(0.0, "WWWWWWWWWWWWWWWW".to_owned())];
     m.media.lyric_end = vec![4.0];
     m.media.lyrics_revision = 1;
     let mut state = FisheyeState::default();
-    let snap = state.sync_measured(&m, Instant::now(), max_fit_w, |s| {
+    let snap = state.sync_measured(&m, Instant::now(), MAX_DISPLAY_UNITS, max_fit_w, |s| {
         canvas.measure_min_font_width(s)
     });
     assert!(
@@ -449,44 +523,66 @@ fn fisheye_directwrite_narrow_column_resplits_wide_text_without_ellipsis() -> wi
 #[test]
 #[ignore = "需要 Windows 分层窗和 DirectWrite，始终隐藏"]
 fn fisheye_layered_window_renders_switches_style_and_skips_idle_repaints() -> windows::core::Result<()> {
-    use crate::desktop::{contrast, tests::bilingual, Overlay};
+    use super::render::FisheyeCanvas;
+    use crate::desktop::{contrast, layout::monitor_work_and_dpi, tests::bilingual, Overlay};
 
     let mut m = bilingual();
     m.shell.prefs.desktop_style = DesktopLyricsStyle::LeftFisheye;
     m.media.seek(3.5);
 
-    let mut win = Overlay::open(None)?;
-    // 1. 切换到左侧鱼眼并渲染首帧，确认鱼眼画布正常建立。
-    win.update(&m, false, 0, 0, false, false)?;
+    // 预建鱼眼画布，保持测试分层窗始终隐藏不闪烁且不受真实鼠标位置干扰。
+    let mut win = Overlay::open(None, DesktopLyricsStyle::LeftFisheye, None)?;
+    let (work, dpi) = monitor_work_and_dpi(win.anchor);
+    win.fisheye.canvas = Some(FisheyeCanvas::new_configured(dpi, work, None, 1.0)?);
+
+    // 1. 渲染首帧，确认鱼眼画布按左半屏默认沉浸尺寸正常建立。
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.style, DesktopLyricsStyle::LeftFisheye);
     assert!(win.fisheye.canvas.is_some());
     assert!(win.canvas.is_none());
+    let immersive_size = win.fisheye.canvas.as_ref().unwrap().size;
     let first_present = win.clock;
     assert!(matches!(win.timer_ms, 32 | contrast::IDLE_MS));
 
     // 2. 暂停静息态再次调用 update 不得重复呈帧（严格零无用重绘）。
     std::thread::sleep(Duration::from_millis(40));
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.clock, first_present, "暂停静息态不应重复呈帧");
 
-    // 3. 播放中切到下一段应启动 16ms 弹性切行动画，并在随后暂停时立即收敛停稳。
+    // 3. 缩放到自定义小尺寸后画布无缝重配，点击自适应放大后恢复占满左半屏。
+    m.shell.prefs.desktop_fisheye_size = Some((360, 260));
+    win.update(&m, false, 0, 0, false, false, false)?;
+    let custom_size = win.fisheye.canvas.as_ref().unwrap().size;
+    assert!(custom_size.cx < immersive_size.cx || custom_size.cy < immersive_size.cy);
+    win.fit_fisheye_left_half(&mut m);
+    assert_eq!(m.shell.prefs.desktop_fisheye_size, None);
+    win.update(&m, false, 0, 0, false, false, false)?;
+    assert_eq!(win.fisheye.canvas.as_ref().unwrap().size, immersive_size);
+
+    // 4. 播放中切到下一段应启动 16ms 弹性切行动画，并在随后暂停时立即收敛停稳。
     m.media.playing = true;
     m.media.position = 4.5;
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert!(win.clock > first_present);
     assert_eq!(win.timer_ms, 16);
 
     m.media.playing = false;
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     let paused_present = win.clock;
     assert!(matches!(win.timer_ms, 32 | contrast::IDLE_MS));
     std::thread::sleep(Duration::from_millis(40));
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.clock, paused_present);
 
-    // 4. 运行期无缝切回经典居中模式，释放鱼眼画布并恢复经典画布。
+    // 5. 运行期无缝切回经典居中模式，释放鱼眼画布并恢复经典画布。
     m.shell.prefs.desktop_style = DesktopLyricsStyle::Classic;
-    win.update(&m, false, 0, 0, false, false)?;
+    win.sync_style(DesktopLyricsStyle::Classic, None);
+    let (c_work, c_dpi) = monitor_work_and_dpi(win.anchor);
+    win.canvas = Some(crate::desktop::render::Canvas::new(
+        c_dpi,
+        crate::desktop::layout::width_limit(c_work, c_dpi),
+    )?);
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.style, DesktopLyricsStyle::Classic);
     assert!(win.canvas.is_some());
     assert!(win.fisheye.canvas.is_none());

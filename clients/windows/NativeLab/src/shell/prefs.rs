@@ -29,6 +29,23 @@ impl DesktopLyricsStyle {
     }
 }
 
+/// 桌面悬浮歌词字号缩放范围与三档快捷预设（小 / 中 / 大）。
+pub const DESKTOP_FONT_SCALE_MIN: f32 = 0.75;
+pub const DESKTOP_FONT_SCALE_MAX: f32 = 1.60;
+pub const DESKTOP_FONT_SCALE_PRESETS: [(&str, u16); 3] = [("小", 85), ("中", 100), ("大", 125)];
+
+pub fn normalize_desktop_font_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(DESKTOP_FONT_SCALE_MIN, DESKTOP_FONT_SCALE_MAX)
+    } else {
+        1.0
+    }
+}
+
+pub fn normalize_fisheye_size(size: Option<(u16, u16)>) -> Option<(u16, u16)> {
+    size.map(|(w, h)| (w.clamp(260, 960), h.clamp(190, 980)))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -39,6 +56,8 @@ pub struct Prefs {
     pub pinned: bool,
     pub desktop: bool,
     pub desktop_style: DesktopLyricsStyle,
+    pub desktop_font_scale: f32,
+    pub desktop_fisheye_size: Option<(u16, u16)>,
     pub hotkeys: bool,
     pub seconds: f64,
     pub platform_qualities: HashMap<String, String>,
@@ -67,6 +86,8 @@ impl Default for Prefs {
             pinned: false,
             desktop: false,
             desktop_style: DesktopLyricsStyle::Classic,
+            desktop_font_scale: 1.0,
+            desktop_fisheye_size: None,
             hotkeys: false,
             compact: false,
             seconds: 0.,
@@ -86,6 +107,12 @@ impl Default for Prefs {
 }
 
 impl Model {
+    pub fn show_desktop_lyrics_menu(&mut self, anchor: Option<(f32, f32)>) {
+        self.shell.track_menu_anchor = anchor;
+        self.shell.track_menu_rect = None;
+        self.show_panel(super::Panel::DesktopLyricsMenu);
+    }
+
     pub(super) fn handle_settings_extra_cmd(&mut self, c: Cmd) -> bool {
         match c {
             Cmd::ExportLogs => {
@@ -125,6 +152,9 @@ impl Model {
                 true
             }
             Cmd::DesktopStyle(style) => {
+                if self.shell.panel == Some(super::Panel::DesktopLyricsMenu) {
+                    self.dismiss_track_menu_now();
+                }
                 if self.shell.prefs.desktop_style != style {
                     self.shell.prefs.desktop_style = style;
                     self.save();
@@ -132,6 +162,19 @@ impl Model {
                         DesktopLyricsStyle::Classic => "桌面歌词已切换为经典居中模式",
                         DesktopLyricsStyle::LeftFisheye => "桌面歌词已切换为左侧鱼眼模式",
                     });
+                }
+                true
+            }
+            Cmd::DesktopFontScale(pct) => {
+                if self.shell.panel == Some(super::Panel::DesktopLyricsMenu) {
+                    self.dismiss_track_menu_now();
+                }
+                let next = normalize_desktop_font_scale(pct as f32 / 100.0);
+                if (self.shell.prefs.desktop_font_scale - next).abs() > 0.001 {
+                    self.shell.prefs.desktop_font_scale = next;
+                    self.save();
+                    self.shell
+                        .notice(format!("桌面歌词字号已调为 {}%", (next * 100.0).round() as u32));
                 }
                 true
             }

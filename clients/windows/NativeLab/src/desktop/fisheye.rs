@@ -3,6 +3,7 @@
 pub mod geometry;
 mod lexicon;
 pub mod render;
+mod sample;
 pub mod segment;
 pub mod timeline;
 
@@ -23,11 +24,10 @@ use crate::{
     shell::DesktopLyricsStyle,
 };
 use geometry::{
-    default_fisheye_anchor, quantize_pop, quantize_scroll, window_dimensions, Spring,
-    ACTIVE_REST_SCALE,
+    default_fisheye_anchor, immersive_left_dimensions, quantize_pop, quantize_scroll,
+    resolve_fisheye_dimensions, Spring, ACTIVE_REST_SCALE,
 };
 use render::FisheyeCanvas;
-use segment::MAX_DISPLAY_UNITS;
 use timeline::{active_segment_index, build_segments, refine_segments_by_width, Segment};
 use std::{
     fs,
@@ -52,7 +52,11 @@ pub(super) fn anchor_path(classic_file: Option<&Path>, style: DesktopLyricsStyle
     }
 }
 
-pub(super) fn load_anchor(classic_file: Option<&Path>, style: DesktopLyricsStyle) -> POINT {
+pub(super) fn load_anchor(
+    classic_file: Option<&Path>,
+    style: DesktopLyricsStyle,
+    saved_size: Option<(u16, u16)>,
+) -> POINT {
     let saved = anchor_path(classic_file, style)
         .and_then(|p| fs::read(p).ok())
         .and_then(|v| serde_json::from_slice::<(i32, i32)>(&v).ok());
@@ -70,11 +74,11 @@ pub(super) fn load_anchor(classic_file: Option<&Path>, style: DesktopLyricsStyle
             crate::desktop::layout::resolve_anchor(saved, work, dpi)
         }
         DesktopLyricsStyle::LeftFisheye => {
-            let (_, _, init_size) = window_dimensions(primary_work, primary_dpi);
+            let (_, _, init_size) = resolve_fisheye_dimensions(primary_work, primary_dpi, saved_size);
             let fallback = default_fisheye_anchor(primary_work, primary_dpi, init_size);
             let safe = saved.map_or(fallback, |(x, y)| POINT { x, y });
             let (work, dpi) = monitor_work_and_dpi(safe);
-            let (_, _, size) = window_dimensions(work, dpi);
+            let (_, _, size) = resolve_fisheye_dimensions(work, dpi, saved_size);
             clamp_anchor_to_work(safe, size, work, dpi)
         }
     }
@@ -96,14 +100,32 @@ impl FisheyeRuntime {
 }
 
 impl Overlay {
-    pub(super) fn sync_style(&mut self, style: DesktopLyricsStyle) {
+    pub(super) fn sync_style(&mut self, style: DesktopLyricsStyle, saved_size: Option<(u16, u16)>) {
         if self.style == style {
             return;
         }
         self.style = style;
-        self.anchor = load_anchor(self.file.as_deref(), style);
+        self.anchor = load_anchor(self.file.as_deref(), style, saved_size);
         self.canvas = None;
         self.fisheye.reset();
+        self.contrast.defer();
+        self.redraw = true;
+    }
+
+    /// 左侧鱼眼一键「自适应放大占满左半屏」：自动适配当前显示器工作区并重置锚点与沉浸尺寸。
+    pub(super) fn fit_fisheye_left_half(&mut self, m: &mut Model) {
+        let (work, dpi) = monitor_work_and_dpi(self.anchor);
+        let (_, _, size) = immersive_left_dimensions(work, dpi);
+        let anchor = default_fisheye_anchor(work, dpi, size);
+        self.anchor = clamp_anchor_to_work(anchor, size, work, dpi);
+        if let Some(file) = anchor_path(self.file.as_deref(), DesktopLyricsStyle::LeftFisheye) {
+            if let Ok(bytes) = serde_json::to_vec(&(self.anchor.x, self.anchor.y)) {
+                crate::async_save::save_atomic(file, bytes);
+            }
+        }
+        m.shell.prefs.desktop_fisheye_size = None;
+        m.save();
+        m.shell.notice("左侧鱼眼已自适应放大占满屏幕左侧");
         self.contrast.defer();
         self.redraw = true;
     }
@@ -124,6 +146,8 @@ impl Overlay {
     ) -> Result<()> {
         let (work, mon_dpi) = monitor_work_and_dpi(self.anchor);
         let dpi = mon_dpi.max(96);
+        let saved_size = m.shell.prefs.desktop_fisheye_size;
+        let font_scale = m.shell.prefs.desktop_font_scale;
         if display_changed {
             self.redraw = true;
             let cur_size = SIZE {
@@ -132,23 +156,30 @@ impl Overlay {
             };
             self.anchor = clamp_anchor_to_work(self.anchor, cur_size, work, dpi);
         }
-        let reset = self
-            .fisheye
-            .canvas
-            .as_ref()
-            .is_none_or(|c| !c.matches(dpi, work));
+        let mut reset = self.fisheye.canvas.as_ref().is_none_or(|c| c.dpi != dpi);
+        let needs_show = reset || display_changed;
         if reset {
             if self.fisheye.canvas.is_some() {
                 self.contrast.defer();
             }
-            self.fisheye.canvas = Some(FisheyeCanvas::new(dpi, work)?);
+            self.fisheye.canvas =
+                Some(FisheyeCanvas::new_configured(dpi, work, saved_size, font_scale)?);
+        } else if let Some(canvas) = self.fisheye.canvas.as_mut() {
+            if canvas.reconfigure(dpi, work, saved_size, font_scale)? {
+                self.contrast.defer();
+                reset = true;
+            }
         }
         let (snap, canvas_size, target) = {
             let canvas = self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?;
-            let max_fit_w = (canvas.max_text_width - 2.0).max(1.0);
-            let snap = self.fisheye.state.sync_measured(m, Instant::now(), max_fit_w, |s| {
-                canvas.measure_min_font_width(s)
-            });
+            let max_fit_w = (canvas.metrics.max_text_width - 2.0).max(1.0);
+            let max_units = canvas.metrics.max_display_units;
+            let snap =
+                self.fisheye
+                    .state
+                    .sync_measured(m, Instant::now(), max_units, max_fit_w, |s| {
+                        canvas.measure_min_font_width(s)
+                    });
             let target = match (snap.active_index, snap.active_span) {
                 (Some(idx), Some(span)) => {
                     canvas.pixel_progress_for_span(snap.revision, idx, &snap.active_text, span)?
@@ -189,6 +220,7 @@ impl Overlay {
             unlock_press,
             playing: m.playing(),
             light: m.light,
+            fisheye: true,
             pressed: down,
             hovered,
         };
@@ -242,7 +274,7 @@ impl Overlay {
         self.frame = frame;
         let canvas = self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?;
         canvas.present(self.hwnd, pos, &self.frame, &snap)?;
-        if reset || display_changed {
+        if needs_show {
             unsafe {
                 let _ = SetWindowPos(
                     self.hwnd,
@@ -289,6 +321,7 @@ struct CacheKey {
     show_lyrics: bool,
     line_count: usize,
     first_len: usize,
+    max_units_q: u16,
     max_width_q: u32,
 }
 
@@ -327,10 +360,12 @@ impl FisheyeState {
     fn ensure_segments(
         &mut self,
         m: &Model,
+        max_units: f32,
         max_fit_width: f32,
         measure: impl FnMut(&str) -> f32,
     ) {
         let lines = m.lines();
+        let max_units_q = (max_units.clamp(6.0, 40.0) * 10.0).round() as u16;
         let max_width_q = if max_fit_width.is_finite() {
             max_fit_width.max(0.0).round() as u32
         } else {
@@ -342,6 +377,7 @@ impl FisheyeState {
             show_lyrics: m.shell.prefs.show_lyrics,
             line_count: lines.len(),
             first_len: lines.first().map_or(0, |(_, t)| t.len()),
+            max_units_q,
             max_width_q,
         };
         if self.cache_key == Some(key) {
@@ -350,7 +386,7 @@ impl FisheyeState {
         self.cache_key = Some(key);
         self.cache_rev = self.cache_rev.wrapping_add(1).max(1);
         let raw = if m.demo() {
-            build_segments(lines, &[], &[], |_| &[], &[], false, MAX_DISPLAY_UNITS)
+            build_segments(lines, &[], &[], |_| &[], &[], false, max_units)
         } else {
             build_segments(
                 lines,
@@ -359,7 +395,7 @@ impl FisheyeState {
                 |i| m.media.line_words(i),
                 m.media.backing_indices(),
                 m.shell.prefs.show_lyrics,
-                MAX_DISPLAY_UNITS,
+                max_units,
             )
         };
         self.segments = if max_fit_width.is_finite() {
@@ -373,7 +409,7 @@ impl FisheyeState {
     /// 同步播放时间轴、推进弹性切行弹簧并生成可见窗口快照；静息后自动收敛 `animating == false`。
     #[cfg(test)]
     pub(super) fn sync(&mut self, m: &Model, now: Instant) -> FisheyeSnapshot {
-        self.sync_measured(m, now, f32::INFINITY, |_| 0.0)
+        self.sync_measured(m, now, segment::MAX_DISPLAY_UNITS, f32::INFINITY, |_| 0.0)
     }
 
     /// 带真实最低字号测宽回调的同步入口，确保实测超宽片段提前二次断行且缓存复用。
@@ -381,10 +417,11 @@ impl FisheyeState {
         &mut self,
         m: &Model,
         now: Instant,
+        max_units: f32,
         max_fit_width: f32,
         measure: impl FnMut(&str) -> f32,
     ) -> FisheyeSnapshot {
-        self.ensure_segments(m, max_fit_width, measure);
+        self.ensure_segments(m, max_units, max_fit_width, measure);
         if self.segments.is_empty() {
             self.active_index = None;
             self.scroll.snap(0.0);

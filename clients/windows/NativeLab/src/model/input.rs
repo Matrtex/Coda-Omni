@@ -9,7 +9,10 @@ impl Model {
     }
     pub fn down(&mut self, x: f32, y: f32) {
         self.cursor = (x, y);
-        if matches!(self.shell.panel, Some(crate::shell::Panel::Track(_)))
+        if self
+            .shell
+            .panel
+            .is_some_and(crate::shell::Panel::is_context_menu)
             && !self.track_menu_contains(x, y)
         {
             self.dismiss_track_menu_now();

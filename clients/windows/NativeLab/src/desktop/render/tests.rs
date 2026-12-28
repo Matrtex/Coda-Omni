@@ -6,7 +6,7 @@ mod adaptive;
 #[test]
 #[ignore = "需要 DirectWrite 和隐藏分层窗"]
 fn bilingual_outline_stays_next_to_the_glyphs() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     win.frame.playing = true;
     win.frame.progress = 1.;
     for dpi in [96, 120, 144, 192] {
@@ -70,7 +70,7 @@ fn bilingual_outline_stays_next_to_the_glyphs() -> Result<()> {
 #[test]
 #[ignore = "需要 DirectWrite 和隐藏分层窗"]
 fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     let mut m = crate::model::Model::new();
     let packet = serde_json::json!({
         "main": concat!(
@@ -182,7 +182,7 @@ fn pixels(canvas: &Canvas, name: &str) -> Vec<u8> {
 #[test]
 #[ignore = "需要 DirectWrite 和隐藏分层窗"]
 fn bilingual_pixels_follow_only_the_primary_and_fit_the_monitor() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     let mut m = bilingual();
     for dpi in [96, 120, 144, 192] {
         let scale = dpi as f32 / 96.;

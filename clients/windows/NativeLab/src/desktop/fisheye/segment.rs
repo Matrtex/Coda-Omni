@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 pub use super::lexicon::display_width;
 
 /// 左侧鱼眼模式单行严格最大视觉宽度（汉字/全角=2.0、拉丁=1.0、空格=0.65，18.0 对应约 9 个汉字或 16~18 个英文字符）。
+#[cfg(test)]
 pub const MAX_DISPLAY_UNITS: f32 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,14 +1,15 @@
-// 左侧鱼眼桌面歌词单通道 Direct2D/DirectWrite 渲染器，零额外 GPU pass。
+// 左侧鱼眼桌面歌词单通道 Direct2D/DirectWrite 渲染器，支持动态尺寸/字号自适应与零额外 GPU pass。
 
 use super::{
     geometry::{
-        row_matrix, row_transform, window_dimensions, CENTER_Y, LEFT_MARGIN, TOOLBAR_HEIGHT,
+        resolve_fisheye_dimensions, row_matrix, row_transform_with_radius, FisheyeMetrics,
+        TOOLBAR_HEIGHT,
     },
     FisheyeSnapshot,
 };
 use crate::{
     desktop::{
-        contrast::{ContrastSurface, Ink, Surface},
+        contrast::Ink,
         render::{color, create_toolbar_icons, draw_toolbar_chrome, point, Bitmap, Frame},
     },
     media::VerbatimSpan,
@@ -23,22 +24,37 @@ use windows::{
             Direct2D::{Common::*, *},
             DirectWrite::*,
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::*,
+            Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
         },
         UI::WindowsAndMessaging::*,
     },
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-const BASE_FONT_SIZE: f32 = 25.0;
-const MIN_FONT_SIZE: f32 = 18.0;
-const SUB_FONT_SIZE: f32 = 12.5;
 const LAYOUT_CACHE_LIMIT: usize = 24;
 
 struct LeftLabel {
     glyphs: IDWriteTextLayout,
     width: f32,
     height: f32,
+}
+
+fn create_min_format(factory: &IDWriteFactory, min_size: f32) -> Result<IDWriteTextFormat> {
+    unsafe {
+        let fmt = factory.CreateTextFormat(
+            w!("Microsoft YaHei UI"),
+            None,
+            DWRITE_FONT_WEIGHT_BOLD,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            min_size,
+            w!("zh-CN"),
+        )?;
+        fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        Ok(fmt)
+    }
 }
 
 fn create_left_label(
@@ -108,38 +124,35 @@ pub(crate) struct FisheyeCanvas {
     factory: IDWriteFactory,
     min_fmt: IDWriteTextFormat,
     target: ID2D1DCRenderTarget,
-    buffer: Bitmap,
+    pub(super) buffer: Bitmap,
     icons: Vec<(ID2D1PathGeometry, f32)>,
     cache: HashMap<(usize, String), LeftLabel>,
     cache_revision: u64,
     sub_cache: Option<(String, LeftLabel)>,
-    ink: [Ink; 2],
-    presented: bool,
+    pub(super) ink: [Ink; 2],
+    pub(super) presented: bool,
     pub dpi: u32,
-    pub width: f32,
-    pub height: f32,
     pub size: SIZE,
-    pub max_text_width: f32,
+    pub metrics: FisheyeMetrics,
 }
 
 impl FisheyeCanvas {
+    #[cfg(test)]
     pub fn new(dpi: u32, work: RECT) -> Result<Self> {
-        let (width, height, size) = window_dimensions(work, dpi);
-        let max_text_width = (width - LEFT_MARGIN - 54.0).max(160.0);
+        Self::new_configured(dpi, work, None, 1.0)
+    }
+
+    pub fn new_configured(
+        dpi: u32,
+        work: RECT,
+        saved_size: Option<(u16, u16)>,
+        font_scale: f32,
+    ) -> Result<Self> {
+        let (width, height, size) = resolve_fisheye_dimensions(work, dpi, saved_size);
+        let metrics = FisheyeMetrics::compute(width, height, font_scale);
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let min_fmt = factory.CreateTextFormat(
-                w!("Microsoft YaHei UI"),
-                None,
-                DWRITE_FONT_WEIGHT_BOLD,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                MIN_FONT_SIZE,
-                w!("zh-CN"),
-            )?;
-            min_fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
-            min_fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            min_fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let min_fmt = create_min_format(&factory, metrics.min_font)?;
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let target = d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
                 pixelFormat: D2D1_PIXEL_FORMAT {
@@ -172,20 +185,55 @@ impl FisheyeCanvas {
                 ink: [Ink::default(); 2],
                 presented: false,
                 dpi,
-                width,
-                height,
                 size,
-                max_text_width,
+                metrics,
             })
         }
     }
 
-    pub fn matches(&self, dpi: u32, work: RECT) -> bool {
-        let (_, _, size) = window_dimensions(work, dpi);
-        self.dpi == dpi && self.size == size
+    /// 拖拽缩放或调节字号时复用 D2D/DirectWrite 工厂与矢量图标，仅重建位图与字形缓存。
+    pub fn reconfigure(
+        &mut self,
+        dpi: u32,
+        work: RECT,
+        saved_size: Option<(u16, u16)>,
+        font_scale: f32,
+    ) -> Result<bool> {
+        let (width, height, size) = resolve_fisheye_dimensions(work, dpi, saved_size);
+        let next = FisheyeMetrics::compute(width, height, font_scale);
+        let size_changed = self.size != size;
+        let metrics_changed = (self.metrics.base_font - next.base_font).abs() > 0.05
+            || (self.metrics.min_font - next.min_font).abs() > 0.05
+            || (self.metrics.max_text_width - next.max_text_width).abs() > 0.5
+            || (self.metrics.center_y - next.center_y).abs() > 0.5
+            || (self.metrics.radius_y - next.radius_y).abs() > 0.5;
+        if !size_changed && !metrics_changed {
+            return Ok(false);
+        }
+        if size_changed {
+            let buffer = Bitmap::new(size.cx, size.cy)?;
+            let bounds = RECT {
+                right: size.cx,
+                bottom: size.cy,
+                ..Default::default()
+            };
+            unsafe {
+                self.target.BindDC(buffer.dc, &bounds)?;
+            }
+            self.buffer = buffer;
+            self.size = size;
+            self.presented = false;
+        }
+        if (self.metrics.min_font - next.min_font).abs() > 0.05 {
+            self.min_fmt = create_min_format(&self.factory, next.min_font)?;
+        }
+        self.metrics = next;
+        self.cache.clear();
+        self.sub_cache = None;
+        Ok(true)
     }
 
-    /// 测量文本在最低字号（18 DIP）下的真实无折行宽度，用于识别仍超宽片段并触发二次断行。
+    /// 测量文本在当前自适应最低字号下的真实无折行宽度，用于识别仍超宽片段并触发二次断行。
     pub fn measure_min_font_width(&self, text: &str) -> f32 {
         if text.is_empty() {
             return 0.0;
@@ -198,7 +246,7 @@ impl FisheyeCanvas {
             })
             .collect();
         unsafe {
-            let height = (MIN_FONT_SIZE * 1.55).ceil();
+            let height = (self.metrics.min_font * 1.55).ceil();
             let Ok(layout) = self
                 .factory
                 .CreateTextLayout(&units, &self.min_fmt, 16384.0, height)
@@ -226,9 +274,9 @@ impl FisheyeCanvas {
             let built = create_left_label(
                 &self.factory,
                 text,
-                BASE_FONT_SIZE,
-                MIN_FONT_SIZE,
-                self.max_text_width,
+                self.metrics.base_font,
+                self.metrics.min_font,
+                self.metrics.max_text_width,
             )?;
             self.cache.insert(key.clone(), built);
         }
@@ -244,12 +292,13 @@ impl FisheyeCanvas {
             .as_ref()
             .is_none_or(|(cached, _)| cached != text);
         if stale {
+            let max_w = (self.metrics.width - self.metrics.left_margin - 24.0).max(140.0);
             let built = create_left_label(
                 &self.factory,
                 text,
-                SUB_FONT_SIZE,
-                11.0,
-                (self.width - LEFT_MARGIN - 26.0).max(160.0),
+                self.metrics.sub_font,
+                (self.metrics.sub_font * 0.85).max(10.0),
+                max_w,
             )?;
             self.sub_cache = Some((text.to_owned(), built));
         }
@@ -314,6 +363,7 @@ impl FisheyeCanvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_row(
         &self,
         label: &LeftLabel,
@@ -324,7 +374,7 @@ impl FisheyeCanvas {
         pop_scale: f32,
         progress: f32,
     ) -> Result<()> {
-        let xf = row_transform(distance, is_active, pop_scale);
+        let xf = row_transform_with_radius(distance, is_active, pop_scale, self.metrics.radius_y);
         if !xf.visible {
             return Ok(());
         }
@@ -332,11 +382,11 @@ impl FisheyeCanvas {
         let t = &self.target;
         let origin = point(0.0, -label.height * 0.5);
         let ink = self.ink[0];
-        let edge_r = if is_active { 1.0 } else { 0.72 };
+        let font_ratio = (self.metrics.base_font / 25.0).clamp(0.8, 1.5);
+        let edge_r = (if is_active { 1.0 } else { 0.72 }) * font_ratio;
         let outline_a = (if is_active { 0.58 } else { 0.42 } * xf.opacity).clamp(0.0, 1.0);
         let rim = self.solid(ink.edge, ink.outline(outline_a).min(1.0))?;
-        let base_color = if is_active { ink.pending } else { ink.pending };
-        let base = self.solid(base_color, xf.opacity)?;
+        let base = self.solid(ink.pending, xf.opacity)?;
         unsafe {
             t.SetTransform(&mat);
             for (dx, dy) in [(-edge_r, 0.0), (edge_r, 0.0), (0.0, -edge_r), (0.0, edge_r)] {
@@ -355,8 +405,9 @@ impl FisheyeCanvas {
                     t.DrawTextLayout(origin, &label.glyphs, &sung, D2D1_DRAW_TEXT_OPTIONS_NONE);
                 } else if p > 0.0 {
                     let x = label.width * p;
+                    let band = 18.0 * font_ratio;
                     let sweep = self.gradient(
-                        point(x - 18.0, origin.Y),
+                        point(x - band, origin.Y),
                         point(x + 1.0, origin.Y),
                         &[
                             (0.0, ink.sung),
@@ -396,12 +447,12 @@ impl FisheyeCanvas {
             db.total_cmp(&da)
         });
 
-        let center_y = CENTER_Y.min(self.height * 0.56).max(TOOLBAR_HEIGHT + 44.0);
+        let m = self.metrics;
         let clip_rect = D2D_RECT_F {
             left: 2.0,
             top: TOOLBAR_HEIGHT + 2.0,
-            right: self.width - 2.0,
-            bottom: self.height - 4.0,
+            right: m.width - 2.0,
+            bottom: m.height - 4.0,
         };
         unsafe {
             self.target.BeginDraw();
@@ -412,8 +463,8 @@ impl FisheyeCanvas {
                     &self.target,
                     &self.contours,
                     &self.icons,
-                    self.width,
-                    self.height,
+                    m.width,
+                    m.height,
                     f,
                 )?;
                 self.target
@@ -427,8 +478,8 @@ impl FisheyeCanvas {
                             let is_active = Some(row.index) == snap.active_index;
                             self.draw_row(
                                 label,
-                                LEFT_MARGIN,
-                                center_y,
+                                m.left_margin,
+                                m.center_y,
                                 dist,
                                 is_active,
                                 snap.pop_scale,
@@ -441,17 +492,19 @@ impl FisheyeCanvas {
                             let active_d = snap
                                 .active_index
                                 .map_or(0.0, |i| i as f32 - snap.scroll_pos);
-                            let xf = row_transform(active_d, true, snap.pop_scale);
+                            let xf =
+                                row_transform_with_radius(active_d, true, snap.pop_scale, m.radius_y);
                             if xf.visible {
-                                let sub_y = center_y + xf.dy + 22.0;
-                                let sub_x = LEFT_MARGIN + xf.dx;
+                                let sub_y = m.center_y + xf.dy + m.base_font * 0.90;
+                                let sub_x = m.left_margin + xf.dx;
                                 let origin = point(sub_x, sub_y - sub.height * 0.5);
                                 let rim = self.solid(
                                     self.ink[1].edge,
                                     self.ink[1].outline(0.45 * xf.opacity).min(1.0),
                                 )?;
                                 let fill = self.solid(self.ink[1].sub, 0.88 * xf.opacity)?;
-                                for (dx, dy) in [(-0.75, 0.0), (0.75, 0.0), (0.0, -0.75), (0.0, 0.75)] {
+                                for (dx, dy) in [(-0.75, 0.0), (0.75, 0.0), (0.0, -0.75), (0.0, 0.75)]
+                                {
                                     self.target.DrawTextLayout(
                                         point(origin.X + dx, origin.Y + dy),
                                         &sub.glyphs,
@@ -496,96 +549,5 @@ impl FisheyeCanvas {
             self.presented = true;
             Ok(())
         }
-    }
-}
-
-impl ContrastSurface for FisheyeCanvas {
-    fn sample_surface(&self, bounds: RECT, pos: POINT) -> Option<[Surface; 2]> {
-        if cfg!(test) {
-            return None;
-        }
-        unsafe {
-            let screen = GetDC(None);
-            if screen.is_invalid() {
-                return None;
-            }
-            let result = self.scan_center(screen, bounds, pos);
-            ReleaseDC(None, screen);
-            result
-        }
-    }
-
-    fn apply_ink(&mut self, ink: [Ink; 2]) -> bool {
-        if self.ink == ink {
-            return false;
-        }
-        self.ink = ink;
-        true
-    }
-}
-
-impl FisheyeCanvas {
-    /// 仅读取中心当前行上下两条 1 像素扫描线评估桌面背景亮度，跳过自身像素，零 GPU 负担。
-    fn scan_center(&self, source: HDC, bounds: RECT, pos: POINT) -> Option<[Surface; 2]> {
-        let scale = self.dpi as f32 / 96.0;
-        let sample_w = ((self.width - LEFT_MARGIN * 2.0).max(80.0) * scale).ceil() as i32;
-        let strips = Bitmap::new(sample_w, 2).ok()?;
-        let center_y = CENTER_Y.min(self.height * 0.56).max(TOOLBAR_HEIGHT + 44.0);
-        let x0 = pos.x + (LEFT_MARGIN * scale).round() as i32;
-        let ys = [
-            pos.y + ((center_y - 11.0) * scale).round() as i32,
-            pos.y + ((center_y + 11.0) * scale).round() as i32,
-        ];
-        unsafe {
-            for (side, &y) in ys.iter().enumerate() {
-                BitBlt(
-                    strips.dc,
-                    0,
-                    side as i32,
-                    sample_w,
-                    1,
-                    Some(source),
-                    x0,
-                    y,
-                    SRCCOPY,
-                )
-                .ok()?;
-            }
-            GdiFlush().ok().ok()?;
-        }
-        let (mut n, mut sum, mut sq) = (0.0, 0.0, 0.0);
-        for (side, &y) in ys.iter().enumerate() {
-            for u in 0..sample_w {
-                if self.presented
-                    && x0 + u >= bounds.left
-                    && x0 + u < bounds.right
-                    && y >= bounds.top
-                    && y < bounds.bottom
-                {
-                    let own = unsafe { self.buffer.pixel(x0 + u - bounds.left, y - bounds.top) }?;
-                    if own >> 24 > 1 {
-                        continue;
-                    }
-                }
-                let rgb = unsafe { strips.pixel(u, side as i32) }?;
-                let value = crate::paint::perceived_luma(
-                    (rgb >> 16) as u8,
-                    (rgb >> 8) as u8,
-                    rgb as u8,
-                ) / 255.0;
-                n += 1.0;
-                sum += value;
-                sq += value * value;
-            }
-        }
-        if n < 4.0 {
-            return None;
-        }
-        let mean = sum / n;
-        let surface = Surface {
-            mean: mean as f32,
-            spread: (sq / n - mean * mean).max(0.0).sqrt() as f32,
-        };
-        Some([surface; 2])
     }
 }

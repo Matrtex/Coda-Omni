@@ -32,8 +32,8 @@ impl Canvas {
     fn scan(&self, source: HDC, bounds: RECT, pos: POINT) -> Option<[Surface; 2]> {
         let scale = self.dpi as f32 / 96.;
         let lines = [
-            (&self.primary, PRIMARY_Y),
-            (&self.translation, TRANSLATION_Y),
+            (&self.primary, self.primary_y()),
+            (&self.translation, self.translation_y()),
         ];
         let width = (self.primary.width.max(self.translation.width) * scale).ceil() as i32;
         let strips = Bitmap::new(

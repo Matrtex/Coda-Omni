@@ -552,13 +552,17 @@ pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
     true
 }
 pub fn menu(m: &mut Model, x: f32, y: f32) {
-    if matches!(m.shell.panel, Some(Panel::Track(_))) {
+    if m.shell.panel.is_some_and(Panel::is_context_menu) {
         if m.track_menu_contains(x, y) {
             return;
         }
         m.dismiss_track_menu_now();
     }
     let hit = m.hit(x, y);
+    if hit == Some(Action::Do(Cmd::Desktop)) {
+        m.show_desktop_lyrics_menu(Some((x, y)));
+        return;
+    }
     if matches!(
         hit,
         Some(

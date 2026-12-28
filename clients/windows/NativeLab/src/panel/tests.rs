@@ -271,3 +271,42 @@ fn light_mode_toast_uses_high_opacity_frosted_scrim_with_subtle_border() {
     assert!(edge_a > 0.05 && edge_a <= 0.16);
     assert!(crate::panel::toast_scrim(false, 1.0).is_none());
 }
+
+#[test]
+fn player_bar_lyrics_button_right_click_opens_compact_style_menu_without_breaking_left_click() {
+    use crate::shell::DesktopLyricsStyle;
+
+    let mut m = Model::fixture();
+    let lyrics_btn = rect(900., 780., 28., 28.);
+    m.register(lyrics_btn, Action::Do(Cmd::Desktop));
+
+    // 右键「词」按钮弹出紧凑桌面歌词菜单（锚定于光标上方，不裁出窗口）。
+    crate::platform::menu(&mut m, 914., 794.);
+    assert_eq!(m.shell.panel, Some(Panel::DesktopLyricsMenu));
+    let bounds = desktop_menu::desktop_lyrics_menu_bounds(1300., 840., &m);
+    assert!(bounds.bottom <= 795. && bounds.top >= 10.);
+    assert!(bounds.right <= 1290.);
+    assert_eq!(desktop_menu::nearest_scale_preset(0.84), 85);
+    assert_eq!(desktop_menu::nearest_scale_preset(1.0), 100);
+    assert_eq!(desktop_menu::nearest_scale_preset(1.30), 125);
+
+    // 在菜单内选择「左侧鱼眼」后立即生效并关闭菜单。
+    m.command(Cmd::DesktopStyle(DesktopLyricsStyle::LeftFisheye));
+    assert_eq!(m.shell.prefs.desktop_style, DesktopLyricsStyle::LeftFisheye);
+    assert_eq!(m.shell.panel, None);
+
+    // 再次右键并选择字号「大」，立即生效并关闭菜单。
+    crate::platform::menu(&mut m, 914., 794.);
+    assert_eq!(m.shell.panel, Some(Panel::DesktopLyricsMenu));
+    m.command(Cmd::DesktopFontScale(125));
+    assert!((m.shell.prefs.desktop_font_scale - 1.25).abs() < 1e-5);
+    assert_eq!(m.shell.panel, None);
+
+    // 点击外部立即关闭菜单且穿透，左键点击「词」仍走原开关 Cmd::Desktop。
+    crate::platform::menu(&mut m, 914., 794.);
+    m.shell.track_menu_rect = Some(bounds);
+    m.down(914., 794.);
+    assert_eq!(m.shell.panel, None);
+    m.up(914., 794., false);
+    assert_eq!(m.shell.pending, Some(Cmd::Desktop));
+}

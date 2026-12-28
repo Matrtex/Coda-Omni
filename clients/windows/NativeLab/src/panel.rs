@@ -1,4 +1,5 @@
 // 浮层固定采样底图，只平移内容；舞台内联评论/队列由主舞台承载，非舞台保持抽屉。
+mod desktop_menu;
 mod dialogs;
 mod platform_menu;
 mod popovers;
@@ -117,6 +118,15 @@ impl Scene {
                     r.bottom - r.top + 20.,
                 )
             }
+            Some(Panel::DesktopLyricsMenu) => {
+                let r = desktop_menu::desktop_lyrics_menu_bounds(self.w, self.h, m);
+                rect(
+                    (r.left - 10.).max(0.),
+                    (r.top - 10.).max(0.),
+                    r.right - r.left + 20.,
+                    r.bottom - r.top + 20.,
+                )
+            }
             Some(Panel::Quality) => {
                 let count = if !m.online.quality_options.is_empty() {
                     m.online.quality_options.len()
@@ -148,8 +158,8 @@ impl Scene {
 
     pub fn overlays(&mut self, m: &mut Model) -> Result<()> {
         if let Some(panel) = overlay_panel(m) {
-            let track_menu = matches!(panel, Panel::Track(_));
-            if !track_menu {
+            let context_menu = panel.is_context_menu();
+            if !context_menu {
                 m.shell.track_menu_rect = None;
                 m.shell.track_menu_hotspot_base = None;
                 m.hotspots.clear();
@@ -160,6 +170,9 @@ impl Scene {
             } else if let Panel::Track(i) = panel {
                 m.shell.track_menu_hotspot_base = Some(m.hotspots.len());
                 render_track_menu(self, m, i)?;
+            } else if panel == Panel::DesktopLyricsMenu {
+                m.shell.track_menu_hotspot_base = Some(m.hotspots.len());
+                desktop_menu::render_desktop_lyrics_menu(self, m)?;
             } else if panel == Panel::Qr {
                 self.sign_in_panel(m)?;
             } else if panel == Panel::Flip {
@@ -168,7 +181,7 @@ impl Scene {
             } else {
                 self.popover(m, panel)?;
             }
-            if m.shell.leaving && !track_menu {
+            if m.shell.leaving && !context_menu {
                 m.hotspots.clear();
             }
         } else {
