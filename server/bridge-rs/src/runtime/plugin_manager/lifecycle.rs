@@ -302,23 +302,24 @@ impl PluginManager {
         allow_cached: bool,
     ) -> Result<InstalledPluginRecord, String> {
         self.unload_plugin(&entry.id);
-        let bytes = fs::read(PathBuf::from(&entry.directory).join("plugin.json")).map_err(|e| {
-            self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG));
-            format!("读取 plugin.json 失败: {e}")
-        })?;
-        let parsed = parse_and_validate_manifest(serde_json::from_slice(&bytes).map_err(|_| {
-            self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG));
-            "plugin.json 解析失败".to_string()
-        })?)
-        .inspect_err(|_| {
-            self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG));
-        })?;
+        let fail_manifest = |reason: String| -> String {
+            match self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG)) {
+                Ok(()) => reason,
+                Err(pe) => format!("{reason}（且持久化撤销失败: {pe}）"),
+            }
+        };
+        let bytes = fs::read(PathBuf::from(&entry.directory).join("plugin.json"))
+            .map_err(|e| fail_manifest(format!("读取 plugin.json 失败: {e}")))?;
+        let parsed = parse_and_validate_manifest(
+            serde_json::from_slice(&bytes)
+                .map_err(|_| fail_manifest("plugin.json 解析失败".to_string()))?,
+        )
+        .map_err(&fail_manifest)?;
         if parsed.id != entry.id {
-            self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG));
-            return Err("插件 ID 与注册表不一致".into());
+            return Err(fail_manifest("插件 ID 与注册表不一致".to_string()));
         }
         let has_native_addon = !parsed.native_addons.is_empty();
-        let (approved_now, native_addon_error) = self.resolve_load_native_approval(entry, &parsed);
+        let (approved_now, native_addon_error) = self.resolve_load_native_approval(entry, &parsed)?;
         let record = InstalledPluginRecord {
             id: parsed.id.clone(),
             manifest: parsed.normalized_manifest.clone(),

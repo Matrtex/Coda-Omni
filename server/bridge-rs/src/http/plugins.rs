@@ -189,7 +189,9 @@ pub(crate) async fn uninstall_plugin(
     for other in plugins.iter().filter(|p|p.id!=plugin_id) {
         for s in &other.registered_sources { ids.remove(&s.id); }
     }
-    st.plugin_manager.uninstall_plugin(&plugin_id);
+    if let Err(e) = st.plugin_manager.uninstall_plugin(&plugin_id) {
+        return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
     st.media_cache.remove_prefix("hot:aggregate");
     st.auth_store.remove_many(ids);
     ok(json!({ "ok": true }))

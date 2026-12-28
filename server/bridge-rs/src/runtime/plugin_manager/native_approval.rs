@@ -102,42 +102,17 @@ impl PluginManager {
         }
     }
 
-    /// 本地开发目录重装时仅在包哈希与原生二进制哈希均未变化且未被撤销时沿用既有授权。
-    pub(super) fn keep_native_approval(
-        &self,
-        plugin_id: &str,
-        next_package_sha256: &str,
-        next_binary_sha256: Option<&str>,
-    ) -> Option<NativeAddonApproval> {
-        next_binary_sha256.and_then(|bin_sha| {
-            self.meta
-                .read()
-                .ok()
-                .and_then(|m| m.plugins.iter().find(|p| p.id == plugin_id).cloned())
-                .filter(|old| old.native_addon_approved && !old.native_addon_revoked)
-                .and_then(|old| old.native_addon_approval)
-                .filter(|rec| {
-                    rec.plugin_id == plugin_id
-                        && rec.package_sha256.eq_ignore_ascii_case(next_package_sha256)
-                        && rec.native_binary_sha256.eq_ignore_ascii_case(bin_sha)
-                })
-        })
-    }
-
-    /// 原子清除指定插件的内存授权映射、持久化注册表授权字段及加载态记录；完整性错误同步持久化 revoked=true 永久排除自动迁移。
+    /// 原子清除指定插件的持久化注册表授权字段并同步清理内存映射；若落盘失败则向上返回错误且不篡改内存状态，确保重启前后一致。
     pub(super) fn revoke_native_approval(
         &self,
         plugin_id: &str,
         persist: bool,
         mark_revoked: bool,
         integrity_error: Option<&str>,
-    ) {
-        if let Ok(mut map) = self.native_addon_approvals.write() {
-            map.remove(plugin_id);
-        }
+    ) -> Result<(), String> {
         if persist {
             let set_revoked = mark_revoked || integrity_error.is_some();
-            if let Err(e) = self.update_registry(|meta| {
+            self.update_registry(|meta| {
                 let mut changed = false;
                 if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
                     if item.native_addon_approved || item.native_addon_approval.is_some() {
@@ -151,9 +126,10 @@ impl PluginManager {
                     }
                 }
                 Ok((changed, ()))
-            }) {
-                self.push_log(plugin_id, "error", format!("持久化撤销原生扩展授权失败: {e}"));
-            }
+            })?;
+        }
+        if let Ok(mut map) = self.native_addon_approvals.write() {
+            map.remove(plugin_id);
         }
         if let Ok(mut recs) = self.records.write() {
             if let Some(rec) = recs.get_mut(plugin_id) {
@@ -165,6 +141,7 @@ impl PluginManager {
                 }
             }
         }
+        Ok(())
     }
 
     /// 加载阶段统一核验磁盘包哈希与原生二进制哈希：仅对历史遗留未标记来源且未撤销的完整插件执行一次性迁移，任何篡改立即持久化撤销并 fail-closed。
@@ -172,7 +149,7 @@ impl PluginManager {
         &self,
         entry: &PluginMetadataEntry,
         parsed: &ParsedManifest,
-    ) -> (bool, Option<String>) {
+    ) -> Result<(bool, Option<String>), String> {
         let has_target_addon = crate::runtime::native_addon::has_declared_target(
             &parsed.permissions,
             &parsed.native_addons,
@@ -212,7 +189,6 @@ impl PluginManager {
             && !entry.is_dev_folder
             && entry.install_provenance.is_none()
             && !entry.native_addon_revoked
-            && !entry.native_addon_approved
             && entry.native_addon_approval.is_none()
             && package_hash_matches
         {
@@ -253,7 +229,7 @@ impl PluginManager {
         let valid_approval = existing_valid.or(migrated);
         if let Some(ref rec) = valid_approval {
             self.sync_memory_native_approval(&entry.id, Some(rec.clone()));
-            (true, None)
+            Ok((true, None))
         } else {
             let mark_revoked = integrity_error.is_some();
             let should_persist = entry.native_addon_approved
@@ -264,8 +240,8 @@ impl PluginManager {
                 should_persist,
                 mark_revoked,
                 integrity_error.as_deref(),
-            );
-            (false, integrity_error)
+            )?;
+            Ok((false, integrity_error))
         }
     }
 
@@ -288,32 +264,29 @@ impl PluginManager {
             .cloned()
             .ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
 
+        let fail_tamper = |reason: String| -> String {
+            match self.revoke_native_approval(&plugin_id, true, true, Some(NATIVE_ADDON_TAMPER_MSG)) {
+                Ok(()) => reason,
+                Err(pe) => format!("{reason}（且持久化撤销失败: {pe}）"),
+            }
+        };
+
         let approval_record = if approved {
             let dir = PathBuf::from(&entry.directory);
             let disk_pkg_sha = match crate::runtime::native_addon::compute_disk_package_sha256(&dir) {
                 Ok(sha) => sha,
-                Err(e) => {
-                    self.revoke_native_approval(&plugin_id, true, true, Some(NATIVE_ADDON_TAMPER_MSG));
-                    return Err(format!("计算磁盘插件包摘要失败，拒绝授权: {e}"));
-                }
+                Err(e) => return Err(fail_tamper(format!("计算磁盘插件包摘要失败，拒绝授权: {e}"))),
             };
             if !disk_pkg_sha.eq_ignore_ascii_case(&entry.sha256) {
-                self.revoke_native_approval(&plugin_id, true, true, Some(NATIVE_ADDON_TAMPER_MSG));
-                return Err("磁盘插件包内容与已安装摘要不匹配，已清除授权并拒绝启用".to_string());
+                return Err(fail_tamper("磁盘插件包内容与已安装摘要不匹配，已清除授权并拒绝启用".to_string()));
             }
-            let raw_manifest = fs::read(dir.join("plugin.json")).map_err(|e| {
-                self.revoke_native_approval(&plugin_id, true, true, Some(NATIVE_ADDON_TAMPER_MSG));
-                format!("读取 plugin.json 失败: {e}")
-            })?;
+            let raw_manifest = fs::read(dir.join("plugin.json"))
+                .map_err(|e| fail_tamper(format!("读取 plugin.json 失败: {e}")))?;
             let parsed = parse_and_validate_manifest(
-                serde_json::from_slice(&raw_manifest).map_err(|_| {
-                    self.revoke_native_approval(&plugin_id, true, true, Some(NATIVE_ADDON_TAMPER_MSG));
-                    "plugin.json 解析失败".to_string()
-                })?,
+                serde_json::from_slice(&raw_manifest)
+                    .map_err(|_| fail_tamper("plugin.json 解析失败".to_string()))?,
             )
-            .inspect_err(|_| {
-                self.revoke_native_approval(&plugin_id, true, true, Some(NATIVE_ADDON_TAMPER_MSG))
-            })?;
+            .map_err(&fail_tamper)?;
             let bin_sha = match crate::runtime::native_addon::compute_verified_addon_sha256(
                 &dir,
                 &parsed.permissions,
@@ -321,13 +294,10 @@ impl PluginManager {
             ) {
                 Ok(Some(sha)) => sha,
                 Ok(None) => {
-                    self.revoke_native_approval(&plugin_id, true, false, None);
+                    self.revoke_native_approval(&plugin_id, true, false, None)?;
                     return Err("当前平台未声明可授权的原生扩展二进制模块".to_string());
                 }
-                Err(e) => {
-                    self.revoke_native_approval(&plugin_id, true, true, Some(NATIVE_ADDON_TAMPER_MSG));
-                    return Err(format!("原生扩展校验失败，拒绝授权: {e}"));
-                }
+                Err(e) => return Err(fail_tamper(format!("原生扩展校验失败，拒绝授权: {e}"))),
             };
             Some(NativeAddonApproval {
                 plugin_id: plugin_id.clone(),

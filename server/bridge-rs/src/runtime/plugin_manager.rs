@@ -121,7 +121,9 @@ impl PluginManager {
         let entries = self.meta.read().map(|m| m.plugins.clone()).unwrap_or_default();
         for entry in entries {
             if Path::new(&entry.directory).exists() {
-                let _ = self.load_record(&entry, true).await;
+                if let Err(err) = self.load_record(&entry, true).await {
+                    self.push_log(&entry.id, "error", format!("初始化加载插件失败: {err}"));
+                }
             }
         }
         if let Ok(dev_dir) = std::env::var("CODA_PLUGIN_DEV_DIR") {
@@ -369,16 +371,18 @@ impl PluginManager {
         let pkg_sha = crate::runtime::native_addon::compute_disk_package_sha256(&target_dir)?;
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&target_dir, &parsed.permissions, &parsed.native_addons).ok().flatten();
         let approval = allow_auto_native.then(|| Self::build_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref())).flatten();
-        let entry_meta = PluginMetadataEntry {
-            id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(), sha256: pkg_sha, directory: target_dir.to_string_lossy().into_owned(),
-            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval.clone(),
-            native_addon_revoked: false, install_provenance: Some(provenance),
-        };
-        self.update_registry(|meta| {
-            meta.plugins.retain(|p| p.id != entry_meta.id);
-            meta.plugins.push(entry_meta.clone());
-            Ok((true, ()))
+        let entry_meta = self.update_registry(|meta| {
+            let prev_revoked = !allow_auto_native
+                && meta.plugins.iter().find(|p| p.id == parsed.id).is_some_and(|p| p.native_addon_revoked);
+            let entry = PluginMetadataEntry {
+                id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
+                installed_at: now_ms(), sha256: pkg_sha.clone(), directory: target_dir.to_string_lossy().into_owned(),
+                is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval.clone(),
+                native_addon_revoked: prev_revoked, install_provenance: Some(provenance),
+            };
+            meta.plugins.retain(|p| p.id != entry.id);
+            meta.plugins.push(entry.clone());
+            Ok((true, entry))
         })?;
         self.sync_memory_native_approval(&parsed.id, approval);
         self.load_plugin_from_entry(&entry_meta).await
@@ -440,20 +444,20 @@ impl PluginManager {
         let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 格式无效".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
         let dir_sha = crate::runtime::native_addon::compute_disk_package_sha256(&resolved)?;
-        let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
-        let approval = self.keep_native_approval(&parsed.id, &dir_sha, binary_sha.as_deref());
-        let entry_meta = PluginMetadataEntry {
-            id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(), sha256: dir_sha, directory: resolved.to_string_lossy().into_owned(),
-            is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval.clone(),
-            native_addon_revoked: false, install_provenance: Some(PluginInstallProvenance::DevFolder),
-        };
-        self.update_registry(|meta| {
-            meta.plugins.retain(|p| p.id != entry_meta.id);
-            meta.plugins.push(entry_meta.clone());
-            Ok((true, ()))
+        // 本地目录安装一律不继承既有授权，且不静默清除已持久化的 revoked 标记。
+        let entry_meta = self.update_registry(|meta| {
+            let prev_revoked = meta.plugins.iter().find(|p| p.id == parsed.id).is_some_and(|p| p.native_addon_revoked);
+            let entry = PluginMetadataEntry {
+                id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
+                installed_at: now_ms(), sha256: dir_sha.clone(), directory: resolved.to_string_lossy().into_owned(),
+                is_dev_folder, native_addon_approved: false, native_addon_approval: None,
+                native_addon_revoked: prev_revoked, install_provenance: Some(PluginInstallProvenance::DevFolder),
+            };
+            meta.plugins.retain(|p| p.id != entry.id);
+            meta.plugins.push(entry.clone());
+            Ok((true, entry))
         })?;
-        self.sync_memory_native_approval(&parsed.id, approval);
+        self.sync_memory_native_approval(&parsed.id, None);
         self.load_plugin_from_entry(&entry_meta).await
     }
 
@@ -479,13 +483,13 @@ impl PluginManager {
         self.load_plugin_from_entry(&entry).await
     }
 
-    pub fn uninstall_plugin(&self, plugin_id: &str) {
-        self.unload_plugin(plugin_id);
-        let _ = fs::remove_file(self.registration_path(plugin_id));
+    pub fn uninstall_plugin(&self, plugin_id: &str) -> Result<(), String> {
         let removed_entry = self.update_registry(|meta| {
             let Some(idx) = meta.plugins.iter().position(|p| p.id == plugin_id) else { return Ok((false, None)); };
             Ok((true, Some(meta.plugins.remove(idx))))
-        }).unwrap_or_else(|e| { self.push_log(plugin_id, "error", format!("卸载时写入注册表失败: {e}")); None });
+        })?;
+        self.unload_plugin(plugin_id);
+        let _ = fs::remove_file(self.registration_path(plugin_id));
         if let Ok(mut recs) = self.records.write() { recs.remove(plugin_id); }
         if let Ok(mut set) = self.native_addon_approvals.write() { set.remove(plugin_id); }
         if let Some(entry) = removed_entry {
@@ -494,6 +498,7 @@ impl PluginManager {
                 if p.exists() { let _ = fs::remove_dir_all(p); }
             }
         }
+        Ok(())
     }
 
     pub fn list_repo_urls(&self) -> Vec<String> {

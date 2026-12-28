@@ -290,3 +290,120 @@ async fn plugin_json_tamper_persists_revoked_and_atomic_save_propagates_errors()
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn atomic_rename_overwrites_existing_file_and_directory_install_never_inherits_or_clears_revoked() {
+    let tmp = std::env::temp_dir().join(format!("coda-dir-noinherit-{}", uuid::Uuid::new_v4()));
+    let data_dir = tmp.join("bridge-data");
+    let plug_dir = tmp.join("local-dir-plugin");
+    std::fs::create_dir_all(plug_dir.join("native")).unwrap();
+
+    let ext = if cfg!(windows) { "dll" } else if cfg!(target_os = "macos") { "dylib" } else { "so" };
+    let addon_rel = format!("native/addon.{ext}");
+    let target_key = current_target_candidates()[0];
+    let addon_bytes = b"LOCAL_DIR_NATIVE_ADDON_UNCHANGED";
+    let addon_sha = sha256_hex(addon_bytes);
+    std::fs::write(plug_dir.join(&addon_rel), addon_bytes).unwrap();
+    std::fs::write(plug_dir.join("main.js"), "module.exports.activate = c => c.sources.register({ id: 'dir-guard', capabilities: {} });").unwrap();
+    std::fs::write(
+        plug_dir.join("plugin.json"),
+        json!({
+            "coda": 1, "id": "dir-guard", "name": "目录守卫源", "version": "1.0.0", "main": "main.js",
+            "permissions": ["native-addon"],
+            "nativeAddons": { target_key: { "path": &addon_rel, "sha256": &addon_sha } },
+            "sources": [{ "id": "dir-guard", "name": "目录守卫源" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let state = BridgeState::new(data_dir.clone()).unwrap();
+    let reg_path = data_dir.join("plugins-registry.json");
+
+    // 1. 连续覆盖已有普通文件 plugins-registry.json（验证原子 rename 替换现有文件且无 .tmp 残留）。
+    let rec0 = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
+    assert_eq!(rec0.native_addon_approved, Some(false));
+    assert!(reg_path.is_file());
+    state.plugin_manager.add_repo_url("https://example.com/catalog-a.json").unwrap();
+    let approved = state.plugin_manager.set_native_addon_approved("dir-guard", true).unwrap();
+    assert_eq!(approved.native_addon_approved, Some(true));
+    let reg_a: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_a["repos"], json!(["https://example.com/catalog-a.json"]));
+    assert_eq!(reg_a["plugins"][0]["nativeAddonApproved"], true);
+    state.plugin_manager.remove_repo_url("https://example.com/catalog-a.json").unwrap();
+    let reg_b: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_b["repos"], json!([]));
+    assert!(std::fs::read_dir(&data_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")));
+
+    // 2. 即使目录内容分毫未变，is_dev_folder=true 与 is_dev_folder=false 均不得继承旧授权。
+    let reinstall_dev = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
+    assert_eq!(reinstall_dev.native_addon_approved, Some(false));
+    let reg_dev: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+    assert_eq!(reg_dev["plugins"][0]["nativeAddonApproved"], false);
+    assert!(reg_dev["plugins"][0].get("nativeAddonApproval").is_none());
+
+    assert_eq!(state.plugin_manager.set_native_addon_approved("dir-guard", true).unwrap().native_addon_approved, Some(true));
+    let reinstall_nondev = state.plugin_manager.install_from_directory(&plug_dir, false).await.unwrap();
+    assert_eq!(reinstall_nondev.native_addon_approved, Some(false));
+
+    // 3. 显式撤销后持久化 nativeAddonRevoked=true；随后无论以 is_dev_folder=true/false 重装，均不得静默清除 revoked。
+    assert_eq!(state.plugin_manager.set_native_addon_approved("dir-guard", false).unwrap().native_addon_approved, Some(false));
+    for dev_flag in [true, false] {
+        let rec = state.plugin_manager.install_from_directory(&plug_dir, dev_flag).await.unwrap();
+        assert_eq!(rec.native_addon_approved, Some(false));
+        let reg_r: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
+        assert_eq!(reg_r["plugins"][0]["nativeAddonRevoked"], true, "install_from_directory(is_dev_folder={dev_flag}) must not clear revoked");
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn revoke_and_uninstall_write_failures_keep_memory_consistent_with_restart() {
+    let tmp = std::env::temp_dir().join(format!("coda-write-fail-{}", uuid::Uuid::new_v4()));
+    let data_dir = tmp.join("bridge-data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    let (zip_vec, addon_rel, _, _, _) = build_native_plugin_zip("persist-guard", b"PERSIST_GUARD_BIN_V1");
+    let state = BridgeState::new(data_dir.clone()).unwrap();
+    state.plugin_manager.install_from_zip(&zip_vec, None).await.unwrap();
+    assert_eq!(state.plugin_manager.set_native_addon_approved("persist-guard", true).unwrap().native_addon_approved, Some(true));
+    assert_eq!(state.plugin_manager.list_sources().len(), 1);
+
+    let reg_path = data_dir.join("plugins-registry.json");
+    let lock_target = if cfg!(windows) { reg_path.clone() } else { data_dir.clone() };
+    let orig_perms = std::fs::metadata(&lock_target).unwrap().permissions();
+    let mut ro_perms = orig_perms.clone();
+    ro_perms.set_readonly(true);
+    std::fs::set_permissions(&lock_target, ro_perms).unwrap();
+
+    // 1. 撤销写盘失败：必须显式返回 Err 且保持内存授权/记录不变（与磁盘及重启后状态一致，无假撤销）。
+    let revoke_err = state.plugin_manager.set_native_addon_approved("persist-guard", false);
+    assert!(revoke_err.is_err(), "revoke write failure must return error");
+    assert_eq!(state.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
+
+    // 2. 卸载写盘失败：必须显式返回 Err 且不删内存插件/音源/目录（与重启后状态一致，无假卸载）。
+    let uninstall_err = state.plugin_manager.uninstall_plugin("persist-guard");
+    assert!(uninstall_err.is_err(), "uninstall write failure must return error");
+    assert_eq!(state.plugin_manager.list_plugins().len(), 1);
+    assert_eq!(state.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
+    assert_eq!(state.plugin_manager.list_sources().len(), 1);
+    assert!(data_dir.join("plugins").join("persist-guard").exists());
+    assert!(std::fs::read_dir(&data_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")));
+
+    // 3. 重启核对：重启后的状态与写盘失败前的内存态严格一致。
+    let reboot_same = BridgeState::new(data_dir.clone()).unwrap();
+    reboot_same.plugin_manager.initialize().await;
+    assert_eq!(reboot_same.plugin_manager.list_plugins().len(), 1);
+    assert_eq!(reboot_same.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
+
+    // 4. 篡改磁盘二进制且注册表不可写 -> 启动加载因持久化撤销失败而 fail-closed 拒绝加载，绝不带旧授权运行。
+    std::fs::write(data_dir.join("plugins").join("persist-guard").join(&addon_rel), b"TAMPERED_WHILE_RO").unwrap();
+    let reboot_tampered = BridgeState::new(data_dir.clone()).unwrap();
+    reboot_tampered.plugin_manager.initialize().await;
+    assert!(reboot_tampered.plugin_manager.list_plugins().is_empty(), "tampered plugin whose revocation fails to persist must fail-closed on load");
+    assert!(reboot_tampered.plugin_manager.list_sources().is_empty());
+
+    std::fs::set_permissions(&lock_target, orig_perms).unwrap();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
