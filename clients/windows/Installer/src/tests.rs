@@ -4,7 +4,7 @@ use crate::{
     manifest::{hash, Manifest},
     paths::*,
     payload,
-    registration::Entry,
+    registration::{Digests, Entry},
     transaction,
 };
 use anyhow::{bail, Result};
@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn package(dir: &Path, entries: &[(&str, &[u8])]) -> Result<PathBuf> {
+pub(crate) fn package(dir: &Path, entries: &[(&str, &[u8])]) -> Result<PathBuf> {
     let writer = XzWriter::new(Vec::new(), XzOptions::with_preset(0))?;
     let mut tar = tar::Builder::new(writer);
     for (name, data) in entries {
@@ -45,7 +45,7 @@ fn manifest(other: &str) -> Result<String> {
 }
 
 // 与 build_windows.py 的 sort_keys=True 输出一致，卸载器位于大小写不同的文件名之间。
-fn release_manifest(version: &str, app: &[u8], extra: &str) -> Result<String> {
+pub(crate) fn release_manifest(version: &str, app: &[u8], extra: &str) -> Result<String> {
     let exe = hash(app)?;
     let bridge = hash(&b"bridge"[..])?;
     Ok(format!(
@@ -66,7 +66,10 @@ fn reinstall_and_delta_recover_only_the_registered_manifest() -> Result<()> {
         let entry = Entry {
             path: dir.clone(),
             version: "0.1.17".into(),
-            digests: Some((hash(original.as_bytes())?, stub)),
+            digests: Digests::Verified {
+                manifest: hash(original.as_bytes())?,
+                stub,
+            },
         };
         fs::write(dir.join(MANIFEST), &rebuilt)?;
         fs::write(dir.join(UNINSTALL), b"old stub")?;
@@ -453,7 +456,10 @@ fn full_upgrade_from_0_1_18_preserves_data_and_rolls_back_on_failure() -> Result
     let entry = Entry {
         path: dir.clone(),
         version: "0.1.18".into(),
-        digests: Some((hash(old_manifest.as_bytes())?, old_stub)),
+        digests: Digests::Verified {
+            manifest: hash(old_manifest.as_bytes())?,
+            stub: old_stub,
+        },
     };
     fs::write(dir.join(MANIFEST), &old_manifest)?;
     fs::write(dir.join(UNINSTALL), b"stub-0.1.18")?;

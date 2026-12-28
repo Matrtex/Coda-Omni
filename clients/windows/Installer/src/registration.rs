@@ -17,10 +17,30 @@ const KEY: &str = concat!(
 );
 const PUBLISHER: &str = "Coda-Omni Contributors (Noncommercial)";
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Digests {
+    /// v0.1.0–v0.1.8 旧版记录（未写入清单与卸载器摘要）。
+    Legacy,
+    /// 完整登记的清单与卸载器摘要。
+    Verified { manifest: String, stub: String },
+    /// 摘要字段残缺（仅写入一半或异常），安装时切换为修复重装，卸载时拒绝误删。
+    Incomplete,
+}
+
+#[derive(Clone, Debug)]
 pub struct Entry {
     pub path: PathBuf,
     pub version: String,
-    pub digests: Option<(String, String)>,
+    pub digests: Digests,
+}
+
+impl Entry {
+    pub fn verified_digests(&self) -> Option<(&str, &str)> {
+        match &self.digests {
+            Digests::Verified { manifest, stub } => Some((manifest.as_str(), stub.as_str())),
+            _ => None,
+        }
+    }
 }
 
 fn value(key: &Key, name: &str) -> Result<Option<String>> {
@@ -37,14 +57,20 @@ pub fn installed() -> Result<Option<Entry>> {
         Err(e) if e.code() == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    let path = local(Path::new(&key.get_string("InstallLocation")?))?;
-    let cmd = format!("\"{}\" /UNINSTALL", path.join(UNINSTALL).display());
     ensure!(
         key.get_string("DisplayName")? == crate::PRODUCT
-            && key.get_string("Publisher")? == PUBLISHER
-            && key
-                .get_string("UninstallString")?
-                .eq_ignore_ascii_case(&cmd),
+            && key.get_string("Publisher")? == PUBLISHER,
+        "现有卸载项与 {} 不匹配，未作更改。",
+        crate::PRODUCT
+    );
+    let Some(raw_path) = value(&key, "InstallLocation")?.filter(|s| !s.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let path = local(Path::new(&raw_path))?;
+    let cmd = format!("\"{}\" /UNINSTALL", path.join(UNINSTALL).display());
+    ensure!(
+        key.get_string("UninstallString")?
+            .eq_ignore_ascii_case(&cmd),
         "现有卸载项与 {} 不匹配，未作更改。",
         crate::PRODUCT
     );
@@ -52,13 +78,13 @@ pub fn installed() -> Result<Option<Entry>> {
         value(&key, "ManifestSHA256")?,
         value(&key, "UninstallerSHA256")?,
     ) {
-        (None, None) if !cfg!(feature = "native-lab") => None,
-        (Some(manifest), Some(stub)) => Some((manifest, stub)),
-        _ => anyhow::bail!("安装记录不完整，未作更改。"),
+        (None, None) if !cfg!(feature = "native-lab") => Digests::Legacy,
+        (Some(manifest), Some(stub)) => Digests::Verified { manifest, stub },
+        _ => Digests::Incomplete,
     };
     Ok(Some(Entry {
         path,
-        version: key.get_string("DisplayVersion")?,
+        version: key.get_string("DisplayVersion").unwrap_or_default(),
         digests,
     }))
 }

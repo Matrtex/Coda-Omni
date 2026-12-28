@@ -1,6 +1,7 @@
 // 原生 Windows 安装程序入口。
 #![windows_subsystem = "windows"]
 mod engine;
+mod health;
 mod manifest;
 mod paths;
 mod payload;
@@ -11,6 +12,8 @@ mod shutdown;
 mod tests;
 #[cfg(test)]
 mod tests_migration;
+#[cfg(test)]
+mod tests_repair;
 #[cfg(test)]
 mod tests_running;
 mod transaction;
@@ -91,14 +94,23 @@ fn run(options: Options) -> Result<ExitCode> {
     }
     let _apartment = shell::Apartment::init()?;
     let current = registration::installed()?;
-    let target = match options.dir {
-        Some(dir) => dir,
-        None if is_stub => exe.parent().context("无法定位卸载程序")?.to_owned(),
-        None => match &current {
-            Some(entry) => entry.path.clone(),
-            None => shell::default_dir()?,
-        },
+    let health = health::diagnose(current.as_ref())?;
+    let target = if uninstall {
+        match options.dir {
+            Some(dir) => dir,
+            None if is_stub => exe.parent().context("无法定位卸载程序")?.to_owned(),
+            None => match &current {
+                Some(entry) => entry.path.clone(),
+                None => shell::default_dir()?,
+            },
+        }
+    } else {
+        health::resolve_target(options.dir, current.as_ref(), health, shell::default_dir)?
     };
+    let fresh_like = matches!(
+        health,
+        health::InstallHealth::Fresh | health::InstallHealth::StaleRegistration
+    );
     let request = Request {
         target,
         interactive: !options.silent,
@@ -106,14 +118,14 @@ fn run(options: Options) -> Result<ExitCode> {
         restart: options.restart || (!options.silent && !uninstall),
         links: shell::Links {
             menu: true,
-            desktop: !options.silent && current.is_none(),
+            desktop: !options.silent && fresh_like,
         },
     };
     if options.silent {
         engine::execute(request, &|_, _| {})?;
         return Ok(ExitCode::SUCCESS);
     }
-    if wizard::show(request, current.as_ref())? {
+    if wizard::show(request, current.as_ref(), health)? {
         Ok(ExitCode::SUCCESS)
     } else {
         Ok(ExitCode::from(3))

@@ -147,7 +147,10 @@ impl Directories {
             };
             let handle = match open() {
                 Ok(file) => file,
-                Err(e) if e.kind() == ErrorKind::NotFound => {
+                Err(e)
+                    if e.kind() == ErrorKind::NotFound
+                        || (!create && matches!(e.raw_os_error(), Some(15 | 21))) =>
+                {
                     if !create {
                         return Ok(false);
                     }
