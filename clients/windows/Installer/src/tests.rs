@@ -442,3 +442,69 @@ fn rejects_other_windows_edition() {
         cfg!(feature = "native-lab")
     );
 }
+
+#[test]
+fn full_upgrade_from_0_1_18_preserves_data_and_rolls_back_on_failure() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("coda-0.1.18");
+    fs::create_dir(&dir)?;
+    let old_manifest = release_manifest("0.1.18", b"app-0.1.18", "")?;
+    let old_stub = hash(&b"stub-0.1.18"[..])?;
+    let entry = Entry {
+        path: dir.clone(),
+        version: "0.1.18".into(),
+        digests: Some((hash(old_manifest.as_bytes())?, old_stub)),
+    };
+    fs::write(dir.join(MANIFEST), &old_manifest)?;
+    fs::write(dir.join(UNINSTALL), b"stub-0.1.18")?;
+    fs::write(dir.join(APP), b"app-0.1.18")?;
+    fs::write(dir.join("coda-bridge.exe"), b"bridge")?;
+    fs::write(dir.join("user-playlist.json"), b"{\"tracks\":[1,2,3]}")?;
+    fs::write(dir.join("custom-notes.txt"), b"keep-me")?;
+
+    let new_manifest = release_manifest("0.1.19", b"app-0.1.19", "")?;
+    let full_exe = package(
+        temp.path(),
+        &[
+            (MANIFEST, new_manifest.as_bytes()),
+            (APP, b"app-0.1.19"),
+            ("coda-bridge.exe", b"bridge"),
+        ],
+    )?;
+
+    // 1. 模拟全量包在替换后阶段失败，必须完整回滚到 0.1.18 且用户文件零损失。
+    let failed = transaction::run(|batch| {
+        let mut payload = payload::Payload::open(&full_exe)?;
+        let stage = payload.extract(batch, &dir, None, &|_, _| {})?;
+        let old = owned(batch, &entry)?;
+        let mut files = stage.manifest.files;
+        files.insert(MANIFEST.into(), stage.digest);
+        files.insert(UNINSTALL.into(), payload.stub(batch, &stage.path)?);
+        swap(batch, &dir, &old, Some((&stage.path, &files)), false)?;
+        bail!("模拟安装后半程失败")
+    });
+    assert!(failed.is_err());
+    assert_eq!(fs::read(dir.join(APP))?, b"app-0.1.18");
+    assert_eq!(fs::read(dir.join(UNINSTALL))?, b"stub-0.1.18");
+    assert_eq!(fs::read_to_string(dir.join(MANIFEST))?, old_manifest);
+    assert_eq!(fs::read(dir.join("user-playlist.json"))?, b"{\"tracks\":[1,2,3]}");
+    assert_eq!(fs::read(dir.join("custom-notes.txt"))?, b"keep-me");
+
+    // 2. 再次使用同一完整包（无 base 增量基线）升级到 0.1.19，全部文件更新且用户数据保留。
+    transaction::run(|batch| {
+        let mut payload = payload::Payload::open(&full_exe)?;
+        let stage = payload.extract(batch, &dir, None, &|_, _| {})?;
+        let old = owned(batch, &entry)?;
+        let mut files = stage.manifest.files;
+        files.insert(MANIFEST.into(), stage.digest);
+        files.insert(UNINSTALL.into(), payload.stub(batch, &stage.path)?);
+        swap(batch, &dir, &old, Some((&stage.path, &files)), false)
+    })?;
+    assert_eq!(fs::read(dir.join(APP))?, b"app-0.1.19");
+    assert_eq!(fs::read(dir.join(UNINSTALL))?, b"MZ test");
+    assert_eq!(fs::read(dir.join("coda-bridge.exe"))?, b"bridge");
+    assert_eq!(fs::read_to_string(dir.join(MANIFEST))?, new_manifest);
+    assert_eq!(fs::read(dir.join("user-playlist.json"))?, b"{\"tracks\":[1,2,3]}");
+    assert_eq!(fs::read(dir.join("custom-notes.txt"))?, b"keep-me");
+    Ok(())
+}

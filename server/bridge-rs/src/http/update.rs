@@ -67,8 +67,6 @@ impl Default for UpdateManager {
 pub(crate) struct CheckUpdateQuery {
     platform: Option<String>,
     current_version: Option<String>,
-    #[serde(default, deserialize_with = "super::deserialize_flexible_bool")]
-    delta: bool,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +98,73 @@ fn parse_semver(ver: &str) -> (u64, u64, u64) {
 
 fn is_newer_version(latest: &str, current: &str) -> bool {
     parse_semver(latest) > parse_semver(current)
+}
+
+/// 解析发行版元数据并构建检查更新响应，Windows 始终返回完整安装包并过滤 .codadelta。
+fn build_check_update_result(
+    body: &Value,
+    repo: &str,
+    platform: &str,
+    current: &str,
+    release_page: &str,
+) -> (Value, Vec<assets::Asset>) {
+    let tag = body
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(current);
+    let latest = tag.trim_start_matches(['v', 'V']).to_string();
+    let has_update = is_newer_version(&latest, current);
+    let release_notes = body
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let published_at = body
+        .get("published_at")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let html_url = body
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or(release_page)
+        .to_string();
+    let assets = body
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let (asset_name, asset_url, asset_size) =
+        pick_platform_asset(&assets, platform).unwrap_or_default();
+    let verified = assets::verified(&assets, repo, tag);
+    let digest = verified
+        .iter()
+        .find(|a| a.name == asset_name)
+        .map(|a| a.digest.clone());
+    let message = if has_update {
+        format!("发现新版本 v{latest}（当前 v{current}），支持一键热更新")
+    } else {
+        format!("当前已是最新版本 v{current}")
+    };
+    let payload = json!({
+        "ok": true,
+        "status": if has_update { "update_available" } else { "up_to_date" },
+        "currentVersion": current,
+        "latestVersion": latest,
+        "hasUpdate": has_update,
+        "platform": platform,
+        "repo": repo,
+        "releaseUrl": html_url,
+        "releaseNotes": release_notes,
+        "publishedAt": published_at,
+        "assetName": asset_name,
+        "assetUrl": asset_url,
+        "assetSize": asset_size,
+        "assetSha256": digest,
+        "hotUpdateSupported": true,
+        "message": message
+    });
+    (payload, verified)
 }
 
 fn pick_platform_asset(assets: &[Value], platform: &str) -> Option<(String, String, u64)> {
@@ -221,82 +286,23 @@ pub(crate) async fn check_update(
         return err_resp(StatusCode::BAD_GATEWAY, "解析更新元数据失败");
     };
 
-    let tag = body
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&current);
-    let latest = tag.trim_start_matches(['v', 'V']).to_string();
-    let has_update = is_newer_version(&latest, &current);
-    let release_notes = body
-        .get("body")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let published_at = body
-        .get("published_at")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let html_url = body
-        .get("html_url")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&release_page)
-        .to_string();
-    let assets = body
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let (mut asset_name, mut asset_url, mut asset_size) =
-        pick_platform_asset(&assets, &platform).unwrap_or_default();
-    let verified = assets::verified(&assets, &repo, tag);
-    if has_update && q.delta && platform == "windows" {
-        let available = verified.clone();
-        let from = current.clone();
-        let to = latest.clone();
-        let patch = tokio::task::spawn_blocking(move || {
-            let exe = std::env::current_exe().ok()?;
-            assets::select_delta(exe.parent()?, &available, &from, &to, asset_size)
-        }).await.ok().flatten();
-        if let Some(patch) = patch {
-            (asset_name, asset_url, asset_size) = (patch.name, patch.url, patch.size);
-        }
-    }
-    let digest = verified.iter().find(|a| a.name == asset_name).map(|a| a.digest.clone());
+    let (payload, verified) =
+        build_check_update_result(&body, &repo, &platform, &current, &release_page);
     if let Ok(mut downloads) = st.update_manager.downloads.write() {
         *downloads = verified;
     }
-    let message = if has_update {
-        format!("发现新版本 v{latest}（当前 v{current}），支持一键热更新")
-    } else {
-        format!("当前已是最新版本 v{current}")
-    };
 
-    ok(json!({
-        "ok": true,
-        "status": if has_update { "update_available" } else { "up_to_date" },
-        "currentVersion": current,
-        "latestVersion": latest,
-        "hasUpdate": has_update,
-        "platform": platform,
-        "repo": repo,
-        "releaseUrl": html_url,
-        "releaseNotes": release_notes,
-        "publishedAt": published_at,
-        "assetName": asset_name,
-        "assetUrl": asset_url,
-        "assetSize": asset_size,
-        "assetSha256": digest,
-        "hotUpdateSupported": true,
-        "message": message
-    }))
+    ok(payload)
 }
 
-/// 下载指定平台安装包或热更新包到本地缓存目录，并实时汇报进度与 SHA-256。
+/// 下载指定平台安装包到本地缓存目录，并实时汇报进度与 SHA-256。
 pub(crate) async fn download_update(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<DownloadUpdateBody>,
 ) -> Response {
+    if body.asset_name.to_ascii_lowercase().ends_with(".codadelta") {
+        return err_resp(StatusCode::FORBIDDEN, "已停止支持 .codadelta 增量包，请重新检查更新获取完整安装包");
+    }
     let Some(asset) = st.update_manager.downloads.read().ok().and_then(|entries| {
         entries.iter().find(|a| a.url == body.url && a.name == body.asset_name).cloned()
     }) else {
@@ -308,10 +314,7 @@ pub(crate) async fn download_update(
     if let Err(e) = std::fs::create_dir_all(&updates_dir) {
         return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("创建更新目录失败: {e}"));
     }
-    let mut target_path: PathBuf = updates_dir.join(&clean_name);
-    if clean_name.ends_with(".codadelta") {
-        target_path.set_extension("exe");
-    }
+    let target_path: PathBuf = updates_dir.join(&clean_name);
 
     {
         if let Ok(mut guard) = st.update_manager.status.write() {
@@ -466,4 +469,80 @@ fn update_assets_match_only_the_requested_platform() {
     assert_eq!(pick_platform_asset(&assets, "android").unwrap().0, "Android.apk");
     assert_eq!(pick_platform_asset(&assets, "wear").unwrap().0, "WearOS.apk");
     assert!(pick_platform_asset(&assets, "unknown").is_none());
+}
+
+#[test]
+fn check_update_picks_full_setup_and_never_exposes_codadelta() {
+    let full_sha = "1".repeat(64);
+    let delta_sha = "2".repeat(64);
+    let manifest_sha = "3".repeat(64);
+    let full_name = "Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe";
+    let delta_name = format!("Coda-Omni-0.1.19-Windows-x64-from-{}.codadelta", "a".repeat(64));
+    let manifest_name = "Coda-Omni-0.1.19-Windows-x64-manifest.json";
+    let repo = "Matrtex/Coda-Omni";
+    let release_page = "https://github.com/Matrtex/Coda-Omni/releases";
+
+    // 场景 1：仅含 Full-Setup 与 manifest（0.1.18 无增量升级目标发布形态）
+    let body_no_delta = json!({
+        "tag_name": "v0.1.19",
+        "html_url": "https://github.com/Matrtex/Coda-Omni/releases/tag/v0.1.19",
+        "body": "完整包升级",
+        "published_at": "2026-12-28T00:00:00Z",
+        "assets": [
+            {
+                "name": full_name,
+                "size": 5_007_536,
+                "digest": format!("sha256:{full_sha}"),
+                "browser_download_url": format!("https://github.com/{repo}/releases/download/v0.1.19/{full_name}")
+            },
+            {
+                "name": manifest_name,
+                "size": 547,
+                "digest": format!("sha256:{manifest_sha}"),
+                "browser_download_url": format!("https://github.com/{repo}/releases/download/v0.1.19/{manifest_name}")
+            }
+        ]
+    });
+    let (resp, verified) = build_check_update_result(&body_no_delta, repo, "windows", "0.1.18", release_page);
+    assert_eq!(resp["hasUpdate"], true);
+    assert_eq!(resp["latestVersion"], "0.1.19");
+    assert_eq!(resp["assetName"], full_name);
+    assert_eq!(resp["assetSha256"], full_sha);
+    assert_eq!(resp["assetSize"], 5_007_536);
+    assert!(!verified.iter().any(|a| a.name.ends_with(".codadelta")));
+
+    // 场景 2：即使远端历史或测试发行仍附带 .codadelta，也始终选择 Full-Setup 且拒绝将 .codadelta 加入可下载清单
+    let body_with_delta = json!({
+        "tag_name": "v0.1.19",
+        "html_url": "https://github.com/Matrtex/Coda-Omni/releases/tag/v0.1.19",
+        "assets": [
+            {
+                "name": delta_name,
+                "size": 100_000,
+                "digest": format!("sha256:{delta_sha}"),
+                "browser_download_url": format!("https://github.com/{repo}/releases/download/v0.1.19/{delta_name}")
+            },
+            {
+                "name": full_name,
+                "size": 5_007_536,
+                "digest": format!("sha256:{full_sha}"),
+                "browser_download_url": format!("https://github.com/{repo}/releases/download/v0.1.19/{full_name}")
+            }
+        ]
+    });
+    let (resp2, verified2) = build_check_update_result(&body_with_delta, repo, "windows", "0.1.18", release_page);
+    assert_eq!(resp2["assetName"], full_name);
+    assert_eq!(resp2["assetSha256"], full_sha);
+    assert_eq!(verified2.len(), 1);
+    assert_eq!(verified2[0].name, full_name);
+}
+
+#[test]
+fn check_update_query_ignores_legacy_delta_flag() {
+    let uri: axum::http::Uri = "/api/update/check?platform=windows&currentVersion=0.1.18&delta=true"
+        .parse()
+        .unwrap();
+    let Query(q) = Query::<CheckUpdateQuery>::try_from_uri(&uri).unwrap();
+    assert_eq!(q.platform.as_deref(), Some("windows"));
+    assert_eq!(q.current_version.as_deref(), Some("0.1.18"));
 }

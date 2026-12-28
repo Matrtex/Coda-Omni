@@ -272,14 +272,7 @@ public sealed partial class MainViewModel
         try
         {
             var version = LatestVersionLabel.TrimStart('v', 'V');
-            if (await DownloadAndLaunchAsync(_updateAssetName, _updateAssetUrl, version, _updateDigest)) return;
-            if (!_updateAssetName.EndsWith(".codadelta", StringComparison.OrdinalIgnoreCase)) return;
-            UpdateStatusText = "增量更新不可用，正在获取完整安装包…";
-            var full = await _bridge.Update.CheckUpdateAsync("windows", AppVersionLabel, delta: false);
-            if (full.HasUpdate && full.Digest?.Length == 64 && full.LatestVersion == version)
-                await DownloadAndLaunchAsync(full.AssetName, full.AssetUrl, version, full.Digest);
-            else
-                UpdateStatusText = "请重新检查更新，或从发行页面下载完整安装包";
+            await DownloadAndLaunchAsync(_updateAssetName, _updateAssetUrl, version, _updateDigest);
         }
         catch (Exception ex)
         {
@@ -293,14 +286,12 @@ public sealed partial class MainViewModel
 
     private async Task<bool> DownloadAndLaunchAsync(string name, string url, string version, string digest)
     {
-        var prefix = $"Coda-Omni-{version}-Windows-x64-";
-        var isDelta = name.EndsWith(".codadelta", StringComparison.Ordinal);
-        if (!name.StartsWith(prefix, StringComparison.Ordinal) || Path.GetFileName(name) != name ||
-            (!isDelta && !name.EndsWith("Setup.exe", StringComparison.Ordinal)) ||
+        var expectedName = $"Coda-Omni-{version}-Windows-x64-Full-Setup.exe";
+        if (name != expectedName || Path.GetFileName(name) != name ||
             url != $"https://github.com/Matrtex/Coda-Omni/releases/download/v{version}/{name}" ||
             !await _bridge.Update.StartDownloadAsync(url, name, version))
         {
-            UpdateStatusText = "未能确认官方更新包，请重新检查更新";
+            UpdateStatusText = "未能确认官方完整安装包，请重新检查更新";
             return false;
         }
 
@@ -312,13 +303,13 @@ public sealed partial class MainViewModel
             if (st.AssetName != name || st.Version != version) break;
             UpdateDownloadPercent = Math.Max(4, st.Percent);
             UpdateStatusText = st.State == "downloading"
-                ? $"正在下载{(isDelta ? "增量更新" : "完整安装包")}（{st.Percent:F0}%）…"
+                ? $"正在下载完整安装包（{st.Percent:F0}%）…"
                 : st.Message;
             if (st.State == "error") return false;
             if (st.State != "ready" || string.IsNullOrWhiteSpace(st.FilePath)) continue;
 
             var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "CodaOmni", "bridge-data", "updates", Path.ChangeExtension(name, ".exe"));
+                "CodaOmni", "bridge-data", "updates", name);
             if (!string.Equals(expected, Path.GetFullPath(st.FilePath), StringComparison.OrdinalIgnoreCase)) break;
             await using var source = new FileStream(expected, FileMode.Open, FileAccess.Read, FileShare.Read,
                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);

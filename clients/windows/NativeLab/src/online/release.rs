@@ -47,16 +47,15 @@ fn version(raw: &str) -> Option<[u16; 3]> {
     parts.next().is_none().then_some(result)
 }
 
+fn check_url(current: &str) -> String {
+    format!("/api/update/check?platform=windows&currentVersion={current}")
+}
+
 fn digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl Offer {
-    fn full_for(&self, delta: &Self) -> bool {
-        delta.name.ends_with(".codadelta")
-            && self.name.ends_with("-Full-Setup.exe")
-            && self.version == delta.version
-    }
     fn parse(data: &Value, current: &str) -> Result<Option<Self>> {
         if data["ok"] != true || data["currentVersion"] != current {
             return Err(CHECK);
@@ -72,15 +71,10 @@ impl Offer {
         let name = data["assetName"].as_str().ok_or(BAD)?;
         let sha = data["assetSha256"].as_str().ok_or(BAD)?;
         let size = data["assetSize"].as_u64().ok_or(BAD)?;
-        let prefix = format!("Coda-Omni-{latest}-Windows-x64-");
-        let suffix = name.strip_prefix(&prefix).ok_or(BAD)?;
-        let delta = suffix
-            .strip_prefix("from-")
-            .and_then(|s| s.strip_suffix(".codadelta"))
-            .is_some_and(digest);
+        let expected_name = format!("Coda-Omni-{latest}-Windows-x64-Full-Setup.exe");
         let url = format!("{ORIGIN}/v{latest}/{name}");
         if data["hasUpdate"] != true
-            || (suffix != "Full-Setup.exe" && !delta)
+            || name != expected_name
             || data["assetUrl"] != url
             || !digest(sha)
             || !(1..=512 * 1024 * 1024).contains(&size)
@@ -97,7 +91,7 @@ impl Offer {
     }
 
     fn verified(&self, dir: &Path, status: &Value) -> Result<(File, PathBuf)> {
-        let path = dir.join(&self.name).with_extension("exe");
+        let path = dir.join(&self.name);
         if status["assetName"] != self.name
             || status["version"] != self.version
             || status["state"] != "ready"
@@ -247,9 +241,7 @@ impl Online {
                     });
                 }
                 let Some(package) = offer else {
-                    let data = task.http.get(&format!(
-                        "/api/update/check?platform=windows&currentVersion={VERSION}&delta=true"
-                    ))?;
+                    let data = task.http.get(&check_url(VERSION))?;
                     let mut ready = Release {
                         offer: Offer::parse(&data, VERSION)?,
                         ..Default::default()
@@ -277,22 +269,7 @@ impl Online {
                     }
                     return Ok(ready);
                 };
-                let attempt = |package: &Offer| install(task, package, &dir);
-                let original = attempt(&package);
-                if original.is_ok() || !task.active() || !package.name.ends_with(".codadelta") {
-                    return original;
-                }
-                let data = task.http.get(&format!(
-                    "/api/update/check?platform=windows&currentVersion={VERSION}&delta=false"
-                ))?;
-                let full = Offer::parse(&data, VERSION)?.ok_or(BAD)?;
-                if !full.full_for(&package) {
-                    return Err(BAD);
-                }
-                task.deliver(|o| {
-                    o.release.message = "增量更新未完成，正在下载同版本完整安装包…".into()
-                })?;
-                attempt(&full)
+                install(task, &package, &dir)
             };
             let result = process();
             task.deliver(move |o| {
@@ -324,20 +301,21 @@ mod tests {
             "assetSha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})
     }
     #[test]
-    fn fallback_is_same_release_full_only() {
-        let delta = Offer::parse(
+    fn rejects_codadelta_and_accepts_only_full_setup() {
+        let query = check_url("0.1.18");
+        assert_eq!(query, "/api/update/check?platform=windows&currentVersion=0.1.18");
+        assert!(!query.contains("delta"));
+        let full = Offer::parse(&candidate("Full-Setup.exe"), "1.2.3")
+            .unwrap()
+            .unwrap();
+        assert_eq!(full.name, "Coda-Omni-1.2.4-Windows-x64-Full-Setup.exe");
+        assert!(Offer::parse(
             &candidate(&format!("from-{}.codadelta", "d".repeat(64))),
             "1.2.3",
         )
-        .unwrap()
-        .unwrap();
-        let mut full = Offer::parse(&candidate("Full-Setup.exe"), "1.2.3")
-            .unwrap()
-            .unwrap();
-        assert!(full.full_for(&delta));
-        assert!(!delta.full_for(&delta));
-        full.version = "1.2.5".into();
-        assert!(!full.full_for(&delta));
+        .is_err());
+        assert!(Offer::parse(&candidate("from-1.codadelta"), "1.2.3").is_err());
+        assert!(Offer::parse(&candidate("Setup.exe"), "1.2.3").is_err());
     }
     #[test]
     fn offline_does_not_claim_up_to_date() {
@@ -349,48 +327,46 @@ mod tests {
     }
     #[test]
     fn rejects_wrong_version_path_digest_or_project() {
-        for suffix in [
-            "Full-Setup.exe",
-            &format!("from-{}.codadelta", "d".repeat(64)),
+        let data = candidate("Full-Setup.exe");
+        assert!(Offer::parse(&data, "1.2.3").unwrap().is_some());
+        for key in [
+            "assetUrl",
+            "assetName",
+            "currentVersion",
+            "latestVersion",
+            "assetSha256",
         ] {
-            let data = candidate(suffix);
-            assert!(Offer::parse(&data, "1.2.3").unwrap().is_some());
-            for key in [
-                "assetUrl",
-                "assetName",
-                "currentVersion",
-                "latestVersion",
-                "assetSha256",
-            ] {
-                let mut bad = data.clone();
-                bad[key] = json!("../other.exe");
-                assert!(Offer::parse(&bad, "1.2.3").is_err());
-            }
+            let mut bad = data.clone();
+            bad[key] = json!("../other.exe");
+            assert!(Offer::parse(&bad, "1.2.3").is_err());
         }
-        assert!(Offer::parse(&candidate("from-1.codadelta"), "1.2.3").is_err());
     }
     #[test]
     fn verifies_download_before_handoff_and_blocks_replacement() {
-        for suffix in [
-            "Full-Setup.exe",
-            &format!("from-{}.codadelta", "a".repeat(64)),
-        ] {
-            let offer = Offer::parse(&candidate(suffix), "1.2.3").unwrap().unwrap();
-            let dir = std::env::temp_dir().join(format!("coda-update-{}", std::process::id()));
-            fs::create_dir(&dir).unwrap();
-            let path = dir.join(&offer.name).with_extension("exe");
-            fs::write(&path, b"abc").unwrap();
-            let mut status = json!({"assetName":offer.name,"state":"ready","version":offer.version,"sha256":offer.sha,"filePath":path,"downloadedBytes":3});
-            let guard = offer.verified(&dir, &status).unwrap();
-            assert!(fs::write(&path, b"xyz").is_err());
-            drop(guard);
-            status["filePath"] = json!(dir.join("unrelated.exe"));
-            assert!(offer.verified(&dir, &status).is_err());
-            status["filePath"] = json!(path);
-            fs::write(&path, b"xyz").unwrap();
-            assert!(offer.verified(&dir, &status).is_err());
-            fs::remove_file(path).unwrap();
-            fs::remove_dir(dir).unwrap();
-        }
+        let offer = Offer::parse(&candidate("Full-Setup.exe"), "1.2.3")
+            .unwrap()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "coda-update-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(&offer.name);
+        fs::write(&path, b"abc").unwrap();
+        let mut status = json!({"assetName":offer.name,"state":"ready","version":offer.version,"sha256":offer.sha,"filePath":path,"downloadedBytes":3});
+        let guard = offer.verified(&dir, &status).unwrap();
+        assert!(fs::write(&path, b"xyz").is_err());
+        drop(guard);
+        status["filePath"] = json!(dir.join("unrelated.exe"));
+        assert!(offer.verified(&dir, &status).is_err());
+        status["filePath"] = json!(path);
+        fs::write(&path, b"xyz").unwrap();
+        assert!(offer.verified(&dir, &status).is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

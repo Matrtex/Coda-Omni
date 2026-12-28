@@ -25,7 +25,7 @@
 
 1. **SSRF 统一防护**：`GET /api/proxy/image`、`GET /api/proxy/audio`、`POST /api/playback/resolve`（音频流探测）、`POST /api/plugins/install-url` 与 `GET /api/plugin-repos/fetch` 统一校验安全外部地址，严格拦截非 `http/https`、IPv4 环回/私网/链路本地/CGNAT（`100.64.0.0/10`）/`0.0.0.0/8`/多播/保留段、IPv6 环回/未指定/链路本地（`fe80::/10`）/ULA（`fc00::/7`）/IPv4 映射地址（`[::ffff:127.0.0.1]`）以及 `localhost` / `*.localhost` / `*.local` / `*.internal`，同时不误杀以 `fc`/`fd` 开头的合法公网域名；底层 HTTP 客户端同时启用 DNS 解析后置 IP 校验（阻断公网域名指向内网/回环与 DNS Rebinding，放行显式代理主机）与逐跳重定向校验策略，阻断 3xx 跳转至内网/元数据地址。
 2. **本地目录安装开关**：`POST /api/plugins/install-dir` 默认返回 `403 Forbidden`，仅在显式设置 `CODA_ALLOW_DEV_INSTALL_DIR=1` 时开放。
-3. **布尔查询参数归一化**：`refresh`、`summary`、`delta`、`countOnly`、`allowCrossSourceFallback` 统一接受 `1`/`0`、`true`/`false`、`yes`/`no`、`on`/`off`（大小写不敏感）。
+3. **布尔查询参数归一化**：`refresh`、`summary`、`countOnly`、`allowCrossSourceFallback` 统一接受 `1`/`0`、`true`/`false`、`yes`/`no`、`on`/`off`（大小写不敏感）。
 4. **会话代次隔离（`409 Conflict`）**：所有携带账号态的媒体/喜爱/详情/播放接口在请求前快照 `Scope`；若请求在途发生登录/切号/登出/插件变更，拒绝写入缓存并返回 `409 Conflict`（`{"error": "..."}`）。
 5. **通用错误信封**：非 `2xx` 错误统一返回 JSON，包含 `"error"`（人类可读说明）；结构化接口（如 `POST /api/playback/resolve`、`GET /api/proxy/*`）额外返回机器可读 `"code"` / `"reason"` 与 `"message"`。请求体大小上限为 `25 MiB`。
 
@@ -184,7 +184,7 @@
 | `POST` | `/api/network/proxy/test` | Body?: `NetworkProxyConfig`（同用户名下回传空串或 `"********"` 时复用已存密码；后台 `spawn_blocking` 探测系统代理） | `200` `{ ok, effectiveProxy(脱敏), checks[3] }`；`400` 配置非法 |
 | `GET` | `/api/sync` | 无 | `200` `{ snapshot: Value \| null }` |
 | `PUT` | `/api/sync` | Body: `{ snapshot: { version: 1, ... } }` | `200` `{ ok: true, updatedAt }`；`400` 格式无效；`500` 写盘失败 |
-| `GET` | `/api/update/check` | Query: `platform?="windows"`, `currentVersion?`, `delta?: bool=false` | `200` `{ ok, status, currentVersion, latestVersion, hasUpdate, assetName, assetUrl, assetSize, assetSha256?, hotUpdateSupported, message, ... }`；未匹配到平台时 `assetName` 和 `assetUrl` 为空，`assetSize` 为 0；`502` 元数据解析失败 |
-| `POST` | `/api/update/download` | Body: `{ url, assetName, version? }` | `200` `{ ok, state: "downloading", assetName, targetPath }`；`403` 未在已校验发行清单；`409` 下载中；`500` 建目录失败 |
+| `GET` | `/api/update/check` | Query: `platform?="windows"`, `currentVersion?`（旧客户端传入的 `delta` 参数会被静默忽略） | `200` `{ ok, status, currentVersion, latestVersion, hasUpdate, assetName, assetUrl, assetSize, assetSha256?, hotUpdateSupported, message, ... }`；Windows 始终返回完整安装包 `Full-Setup.exe` 且不返回 `.codadelta`；未匹配到平台时 `assetName` 和 `assetUrl` 为空，`assetSize` 为 0；`502` 元数据解析失败 |
+| `POST` | `/api/update/download` | Body: `{ url, assetName, version? }` | `200` `{ ok, state: "downloading", assetName, targetPath }`；`403` 未在已校验发行清单或请求 `.codadelta`；`409` 下载中；`500` 建目录失败 |
 | `GET` | `/api/update/status` | 无 | `200` `UpdateDownloadStatus`（`state`、`version`、`assetName`、`downloadedBytes`、`totalBytes`、`percent`、`filePath`、`sha256`、`message`） |
 | `POST` | `/api/update/hot-refresh` | 无 | `200` `{ ok, version, refreshedAt, activePlatforms, message }`（当前为轻量状态回显占位接口，返回运行版本与活跃平台计数，不执行插件热重载） |
