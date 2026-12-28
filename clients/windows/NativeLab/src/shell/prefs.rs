@@ -104,6 +104,20 @@ impl Model {
                 self.shell.notice("已清空音频缓存");
                 true
             }
+            Cmd::ImportPlaylists | Cmd::ExportAllPlaylists | Cmd::ExportPlaylist(_) => {
+                self.shell.pending = Some(c);
+                true
+            }
+            Cmd::MovePlaylistTrack(pl, from, delta) => {
+                if let Some(to) = from.checked_add_signed(delta as isize) {
+                    if self.media.move_playlist_track(pl, from, to) {
+                        self.shell.cached = None;
+                        self.shell.bump_ui_rev();
+                    }
+                }
+                self.hide_panel();
+                true
+            }
             _ => false,
         }
     }

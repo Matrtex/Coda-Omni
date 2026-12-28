@@ -11,6 +11,10 @@ mod library;
 mod lyrics;
 mod output;
 mod playback;
+mod playlist_codec;
+mod playlist_json;
+#[cfg(test)]
+mod playlist_json_tests;
 mod profile;
 mod profile_worker;
 mod quality;

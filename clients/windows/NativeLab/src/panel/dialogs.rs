@@ -92,6 +92,15 @@ pub(super) fn track_menu_entries(m: &Model, i: usize) -> Vec<Option<TrackMenuIte
         }));
     }
     if let Page::Playlist(pl) = m.page {
+        if let Some(pos) = m.media.playlists.get(pl).and_then(|l| l.tracks.iter().position(|&id| id == i)) {
+            let len = m.media.playlists[pl].tracks.len();
+            if pos > 0 {
+                entries.push(Some(TrackMenuItem { label: "上移一位", glyph: "\u{e74a}", cmd: Cmd::MovePlaylistTrack(pl, pos, -1), tone: TrackItemTone::Normal }));
+            }
+            if pos + 1 < len {
+                entries.push(Some(TrackMenuItem { label: "下移一位", glyph: "\u{e74b}", cmd: Cmd::MovePlaylistTrack(pl, pos, 1), tone: TrackItemTone::Normal }));
+            }
+        }
         entries.push(Some(TrackMenuItem {
             label: "从歌单移除",
             glyph: "\u{e711}",

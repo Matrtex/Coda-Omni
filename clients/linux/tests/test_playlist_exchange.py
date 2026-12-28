@@ -1,0 +1,91 @@
+"""Linux 共享歌单 JSON 协议单元测试：验证统一 v1 单/全量编解码、旧格式兼容、冲突合并与坏文件保护。"""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'clients' / 'linux' / 'src'))
+
+from coda_omni_linux.core.playlist_exchange import (  # noqa: E402
+    PLAYLIST_EXCHANGE_SCHEMA,
+    PLAYLIST_EXCHANGE_VERSION,
+    decode_playlist_exchange,
+    encode_all_playlists,
+    encode_single_playlist,
+    merge_playlists,
+)
+
+FIXTURES = ROOT / 'core' / 'fixtures' / 'playlist-exchange'
+
+
+def read_fixture(name: str) -> str:
+    return (FIXTURES / name).read_text(encoding='utf-8')
+
+
+class TestLinuxPlaylistExchange(unittest.TestCase):
+    def test_v1_single_and_all_roundtrip(self) -> None:
+        single = decode_playlist_exchange(read_fixture('v1-single-mixed.json'))
+        self.assertEqual(len(single), 1)
+        self.assertEqual(
+            [s.song_key for s in single[0].songs],
+            ['source-alpha:1001', 'source-beta:1001', 'local:local-track-7'],
+        )
+        encoded_single = encode_single_playlist(single[0], 1735344000000)
+        parsed = json.loads(encoded_single)
+        self.assertEqual(parsed['schema'], PLAYLIST_EXCHANGE_SCHEMA)
+        self.assertEqual(parsed['schemaVersion'], PLAYLIST_EXCHANGE_VERSION)
+        self.assertEqual(parsed['kind'], 'playlist')
+        self.assertEqual(
+            [s.song_key for s in decode_playlist_exchange(encoded_single)[0].songs],
+            ['source-alpha:1001', 'source-beta:1001', 'local:local-track-7'],
+        )
+
+        all_lists = decode_playlist_exchange(read_fixture('v1-all-playlists.json'))
+        self.assertEqual(len(all_lists), 2)
+        encoded_all = encode_all_playlists(all_lists, 1735344500000)
+        self.assertEqual(json.loads(encoded_all)['kind'], 'playlists')
+        self.assertEqual(len(decode_playlist_exchange(encoded_all)), 2)
+
+    def test_legacy_merge_idempotency_and_sanitization(self) -> None:
+        base = decode_playlist_exchange(read_fixture('v1-single-mixed.json'))
+        wpf = decode_playlist_exchange(read_fixture('legacy-wpf-playlists.json'))
+        web = decode_playlist_exchange(read_fixture('legacy-web-local-playlists.json'))
+        android_legacy = decode_playlist_exchange(read_fixture('legacy-android-array.json'))
+
+        merged = merge_playlists(base, wpf + web + android_legacy, 1735346000000)
+        self.assertEqual(len(merged.playlists), 2)
+        self.assertEqual(merged.playlists[0].title, '夜航混合歌单')
+        self.assertEqual(
+            [s.song_key for s in merged.playlists[0].songs],
+            ['source-alpha:1001', 'source-beta:1001', 'local:local-track-7', 'local:win-local-9', 'source-delta:3003'],
+        )
+
+        exported = encode_all_playlists(merged.playlists, 1735346000000)
+        for forbidden in (
+            'SESSION=secret', 'SUQzAwAAAA==', 'should-be-removed', 'tok-123',
+            'ticket=', 'private.flac', 'stream.mp3', 'secret.flac', 'content://',
+        ):
+            self.assertNotIn(forbidden, exported)
+
+        again = merge_playlists(merged.playlists, wpf + web + android_legacy, 1735347000000)
+        self.assertEqual(again.added_playlists, 0)
+        self.assertEqual(again.merged_playlists, 0)
+        self.assertEqual(again.added_songs, 0)
+
+    def test_invalid_cases_rejected(self) -> None:
+        invalid = json.loads(read_fixture('invalid-cases.json'))
+        for case in invalid['cases']:
+            with self.subTest(case=case['name']):
+                with self.assertRaises(Exception):
+                    decode_playlist_exchange(case['raw'])
+        deep = '[' * 70 + ']' * 70
+        with self.assertRaises(ValueError):
+            decode_playlist_exchange(deep)
+
+
+if __name__ == '__main__':
+    unittest.main()

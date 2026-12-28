@@ -559,6 +559,7 @@ passed += await CodaOmni.Windows.Tests.PluginAuthorizationTests.RunAsync();
 passed += await CodaOmni.Windows.Tests.DiscoveryTests.RunAsync();
 passed += CodaOmni.Windows.Tests.ProxyAndGroupingTests.RunAll(repoRoot);
 passed += CodaOmni.Windows.Tests.LyricsExperienceTests.RunAll(repoRoot);
+passed += CodaOmni.Windows.Tests.PlaylistExchangeTests.RunAll(repoRoot);
 passed += await CodaOmni.Windows.Tests.MemoryOptimizationTests.RunAsync(repoRoot);
 passed += await CodaOmni.Windows.Tests.WindowsViewTests.RunAsync();
 

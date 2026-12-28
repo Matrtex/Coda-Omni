@@ -92,8 +92,8 @@ internal fun PlaylistEditor(actions: LibraryActions) {
                         if (adding == null) {
                             TextButton(onClick = { openFile.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("导入") }
                             TextButton(enabled = lists.isNotEmpty(), onClick = {
-                                output = { PlaylistJson.encode(lists) }
-                                saveFile.launch("playlists.json")
+                                output = { PlaylistJson.encodeAll(lists) }
+                                saveFile.launch("coda-playlists.json")
                             }) { Text("导出全部") }
                         }
                     }
@@ -119,8 +119,8 @@ internal fun PlaylistEditor(actions: LibraryActions) {
                     FlowRow {
                         TextButton(onClick = { editing = current.id; title = current.title }) { Text("重命名") }
                         TextButton(onClick = {
-                            output = { PlaylistJson.encode(listOf(current)) }
-                            saveFile.launch("playlist.json")
+                            output = { PlaylistJson.encodeSingle(current) }
+                            saveFile.launch("${current.title.ifBlank { "coda-playlist" }}.json")
                         }) { Text("导出") }
                     }
                     if (current.songs.isEmpty()) Text("点曲目旁的 ••• 或播放页红心，可添加歌曲。")

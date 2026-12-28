@@ -1,6 +1,7 @@
 // 共享核心包统一导出入口。
 
 export * from './models/music.js';
+export * from './models/playlist-exchange.js';
 export * from './plugin/protocol.js';
 export * from './lyrics/parser.js';
 export * from './player/queue.js';

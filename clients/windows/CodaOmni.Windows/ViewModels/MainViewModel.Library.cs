@@ -352,6 +352,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ActivePlaylistTracks));
         OnPropertyChanged(nameof(CurrentLibraryTracks));
         OnPropertyChanged(nameof(IsLikedHeaderVisibility));
+        OnPropertyChanged(nameof(IsLocalPlaylistHeaderVisibility));
         OnPropertyChanged(nameof(HasPlaylistBackVisibility));
         OnPropertyChanged(nameof(IsPlaylistCoverVisibility));
         OnPropertyChanged(nameof(IsPlaylistFallbackVisibility));

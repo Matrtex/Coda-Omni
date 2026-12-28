@@ -1,8 +1,9 @@
 // 音乐库页：液态玻璃分段切换管理我喜欢、自建歌单、本地离线曲库与最近播放。
 
 import React, { useRef, useState } from 'react';
-import { BarChart3, Clock, Disc3, FolderUp, Heart, Play, Plus, Trash2 } from 'lucide-react';
+import { BarChart3, Clock, Disc3, Download, FolderUp, Heart, Play, Plus, Trash2, Upload } from 'lucide-react';
 import { useApp } from '../state/AppContext';
+import { buildPlaylistJsonFilename, downloadPlaylistJsonFile } from '../services/playlistFile';
 import { TrackList } from '../components/common/TrackList';
 import { MediaCard } from '../components/common/MediaCard';
 import { GlassButton, GlassCard, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
@@ -15,17 +16,49 @@ export const LibraryPage: React.FC = () => {
     localPlaylists,
     createLocalPlaylist,
     deleteLocalPlaylist,
+    exportPlaylistJson,
+    exportAllPlaylistsJson,
+    importPlaylistsJson,
     localTracks,
     importLocalAudioFiles,
     history,
     playTracks,
     openDetail,
     setActiveTab,
+    notify,
   } = useApp();
 
   const [subTab, setSubTab] = useState<LibraryTab>('liked');
   const [newName, setNewName] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const playlistJsonRef = useRef<HTMLInputElement>(null);
+
+  const handleImportPlaylistJson = async (file: File) => {
+    try {
+      const text = await file.text();
+      importPlaylistsJson(text);
+    } catch (err) {
+      notify(err instanceof Error ? `导入失败：${err.message}` : '无法导入，请检查歌单 JSON 格式');
+    }
+  };
+
+  const handleExportAllPlaylists = () => {
+    try {
+      downloadPlaylistJsonFile(exportAllPlaylistsJson(), 'coda-playlists.json');
+      notify(`已导出全部 ${localPlaylists.length} 个歌单 JSON`);
+    } catch (err) {
+      notify(err instanceof Error ? `导出失败：${err.message}` : '导出全部歌单失败');
+    }
+  };
+
+  const handleExportSinglePlaylist = (id: string, title: string) => {
+    try {
+      downloadPlaylistJsonFile(exportPlaylistJson(id), buildPlaylistJsonFilename(title));
+      notify(`已导出歌单「${title}」JSON`);
+    } catch (err) {
+      notify(err instanceof Error ? `导出失败：${err.message}` : '导出歌单失败');
+    }
+  };
 
   const recentUniqueSongs = (() => {
     const seen = new Set<string>();
@@ -108,8 +141,8 @@ export const LibraryPage: React.FC = () => {
 
       {subTab === 'playlists' && (
         <section>
-          <div style={{ display: 'flex', gap: 10, marginBottom: 20, maxWidth: 460 }}>
-            <div className="search-box" style={{ flex: 1 }}>
+          <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="search-box" style={{ flex: 1, minWidth: 220, maxWidth: 340 }}>
               <input placeholder="输入新歌单标题..." value={newName} onChange={(e) => setNewName(e.target.value)} />
             </div>
             <GlassButton
@@ -125,6 +158,34 @@ export const LibraryPage: React.FC = () => {
             >
               新建歌单
             </GlassButton>
+            <GlassButton
+              size="sm"
+              icon={<Upload size={14} />}
+              iconPosition="start"
+              onClick={() => playlistJsonRef.current?.click()}
+            >
+              导入 JSON
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              icon={<Download size={14} />}
+              iconPosition="start"
+              disabled={localPlaylists.length === 0}
+              onClick={handleExportAllPlaylists}
+            >
+              导出全部
+            </GlassButton>
+            <input
+              ref={playlistJsonRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleImportPlaylistJson(file);
+                e.target.value = '';
+              }}
+            />
           </div>
 
           {localPlaylists.length === 0 ? (
@@ -158,6 +219,22 @@ export const LibraryPage: React.FC = () => {
                     }
                     onQuickPlay={pl.songs.length > 0 ? () => void playTracks(pl.songs, 0) : undefined}
                   />
+                  <button
+                    className="btn-icon"
+                    title="导出此歌单 JSON"
+                    style={{
+                      position: 'absolute',
+                      top: 8,
+                      right: 44,
+                      width: 30,
+                      height: 30,
+                      background: 'rgba(0,0,0,0.55)',
+                      color: '#fff',
+                    }}
+                    onClick={() => handleExportSinglePlaylist(pl.id, pl.title)}
+                  >
+                    <Download size={13} />
+                  </button>
                   <button
                     className="btn-icon"
                     title="删除歌单"

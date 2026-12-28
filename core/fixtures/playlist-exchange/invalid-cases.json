@@ -1,0 +1,40 @@
+{
+  "cases": [
+    {
+      "name": "truncated-json",
+      "raw": "{"
+    },
+    {
+      "name": "null-root",
+      "raw": "null"
+    },
+    {
+      "name": "trailing-garbage",
+      "raw": "[] trailing"
+    },
+    {
+      "name": "unsupported-schema-version",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":2,\"kind\":\"playlists\",\"exportedAt\":1,\"playlists\":[]}"
+    },
+    {
+      "name": "unknown-schema",
+      "raw": "{\"schema\":\"other.app.playlist\",\"schemaVersion\":1,\"kind\":\"playlists\",\"exportedAt\":1,\"playlists\":[]}"
+    },
+    {
+      "name": "missing-songs-array",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlists\",\"exportedAt\":1,\"playlists\":[{\"id\":\"bad\",\"title\":\"缺曲目\"}]}"
+    },
+    {
+      "name": "partial-corrupt-song",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"半坏歌单\",\"songs\":[{\"id\":\"a\",\"sourceId\":\"source-alpha\",\"title\":\"好曲\"},{}]}]}"
+    },
+    {
+      "name": "blank-playlist-title",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"   \",\"songs\":[]}]}"
+    },
+    {
+      "name": "empty-song-entry",
+      "raw": "{\"songs\":[{}]}"
+    }
+  ]
+}

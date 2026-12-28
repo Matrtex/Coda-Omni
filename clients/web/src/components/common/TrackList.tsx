@@ -1,7 +1,7 @@
 // 共享歌曲列表组件（严格 64px 行高 / 48px 封面 / 12px 水平留白）
 
 import React, { useState } from 'react';
-import { Heart, ListPlus, Music2, Play, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Heart, ListPlus, Music2, Play, Plus, Trash2 } from 'lucide-react';
 import { formatAlbumName, formatArtists, formatDuration, getSongKey } from '@coda-omni/core';
 import type { Song } from '@coda-omni/core';
 import { useApp } from '../../state/AppContext';
@@ -11,6 +11,7 @@ import { generateCoverDataUri } from '../../services/localAudio';
 interface TrackListProps {
   songs: Song[];
   showSourceTag?: boolean;
+  onMoveItem?: (fromIndex: number, toIndex: number) => void;
   onRemoveFromList?: (song: Song) => void;
   emptyText?: string;
 }
@@ -18,6 +19,7 @@ interface TrackListProps {
 export const TrackList: React.FC<TrackListProps> = ({
   songs,
   showSourceTag = false,
+  onMoveItem,
   onRemoveFromList,
   emptyText = '暂无曲目',
 }) => {
@@ -126,6 +128,26 @@ export const TrackList: React.FC<TrackListProps> = ({
                 >
                   <Plus size={16} />
                 </button>
+                {onMoveItem && (
+                  <>
+                    <button
+                      className="btn-icon"
+                      title="上移"
+                      disabled={idx === 0}
+                      onClick={() => onMoveItem(idx, idx - 1)}
+                    >
+                      <ArrowUp size={15} />
+                    </button>
+                    <button
+                      className="btn-icon"
+                      title="下移"
+                      disabled={idx === songs.length - 1}
+                      onClick={() => onMoveItem(idx, idx + 1)}
+                    >
+                      <ArrowDown size={15} />
+                    </button>
+                  </>
+                )}
                 {onRemoveFromList && (
                   <button
                     className="btn-icon"

@@ -170,7 +170,14 @@ impl Scene {
                 label(
                     &self.p,
                     m,
-                    rect(x + 218., by, 88., 37.),
+                    rect(x + 218., by, 92., 37.),
+                    "导出 JSON",
+                    Cmd::ExportPlaylist(i),
+                )?;
+                label(
+                    &self.p,
+                    m,
+                    rect(x + 318., by, 88., 37.),
                     "删除歌单",
                     Cmd::Pop(Panel::Delete(i)),
                 )?;

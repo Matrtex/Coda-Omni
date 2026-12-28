@@ -1,0 +1,46 @@
+{
+  "localPlaylists": [
+    {
+      "id": "pl-mixed-001",
+      "title": "旧端冲突改名",
+      "description": "用于验证按 id 优先合并时保留本地原标题",
+      "createdAt": 1735340000000,
+      "updatedAt": 1735344800000,
+      "songs": [
+        {
+          "id": "1001",
+          "sourceId": "source-alpha",
+          "title": "重复曲目应被忽略",
+          "artists": [{ "name": "歌手甲" }],
+          "coverUrl": "https://example.invalid/covers/a1.jpg?ticket=secret-123",
+          "url": "https://example.invalid/audio/stream.mp3",
+          "audioBase64": "SUQzAwAAAA==",
+          "cookie": "SESSION=secret",
+          "data": {
+            "mid": "alpha-mid-1001",
+            "cookie": "should-be-removed",
+            "accessToken": "tok-123",
+            "audioUrl": "https://example.invalid/raw.flac",
+            "localPath": "/home/user/private.flac"
+          }
+        },
+        {
+          "id": "3003",
+          "sourceId": "source-delta",
+          "title": "新增跨端曲目",
+          "artists": "歌手丁",
+          "album": "跨端专辑",
+          "durationMs": 221000,
+          "coverUrl": "https://example.invalid/covers/d1.jpg"
+        },
+        {
+          "id": "3003",
+          "sourceId": "source-delta",
+          "title": "重复新增曲目",
+          "artists": "歌手丁",
+          "durationMs": 221000
+        }
+      ]
+    }
+  ]
+}

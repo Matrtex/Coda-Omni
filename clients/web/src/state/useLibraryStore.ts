@@ -1,7 +1,15 @@
 // 本地音乐资料库、偏好设置持久化、听歌日志与开放跨端同步 Hook。
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_PREFERENCES, getSongKey } from '@coda-omni/core';
+import {
+  DEFAULT_PREFERENCES,
+  decodePlaylistExchange,
+  encodeAllPlaylistsExchange,
+  encodeSinglePlaylistExchange,
+  getSongKey,
+  mergeLocalPlaylists,
+  moveListItem,
+} from '@coda-omni/core';
 import type { ListeningRecord, LocalPlaylist, Song, SyncSnapshot, UserPreferences } from '@coda-omni/core';
 import { bridgeApi } from '../services/bridgeApi';
 import { parseLocalFiles } from '../services/localAudio';
@@ -126,6 +134,81 @@ export function useLibraryStore(notify: (message: string) => void) {
     [notify]
   );
 
+  const renameLocalPlaylist = useCallback(
+    (id: string, rawTitle: string) => {
+      const nextTitle = rawTitle.trim();
+      if (!nextTitle || nextTitle.length > 100) {
+        notify('歌单名称不能为空且不超过 100 字');
+        return false;
+      }
+      let renamed = false;
+      setLocalPlaylists((prev) => {
+        if (prev.some((p) => p.id !== id && p.title.trim().toLowerCase() === nextTitle.toLowerCase())) {
+          return prev;
+        }
+        renamed = true;
+        return prev.map((p) => (p.id === id ? { ...p, title: nextTitle, updatedAt: Date.now() } : p));
+      });
+      notify(renamed ? `已重命名为「${nextTitle}」` : '已存在同名歌单');
+      return renamed;
+    },
+    [notify]
+  );
+
+  const reorderLocalPlaylistTracks = useCallback((playlistId: string, fromIndex: number, toIndex: number) => {
+    setLocalPlaylists((prev) =>
+      prev.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= pl.songs.length || toIndex >= pl.songs.length) {
+          return pl;
+        }
+        return {
+          ...pl,
+          updatedAt: Date.now(),
+          songs: moveListItem(pl.songs, fromIndex, toIndex),
+        };
+      })
+    );
+  }, []);
+
+  const exportPlaylistJson = useCallback(
+    (playlistId: string): string => {
+      const target = localPlaylists.find((p) => p.id === playlistId);
+      if (!target) throw new Error('未找到对应的本地歌单');
+      return encodeSinglePlaylistExchange(target);
+    },
+    [localPlaylists]
+  );
+
+  const exportAllPlaylistsJson = useCallback((): string => {
+    return encodeAllPlaylistsExchange(localPlaylists);
+  }, [localPlaylists]);
+
+  const importPlaylistsJson = useCallback(
+    (rawText: string) => {
+      const incoming = decodePlaylistExchange(rawText);
+      if (incoming.length === 0) {
+        notify('文件中没有可导入的本地歌单');
+        return { addedPlaylists: 0, mergedPlaylists: 0, addedSongs: 0 };
+      }
+      const merged = mergeLocalPlaylists(localPlaylists, incoming);
+      if (merged.addedPlaylists === 0 && merged.mergedPlaylists === 0) {
+        notify('歌单内容已全部存在，没有新增项');
+        return { addedPlaylists: 0, mergedPlaylists: 0, addedSongs: 0 };
+      }
+      setLocalPlaylists(merged.playlists);
+      notify(
+        `已导入歌单：新增 ${merged.addedPlaylists} 个、合并 ${merged.mergedPlaylists} 个、新增 ${merged.addedSongs} 首曲目`
+      );
+      return {
+        addedPlaylists: merged.addedPlaylists,
+        mergedPlaylists: merged.mergedPlaylists,
+        addedSongs: merged.addedSongs,
+      };
+    },
+    [localPlaylists, notify]
+  );
+
   const addSongToLocalPlaylist = useCallback(
     (playlistId: string, song: Song) => {
       const key = getSongKey(song);
@@ -236,9 +319,14 @@ export function useLibraryStore(notify: (message: string) => void) {
     toggleLikeSong,
     localPlaylists,
     createLocalPlaylist,
+    renameLocalPlaylist,
     deleteLocalPlaylist,
     addSongToLocalPlaylist,
     removeSongFromLocalPlaylist,
+    reorderLocalPlaylistTracks,
+    exportPlaylistJson,
+    exportAllPlaylistsJson,
+    importPlaylistsJson,
     localTracks,
     importLocalAudioFiles,
     localAudioUrlsRef,

@@ -44,9 +44,18 @@ export interface AppContextValue extends NavigationContextValue, Omit<PlaybackCo
   toggleLikeSong: (song: Song) => void;
   localPlaylists: LocalPlaylist[];
   createLocalPlaylist: (title: string, description?: string) => LocalPlaylist;
+  renameLocalPlaylist: (id: string, title: string) => boolean;
   deleteLocalPlaylist: (id: string) => void;
   addSongToLocalPlaylist: (playlistId: string, song: Song) => void;
   removeSongFromLocalPlaylist: (playlistId: string, songKey: string) => void;
+  reorderLocalPlaylistTracks: (playlistId: string, fromIndex: number, toIndex: number) => void;
+  exportPlaylistJson: (playlistId: string) => string;
+  exportAllPlaylistsJson: () => string;
+  importPlaylistsJson: (rawText: string) => {
+    addedPlaylists: number;
+    mergedPlaylists: number;
+    addedSongs: number;
+  };
   localTracks: Song[];
   importLocalAudioFiles: (files: FileList | File[]) => Promise<number>;
   history: ListeningRecord[];
@@ -80,9 +89,14 @@ const AppFacadeBridge: React.FC<{
       toggleLikeSong: lib.toggleLikeSong,
       localPlaylists: lib.localPlaylists,
       createLocalPlaylist: lib.createLocalPlaylist,
+      renameLocalPlaylist: lib.renameLocalPlaylist,
       deleteLocalPlaylist: lib.deleteLocalPlaylist,
       addSongToLocalPlaylist: lib.addSongToLocalPlaylist,
       removeSongFromLocalPlaylist: lib.removeSongFromLocalPlaylist,
+      reorderLocalPlaylistTracks: lib.reorderLocalPlaylistTracks,
+      exportPlaylistJson: lib.exportPlaylistJson,
+      exportAllPlaylistsJson: lib.exportAllPlaylistsJson,
+      importPlaylistsJson: lib.importPlaylistsJson,
       localTracks: lib.localTracks,
       importLocalAudioFiles: lib.importLocalAudioFiles,
       history: lib.history,

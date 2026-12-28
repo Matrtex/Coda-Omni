@@ -38,6 +38,7 @@ fn build_home_with_local_covers(dir: &Path) -> Model {
         m.media.playlists.push(crate::media::Playlist {
             name: format!("我的歌单 {i}"),
             tracks: vec![i, (i + 1) % 24, (i + 2) % 24],
+            ..Default::default()
         });
     }
     for i in 0..12usize {

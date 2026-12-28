@@ -1,0 +1,25 @@
+[
+  {
+    "id": "android-legacy-1",
+    "title": "安卓旧版数组歌单",
+    "name": "安卓旧版数组歌单",
+    "sourceId": "local",
+    "isCloud": false,
+    "description": "兼容安卓旧版无外层信封数组格式",
+    "coverUrl": "https://example.invalid/covers/android-legacy.jpg",
+    "createdAt": 1735341000000,
+    "updatedAt": 1735342000000,
+    "songs": [
+      {
+        "id": "5001",
+        "sourceId": "source-alpha",
+        "title": "旧版安卓曲目",
+        "artistText": "歌手戊",
+        "artists": [{ "id": "ar-e", "name": "歌手戊" }],
+        "albumName": "旧版专辑",
+        "durationMs": 188000,
+        "localUri": "content://media/external/audio/media/42"
+      }
+    ]
+  }
+]

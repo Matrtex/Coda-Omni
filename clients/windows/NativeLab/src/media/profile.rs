@@ -30,11 +30,23 @@ pub(super) struct Session {
     pub(super) history: Vec<String>,
     pub(super) records: Vec<(String, u64, u64, bool)>,
     pub(super) playlists: Vec<(String, Vec<String>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) playlist_meta: Vec<PlaylistMeta>,
     pub(super) streams: Vec<StoredStream>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) restored_like_sources: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) cloud_likes_total: Option<usize>,
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct PlaylistMeta {
+    pub(super) id: String,
+    pub(super) description: String,
+    pub(super) cover_url: String,
+    pub(super) created_at: u64,
+    pub(super) updated_at: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -313,6 +325,17 @@ impl Media {
                 .iter()
                 .map(|p| (p.name.clone(), ids(&p.tracks)))
                 .collect(),
+            playlist_meta: self
+                .playlists
+                .iter()
+                .map(|p| PlaylistMeta {
+                    id: p.id.clone(),
+                    description: p.description.clone(),
+                    cover_url: p.cover_url.clone(),
+                    created_at: p.created_at,
+                    updated_at: p.updated_at,
+                })
+                .collect(),
             streams: streams.into_iter().map(|(_, s)| s).collect(),
             restored_like_sources: self.legacy_likes.restored_sources(),
             cloud_likes_total: self.cloud_likes_total,
@@ -445,15 +468,26 @@ impl Media {
             },
         ));
         self.records.truncate(1000);
-        for (name, list) in saved.playlists {
+        for (idx, (name, list)) in saved.playlists.into_iter().enumerate() {
             if let Some(name) = playlist_name(&name) {
+                let meta = saved.playlist_meta.get(idx);
                 if let Some(p) = self.playlists.iter_mut().find(|p| p.name == name) {
                     merge(&mut p.tracks, indices(list));
+                    if let Some(m) = meta {
+                        if p.id.is_empty() && !m.id.is_empty() {
+                            p.id = m.id.clone();
+                        }
+                    }
                 } else {
-                    self.playlists.push(Playlist {
-                        name,
-                        tracks: indices(list),
-                    });
+                    let mut pl = Playlist::new(name, indices(list));
+                    if let Some(m) = meta {
+                        if !m.id.is_empty() { pl.id = m.id.clone(); }
+                        pl.description = m.description.clone();
+                        pl.cover_url = m.cover_url.clone();
+                        if m.created_at > 0 { pl.created_at = m.created_at; }
+                        if m.updated_at > 0 { pl.updated_at = m.updated_at; }
+                    }
+                    self.playlists.push(pl);
                 }
             }
         }

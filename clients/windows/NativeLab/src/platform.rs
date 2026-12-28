@@ -354,6 +354,9 @@ impl Host {
                     _ => {}
                 }
             }
+            Some(c @ (Cmd::ImportPlaylists | Cmd::ExportAllPlaylists | Cmd::ExportPlaylist(_))) => {
+                picker::handle_playlist_cmd(self.hwnd, m, c);
+            }
             Some(Cmd::Input(kind)) => {
                 if self.field(kind, m).is_ok() {
                     m.shell.edit = Some(kind);
