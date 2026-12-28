@@ -9,6 +9,7 @@ const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(20);
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1,0.0.0.0";
 
 static SYS_PROXY_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+static SYS_PROXY_REFRESH_LOCK: Mutex<()> = Mutex::new(());
 
 fn host_matches_domain(host: &str, domain: &str) -> bool {
     host == domain
@@ -25,7 +26,10 @@ pub fn is_loopback_url(raw_url: &str) -> bool {
     let Some(host) = parsed.host_str() else {
         return false;
     };
-    let low = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let low = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     if low == "localhost" || low.starts_with("localhost.") || low == "::1" || low == "0.0.0.0" {
         return true;
     }
@@ -35,7 +39,7 @@ pub fn is_loopback_url(raw_url: &str) -> bool {
     false
 }
 
-/// 识别需优先走代理通道的海外平台与媒体 CDN 域名（封面/音频/更新源）。
+/// 识别需优先走代理通道的海外平台与媒体 CDN 域名（封面/音频/更新源），归一化去除尾部点。
 pub fn is_overseas_host(raw_url: &str) -> bool {
     if is_loopback_url(raw_url) {
         return false;
@@ -43,11 +47,21 @@ pub fn is_overseas_host(raw_url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(raw_url) else {
         return false;
     };
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let host = parsed
+        .host_str()
+        .unwrap_or("")
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     const DOMAINS: &[&str] = &[
         "github.com",
         "githubusercontent.com",
+        "github.io",
+        "githubassets.com",
+        "jsdelivr.net",
         "cloudflare.com",
+        "pages.dev",
+        "fastly.net",
         "mzstatic.com",
         "apple.com",
         "scdn.co",
@@ -105,6 +119,62 @@ pub fn extract_proxy_host(raw: Option<&str>) -> Option<String> {
 /// 构建带连接超时、单次读取空闲超时、DNS 后置 IP 校验与逐跳 SSRF 重定向防护的客户端（不设总请求时长上限，避免长音频流中途断流）。
 pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
     build_http_client_with_read_timeout(proxy_url, HTTP_READ_TIMEOUT)
+}
+
+/// 为已通过白名单与安全边界校验的受控本机回环流构建专用直连客户端（不走代理、不挂外链 DNS 拦截器）。
+pub fn build_loopback_direct_client(
+    read_timeout: Duration,
+    follow_redirects: bool,
+) -> Result<reqwest::Client, String> {
+    let redirect = if follow_redirects {
+        crate::runtime::cookie_jar::safe_external_redirect_policy()
+    } else {
+        reqwest::redirect::Policy::none()
+    };
+    reqwest::Client::builder()
+        .user_agent("Coda-Omni/0.1 (Noncommercial)")
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .read_timeout(read_timeout)
+        .redirect(redirect)
+        .no_proxy()
+        .build()
+        .map_err(|e| format!("初始化本机回环 HTTP 客户端失败: {e}"))
+}
+
+/// 代理路径 DNS 预检（可注入解析器便于单测）。
+/// 策略边界：本地 DNS 成功返回时，空解析结果或任一私网/回环/保留 IP 一律 fail-closed 拒绝；
+/// 仅在代理模式且本地 DNS 不可达或超时（如国内直连 DNS 无法解析海外域名）时交由上游代理处理，不宣称全场景 DNS fail-closed。
+pub async fn preflight_proxy_dns_with<F, Fut>(raw_url: &str, lookup: F) -> Result<(), String>
+where
+    F: FnOnce(String, u16) -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<Vec<std::net::SocketAddr>>>,
+{
+    if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) {
+        return Err("目标地址不允许（SSRF 防护）".to_string());
+    }
+    let parsed = reqwest::Url::parse(raw_url).map_err(|_| "无效的目标地址".to_string())?;
+    let Some(url::Host::Domain(domain)) = parsed.host() else {
+        return Ok(());
+    };
+    let host = domain.trim_end_matches('.').to_string();
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    if let Ok(Ok(addrs)) = tokio::time::timeout(Duration::from_secs(2), lookup(host, port)).await {
+        if addrs.is_empty() {
+            return Err("目标域名 DNS 解析结果为空，已拒绝通过代理转发（SSRF 防护）".to_string());
+        }
+        crate::runtime::cookie_jar::filter_safe_resolved_addrs(addrs)
+            .map_err(|_| "目标域名解析到内网或受限地址（SSRF 防护）".to_string())?;
+    }
+    Ok(())
+}
+
+/// 在通过上游代理转发前对目标域名执行安全 DNS 预检，阻断解析至私网/回环的 DNS 绕过。
+pub async fn preflight_proxy_dns(raw_url: &str) -> Result<(), String> {
+    preflight_proxy_dns_with(raw_url, |host, port| async move {
+        let iter = tokio::net::lookup_host((host.as_str(), port)).await?;
+        Ok(iter.collect())
+    })
+    .await
 }
 
 /// 支持自定义读空闲超时的防 SSRF 客户端构建器（供本机解码流放宽首包等待时间）。
@@ -192,21 +262,40 @@ fn detect_system_proxy_uncached() -> Option<String> {
     None
 }
 
-/// 带短时 TTL 缓存的系统代理探测，避免高频请求在异步线程上反复阻塞调用 reg.exe。
+/// 带短时 TTL 缓存与单飞互斥的系统代理探测，避免并发缓存失效惊群重复调用 reg.exe。
 pub fn detect_system_proxy() -> Option<String> {
+    detect_system_proxy_coalesced(SYS_PROXY_CACHE_TTL)
+}
+
+/// 按最小刷新间隔合并并发代理探测（用于故障重试防惊群）。
+pub fn detect_system_proxy_coalesced(min_age: Duration) -> Option<String> {
     let now = Instant::now();
     if let Ok(guard) = SYS_PROXY_CACHE.lock() {
         if let Some((at, ref cached)) = *guard {
-            if now.duration_since(at) < SYS_PROXY_CACHE_TTL {
+            if now.duration_since(at) < min_age {
                 return cached.clone();
             }
         }
     }
-    detect_system_proxy_fresh()
+    let _singleflight = SYS_PROXY_REFRESH_LOCK.lock().ok();
+    let now = Instant::now();
+    if let Ok(guard) = SYS_PROXY_CACHE.lock() {
+        if let Some((at, ref cached)) = *guard {
+            if now.duration_since(at) < min_age {
+                return cached.clone();
+            }
+        }
+    }
+    let fresh = detect_system_proxy_uncached();
+    if let Ok(mut guard) = SYS_PROXY_CACHE.lock() {
+        *guard = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
 }
 
-/// 强制重新探测系统代理并刷新缓存。
+/// 强制重新探测系统代理并刷新缓存（受单飞互斥保护）。
 pub fn detect_system_proxy_fresh() -> Option<String> {
+    let _singleflight = SYS_PROXY_REFRESH_LOCK.lock().ok();
     let fresh = detect_system_proxy_uncached();
     if let Ok(mut guard) = SYS_PROXY_CACHE.lock() {
         *guard = Some((Instant::now(), fresh.clone()));
@@ -279,6 +368,16 @@ mod tests {
         assert!(is_overseas_host("https://is1-ssl.mzstatic.com/image/thumb/a.jpg"));
         assert!(is_overseas_host("https://api.music.apple.com/v1/catalog/us/songs"));
         assert!(is_overseas_host("https://i.scdn.co/image/abc"));
+        assert!(is_overseas_host("https://cdn.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
+        assert!(is_overseas_host("https://fastly.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
+        assert!(is_overseas_host("https://gcore.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
+        assert!(is_overseas_host("https://demo.github.io/pack/catalog.json"));
+        assert!(is_overseas_host("https://demo.pages.dev/catalog.json"));
+        assert!(is_overseas_host("https://github.com./owner/repo"));
+        assert!(is_overseas_host("https://cdn.jsdelivr.net./gh/demo/pack@main/dist/catalog.json"));
+        assert!(!is_overseas_host("https://evil-github.com/owner/repo"));
+        assert!(!is_overseas_host("https://github.com.evil.test/owner/repo"));
+        assert!(!is_overseas_host("https://evil-jsdelivr.net/gh/demo/pack"));
         assert!(!is_overseas_host("http://127.0.0.1:10808/api"));
         assert!(!is_overseas_host("https://p1.music.126.net/cover.jpg"));
     }

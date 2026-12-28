@@ -105,6 +105,76 @@ pub(super) fn reconcile_catalog_updates(
     (seen.len(), lines.join("\n"))
 }
 
+/// 判断自定义插件源地址是否指向本机回环或常见内网主机，便于在检查更新失败时给出明确引导。
+pub(super) fn is_local_or_private_repo_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(inner) = host_port.strip_prefix('[') {
+        inner.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    }
+    .trim_end_matches('.')
+    .to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.starts_with("localhost.")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host == "::1"
+        || host == "0.0.0.0"
+    {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        let [a, b, ..] = ip.octets();
+        return ip.is_loopback()
+            || ip.is_private()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || (a == 100 && (64..=127).contains(&b));
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+        return ip.is_loopback()
+            || ip.is_unspecified()
+            || (ip.segments()[0] & 0xfe00) == 0xfc00
+            || (ip.segments()[0] & 0xffc0) == 0xfe80;
+    }
+    false
+}
+
+/// 根据 Bridge 返回的 errorCode / error / repoUrl 生成明确可操作的检查更新失败提示。
+pub(super) fn hub_failure_message(root: &serde_json::Value, manual_check: bool) -> String {
+    let code = root["errorCode"].as_str().unwrap_or("").trim();
+    let err = root["error"].as_str().unwrap_or("").trim();
+    let repo = root["repoUrl"].as_str().unwrap_or("").trim();
+    if code == "local_repo_blocked"
+        || err.contains("SSRF")
+        || err.contains("内网")
+        || is_local_or_private_repo_url(repo)
+    {
+        return "当前插件源指向本地地址并被拦截，请在高级选项留空重置为默认社区源".to_string();
+    }
+    if !repo.is_empty() && (code == "custom_repo_failed" || !err.is_empty()) {
+        return "当前自定义插件源不可达，请在高级选项留空重置为默认社区源".to_string();
+    }
+    if manual_check {
+        "检查更新失败，已保留已有列表".to_string()
+    } else {
+        "插件目录暂不可用，已保留已有列表".to_string()
+    }
+}
+
 impl Online {
     pub fn update_count(&self) -> usize {
         self.updates.count
@@ -155,7 +225,7 @@ impl Online {
     pub(super) fn finish_manual_update_check(&mut self, root: &serde_json::Value) {
         let applied = self.apply_hub(root, false);
         let msg = if !applied {
-            "检查更新失败，已保留已有列表".to_string()
+            hub_failure_message(root, true)
         } else if self.updates.catalog_stale {
             "插件目录暂不可用，正在显示上次缓存的目录".to_string()
         } else if self.updates.count > 0 {
@@ -333,5 +403,51 @@ mod tests {
         assert_eq!(o.update_count(), 2);
         assert!(o.status.is_empty());
         assert!(o.take_update_notice().is_none());
+    }
+
+    #[test]
+    fn local_dev_repo_ssrf_failure_shows_actionable_reset_guidance() {
+        let mut o = Online::default();
+        let blocked = serde_json::json!({
+            "configured": true,
+            "stale": false,
+            "discoveryMode": "custom",
+            "repoUrl": "http://127.0.0.1:47900/catalog.json",
+            "availablePlatforms": [],
+            "errorCode": "local_repo_blocked",
+            "error": "当前插件源指向本地或内网地址并被安全规则拦截，请在高级选项留空重置为默认社区源"
+        });
+        o.finish_manual_update_check(&blocked);
+        assert_eq!(o.hub, "http://127.0.0.1:47900/catalog.json");
+        assert!(o.status.contains("本地地址并被拦截"));
+        assert!(o.status.contains("高级选项留空重置"));
+        assert_eq!(o.take_update_notice().as_deref(), Some(o.status.as_str()));
+
+        // 即使旧版 Bridge 未返回 errorCode，仅凭本地 repoUrl 也能给出明确引导。
+        let legacy_local = serde_json::json!({
+            "repoUrl": "http://localhost:47900/catalog.json",
+            "availablePlatforms": [],
+            "error": "拉取插件源失败"
+        });
+        assert!(hub_failure_message(&legacy_local, true).contains("本地地址并被拦截"));
+        assert!(is_local_or_private_repo_url("http://192.168.1.10:8080/catalog.json"));
+        assert!(!is_local_or_private_repo_url("https://cdn.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
+
+        // 普通外部自定义源不可达时给出自定义源重置提示；无自定义源时保持原有兜底文案。
+        let custom_err = serde_json::json!({
+            "repoUrl": "https://hub.example.test/catalog.json",
+            "availablePlatforms": [],
+            "errorCode": "custom_repo_failed",
+            "error": "拉取插件源失败: timeout"
+        });
+        assert!(hub_failure_message(&custom_err, true).contains("自定义插件源不可达"));
+        let generic_err = serde_json::json!({
+            "availablePlatforms": [],
+            "error": "社区扩展自动发现网络不可达"
+        });
+        assert_eq!(
+            hub_failure_message(&generic_err, true),
+            "检查更新失败，已保留已有列表"
+        );
     }
 }
