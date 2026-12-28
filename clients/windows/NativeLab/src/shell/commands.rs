@@ -7,9 +7,9 @@ impl Model {
         self.show_panel(Panel::Track(i));
     }
 
-    /// 曲目右键菜单非模态：点击外部或滚轮时同步即时关闭并放行当前事件，避免多一次空点击。
+    /// 曲目/桌词右键菜单非模态：点击外部或滚轮时同步即时关闭并放行当前事件，避免多一次空点击。
     pub fn dismiss_track_menu_now(&mut self) -> bool {
-        if !matches!(self.shell.panel, Some(Panel::Track(_))) {
+        if !self.shell.panel.is_some_and(Panel::is_context_menu) {
             return false;
         }
         self.shell.panel = None;
@@ -25,12 +25,9 @@ impl Model {
     }
 
     pub fn track_menu_contains(&self, x: f32, y: f32) -> bool {
-        matches!(self.shell.panel, Some(Panel::Track(_)))
+        self.shell.panel.is_some_and(Panel::is_context_menu)
             && !self.shell.leaving
-            && self
-                .shell
-                .track_menu_rect
-                .is_some_and(|r| inside(r, x, y))
+            && self.shell.track_menu_rect.is_some_and(|r| inside(r, x, y))
     }
 
     pub fn command(&mut self, c: Cmd) {
@@ -427,6 +424,8 @@ impl Model {
             | Maximize | Close => {
                 if c == Tray {
                     self.hide_panel();
+                } else if c == Desktop && self.shell.panel == Some(Panel::DesktopLyricsMenu) {
+                    self.dismiss_track_menu_now();
                 }
                 self.shell.force_tray = c == Tray;
                 self.shell.pending = Some(c);

@@ -11,11 +11,39 @@ use windows::Win32::{
     },
 };
 
-pub(super) const CENTERS: [f32; 5] = [-58.5, -31.5, -4.5, 32.5, 58.5];
+/// 经典模式悬浮工具条 6 键布局：[上一首, 播放/暂停, 下一首] | [样式切换, 锁定, 关闭]，分隔线位于 dx=0。
+pub(super) const TOOLBAR_CLASSIC: [(f32, u8); 6] = [
+    (-72.0, 1),
+    (-45.0, 2),
+    (-18.0, 3),
+    (18.0, TOGGLE_STYLE_CMD),
+    (45.0, 4),
+    (72.0, 5),
+];
+/// 左侧鱼眼悬浮工具条 7 键布局：[上一首, 播放/暂停, 下一首] | [自适应放大, 样式切换, 锁定, 关闭]，分隔线位于 dx=-13.5。
+pub(super) const TOOLBAR_FISHEYE: [(f32, u8); 7] = [
+    (-85.5, 1),
+    (-58.5, 2),
+    (-31.5, 3),
+    (4.5, FIT_LEFT_CMD),
+    (31.5, TOGGLE_STYLE_CMD),
+    (58.5, 4),
+    (85.5, 5),
+];
+pub(super) const DRAG_CMD: u8 = 6;
 pub(super) const UNLOCK_CMD: u8 = 7;
+pub(super) const TOGGLE_STYLE_CMD: u8 = 8;
+pub(super) const FIT_LEFT_CMD: u8 = 9;
 pub(super) const LOCKED_DWELL_MS: u64 = 400;
 pub(super) const SINGLE_HEIGHT: f32 = 98.;
 pub(super) const DOUBLE_HEIGHT: f32 = 124.;
+
+pub(super) const EDGE_LEFT: u8 = 1;
+pub(super) const EDGE_RIGHT: u8 = 2;
+pub(super) const EDGE_TOP: u8 = 4;
+pub(super) const EDGE_BOTTOM: u8 = 8;
+const RESIZE_BORDER_DIP: f32 = 8.0;
+const RESIZE_CORNER_DIP: f32 = 16.0;
 
 pub(super) fn width_limit(work: RECT, dpi: u32) -> f32 {
     let width = (work.right - work.left) as f32 * 96. / dpi as f32;
@@ -23,16 +51,111 @@ pub(super) fn width_limit(work: RECT, dpi: u32) -> f32 {
     (width - 64.).clamp(232., 820.).min((width - 16.).max(160.))
 }
 
-pub(super) fn button_at(dx_from_center: f32, y_dip: f32) -> u8 {
+pub(super) fn toolbar_buttons(fisheye: bool) -> &'static [(f32, u8)] {
+    if fisheye {
+        &TOOLBAR_FISHEYE
+    } else {
+        &TOOLBAR_CLASSIC
+    }
+}
+
+pub(super) fn toolbar_separator_dx(fisheye: bool) -> f32 {
+    if fisheye { -13.5 } else { 0.0 }
+}
+
+pub(super) fn button_at_mode(dx_from_center: f32, y_dip: f32, fisheye: bool) -> u8 {
     if (7.0..37.).contains(&y_dip) {
-        if let Some(i) = CENTERS
+        if let Some(&(_, cmd)) = toolbar_buttons(fisheye)
             .iter()
-            .position(|dx| (dx_from_center - dx).abs() < 12.5)
+            .find(|&&(dx, _)| (dx_from_center - dx).abs() < 12.5)
         {
-            return i as u8 + 1;
+            return cmd;
         }
     }
-    6
+    DRAG_CMD
+}
+
+#[cfg(test)]
+pub(super) fn button_at(dx_from_center: f32, y_dip: f32) -> u8 {
+    button_at_mode(dx_from_center, y_dip, false)
+}
+
+/// 在未锁定的可缩放窗口内检测边缘/四角缩放热区，避开顶部工具条按钮以免误触。
+pub(super) fn resize_edge_at_dip(
+    x_dip: f32,
+    y_dip: f32,
+    w_dip: f32,
+    h_dip: f32,
+    resizable: bool,
+) -> u8 {
+    if !resizable || w_dip < 120.0 || h_dip < 100.0 {
+        return 0;
+    }
+    if x_dip < 0.0 || y_dip < 0.0 || x_dip > w_dip || y_dip > h_dip {
+        return 0;
+    }
+    let dx_center = x_dip - w_dip * 0.5;
+    if button_at_mode(dx_center, y_dip, true) != DRAG_CMD {
+        return 0;
+    }
+    let near_l = x_dip <= RESIZE_BORDER_DIP;
+    let near_r = x_dip >= w_dip - RESIZE_BORDER_DIP;
+    let near_t = y_dip <= RESIZE_BORDER_DIP;
+    let near_b = y_dip >= h_dip - RESIZE_BORDER_DIP;
+
+    let mut edge = 0u8;
+    if near_l {
+        edge |= EDGE_LEFT;
+    } else if near_r {
+        edge |= EDGE_RIGHT;
+    }
+    if near_t {
+        edge |= EDGE_TOP;
+    } else if near_b {
+        edge |= EDGE_BOTTOM;
+    }
+    // 四个角落额外放宽到 16 DIP 便于斜向拖拽缩放。
+    if edge != 0 {
+        if x_dip <= RESIZE_CORNER_DIP && (near_t || near_b) {
+            edge |= EDGE_LEFT;
+        } else if x_dip >= w_dip - RESIZE_CORNER_DIP && (near_t || near_b) {
+            edge |= EDGE_RIGHT;
+        }
+        if y_dip <= RESIZE_CORNER_DIP && (near_l || near_r) {
+            edge |= EDGE_TOP;
+        } else if y_dip >= h_dip - RESIZE_CORNER_DIP && (near_l || near_r) {
+            edge |= EDGE_BOTTOM;
+        }
+    } else if x_dip >= w_dip - RESIZE_CORNER_DIP && y_dip >= h_dip - RESIZE_CORNER_DIP {
+        edge = EDGE_RIGHT | EDGE_BOTTOM;
+    }
+    edge
+}
+
+pub(super) fn resize_edge_at(at: POINT, r: RECT, resizable: bool) -> u8 {
+    if !resizable {
+        return 0;
+    }
+    let (_, dpi) = monitor_work_and_dpi(anchor_from_rect(r));
+    let scale = 96. / dpi.max(96) as f32;
+    let x_dip = (at.x - r.left) as f32 * scale;
+    let y_dip = (at.y - r.top) as f32 * scale;
+    let w_dip = (r.right - r.left) as f32 * scale;
+    let h_dip = (r.bottom - r.top) as f32 * scale;
+    resize_edge_at_dip(x_dip, y_dip, w_dip, h_dip, resizable)
+}
+
+pub(super) fn edge_cursor_id(edge: u8) -> windows::core::PCWSTR {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IDC_ARROW, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    };
+    match edge {
+        e if e == (EDGE_LEFT | EDGE_TOP) || e == (EDGE_RIGHT | EDGE_BOTTOM) => IDC_SIZENWSE,
+        e if e == (EDGE_RIGHT | EDGE_TOP) || e == (EDGE_LEFT | EDGE_BOTTOM) => IDC_SIZENESW,
+        e if e == EDGE_LEFT || e == EDGE_RIGHT => IDC_SIZEWE,
+        e if e == EDGE_TOP || e == EDGE_BOTTOM => IDC_SIZENS,
+        _ => IDC_ARROW,
+    }
 }
 
 /// 锁定态顶部居中小型解锁按钮热区（28×28 DIP 圆形区域，仅命中该按钮时临时解除鼠标穿透）。
@@ -132,18 +255,22 @@ pub(super) fn local_dip(at: POINT, r: RECT) -> (f32, f32) {
     (x, y)
 }
 
-pub(super) fn button(at: POINT, r: RECT, locked: bool) -> u8 {
+pub(super) fn button(at: POINT, r: RECT, locked: bool, fisheye: bool) -> u8 {
     let (x, y) = local_dip(at, r);
     if locked {
         if unlock_button_at(x, y) { UNLOCK_CMD } else { 0 }
     } else {
-        button_at(x, y)
+        button_at_mode(x, y, fisheye)
     }
 }
 
-pub(super) fn hover_button(at: POINT, r: RECT, locked: bool) -> u8 {
-    let b = button(at, r, locked);
-    if locked || b <= 5 { b } else { 0 }
+pub(super) fn hover_button(at: POINT, r: RECT, locked: bool, fisheye: bool) -> u8 {
+    let b = button(at, r, locked, fisheye);
+    if locked || (b != 0 && b != DRAG_CMD) {
+        b
+    } else {
+        0
+    }
 }
 
 pub(super) fn hover_from_cursor(
@@ -306,7 +433,13 @@ impl Placement {
                 .any(|((_, text), aux)| !distinct_translation(text, aux).is_empty());
         }
         if self.bilingual {
-            size.cy = (DOUBLE_HEIGHT * dpi as f32 / 96.).ceil() as i32;
+            let scale = crate::shell::normalize_desktop_font_scale(m.shell.prefs.desktop_font_scale);
+            let h = if (scale - 1.0).abs() < 0.001 {
+                DOUBLE_HEIGHT
+            } else {
+                (40. + 84. * scale).ceil()
+            };
+            size.cy = (h * dpi as f32 / 96.).ceil() as i32;
         }
         size
     }

@@ -388,7 +388,10 @@ impl Renderer {
                     "desktopLyrics",
                     "桌面歌词",
                     Some(if state.lyrics_on {
-                        "已开启"
+                        match state.lyrics_style {
+                            crate::shell::DesktopLyricsStyle::Classic => "已开启",
+                            crate::shell::DesktopLyricsStyle::LeftFisheye => "左侧鱼眼",
+                        }
                     } else {
                         "已关闭"
                     }),

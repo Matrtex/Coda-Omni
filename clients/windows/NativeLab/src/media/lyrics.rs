@@ -43,13 +43,13 @@ pub(super) struct Timeline {
     pub backing: Vec<usize>,
 }
 
-pub(super) struct Word {
-    begin: f64,
-    end: f64,
+pub(crate) struct Word {
+    pub(crate) begin: f64,
+    pub(crate) end: f64,
     from: f32,
     to: f32,
-    utf16_start: u32,
-    utf16_len: u32,
+    pub(crate) utf16_start: u32,
+    pub(crate) utf16_len: u32,
 }
 
 /// 逐字歌词在指定时刻的精确 UTF-16 音节跨度，供 DirectWrite 字形宽度映射做像素级扫光。
@@ -218,6 +218,14 @@ impl Timeline {
 }
 
 impl Media {
+    pub(crate) fn line_words(&self, i: usize) -> &[Word] {
+        self.words.get(i).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn backing_indices(&self) -> &[usize] {
+        &self.backing
+    }
+
     pub fn is_backing(&self, i: usize) -> bool {
         self.backing.binary_search(&i).is_ok()
     }

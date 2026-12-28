@@ -4,7 +4,7 @@ use crate::desktop::contrast::Surface;
 
 impl Bitmap {
     // 调用方已在本线程完成 GdiFlush，顶向下的 32 位 DIB 每行恰为 width 个像素。
-    pub(super) unsafe fn pixel(&self, x: i32, y: i32) -> Option<u32> {
+    pub(in crate::desktop) unsafe fn pixel(&self, x: i32, y: i32) -> Option<u32> {
         if self.bits.is_null() || !(0..self.width).contains(&x) || !(0..self.height).contains(&y) {
             return None;
         }
@@ -32,8 +32,8 @@ impl Canvas {
     fn scan(&self, source: HDC, bounds: RECT, pos: POINT) -> Option<[Surface; 2]> {
         let scale = self.dpi as f32 / 96.;
         let lines = [
-            (&self.primary, PRIMARY_Y),
-            (&self.translation, TRANSLATION_Y),
+            (&self.primary, self.primary_y()),
+            (&self.translation, self.translation_y()),
         ];
         let width = (self.primary.width.max(self.translation.width) * scale).ceil() as i32;
         let strips = Bitmap::new(

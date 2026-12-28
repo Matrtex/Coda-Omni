@@ -509,6 +509,7 @@ pub(super) unsafe fn show(
                 state.volume = latest.volume;
             }
             state.lyrics_on = latest.lyrics_on;
+            state.lyrics_style = latest.lyrics_style;
             state.lyrics_locked = latest.lyrics_locked;
             state.light = latest.light;
             if !state.can_fav && state.focus == Some(Control::Favorite) {

@@ -12,7 +12,10 @@ use crate::{
     paint::{inside, Rect},
 };
 use std::{collections::HashMap, path::PathBuf};
-pub use prefs::Prefs;
+pub use prefs::{
+    normalize_desktop_font_scale, normalize_fisheye_size, DesktopLyricsStyle, Prefs,
+    DESKTOP_FONT_SCALE_PRESETS,
+};
 pub use tween::{Marquee, Tween};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -27,6 +30,7 @@ pub enum Panel {
     Quality,
     Comments,
     Track(usize),
+    DesktopLyricsMenu,
     Add(usize),
     Delete(usize),
     RemovePlugin(usize),
@@ -34,6 +38,12 @@ pub enum Panel {
     AppUpdate,
     Flip,
     Sleep,
+}
+
+impl Panel {
+    pub fn is_context_menu(self) -> bool {
+        matches!(self, Self::Track(_) | Self::DesktopLyricsMenu)
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Edit {
@@ -93,6 +103,8 @@ pub enum Cmd {
     Tray,
     Pin,
     Desktop,
+    DesktopStyle(prefs::DesktopLyricsStyle),
+    DesktopFontScale(u16),
     Minimize,
     Maximize,
     Close,
@@ -449,7 +461,7 @@ impl Model {
             s.droplet.scroll_to = (s.droplet.scroll_to + rows * 62.).clamp(0., s.droplet.scroll_limit);
             return true;
         }
-        if matches!(s.panel, Some(Panel::Track(_))) {
+        if s.panel.is_some_and(Panel::is_context_menu) {
             self.dismiss_track_menu_now();
         }
         let s = &mut self.shell;

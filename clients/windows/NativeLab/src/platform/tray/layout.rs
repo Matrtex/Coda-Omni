@@ -258,6 +258,7 @@ pub struct MenuState {
     pub mode: PlayMode,
     pub volume: f32,
     pub lyrics_on: bool,
+    pub lyrics_style: crate::shell::DesktopLyricsStyle,
     pub lyrics_locked: bool,
     pub light: bool,
     pub hover: Option<Control>,
@@ -305,6 +306,7 @@ impl MenuState {
             mode: m.media.mode,
             volume: m.media.volume().clamp(0.0, 1.0),
             lyrics_on: m.shell.prefs.desktop,
+            lyrics_style: m.shell.prefs.desktop_style,
             lyrics_locked: desktop_locked,
             light: m.light,
             hover: None,
@@ -328,6 +330,7 @@ impl MenuState {
             && self.mode == other.mode
             && (self.volume - other.volume).abs() < 0.0005
             && self.lyrics_on == other.lyrics_on
+            && self.lyrics_style == other.lyrics_style
             && self.lyrics_locked == other.lyrics_locked
             && self.light == other.light
     }

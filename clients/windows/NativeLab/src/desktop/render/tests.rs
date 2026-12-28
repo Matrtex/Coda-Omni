@@ -6,7 +6,7 @@ mod adaptive;
 #[test]
 #[ignore = "需要 DirectWrite 和隐藏分层窗"]
 fn bilingual_outline_stays_next_to_the_glyphs() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     win.frame.playing = true;
     win.frame.progress = 1.;
     for dpi in [96, 120, 144, 192] {
@@ -32,36 +32,37 @@ fn bilingual_outline_stays_next_to_the_glyphs() -> Result<()> {
                     point((c.width - label.width) * 0.5, y - label.height * 0.5),
                     &label.glyphs,
                     &ink,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                 );
             }
             c.target.EndDraw(None, None)?;
         }
         let mask = pixels(&c, "edge-mask");
         let width = c.size.cx as usize;
-        let radius = dpi.div_ceil(96) as usize;
+        // 柔和投影向下偏移最多 2.2 DIP，外扩校验半径取 3 DIP 覆盖整层柔影且杜绝远距离溢色。
+        let radius = ((3 * dpi).div_ceil(96)) as usize;
         for (row, a, b) in [("原文", 38, 80), ("译文", 80, 124)] {
             let mut outside = 0;
-            let mut outline = 0;
+            let mut shadow = 0;
             for y in a * dpi as usize / 96..b * dpi as usize / 96 {
                 for x in radius..width - radius {
                     let i = (y * width + x) * 4 + 3;
                     if mask[i] != 0 || locked[i] <= 1 {
                         continue;
                     }
-                    let nearby = (y - radius..=(y + radius).min(c.size.cy as usize - 1)).any(|v| {
+                    let nearby = (y.saturating_sub(radius)..=(y + radius).min(c.size.cy as usize - 1)).any(|v| {
                         (x - radius..=x + radius).any(|u| mask[(v * width + u) * 4 + 3] > 0)
                     });
                     if nearby {
-                        outline += 1;
+                        shadow += 1;
                     } else {
                         outside += 1;
                     }
                 }
             }
-            eprintln!("dpi={dpi} row={row} outline={outline} outside={outside}");
-            assert!(outline > 0, "{dpi} DPI {row} 缺少白底轮廓");
-            assert_eq!(outside, 0, "{dpi} DPI {row} 的阴影超出一 DIP 字边");
+            eprintln!("dpi={dpi} row={row} shadow={shadow} outside={outside}");
+            assert!(shadow > 0, "{dpi} DPI {row} 缺少柔和投影");
+            assert_eq!(outside, 0, "{dpi} DPI {row} 的柔影超出 3 DIP 范围");
         }
     }
     Ok(())
@@ -70,7 +71,7 @@ fn bilingual_outline_stays_next_to_the_glyphs() -> Result<()> {
 #[test]
 #[ignore = "需要 DirectWrite 和隐藏分层窗"]
 fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     let mut m = crate::model::Model::new();
     let packet = serde_json::json!({
         "main": concat!(
@@ -132,7 +133,7 @@ fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result
                     .max()
                     .unwrap();
                 let expected = (c.width - c.primary.width) * 0.5 + c.primary.width * p;
-                assert!(edge as f32 <= expected + 2., "{mode} {ms} 提前点亮");
+                assert!(edge as f32 <= expected + 2., "{mode} {ms} 提前点亮 (edge={edge}, expected={expected:.2}, p={p:.4})");
                 assert!(edge >= right, "{mode} {ms} 扫光倒退");
                 right = edge;
             }
@@ -182,7 +183,7 @@ fn pixels(canvas: &Canvas, name: &str) -> Vec<u8> {
 #[test]
 #[ignore = "需要 DirectWrite 和隐藏分层窗"]
 fn bilingual_pixels_follow_only_the_primary_and_fit_the_monitor() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     let mut m = bilingual();
     for dpi in [96, 120, 144, 192] {
         let scale = dpi as f32 / 96.;

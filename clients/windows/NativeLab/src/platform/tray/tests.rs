@@ -170,6 +170,11 @@ fn tray_menu_dispatches_mode_volume_mute_lyrics_lock_and_settings() {
     assert!(m.shell.toast.contains("已锁定穿透"));
     dispatch(CMD_LYRICS_LOCK, &mut m, &mut desktop);
     assert!(m.shell.prefs.desktop && !desktop.locked());
+    assert_eq!(m.shell.prefs.desktop_style, crate::shell::DesktopLyricsStyle::Classic);
+    dispatch(CMD_LYRICS_STYLE, &mut m, &mut desktop);
+    assert_eq!(m.shell.prefs.desktop_style, crate::shell::DesktopLyricsStyle::LeftFisheye);
+    dispatch(CMD_LYRICS_STYLE, &mut m, &mut desktop);
+    assert_eq!(m.shell.prefs.desktop_style, crate::shell::DesktopLyricsStyle::Classic);
 
     let was_light = m.light;
     let outcome = dispatch(CMD_THEME, &mut m, &mut desktop);

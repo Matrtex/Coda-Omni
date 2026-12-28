@@ -1,4 +1,4 @@
-// 依据原译文各自背后的亮度选墨色，合并前台切换事件并从当前颜色平滑转向最新目标。
+// 桌面歌词（经典与左侧鱼眼共用）自动背景明暗判定与柔和配色：暗/中/混合底纯净白字，仅确认真正亮底切柔和深炭灰，绝无黑字白边。
 use super::render::{Canvas, Frame};
 use std::{
     cell::Cell,
@@ -9,6 +9,21 @@ use windows::Win32::{
     UI::{Accessibility::*, WindowsAndMessaging::*},
 };
 
+pub(super) trait ContrastSurface {
+    fn sample_surface(&self, bounds: RECT, pos: POINT) -> Option<[Surface; 2]>;
+    fn apply_ink(&mut self, ink: [Ink; 2]) -> bool;
+}
+
+impl ContrastSurface for Canvas {
+    fn sample_surface(&self, bounds: RECT, pos: POINT) -> Option<[Surface; 2]> {
+        self.sample(bounds, pos)
+    }
+
+    fn apply_ink(&mut self, ink: [Ink; 2]) -> bool {
+        self.set_ink(ink)
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -16,6 +31,12 @@ pub(super) const IDLE_MS: u32 = 1000;
 const GAP: Duration = Duration::from_millis(96);
 const TAIL: Duration = Duration::from_millis(144);
 const FADE: Duration = Duration::from_millis(144);
+
+// 带迟滞防抖的真亮背景阈值：仅在背景确认为均匀高亮度时切换深炭灰，暗底、中灰与混杂底一律保持纯净白字。
+const BRIGHT_ENTER_MEAN: f32 = 0.72;
+const BRIGHT_ENTER_SPREAD: f32 = 0.22;
+const BRIGHT_EXIT_MEAN: f32 = 0.62;
+const BRIGHT_EXIT_SPREAD: f32 = 0.28;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Ink {
@@ -25,48 +46,26 @@ pub(super) struct Ink {
     pub glow: u32,
     pub tip: u32,
     pub edge: u32,
-    pub extra_opacity: u8,
 }
 
-// 透明歌词没有舞台的柔光罩。中灰区另外提高字面反差，避免小号译文只靠描边辨认。
-const LIGHT: Ink = Ink {
+/// 深色/中性/混合背景共用配色：当前行纯净白色 + 柔和微光主色高亮，非当前行/未唱柔和浅灰，搭配极轻深色柔影。
+pub(super) const LIGHT: Ink = Ink {
     sung: 0xffffffff,
-    pending: 0xffacbdd3,
-    sub: 0xffedf4ff,
-    glow: 0xff8ceaff,
-    tip: 0xff48d9ff,
-    edge: 0xff202936,
-    extra_opacity: 0,
+    pending: 0xffcfd6df,
+    sub: 0xffdce4ee,
+    glow: 0xffc8f4ff,
+    tip: 0xff82e4ff,
+    edge: 0xff000000,
 };
-const DARK: Ink = Ink {
-    sung: 0xff0b111d,
-    pending: 0xff3d4b62,
-    sub: 0xff1d283b,
-    glow: 0xff003887,
-    tip: 0xff004868,
-    edge: 0xfff1f6ff,
-    extra_opacity: 0,
-};
-const WHITE: Ink = Ink {
-    pending: 0xffd0e2ff,
-    sub: 0xffffffff,
-    glow: 0xffb2ffff,
-    tip: 0xff5bf5ff,
-    edge: 0xff080f18,
-    ..LIGHT
-};
-const BLACK: Ink = Ink {
-    sung: 0xff02060d,
-    pending: 0xff132e4b,
-    sub: 0xff050a11,
-    glow: 0xff08094a,
-    tip: 0xff002654,
+
+/// 仅在确认是真正高亮度背景时启用的柔和深炭灰配色（无生硬白边）。
+pub(super) const DARK: Ink = Ink {
+    sung: 0xff181e28,
+    pending: 0xff434c5c,
+    sub: 0xff465060,
+    glow: 0xff1e5fae,
+    tip: 0xff2d7ad4,
     edge: 0xffffffff,
-    extra_opacity: 0,
-};
-const MIXED: Ink = Ink {
-    extra_opacity: 22,
-    ..BLACK
 };
 
 impl Default for Ink {
@@ -76,8 +75,9 @@ impl Default for Ink {
 }
 
 impl Ink {
-    pub fn outline(self, opacity: f32) -> f32 {
-        opacity + self.extra_opacity as f32 / 100.
+    /// 当前是否处于暗底白字体系（用于选择柔和深影或亮底极轻提亮柔影）。
+    pub fn is_on_dark_bg(self) -> bool {
+        ((self.sung >> 16) & 0xff) >= 0x80
     }
 
     fn blend(self, to: Self, t: f32) -> Self {
@@ -89,15 +89,10 @@ impl Ink {
             0xff000000 | channel(16) | channel(8) | channel(0)
         };
         let sung = mix(self.sung, to.sung);
-        // 墨色过中灰时仍保留反色细边，防止字面和轮廓同时融入背景。
-        let edge = if t <= 0. {
-            self.edge
-        } else if self.edge == to.edge || t >= 1. {
-            to.edge
-        } else if sung & 0xff00 >= 0x8000 {
-            WHITE.edge
+        let edge = if ((sung >> 16) & 0xff) >= 0x80 {
+            LIGHT.edge
         } else {
-            BLACK.edge
+            DARK.edge
         };
         Self {
             sung,
@@ -106,8 +101,6 @@ impl Ink {
             sub: mix(self.sub, to.sub),
             glow: mix(self.glow, to.glow),
             tip: mix(self.tip, to.tip),
-            extra_opacity: ((1. - t) * self.extra_opacity as f32 + t * to.extra_opacity as f32)
-                .round() as u8,
         }
     }
 }
@@ -127,22 +120,21 @@ pub(super) fn plate(light: bool) -> u32 {
 }
 
 impl Surface {
+    /// 统一明暗配色判定：暗色/中灰/明暗混杂背景一律输出纯净白字 `LIGHT`，仅确认均匀亮底输出柔和深炭灰 `DARK`。
     pub(super) fn ink(self, hover: f32, light: bool, previous: Ink) -> Ink {
         let plate = plate(light);
         let a = hover * (plate >> 24) as f32 / 255.;
         let y = crate::paint::perceived_luma((plate >> 16) as u8, (plate >> 8) as u8, plate as u8);
         let lum = self.mean * (1. - a) + a * y as f32 / 255.;
-        // 明暗混杂时优先深墨配亮轮廓，避免在黑白交界处来回翻色。
-        if self.spread * (1. - a) > if previous == MIXED { 0.20 } else { 0.25 } {
-            return MIXED;
-        }
-        let biased = |was_bright| lum + if was_bright { 0.024 } else { -0.024 };
-        if crate::stage::bright_surface(biased(previous == DARK)) {
+        let spread = self.spread * (1. - a);
+        let was_bright = previous == DARK;
+        let is_bright = if was_bright {
+            lum >= BRIGHT_EXIT_MEAN && spread <= BRIGHT_EXIT_SPREAD
+        } else {
+            lum >= BRIGHT_ENTER_MEAN && spread <= BRIGHT_ENTER_SPREAD
+        };
+        if is_bright {
             DARK
-        } else if biased(previous == DARK || previous == BLACK) >= 0.465 {
-            BLACK
-        } else if biased(previous != LIGHT) >= 0.31 {
-            WHITE
         } else {
             LIGHT
         }
@@ -269,10 +261,10 @@ pub(super) struct Adaptive {
 impl Adaptive {
     pub fn new() -> Self {
         let mut state = Self::default();
-        // 首次取样失败按混合底处理，此后失败只保留上次有效统计。
+        // 首次取样前及取样失败默认按深色底处理，始终呈现纯净白字，绝不闪现黑字白边。
         state.surface = [Surface {
-            mean: 0.5,
-            spread: 0.35,
+            mean: 0.12,
+            spread: 0.0,
         }; 2];
         if cfg!(test) {
             return state;
@@ -295,9 +287,18 @@ impl Adaptive {
         self.covered = true;
     }
 
-    pub fn update(
+    pub fn reset_surface(&mut self) {
+        self.surface = [Surface {
+            mean: 0.12,
+            spread: 0.0,
+        }; 2];
+        self.initialized = false;
+        self.covered = true;
+    }
+
+    pub fn update<S: ContrastSurface>(
         &mut self,
-        canvas: &mut Canvas,
+        canvas: &mut S,
         bounds: RECT,
         pos: POINT,
         frame: &Frame,
@@ -315,7 +316,7 @@ impl Adaptive {
             self.schedule.pending = true;
         } else if self.schedule.due(now, event) {
             self.animate = animations();
-            if let Some(sample) = canvas.sample(bounds, pos) {
+            if let Some(sample) = canvas.sample_surface(bounds, pos) {
                 // 同步取样不排队。读回期间前台又改变则丢弃，下一次只读取最新位置。
                 if unsafe { GetForegroundWindow() } == foreground {
                     self.surface = sample;
@@ -347,7 +348,7 @@ impl Adaptive {
             IDLE_MS
         };
         (
-            canvas.set_ink(self.fade.shown),
+            canvas.apply_ink(self.fade.shown),
             if interval == 0 {
                 wake
             } else {

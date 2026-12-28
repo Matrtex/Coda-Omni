@@ -55,6 +55,8 @@ fn sanitize_prefs(mut prefs: Prefs) -> Prefs {
         prefs.seconds = 0.0;
     }
     prefs.audio_cache_max_mb = crate::media::audio_cache::normalize_cap_mb(prefs.audio_cache_max_mb);
+    prefs.desktop_font_scale = crate::shell::normalize_desktop_font_scale(prefs.desktop_font_scale);
+    prefs.desktop_fisheye_size = crate::shell::normalize_fisheye_size(prefs.desktop_fisheye_size);
     prefs
 }
 
@@ -85,6 +87,9 @@ fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
     take(&map, "exit", &mut prefs.exit);
     take(&map, "pinned", &mut prefs.pinned);
     take(&map, "desktop", &mut prefs.desktop);
+    take(&map, "desktop_style", &mut prefs.desktop_style);
+    take(&map, "desktop_font_scale", &mut prefs.desktop_font_scale);
+    take(&map, "desktop_fisheye_size", &mut prefs.desktop_fisheye_size);
     take(&map, "hotkeys", &mut prefs.hotkeys);
     take(&map, "seconds", &mut prefs.seconds);
     take(&map, "platform_qualities", &mut prefs.platform_qualities);
@@ -212,5 +217,43 @@ mod tests {
         let low = parse_preferences_tolerant(br#"{"offset": -500, "seconds": 12.5}"#);
         assert_eq!(low.offset, -120);
         assert_eq!(low.seconds, 12.5);
+    }
+
+    #[test]
+    fn tolerant_preferences_preserves_or_falls_back_desktop_style_on_mixed_corruption() {
+        use crate::shell::DesktopLyricsStyle;
+
+        // 其他字段损坏时，有效的 desktop_style、字号与鱼眼尺寸必须被逐字段回退路径完整保留。
+        let mixed_valid_style = br#"{
+            "desktop": true,
+            "desktop_style": "left_fisheye",
+            "desktop_font_scale": 1.25,
+            "desktop_fisheye_size": [480, 340],
+            "tray": "not_a_bool",
+            "favorites_sort": "future_mode"
+        }"#;
+        let parsed = parse_preferences_tolerant(mixed_valid_style);
+        assert!(parsed.desktop);
+        assert_eq!(parsed.desktop_style, DesktopLyricsStyle::LeftFisheye);
+        assert!((parsed.desktop_font_scale - 1.25).abs() < 1e-5);
+        assert_eq!(parsed.desktop_fisheye_size, Some((480, 340)));
+        assert!(!parsed.tray);
+
+        // desktop_style/字号/尺寸越界或损坏时安全回退并钳制，且不影响其他合法字段。
+        let corrupted_style = br#"{
+            "dark": false,
+            "desktop": true,
+            "desktop_style": "nonexistent_style",
+            "desktop_font_scale": 9.5,
+            "desktop_fisheye_size": [100, 9999],
+            "source": "itunes"
+        }"#;
+        let fallback = parse_preferences_tolerant(corrupted_style);
+        assert!(!fallback.dark);
+        assert!(fallback.desktop);
+        assert_eq!(fallback.source, "itunes");
+        assert_eq!(fallback.desktop_style, DesktopLyricsStyle::Classic);
+        assert!((fallback.desktop_font_scale - 1.60).abs() < 1e-5);
+        assert_eq!(fallback.desktop_fisheye_size, Some((260, 2400)));
     }
 }

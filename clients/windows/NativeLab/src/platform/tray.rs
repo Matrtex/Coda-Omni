@@ -40,6 +40,7 @@ const CMD_VOL_25: usize = 26;
 const CMD_VOL_0: usize = 27;
 const CMD_LYRICS: usize = 30;
 const CMD_LYRICS_LOCK: usize = 31;
+const CMD_LYRICS_STYLE: usize = 32;
 const CMD_THEME: usize = 40;
 const CMD_SETTINGS: usize = 41;
 const CMD_EXIT: usize = 50;
@@ -247,6 +248,10 @@ pub fn dispatch(cmd: usize, m: &mut Model, desktop: &mut Desktop) -> Outcome {
                 m.shell.notice("桌面歌词已解锁");
             }
         }
+        CMD_LYRICS_STYLE => {
+            let next = m.shell.prefs.desktop_style.toggle();
+            m.command(Cmd::DesktopStyle(next));
+        }
         CMD_THEME => return Outcome::Theme,
         CMD_SETTINGS => {
             m.command(Cmd::Go(Page::Settings));
@@ -378,6 +383,12 @@ unsafe fn build_menu(m: &Model, desktop_locked: bool) -> windows::core::Result<H
         } else {
             "锁定桌面歌词"
         },
+    );
+    append_item(
+        menu,
+        MF_STRING,
+        CMD_LYRICS_STYLE,
+        &format!("桌面歌词样式 · {}", m.shell.prefs.desktop_style.label()),
     );
 
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);

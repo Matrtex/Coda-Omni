@@ -207,16 +207,30 @@ fn clamps_and_resolves_anchor_across_negative_and_disconnected_screens() {
 }
 
 #[test]
-fn toolbar_hit_test_maps_all_five_buttons_and_drag_surface() {
-    for (idx, &cx) in CENTERS.iter().enumerate() {
-        assert_eq!(button_at(cx, 22.0), (idx + 1) as u8);
+fn toolbar_hit_test_maps_classic_six_fisheye_seven_buttons_and_resize_edges() {
+    for &(cx, cmd) in &TOOLBAR_CLASSIC {
+        assert_eq!(button_at(cx, 22.0), cmd);
+    }
+    for &(cx, cmd) in &TOOLBAR_FISHEYE {
+        assert_eq!(button_at_mode(cx, 22.0, true), cmd);
     }
     // 按钮间距分隔线和主歌词区均归为拖动热区。
-    assert_eq!(button_at(13.5, 22.0), 6);
-    assert_eq!(button_at(0.0, 62.0), 6);
-    assert_eq!(button_at(0.0, 96.0), 6);
+    assert_eq!(button_at(0.0, 22.0), DRAG_CMD);
+    assert_eq!(button_at_mode(-13.5, 22.0, true), DRAG_CMD);
+    assert_eq!(button_at(0.0, 62.0), DRAG_CMD);
+    assert_eq!(button_at(0.0, 96.0), DRAG_CMD);
     assert!(!unlock_button_at(0.0, 96.0));
-    assert_eq!(button_at(-90.0, 22.0), 6);
+    assert_eq!(button_at(-110.0, 22.0), DRAG_CMD);
+
+    // 边缘/四角缩放热区：仅未锁定且可缩放时生效，且不抢占顶部工具条按钮。
+    assert_eq!(resize_edge_at_dip(2.0, 120.0, 400.0, 300.0, true), EDGE_LEFT);
+    assert_eq!(resize_edge_at_dip(398.0, 120.0, 400.0, 300.0, true), EDGE_RIGHT);
+    assert_eq!(resize_edge_at_dip(60.0, 2.0, 400.0, 300.0, true), EDGE_TOP);
+    assert_eq!(resize_edge_at_dip(120.0, 298.0, 400.0, 300.0, true), EDGE_BOTTOM);
+    assert_eq!(resize_edge_at_dip(392.0, 292.0, 400.0, 300.0, true), EDGE_RIGHT | EDGE_BOTTOM);
+    assert_eq!(resize_edge_at_dip(4.0, 4.0, 400.0, 300.0, true), EDGE_LEFT | EDGE_TOP);
+    assert_eq!(resize_edge_at_dip(200.0, 22.0, 400.0, 300.0, true), 0);
+    assert_eq!(resize_edge_at_dip(398.0, 298.0, 400.0, 300.0, false), 0);
 }
 
 #[test]
@@ -261,38 +275,38 @@ fn cursor_pos_failure_degrades_to_unhovered_without_error() {
 fn paused_bilingual_does_not_present_again_until_translation_toggle() -> Result<()> {
     let mut m = bilingual();
     m.media.seek(4.5);
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     let (work, dpi) = monitor_work_and_dpi(win.anchor);
     // 预建画布，跳过首次显示，只对隐藏的分层窗运行与播放时相同的更新逻辑。
     win.canvas = Some(Canvas::new(dpi, layout::width_limit(work, dpi))?);
     for enabled in [true, false, true] {
         m.shell.prefs.show_lyrics = enabled;
-        win.update(&m, false, 0, 0, false, false)?;
+        win.update(&m, false, 0, 0, false, false, false)?;
         let presented = win.clock;
         assert!(matches!(win.timer_ms, 32 | contrast::IDLE_MS));
         assert_eq!(win.canvas.as_ref().unwrap().height, if enabled { 124. } else { 98. });
         std::thread::sleep(Duration::from_millis(40));
-        win.update(&m, false, 0, 0, false, false)?;
+        win.update(&m, false, 0, 0, false, false, false)?;
         assert_eq!(win.clock, presented);
     }
     let paused = win.frame.progress;
     m.media.playing = true;
     m.media.position += 0.2;
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert!(win.frame.progress > paused);
     assert_eq!(win.timer_ms, 33);
     m.media.playing = false;
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert!(matches!(win.timer_ms, 32 | contrast::IDLE_MS));
     select_fixture(&mut m, "普通", "[00:00]白瓷杯");
     m.media.playing = true;
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.frame.progress, 1.);
     assert_eq!(win.timer_ms, 120);
     let presented = win.clock;
     m.media.position += 0.5;
     std::thread::sleep(Duration::from_millis(40));
-    win.update(&m, false, 0, 0, false, false)?;
+    win.update(&m, false, 0, 0, false, false, false)?;
     assert_eq!(win.clock, presented);
     Ok(())
 }
@@ -300,7 +314,7 @@ fn paused_bilingual_does_not_present_again_until_translation_toggle() -> Result<
 #[test]
 #[ignore = "需要 Windows 分层窗和 DirectWrite，始终隐藏"]
 fn layered_window_draws_both_themes_and_does_not_post_quit() -> Result<()> {
-    let mut win = Overlay::open(None)?;
+    let mut win = Overlay::open_classic(None)?;
     for dpi in [96, 144, 192] {
         let mut c = Canvas::new(dpi, 820.)?;
         assert!(c.measure("短句", "")?);
@@ -317,6 +331,7 @@ fn layered_window_draws_both_themes_and_does_not_post_quit() -> Result<()> {
                     unlock_press: false,
                     playing: true,
                     light,
+                    fisheye: false,
                     pressed: 2,
                     hovered: 3,
                 };
