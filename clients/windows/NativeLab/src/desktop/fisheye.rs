@@ -263,7 +263,7 @@ impl Overlay {
             pos,
             &contrast_frame,
             m.shell.prefs.desktop_color_preset,
-            geom_changed,
+            geom_changed || snap.line_changed,
             base_interval,
             !snap.animating || geom_changed,
         );

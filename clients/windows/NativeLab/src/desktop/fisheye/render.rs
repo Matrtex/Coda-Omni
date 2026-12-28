@@ -2,8 +2,8 @@
 
 use super::{
     blur::{
-        blur_blend_weights, create_bound_dc_target, draw_defocused_row, sprite_dest_rect,
-        RowSprite, SoftCacheStamp, SoftGlyphCache, ROW_SPRITE_PAD,
+        blur_blend_weights, classify_prewarm_error, create_bound_dc_target, draw_defocused_row,
+        sprite_dest_rect, RowSprite, SoftCacheStamp, SoftGlyphCache, ROW_SPRITE_PAD,
     },
     geometry::{
         resolve_fisheye_dimensions, row_matrix, row_transform_for_metrics, FisheyeMetrics,
@@ -38,7 +38,7 @@ use windows::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-const LAYOUT_CACHE_LIMIT: usize = 40;
+pub(super) const LAYOUT_CACHE_LIMIT: usize = 40;
 
 pub(crate) struct FisheyeCanvas {
     d2d: ID2D1Factory,
@@ -193,11 +193,12 @@ impl FisheyeCanvas {
         if self.cache_revision != revision {
             self.cache.clear();
             self.cache_revision = revision;
-        } else if self.cache.len() > LAYOUT_CACHE_LIMIT {
-            self.cache.clear();
         }
         let key = (index, text.to_owned());
         if !self.cache.contains_key(&key) {
+            if self.cache.len() >= LAYOUT_CACHE_LIMIT {
+                self.cache.clear();
+            }
             let built = create_left_label(
                 &self.factory,
                 text,
@@ -367,6 +368,70 @@ impl FisheyeCanvas {
         Ok(())
     }
 
+    fn prewarm_sprites(&mut self, snap: &FisheyeSnapshot, font_ratio: f32) -> Result<()> {
+        let m = self.metrics;
+        let stamp = SoftCacheStamp::from_ink(
+            snap.revision,
+            self.ink[0],
+            self.dpi,
+            m.base_font,
+            self.device_generation,
+        );
+        self.soft_cache.sync_key(stamp);
+        for row in &snap.rows {
+            let is_active = Some(row.index) == snap.active_index;
+            let Some(label) = self.cache.get(&(row.index, row.text.clone())) else {
+                continue;
+            };
+            if is_active {
+                self.soft_cache.ensure_active_shadow(
+                    &self.target,
+                    &self.factory,
+                    snap.revision,
+                    row.index,
+                    &row.text,
+                    label,
+                    self.ink[0],
+                    font_ratio,
+                )?;
+            } else {
+                let dist = row.index as f32 - snap.scroll_pos;
+                let xf = row_transform_for_metrics(dist, false, snap.pop_scale, &m);
+                if xf.visible {
+                    let (sharp_w, soft_w, extra_w) = blur_blend_weights(xf.blur);
+                    let need_soft = soft_w > 0.005 || extra_w > 0.005;
+                    let need_crisp = !need_soft || sharp_w > 0.005;
+                    self.soft_cache.ensure_row(
+                        &self.target,
+                        &self.factory,
+                        row.index,
+                        &row.text,
+                        label,
+                        self.ink[0],
+                        font_ratio,
+                        need_crisp,
+                        need_soft,
+                    )?;
+                }
+            }
+        }
+        if !snap.active_translation.is_empty() {
+            if let Some((_, sub)) = &self.sub_cache {
+                self.soft_cache.ensure_sub_sprite(
+                    &self.target,
+                    &self.factory,
+                    &snap.active_translation,
+                    sub,
+                    self.ink[1],
+                    m.sub_font,
+                    self.dpi,
+                    self.device_generation,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn present(
         &mut self,
         hwnd: HWND,
@@ -399,62 +464,10 @@ impl FisheyeCanvas {
         let font_ratio = (m.base_font / 27.5).clamp(0.78, 1.45);
         unsafe {
             for attempt in 0..2 {
-                let stamp = SoftCacheStamp::from_ink(
-                    snap.revision,
-                    self.ink[0],
-                    self.dpi,
-                    m.base_font,
-                    self.device_generation,
-                );
-                self.soft_cache.sync_key(stamp);
-                for row in &snap.rows {
-                    let is_active = Some(row.index) == snap.active_index;
-                    if let Some(label) = self.cache.get(&(row.index, row.text.clone())) {
-                        if is_active {
-                            let _ = self.soft_cache.ensure_active_shadow(
-                                &self.target,
-                                &self.factory,
-                                snap.revision,
-                                row.index,
-                                &row.text,
-                                label,
-                                self.ink[0],
-                                font_ratio,
-                            );
-                        } else {
-                            let dist = row.index as f32 - snap.scroll_pos;
-                            let xf = row_transform_for_metrics(dist, false, snap.pop_scale, &m);
-                            if xf.visible {
-                                let (sharp_w, soft_w, extra_w) = blur_blend_weights(xf.blur);
-                                let need_soft = soft_w > 0.005 || extra_w > 0.005;
-                                let need_crisp = !need_soft || sharp_w > 0.005;
-                                let _ = self.soft_cache.ensure_row(
-                                    &self.target,
-                                    &self.factory,
-                                    row.index,
-                                    &row.text,
-                                    label,
-                                    self.ink[0],
-                                    font_ratio,
-                                    need_crisp,
-                                    need_soft,
-                                );
-                            }
-                        }
-                    }
-                }
-                if !snap.active_translation.is_empty() {
-                    if let Some((_, sub)) = &self.sub_cache {
-                        let _ = self.soft_cache.ensure_sub_sprite(
-                            &self.target,
-                            &self.factory,
-                            &snap.active_translation,
-                            sub,
-                            self.ink[1],
-                            m.sub_font,
-                            self.dpi,
-                            self.device_generation,
-                        );
+                if let Err(err) = self.prewarm_sprites(snap, font_ratio) {
+                    if classify_prewarm_error(err, attempt)? {
+                        self.recreate_target()?;
+                        continue;
                     }
                 }
                 self.target.BeginDraw();

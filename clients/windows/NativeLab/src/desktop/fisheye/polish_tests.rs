@@ -280,6 +280,77 @@ fn locked_fisheye_spring_animation_keeps_60fps_and_defers_contrast_sampling() {
         false,
     );
     assert_eq!(c.0, 1);
+
+    // 3. 最近刚采过样 -> 切行触发动画（只置 pending 不采样）-> 动画结束立即补采，无需苦等 1000ms IDLE_MS。
+    let mut deferred = Adaptive::new();
+    let mut dp = ProbeSurface { samples: std::cell::Cell::new(0) };
+    let _ = deferred.update_with_sampling(
+        &mut dp, RECT::default(), POINT::default(), &frame, DesktopLyricsPreset::WarmGold, true, 33, true,
+    );
+    assert_eq!(dp.samples.get(), 1);
+    std::thread::sleep(Duration::from_millis(105));
+    // 模拟切行且动画中：moved=true (含 snap.line_changed), allow_sample=false -> 严禁同步 BitBlt。
+    let _ = deferred.update_with_sampling(
+        &mut dp, RECT::default(), POINT::default(), &frame, DesktopLyricsPreset::WarmGold, true, 16, false,
+    );
+    assert_eq!(dp.samples.get(), 1, "切行动画帧不得触发同步取样");
+    // 动画收敛结束首帧：moved=false, allow_sample=true -> 必须立刻补采。
+    let _ = deferred.update_with_sampling(
+        &mut dp, RECT::default(), POINT::default(), &frame, DesktopLyricsPreset::WarmGold, false, 33, true,
+    );
+    assert_eq!(dp.samples.get(), 2, "切行动画结束后应立即消费 pending 补采");
+}
+
+#[test]
+fn fisheye_four_cache_invalidation_matrix_and_prewarm_device_lost_recovery() {
+    use super::{
+        blur::{classify_prewarm_error, ActiveShadowKey, SubSpriteKey},
+        render::LAYOUT_CACHE_LIMIT,
+    };
+    use windows::{
+        core::Error,
+        Win32::Foundation::{D2DERR_RECREATE_TARGET, E_OUTOFMEMORY},
+    };
+
+    // 1. 布局缓存与离屏精灵缓存容量上限严格对齐为 40。
+    assert_eq!(LAYOUT_CACHE_LIMIT, SOFT_CACHE_LIMIT);
+    assert_eq!(LAYOUT_CACHE_LIMIT, 40);
+
+    // 2. ActiveShadowKey 失效矩阵（词库修订/行号/文本/明暗/柔影档/DPI/字号/设备代数）。
+    let a0 = ActiveShadowKey {
+        revision: 1, index: 2, text: "词".into(), on_dark_bg: true,
+        shadow_boost: 64, dpi: 96, scale_q: 275, device_generation: 0,
+    };
+    assert_ne!(a0, ActiveShadowKey { revision: 2, ..a0.clone() });
+    assert_ne!(a0, ActiveShadowKey { index: 3, ..a0.clone() });
+    assert_ne!(a0, ActiveShadowKey { text: "新".into(), ..a0.clone() });
+    assert_ne!(a0, ActiveShadowKey { on_dark_bg: false, ..a0.clone() });
+    assert_ne!(a0, ActiveShadowKey { shadow_boost: 128, ..a0.clone() });
+    assert_ne!(a0, ActiveShadowKey { dpi: 144, ..a0.clone() });
+    assert_ne!(a0, ActiveShadowKey { scale_q: 320, ..a0.clone() });
+    assert_ne!(a0, ActiveShadowKey { device_generation: 1, ..a0.clone() });
+
+    // 3. SubSpriteKey 失效矩阵（译文/色值/透明度/明暗/柔影档/DPI/译文字号/设备代数）。
+    let s0 = SubSpriteKey {
+        text: "译文".into(), sub_color: 0xffffebb8, sub_alpha: 242, on_dark_bg: true,
+        shadow_boost: 64, dpi: 96, sub_font_q: 130, device_generation: 0,
+    };
+    assert_ne!(s0, SubSpriteKey { text: "新译文".into(), ..s0.clone() });
+    assert_ne!(s0, SubSpriteKey { sub_color: 0xffcbefff, ..s0.clone() });
+    assert_ne!(s0, SubSpriteKey { sub_alpha: 240, ..s0.clone() });
+    assert_ne!(s0, SubSpriteKey { on_dark_bg: false, ..s0.clone() });
+    assert_ne!(s0, SubSpriteKey { shadow_boost: 192, ..s0.clone() });
+    assert_ne!(s0, SubSpriteKey { dpi: 144, ..s0.clone() });
+    assert_ne!(s0, SubSpriteKey { sub_font_q: 160, ..s0.clone() });
+    assert_ne!(s0, SubSpriteKey { device_generation: 1, ..s0.clone() });
+
+    // 4. 离屏预热 DeviceLost 策略：首次 D2DERR_RECREATE_TARGET 触发重建重试，二次失败直接上抛，非设备错安全降级。
+    assert_eq!(classify_prewarm_error(Error::from(D2DERR_RECREATE_TARGET), 0).unwrap(), true);
+    assert_eq!(
+        classify_prewarm_error(Error::from(D2DERR_RECREATE_TARGET), 1).unwrap_err().code(),
+        D2DERR_RECREATE_TARGET
+    );
+    assert_eq!(classify_prewarm_error(Error::from(E_OUTOFMEMORY), 0).unwrap(), false);
 }
 
 #[test]

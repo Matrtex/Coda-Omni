@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use windows::{
     core::Result,
     Win32::{
-        Foundation::RECT,
+        Foundation::{D2DERR_RECREATE_TARGET, RECT},
         Graphics::{
             Direct2D::{Common::*, *},
             DirectWrite::*,
@@ -136,28 +136,41 @@ pub(super) struct RowSprite {
     pub soft: Option<ID2D1Bitmap>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ActiveShadowKey {
-    revision: u64,
-    index: usize,
-    text: String,
-    on_dark_bg: bool,
-    shadow_boost: u8,
-    dpi: u32,
-    scale_q: u16,
-    device_generation: u64,
+#[cfg_attr(test, derive(Clone))]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ActiveShadowKey {
+    pub revision: u64,
+    pub index: usize,
+    pub text: String,
+    pub on_dark_bg: bool,
+    pub shadow_boost: u8,
+    pub dpi: u32,
+    pub scale_q: u16,
+    pub device_generation: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SubSpriteKey {
-    text: String,
-    sub_color: u32,
-    sub_alpha: u8,
-    on_dark_bg: bool,
-    shadow_boost: u8,
-    dpi: u32,
-    sub_font_q: u16,
-    device_generation: u64,
+#[cfg_attr(test, derive(Clone))]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct SubSpriteKey {
+    pub text: String,
+    pub sub_color: u32,
+    pub sub_alpha: u8,
+    pub on_dark_bg: bool,
+    pub shadow_boost: u8,
+    pub dpi: u32,
+    pub sub_font_q: u16,
+    pub device_generation: u64,
+}
+
+/// 离屏预热错误分类：D2DERR_RECREATE_TARGET 首次尝试触发重建重试、二次失败上抛；其余非设备错误允许安全降级矢量直绘。
+pub(super) fn classify_prewarm_error(err: windows::core::Error, attempt: u8) -> Result<bool> {
+    if err.code() == D2DERR_RECREATE_TARGET {
+        if attempt == 0 {
+            return Ok(true);
+        }
+        return Err(err);
+    }
+    Ok(false)
 }
 
 #[derive(Default)]
@@ -328,6 +341,32 @@ fn sprite_dip_size(label: &LeftLabel) -> D2D_SIZE_F {
     }
 }
 
+fn render_compatible_bitmap(
+    target: &ID2D1DCRenderTarget,
+    factory: &IDWriteFactory,
+    dip: D2D_SIZE_F,
+    px: Option<D2D_SIZE_U>,
+    draw: impl FnOnce(&ID2D1BitmapRenderTarget) -> Result<()>,
+) -> Result<ID2D1Bitmap> {
+    unsafe {
+        let rt = target.CreateCompatibleRenderTarget(
+            Some(&dip),
+            px.as_ref().map(|p| p as *const D2D_SIZE_U),
+            None,
+            D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
+        )?;
+        configure_smooth_text(factory, &rt);
+        rt.BeginDraw();
+        rt.Clear(Some(&rgba(0, 0.0)));
+        let draw_res = draw(&rt);
+        let end_res = rt.EndDraw(None, None);
+        // 优先传播 EndDraw 返回的 D2DERR_RECREATE_TARGET，确保外层触发目标重建与单次重试。
+        end_res?;
+        draw_res?;
+        rt.GetBitmap()
+    }
+}
+
 fn rasterize_shadow_only(
     target: &ID2D1DCRenderTarget,
     factory: &IDWriteFactory,
@@ -335,29 +374,17 @@ fn rasterize_shadow_only(
     ink: Ink,
     font_ratio: f32,
 ) -> Result<ID2D1Bitmap> {
-    let dip = sprite_dip_size(label);
-    unsafe {
-        let rt = target.CreateCompatibleRenderTarget(
-            Some(&dip),
-            None,
-            None,
-            D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
-        )?;
-        configure_smooth_text(factory, &rt);
-        rt.BeginDraw();
-        rt.Clear(Some(&rgba(0, 0.0)));
+    render_compatible_bitmap(target, factory, sprite_dip_size(label), None, |rt| unsafe {
         draw_soft_shadow(
-            &rt,
+            rt,
             &label.glyphs,
             point(ROW_SPRITE_PAD, ROW_SPRITE_PAD),
             ink.is_on_dark_bg(),
             1.0,
             font_ratio,
             ink.shadow_boost_norm(),
-        )?;
-        rt.EndDraw(None, None)?;
-        rt.GetBitmap()
-    }
+        )
+    })
 }
 
 fn rasterize_crisp_row(
@@ -367,20 +394,10 @@ fn rasterize_crisp_row(
     ink: Ink,
     font_ratio: f32,
 ) -> Result<ID2D1Bitmap> {
-    let dip = sprite_dip_size(label);
-    unsafe {
-        let rt = target.CreateCompatibleRenderTarget(
-            Some(&dip),
-            None,
-            None,
-            D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
-        )?;
-        configure_smooth_text(factory, &rt);
-        rt.BeginDraw();
-        rt.Clear(Some(&rgba(0, 0.0)));
+    render_compatible_bitmap(target, factory, sprite_dip_size(label), None, |rt| unsafe {
         let origin = point(ROW_SPRITE_PAD, ROW_SPRITE_PAD);
         draw_soft_shadow(
-            &rt,
+            rt,
             &label.glyphs,
             origin,
             ink.is_on_dark_bg(),
@@ -390,9 +407,8 @@ fn rasterize_crisp_row(
         )?;
         let brush = rt.CreateSolidColorBrush(&color(ink.inactive, 1.0), None)?;
         rt.DrawTextLayout(origin, &label.glyphs, &brush, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
-        rt.EndDraw(None, None)?;
-        rt.GetBitmap()
-    }
+        Ok(())
+    })
 }
 
 fn rasterize_soft_row(
@@ -405,24 +421,14 @@ fn rasterize_soft_row(
 ) -> Result<ID2D1Bitmap> {
     let dip = sprite_dip_size(label);
     let dpi_scale = dpi.max(96) as f32 / 96.0;
-    let px_w = (dip.width * dpi_scale * SOFT_BITMAP_SCALE).ceil().max(8.0) as u32;
-    let px_h = (dip.height * dpi_scale * SOFT_BITMAP_SCALE).ceil().max(8.0) as u32;
-    unsafe {
-        let rt = target.CreateCompatibleRenderTarget(
-            Some(&dip),
-            Some(&D2D_SIZE_U {
-                width: px_w,
-                height: px_h,
-            }),
-            None,
-            D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
-        )?;
-        configure_smooth_text(factory, &rt);
-        rt.BeginDraw();
-        rt.Clear(Some(&rgba(0, 0.0)));
+    let px = D2D_SIZE_U {
+        width: (dip.width * dpi_scale * SOFT_BITMAP_SCALE).ceil().max(8.0) as u32,
+        height: (dip.height * dpi_scale * SOFT_BITMAP_SCALE).ceil().max(8.0) as u32,
+    };
+    render_compatible_bitmap(target, factory, dip, Some(px), |rt| unsafe {
         let origin = point(ROW_SPRITE_PAD, ROW_SPRITE_PAD);
         draw_soft_shadow(
-            &rt,
+            rt,
             &label.glyphs,
             origin,
             ink.is_on_dark_bg(),
@@ -437,9 +443,8 @@ fn rasterize_soft_row(
             rt.DrawTextLayout(point(origin.X + dx, origin.Y + dy), &label.glyphs, &tap, opts);
         }
         rt.DrawTextLayout(origin, &label.glyphs, &core, opts);
-        rt.EndDraw(None, None)?;
-        rt.GetBitmap()
-    }
+        Ok(())
+    })
 }
 
 fn rasterize_sub_row(
@@ -448,20 +453,10 @@ fn rasterize_sub_row(
     label: &LeftLabel,
     ink: Ink,
 ) -> Result<ID2D1Bitmap> {
-    let dip = sprite_dip_size(label);
-    unsafe {
-        let rt = target.CreateCompatibleRenderTarget(
-            Some(&dip),
-            None,
-            None,
-            D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
-        )?;
-        configure_smooth_text(factory, &rt);
-        rt.BeginDraw();
-        rt.Clear(Some(&rgba(0, 0.0)));
+    render_compatible_bitmap(target, factory, sprite_dip_size(label), None, |rt| unsafe {
         let origin = point(ROW_SPRITE_PAD, ROW_SPRITE_PAD);
         draw_soft_shadow(
-            &rt,
+            rt,
             &label.glyphs,
             origin,
             ink.is_on_dark_bg(),
@@ -471,9 +466,8 @@ fn rasterize_sub_row(
         )?;
         let fill = rt.CreateSolidColorBrush(&color(ink.sub, ink.sub_opacity()), None)?;
         rt.DrawTextLayout(origin, &label.glyphs, &fill, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
-        rt.EndDraw(None, None)?;
-        rt.GetBitmap()
-    }
+        Ok(())
+    })
 }
 
 pub(super) fn sprite_dest_rect(label: &LeftLabel, origin_y: f32) -> D2D_RECT_F {
