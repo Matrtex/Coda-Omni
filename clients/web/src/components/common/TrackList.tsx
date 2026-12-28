@@ -204,9 +204,8 @@ export const TrackList: React.FC<TrackListProps> = ({
                 style={{ height: 38 }}
                 onClick={() => {
                   if (!newListName.trim()) return;
-                  const pl = createLocalPlaylist(newListName.trim());
+                  const pl = createLocalPlaylist(newListName.trim(), undefined, null, [pickerSong]);
                   if (!pl) return;
-                  if (!addSongToLocalPlaylist(pl.id, pickerSong)) return;
                   setNewListName('');
                   setPickerSong(null);
                 }}

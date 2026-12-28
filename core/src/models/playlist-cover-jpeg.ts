@@ -28,12 +28,12 @@ function buildJpegHuffTable(bytes: Uint8Array, countsOff: number, symsOff: numbe
   return { maxBits, codes };
 }
 
-/** 完整校验 JPEG 封面结构、隐私元数据段（EXIF/XMP/IPTC/COM/ICC_PROFILE）并严格解码 baseline Huffman MCU 熵流。 */
+/** 完整校验 JPEG 封面结构、隐私元数据段（EXIF/XMP/IPTC/COM/ICC_PROFILE）并严格解码 baseline Huffman MCU 熵流；缺少完整像素解码器时 fail-closed 拒绝。 */
 export function verifyCleanJpeg(
   bytes: Uint8Array,
   expectedW: number,
   expectedH: number,
-  deferPlatformDecode = false
+  hasPixelDecoder = false
 ): void {
   if (bytes.length < 32 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
     throw new Error('JPEG 封面头部非法');
@@ -134,8 +134,8 @@ export function verifyCleanJpeg(
         throw new Error('JPEG 缺少必要编码表或帧头');
       }
       if (sofMarker !== 0xc0 && sofMarker !== 0xc1) {
-        if (!deferPlatformDecode) {
-          throw new Error('当前纯 JS 校验环境仅完整解码 baseline JPEG，拒绝未解码的渐进/扩展 JPEG');
+        if (!hasPixelDecoder) {
+          throw new Error('当前纯 JS 校验环境缺少 JPEG 完整像素解码器，拒绝未解码的渐进/扩展 JPEG');
         }
         seenSos = true;
         i = segEnd;
@@ -252,5 +252,8 @@ export function verifyCleanJpeg(
   }
   if (!sofMarker || !seenSos || !seenEoi || i !== bytes.length) {
     throw new Error('JPEG 封面图像体截断、缺少 EOI 或存在尾随数据');
+  }
+  if (!hasPixelDecoder) {
+    throw new Error('当前纯 JS 校验环境缺少 JPEG 完整像素解码器，拒绝仅凭熵校验接受 JPEG 封面');
   }
 }

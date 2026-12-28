@@ -9,6 +9,8 @@ import {
   playlistCoverImageToDataUri,
   probeImageDimensions,
   validatePlaylistCoverImage,
+  type PlaylistCoverPixelDecoder,
+  type PlaylistCoverValidateOptions,
 } from './playlist-cover.js';
 import {
   PLAYLIST_EXCHANGE_MAX_BYTES,
@@ -33,6 +35,8 @@ export {
   sanitizePortableCoverUrl,
   sanitizePortableData,
   validatePlaylistCoverImage,
+  type PlaylistCoverPixelDecoder,
+  type PlaylistCoverValidateOptions,
 };
 
 export const PLAYLIST_EXCHANGE_SCHEMA = 'coda-omni.playlist-exchange' as const;
@@ -231,10 +235,16 @@ function songToPortable(song: Song): PortableSongRef {
   return ref;
 }
 
+export interface PlaylistExchangeCodecOptions {
+  deferPlatformCoverDecode?: boolean;
+  coverPixelDecoder?: PlaylistCoverPixelDecoder;
+}
+
 function playlistToPortable(
   playlist: LocalPlaylist,
   fallbackNow: number,
-  coverBudget: { totalBytes: number }
+  coverBudget: { totalBytes: number },
+  coverOpts?: PlaylistCoverValidateOptions
 ): PortablePlaylistEntry {
   const title = normalizePlaylistTitle(playlist.title);
   const id = cleanText(playlist.id, 256) || `pl-${fallbackNow}`;
@@ -258,7 +268,7 @@ function playlistToPortable(
   const coverUrl = sanitizePortableCoverUrl(playlist.coverUrl);
   if (coverUrl) entry.coverUrl = coverUrl;
   if (playlist.coverImage !== undefined && playlist.coverImage !== null) {
-    const validated = validatePlaylistCoverImage(playlist.coverImage);
+    const validated = validatePlaylistCoverImage(playlist.coverImage, coverOpts);
     coverBudget.totalBytes += validated.byteLength;
     if (coverBudget.totalBytes > PLAYLIST_COVER_TOTAL_MAX_BYTES) {
       throw new Error(`歌单内嵌封面总大小超出限制（最大 ${PLAYLIST_COVER_TOTAL_MAX_BYTES / (1024 * 1024)} MiB）`);
@@ -269,28 +279,44 @@ function playlistToPortable(
 }
 
 /** 导出单个本地歌单为全端统一 v1 JSON。 */
-export function encodeSinglePlaylistExchange(playlist: LocalPlaylist, now = Date.now()): string {
+export function encodeSinglePlaylistExchange(
+  playlist: LocalPlaylist,
+  now = Date.now(),
+  options?: PlaylistExchangeCodecOptions
+): string {
   const budget = { totalBytes: 0 };
+  const coverOpts: PlaylistCoverValidateOptions = {
+    deferPlatformDecode: options?.deferPlatformCoverDecode === true,
+    pixelDecoder: options?.coverPixelDecoder,
+  };
   const payload: PlaylistExchangeEnvelopeV1 = {
     schema: PLAYLIST_EXCHANGE_SCHEMA,
     schemaVersion: PLAYLIST_EXCHANGE_VERSION,
     kind: 'playlist',
     exportedAt: Math.round(now),
-    playlists: [playlistToPortable(playlist, Math.round(now), budget)],
+    playlists: [playlistToPortable(playlist, Math.round(now), budget, coverOpts)],
   };
   return JSON.stringify(payload, null, 2);
 }
 
 /** 导出全部本地歌单为全端统一 v1 JSON。 */
-export function encodeAllPlaylistsExchange(playlists: LocalPlaylist[], now = Date.now()): string {
+export function encodeAllPlaylistsExchange(
+  playlists: LocalPlaylist[],
+  now = Date.now(),
+  options?: PlaylistExchangeCodecOptions
+): string {
   const ts = Math.round(now);
   const budget = { totalBytes: 0 };
+  const coverOpts: PlaylistCoverValidateOptions = {
+    deferPlatformDecode: options?.deferPlatformCoverDecode === true,
+    pixelDecoder: options?.coverPixelDecoder,
+  };
   const payload: PlaylistExchangeEnvelopeV1 = {
     schema: PLAYLIST_EXCHANGE_SCHEMA,
     schemaVersion: PLAYLIST_EXCHANGE_VERSION,
     kind: 'playlists',
     exportedAt: ts,
-    playlists: playlists.map((pl) => playlistToPortable(pl, ts, budget)),
+    playlists: playlists.map((pl) => playlistToPortable(pl, ts, budget, coverOpts)),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -340,7 +366,7 @@ function parseSongObject(raw: unknown): Song {
 function parsePlaylistArray(
   rows: unknown[],
   fallbackNow: number,
-  deferPlatformCoverDecode = false
+  coverOpts?: PlaylistCoverValidateOptions
 ): LocalPlaylist[] {
   if (rows.length === 0) return [];
   const first = rows[0];
@@ -384,9 +410,7 @@ function parsePlaylistArray(
     const coverUrl = sanitizePortableCoverUrl(obj.coverUrl);
     let coverImage: PlaylistCoverImage | undefined;
     if ('coverImage' in obj && obj.coverImage !== undefined && obj.coverImage !== null) {
-      const validated = validatePlaylistCoverImage(obj.coverImage, {
-        deferPlatformDecode: deferPlatformCoverDecode,
-      });
+      const validated = validatePlaylistCoverImage(obj.coverImage, coverOpts);
       totalCoverBytes += validated.byteLength;
       if (totalCoverBytes > PLAYLIST_COVER_TOTAL_MAX_BYTES) {
         throw new Error(`歌单内嵌封面总大小超出限制（最大 ${PLAYLIST_COVER_TOTAL_MAX_BYTES / (1024 * 1024)} MiB）`);
@@ -406,15 +430,18 @@ function parsePlaylistArray(
 export function decodePlaylistExchange(
   raw: string,
   now = Date.now(),
-  options?: { deferPlatformCoverDecode?: boolean }
+  options?: PlaylistExchangeCodecOptions
 ): LocalPlaylist[] {
   const stripped = checkPlaylistRawLimits(raw);
   assertStrictIntegerJsonFields(stripped);
   const root: unknown = JSON.parse(quoteLargeIntegerIdFields(stripped));
   const fallbackNow = Math.round(now);
-  const deferCover = options?.deferPlatformCoverDecode === true;
+  const coverOpts: PlaylistCoverValidateOptions = {
+    deferPlatformDecode: options?.deferPlatformCoverDecode === true,
+    pixelDecoder: options?.coverPixelDecoder,
+  };
 
-  if (Array.isArray(root)) return parsePlaylistArray(root, fallbackNow, deferCover);
+  if (Array.isArray(root)) return parsePlaylistArray(root, fallbackNow, coverOpts);
   if (!root || typeof root !== 'object') throw new Error('需要歌单或歌曲 JSON 对象/数组');
   const obj = normalizeObjectKeys(root as Record<string, unknown>);
 
@@ -447,22 +474,22 @@ export function decodePlaylistExchange(
     if (obj.kind === 'playlist' && obj.playlists.length !== 1) {
       throw new Error('单歌单导出文件必须仅包含 1 个歌单');
     }
-    return parsePlaylistArray(obj.playlists, fallbackNow, deferCover);
+    return parsePlaylistArray(obj.playlists, fallbackNow, coverOpts);
   }
 
   if ('version' in obj) {
     if (obj.version !== 1 || !Array.isArray(obj.playlists)) {
       throw new Error(`不支持的快照版本: ${String(obj.version)}`);
     }
-    return parsePlaylistArray(obj.playlists, fallbackNow, deferCover);
+    return parsePlaylistArray(obj.playlists, fallbackNow, coverOpts);
   }
 
-  if (Array.isArray(obj.localPlaylists)) return parsePlaylistArray(obj.localPlaylists, fallbackNow, deferCover);
-  if (Array.isArray(obj.playlists)) return parsePlaylistArray(obj.playlists, fallbackNow, deferCover);
+  if (Array.isArray(obj.localPlaylists)) return parsePlaylistArray(obj.localPlaylists, fallbackNow, coverOpts);
+  if (Array.isArray(obj.playlists)) return parsePlaylistArray(obj.playlists, fallbackNow, coverOpts);
   if (Array.isArray(obj.songs) && !('title' in obj) && !('name' in obj)) {
-    return parsePlaylistArray(obj.songs, fallbackNow, deferCover);
+    return parsePlaylistArray(obj.songs, fallbackNow, coverOpts);
   }
-  return parsePlaylistArray([obj], fallbackNow, deferCover);
+  return parsePlaylistArray([obj], fallbackNow, coverOpts);
 }
 
 /** 按 id 优先、忽略大小写标题兜底执行冲突合并，保留原序与原标题并按 songKey 去重。 */

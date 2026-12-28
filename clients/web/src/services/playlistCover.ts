@@ -8,60 +8,64 @@ import {
 } from '@coda-omni/core';
 import type { LocalPlaylist, PlaylistCoverImage } from '@coda-omni/core';
 
+async function verifySingleCoverInBrowser(cover: PlaylistCoverImage, title: string): Promise<PlaylistCoverImage> {
+  const validated = validatePlaylistCoverImage(cover, { deferPlatformDecode: true }).cover;
+  const bin = atob(validated.dataBase64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  const blob = new Blob([bytes], { type: validated.mimeType });
+  if (typeof createImageBitmap === 'function') {
+    const bmp = await createImageBitmap(blob).catch(() => {
+      throw new Error(`歌单「${title}」的封面图片解码失败或已损坏`);
+    });
+    try {
+      if (
+        bmp.width !== validated.width ||
+        bmp.height !== validated.height ||
+        bmp.width > PLAYLIST_COVER_MAX_DIMENSION ||
+        bmp.height > PLAYLIST_COVER_MAX_DIMENSION
+      ) {
+        throw new Error(`歌单「${title}」的封面实际像素尺寸与声明不符`);
+      }
+    } finally {
+      bmp.close();
+    }
+    return validated;
+  }
+  if (typeof Image === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    await new Promise<void>((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        if (
+          img.naturalWidth !== validated.width ||
+          img.naturalHeight !== validated.height ||
+          img.naturalWidth > PLAYLIST_COVER_MAX_DIMENSION ||
+          img.naturalHeight > PLAYLIST_COVER_MAX_DIMENSION
+        ) {
+          reject(new Error(`歌单「${title}」的封面实际像素尺寸与声明不符`));
+          return;
+        }
+        resolve();
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error(`歌单「${title}」的封面图片解码失败或已损坏`));
+      };
+      img.src = url;
+    });
+    return validated;
+  }
+  throw new Error(`当前运行环境缺少图像像素解码器，无法校验歌单「${title}」的封面完整性`);
+}
+
 /** 在浏览器环境中对外部导入歌单的每个自选封面执行真实解码器核验（fail-closed，缺失或失败整批拒绝）。 */
 export async function verifyImportedCoversInBrowser(playlists: LocalPlaylist[]): Promise<void> {
   const withCovers = playlists.filter((pl) => pl.coverImage !== undefined && pl.coverImage !== null);
   if (withCovers.length === 0) return;
   for (const pl of withCovers) {
-    const { cover } = validatePlaylistCoverImage(pl.coverImage, { deferPlatformDecode: true });
-    const bin = atob(cover.dataBase64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    const blob = new Blob([bytes], { type: cover.mimeType });
-    if (typeof createImageBitmap === 'function') {
-      const bmp = await createImageBitmap(blob).catch(() => {
-        throw new Error(`歌单「${pl.title}」的封面图片解码失败或已损坏`);
-      });
-      try {
-        if (
-          bmp.width !== cover.width ||
-          bmp.height !== cover.height ||
-          bmp.width > PLAYLIST_COVER_MAX_DIMENSION ||
-          bmp.height > PLAYLIST_COVER_MAX_DIMENSION
-        ) {
-          throw new Error(`歌单「${pl.title}」的封面实际像素尺寸与声明不符`);
-        }
-      } finally {
-        bmp.close();
-      }
-      continue;
-    }
-    if (typeof Image === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      await new Promise<void>((resolve, reject) => {
-        const url = URL.createObjectURL(blob);
-        const img = new Image();
-        img.onload = () => {
-          URL.revokeObjectURL(url);
-          if (
-            img.naturalWidth !== cover.width ||
-            img.naturalHeight !== cover.height ||
-            img.naturalWidth > PLAYLIST_COVER_MAX_DIMENSION ||
-            img.naturalHeight > PLAYLIST_COVER_MAX_DIMENSION
-          ) {
-            reject(new Error(`歌单「${pl.title}」的封面实际像素尺寸与声明不符`));
-            return;
-          }
-          resolve();
-        };
-        img.onerror = () => {
-          URL.revokeObjectURL(url);
-          reject(new Error(`歌单「${pl.title}」的封面图片解码失败或已损坏`));
-        };
-        img.src = url;
-      });
-      continue;
-    }
-    throw new Error(`当前运行环境缺少图像像素解码器，无法校验歌单「${pl.title}」的封面完整性`);
+    await verifySingleCoverInBrowser(pl.coverImage!, pl.title);
   }
 }
 
@@ -156,12 +160,15 @@ export async function processLocalCoverImageFile(file: File): Promise<PlaylistCo
         const pad = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
         const decodedBytes = (base64.length / 4) * 3 - pad;
         if (decodedBytes <= PLAYLIST_COVER_MAX_BYTES) {
-          return validatePlaylistCoverImage({
-            mimeType: 'image/jpeg',
-            width: targetSide,
-            height: targetSide,
-            dataBase64: base64,
-          }).cover;
+          return await verifySingleCoverInBrowser(
+            {
+              mimeType: 'image/jpeg',
+              width: targetSide,
+              height: targetSide,
+              dataBase64: base64,
+            },
+            '自选封面'
+          );
         }
       }
     }

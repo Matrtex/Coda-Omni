@@ -139,19 +139,41 @@ export function useLibraryStore(notify: (message: string) => void) {
   );
 
   const createLocalPlaylist = useCallback(
-    (title: string, description?: string, coverImage?: PlaylistCoverImage | null) => {
-      const cleanCover = coverImage ? validatePlaylistCoverImage(coverImage).cover : undefined;
+    (
+      title: string,
+      description?: string,
+      coverImage?: PlaylistCoverImage | null,
+      initialSongs?: Song[],
+      silent?: boolean
+    ): LocalPlaylist | null => {
+      const cleanCover = coverImage
+        ? validatePlaylistCoverImage(coverImage, { deferPlatformDecode: true }).cover
+        : undefined;
+      const dedupedSongs: Song[] = [];
+      const seen = new Set<string>();
+      for (const s of initialSongs || []) {
+        const k = getSongKey(s);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        dedupedSongs.push(s);
+      }
       const created: LocalPlaylist = {
         id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: title.trim() || '新建歌单',
         description,
+        coverUrl: !cleanCover ? dedupedSongs[0]?.coverUrl : undefined,
         coverImage: cleanCover,
         createdAt: Date.now(),
         updatedAt: Date.now(),
-        songs: [],
+        songs: dedupedSongs,
       };
       const next = [created, ...localPlaylistsRef.current];
-      const ok = commitPlaylists(next, `已创建歌单「${created.title}」`);
+      const msg = silent
+        ? undefined
+        : dedupedSongs.length > 0
+          ? `已创建歌单「${created.title}」并加入 ${dedupedSongs.length} 首曲目`
+          : `已创建歌单「${created.title}」`;
+      const ok = commitPlaylists(next, msg);
       return ok ? created : null;
     },
     [commitPlaylists]
@@ -159,7 +181,9 @@ export function useLibraryStore(notify: (message: string) => void) {
 
   const setLocalPlaylistCover = useCallback(
     (id: string, coverImage: PlaylistCoverImage | null) => {
-      const validated = coverImage ? validatePlaylistCoverImage(coverImage).cover : undefined;
+      const validated = coverImage
+        ? validatePlaylistCoverImage(coverImage, { deferPlatformDecode: true }).cover
+        : undefined;
       const next = localPlaylistsRef.current.map((pl) => {
         if (pl.id !== id) return pl;
         const updated = { ...pl, updatedAt: Date.now() };
@@ -232,13 +256,13 @@ export function useLibraryStore(notify: (message: string) => void) {
     (playlistId: string): string => {
       const target = localPlaylistsRef.current.find((p) => p.id === playlistId);
       if (!target) throw new Error('未找到对应的本地歌单');
-      return encodeSinglePlaylistExchange(target);
+      return encodeSinglePlaylistExchange(target, Date.now(), { deferPlatformCoverDecode: true });
     },
     []
   );
 
   const exportAllPlaylistsJson = useCallback((): string => {
-    return encodeAllPlaylistsExchange(localPlaylistsRef.current);
+    return encodeAllPlaylistsExchange(localPlaylistsRef.current, Date.now(), { deferPlatformCoverDecode: true });
   }, []);
 
   const importPlaylistsJson = useCallback(

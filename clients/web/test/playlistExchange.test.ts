@@ -165,3 +165,50 @@ test('Web 端导入封面校验在缺少图像解码器或解码失败时严格 
     else (globalThis as Record<string, unknown>).Image = origImage;
   }
 });
+
+test('Web 端按歌单原子提交（新建含首曲与批量同步）在写失败时不残留空歌单且准确统计部分失败', () => {
+  const prev = decodePlaylistExchange(fs.readFileSync(path.join(FIXTURES_DIR, 'v1-single-mixed.json'), 'utf-8'));
+  const firstSong = prev[0]!.songs[0]!;
+  const backing = new Map<string, string>([['coda-omni:playlists:v1', JSON.stringify(prev)]]);
+  let remainingWrites = 1;
+  const flakyStorage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (remainingWrites <= 0) {
+        const err = new Error('Quota exceeded');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      remainingWrites -= 1;
+      backing.set(k, v);
+    },
+  };
+
+  // 第 1 次新建含首曲原子落库成功
+  const created1 = {
+    id: 'pl-atomic-1',
+    title: '原子歌单1',
+    createdAt: 10,
+    updatedAt: 10,
+    songs: [firstSong],
+  };
+  const r1 = commitLocalPlaylistsPersistence(flakyStorage, 'coda-omni:playlists:v1', prev, [created1, ...prev]);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.playlists.length, 2);
+  assert.equal(r1.playlists[0]!.songs.length, 1);
+
+  // 第 2 次新建含曲目因配额失败整笔回滚，既不残留空歌单也不丢失第 1 个已成功歌单
+  const created2 = {
+    id: 'pl-atomic-2',
+    title: '原子歌单2',
+    createdAt: 11,
+    updatedAt: 11,
+    songs: [firstSong],
+  };
+  const r2 = commitLocalPlaylistsPersistence(flakyStorage, 'coda-omni:playlists:v1', r1.playlists, [created2, ...r1.playlists]);
+  assert.equal(r2.ok, false);
+  assert.deepEqual(r2.playlists, r1.playlists);
+  const persisted = JSON.parse(backing.get('coda-omni:playlists:v1')!);
+  assert.equal(persisted.length, 2);
+  assert.equal(persisted[0].id, 'pl-atomic-1');
+});

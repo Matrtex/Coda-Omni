@@ -14,6 +14,7 @@ import {
   getSongKey,
   mergeLocalPlaylists,
   moveListItem,
+  validatePlaylistCoverImage,
 } from '../src/index.js';
 
 function resolveFixturesDir(): string {
@@ -259,4 +260,57 @@ test('自选封面 coverImage 随歌单迁移往返、兼容旧文件、限制�
     playlists: many,
   });
   assert.throws(() => decodePlaylistExchange(overBudgetJson), /总大小超出限制/);
+});
+
+test('纯 Core 缺少完整像素解码器时对基线 JPEG 同样 fail-closed 拒绝，且解码器返回 null/异常/尺寸不符均拒绝', () => {
+  const validBaselineJpeg = {
+    mimeType: 'image/jpeg' as const,
+    width: 16,
+    height: 16,
+    dataBase64:
+      '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCxRRRX6KfGn//Z',
+  };
+  const jpegPlaylistJson = JSON.stringify({
+    schema: PLAYLIST_EXCHANGE_SCHEMA,
+    schemaVersion: PLAYLIST_EXCHANGE_VERSION,
+    kind: 'playlist',
+    exportedAt: 1,
+    playlists: [
+      {
+        id: 'pl-jpg-1',
+        title: '基线JPEG封面',
+        coverImage: validBaselineJpeg,
+        createdAt: 1,
+        updatedAt: 1,
+        songs: [],
+      },
+    ],
+  });
+
+  // 1. 缺完整像素解码器时即使结构与熵流均合法，也必须 fail-closed 拒绝
+  assert.throws(() => validatePlaylistCoverImage(validBaselineJpeg), /缺少 JPEG 完整像素解码器/);
+  assert.throws(() => decodePlaylistExchange(jpegPlaylistJson), /缺少 JPEG 完整像素解码器/);
+
+  // 2. 解码器返回 null / 抛错 / 尺寸不符一律拒绝
+  assert.throws(() => validatePlaylistCoverImage(validBaselineJpeg, { pixelDecoder: () => null }), /返回空结果/);
+  assert.throws(
+    () =>
+      validatePlaylistCoverImage(validBaselineJpeg, {
+        pixelDecoder: () => {
+          throw new Error('corrupt pixels');
+        },
+      }),
+    /完整像素解码失败/
+  );
+  assert.throws(
+    () => validatePlaylistCoverImage(validBaselineJpeg, { pixelDecoder: () => ({ width: 8, height: 8 }) }),
+    /与声明/
+  );
+
+  // 3. 完整像素解码器核验通过时才接受
+  const ok = decodePlaylistExchange(jpegPlaylistJson, 1, {
+    coverPixelDecoder: () => ({ width: 16, height: 16 }),
+  });
+  assert.equal(ok.length, 1);
+  assert.equal(ok[0]!.coverImage?.mimeType, 'image/jpeg');
 });

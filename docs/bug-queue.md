@@ -59,3 +59,13 @@
   - Android 及全五端同步拦截 PNG `iCCP` 与 JPEG `APP2 ICC_PROFILE`。
 
 **验证**　全部增量门禁与五端回归通过：`tools/check_repo.py`（939 文件）；`npm run check`（Core 14/14、Bridge 8/8、Web 15/15 + Vite 构建）；`tools/test_miniapps.mjs`（2/2）；Linux Python 单测（21/21）；Windows NativeLab Rust `playlist_json_tests`（7/7 含全部 37 项负例）；Windows WPF C# 回归（976/976 含全部 37 项负例）；Android Gradle（`:shared:testDebugUnitTest` `LocalPlaylistsTest` 9/9 + `:app:testDebugUnitTest` `PlaylistStoreTest`）；跨端往返 `tools/verify_playlist_exchange.py` 全通过。
+
+## 终审最后两项收尾 · 纯 Core 基线 JPEG 同样 fail-closed 与 Web 按歌单原子提交
+
+**基线**　基于 `d6115cf6` 收尾终审提出的最后 2 项问题。
+
+**已处理**
+- **高（纯 Core 基线 JPEG 强制完整像素解码器）**：`core/src/models/playlist-cover-jpeg.ts` 与 `core/src/models/playlist-cover.ts` 在缺少完整像素解码器时对基线 JPEG 同样 fail-closed 明确拒绝（不再仅凭熵校验放行）；新增 `PlaylistCoverPixelDecoder` 同步解码器钩子并在缺失、返回 `null`/`undefined`、抛错或尺寸不符时一律拒绝；Web `playlistCover.ts` 统一对导入与 Canvas 重编码产物执行浏览器原生像素解码校验；`core/test/playlist-exchange.test.ts` 补齐缺失/null/抛错/尺寸不符/合法解码全路径单测。
+- **中（Web 按歌单原子提交与部分失败回报）**：`useLibraryStore.ts` / `AppContext.tsx` 扩展 `createLocalPlaylist(title, description?, coverImage?, initialSongs?, silent?)` 支持歌单与初始曲目一次原子写盘；`TrackList.tsx` 改为新建歌单与首曲一次原子落库，写失败不残留空歌单；`PlatformAccountsSection.tsx` 改为先拉取歌单曲目再按歌单单次原子提交，检查写入返回值并在配额/写失败或详情拉取失败时明确报告部分失败数量；`clients/web/test/playlistExchange.test.ts` 补齐按歌单原子提交回滚单测。
+
+**验证**　`python tools/check_repo.py`（939 文件）、`npm run check`（Core 15/15、Bridge 8/8、Web 16/16 + Vite 构建）、`node --test tools/test_miniapps.mjs`（2/2）与 `python tools/verify_playlist_exchange.py` 全通过。

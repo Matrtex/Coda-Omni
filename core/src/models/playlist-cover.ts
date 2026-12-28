@@ -139,10 +139,22 @@ export function probeImageDimensions(
   return null;
 }
 
-/** 严格校验 coverImage 字段并返回规范副本与解码字节数；不合法时直接抛出错误，绝不静默丢图。 */
+export type PlaylistCoverPixelDecoder = (
+  bytes: Uint8Array,
+  mimeType: PlaylistCoverMimeType
+) => { width: number; height: number } | null | undefined;
+
+export interface PlaylistCoverValidateOptions {
+  /** 由宿主端（如浏览器）显式声明紧接执行异步原生像素解码校验。 */
+  deferPlatformDecode?: boolean;
+  /** 可选同步像素解码器；返回 null/undefined、尺寸不符或抛错一律 fail-closed 拒绝。 */
+  pixelDecoder?: PlaylistCoverPixelDecoder;
+}
+
+/** 严格校验 coverImage 字段并返回规范副本与解码字节数；缺少完整像素解码器、返回 null 或解码失败均 fail-closed 拒绝。 */
 export function validatePlaylistCoverImage(
   raw: unknown,
-  options?: { deferPlatformDecode?: boolean }
+  options?: PlaylistCoverValidateOptions
 ): {
   cover: PlaylistCoverImage;
   byteLength: number;
@@ -195,10 +207,40 @@ export function validatePlaylistCoverImage(
   if (probed.width > PLAYLIST_COVER_MAX_DIMENSION || probed.height > PLAYLIST_COVER_MAX_DIMENSION) {
     throw new Error(`歌单封面实际尺寸超出 ${PLAYLIST_COVER_MAX_DIMENSION}x${PLAYLIST_COVER_MAX_DIMENSION} 上限`);
   }
-  const defer = options?.deferPlatformDecode === true;
+  const hasSyncDecoder = typeof options?.pixelDecoder === 'function';
+  const allowDeferred = options?.deferPlatformDecode === true;
+  const hasPixelDecoder = hasSyncDecoder || allowDeferred;
   if (mimeType === 'image/png') verifyCleanPng(bytes, width, height);
-  else if (mimeType === 'image/jpeg') verifyCleanJpeg(bytes, width, height, defer);
-  else verifyCleanWebp(bytes, width, height, defer);
+  else if (mimeType === 'image/jpeg') verifyCleanJpeg(bytes, width, height, hasPixelDecoder);
+  else verifyCleanWebp(bytes, width, height, hasPixelDecoder);
+
+  if (hasSyncDecoder) {
+    let decoded: { width: number; height: number } | null | undefined;
+    try {
+      decoded = options.pixelDecoder!(bytes, mimeType);
+    } catch (err) {
+      throw new Error(
+        `歌单封面完整像素解码失败: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+    if (!decoded) {
+      throw new Error('歌单封面像素解码器返回空结果，拒绝接受该封面');
+    }
+    if (
+      typeof decoded.width !== 'number' ||
+      typeof decoded.height !== 'number' ||
+      !Number.isInteger(decoded.width) ||
+      !Number.isInteger(decoded.height) ||
+      decoded.width !== width ||
+      decoded.height !== height ||
+      decoded.width > PLAYLIST_COVER_MAX_DIMENSION ||
+      decoded.height > PLAYLIST_COVER_MAX_DIMENSION
+    ) {
+      throw new Error(
+        `歌单封面实际像素解码尺寸 (${String(decoded.width)}x${String(decoded.height)}) 与声明 (${width}x${height}) 不符`
+      );
+    }
+  }
   return {
     cover: { mimeType, width, height, dataBase64 },
     byteLength: bytes.length,
