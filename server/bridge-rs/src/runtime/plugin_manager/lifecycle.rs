@@ -156,6 +156,7 @@ impl PluginSlot {
             &manager.cookies_dir,
             manager.logs.clone(),
             manager.network.clone(),
+            manager.media_blobs.clone(),
         );
         let kind = match self.parsed.format {
             PluginFormat::Coda => SandboxKind::Coda,

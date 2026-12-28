@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -28,6 +29,7 @@ pub struct ProxyTicket {
     pub expires_at: i64,
     pub overseas: bool,
     pub allow_loopback_stream: bool,
+    pub local_blob: Option<(PathBuf, String)>,
     scope: Scope,
 }
 
@@ -83,6 +85,43 @@ impl ProxyTicketStore {
                     expires_at: now + TICKET_TTL_MS,
                     overseas,
                     allow_loopback_stream: safe_loopback,
+                    local_blob: None,
+                    scope,
+                },
+            );
+        }
+        id
+    }
+
+    pub(super) fn issue_scoped_local_blob(
+        &self,
+        path: PathBuf,
+        mime_type: String,
+        scope: Scope,
+    ) -> String {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let now = now_ms();
+        if let Ok(mut map) = self.entries.lock() {
+            map.retain(|_, v| v.expires_at > now && v.scope.current());
+            if !scope.current() { return String::new(); }
+            if map.len() >= MAX_TICKETS {
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, v)| v.expires_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&oldest_key);
+                }
+            }
+            map.insert(
+                id.clone(),
+                ProxyTicket {
+                    url: String::new(),
+                    headers: HashMap::new(),
+                    expires_at: now + TICKET_TTL_MS,
+                    overseas: false,
+                    allow_loopback_stream: false,
+                    local_blob: Some((path, mime_type)),
                     scope,
                 },
             );
@@ -321,6 +360,15 @@ async fn stream_proxy_inner(
         let Some(ticket) = tickets.resolve(tid) else {
             return json_err(StatusCode::NOT_FOUND, "ticket_expired", "代理票据无效或已过期");
         };
+        if let Some((blob_path, blob_mime)) = ticket.local_blob {
+            if is_image {
+                return json_err(StatusCode::BAD_REQUEST, "unsafe_url", "图片代理不支持本地音频 Blob 票据");
+            }
+            if !ticket.scope.current() {
+                return json_err(StatusCode::NOT_FOUND, "session_expired", "代理会话已结束");
+            }
+            return super::media_blob::serve_blob_response(&blob_path, &blob_mime, req_headers, is_head).await;
+        }
         (ticket.url, ticket.headers, ticket.scope, ticket.allow_loopback_stream)
     } else {
         let Some(raw) = url_param.filter(|s| !s.is_empty()) else {
@@ -529,11 +577,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_apple_m4p_and_m4a_audio_content_types() {
-        let apple_url = "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview/a.plus.aac.p.m4a";
-        assert_eq!(normalize_audio_content_type("audio/x-m4p", apple_url), "audio/mp4");
-        assert_eq!(normalize_audio_content_type("audio/x-m4a; charset=binary", apple_url), "audio/mp4");
-        assert_eq!(normalize_audio_content_type("application/octet-stream", apple_url), "audio/mp4");
+    fn normalizes_m4p_and_m4a_audio_content_types() {
+        let sample_url = "https://cdn.example/audio/preview.m4a";
+        assert_eq!(normalize_audio_content_type("audio/x-m4p", sample_url), "audio/mp4");
+        assert_eq!(normalize_audio_content_type("audio/x-m4a; charset=binary", sample_url), "audio/mp4");
+        assert_eq!(normalize_audio_content_type("application/octet-stream", sample_url), "audio/mp4");
         assert_eq!(normalize_audio_content_type("audio/flac", "https://cdn.example/a.flac"), "audio/flac");
     }
 }

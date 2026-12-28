@@ -1,24 +1,84 @@
 # Coda-Omni 插件兼容协议规范
 
 ## 1. 宿主纯净红线
-- Coda-Omni 任何版本均**不内置、不预置、不发布、不分发**任何第三方商业音乐平台插件或插件源地址。
-- 宿主仅提供干净室实现的隔离沙盒运行时，兼容用户自行准备的标准 `.codaplugin`（格式 1）安装包及洛雪音乐自定义音源脚本（`globalThis.lx`）。
+- Coda-Omni 任何版本均**不内置、不预置、不发布、不分发**任何第三方商业音乐平台插件、平台专有逻辑或插件源地址。
+- 宿主仅提供干净室实现的平台无关隔离沙盒运行时，兼容用户自行准备的标准 `.codaplugin`（格式 1）安装包及自定义音源脚本（`globalThis.lx`）。
+- 任何协议适配、加密握手、音频容器重封装、音质档位策略与授权服务均由外部插件自行实现，宿主只提供通用、平台无关的标准原语与契约。
 
 ## 2. 兼容的 `.codaplugin`（格式 1）宿主 API
-| 命名空间 | 能力说明 | 安全隔离 |
+
+| 命名空间 | 能力说明 | 安全隔离与配额 |
 | --- | --- | --- |
 | `coda.sources` | `register(def)`、`error(code, message, details)` | 仅允许注册 `plugin.json` 中声明的 `sources[].id` |
-| `coda.net` | `fetch(url, init)`、独立 `cookies` 罐、`multipart` | 强校验 `net` 权限与 `hosts` 域名白名单 |
-| `coda.crypto` | `md5`/`sha1`/`sha256`/`sha512`/`hmac`/`aes`/`des`/`tripleDes`/`rsa`/`randomBytes`/`uuid` | 宿主原生加速，支持裸模数 RSA-65537 无填充加密 |
+| `coda.net` | `fetch(url, init)`、独立 `cookies` 罐、`multipart` | 强校验 `net` 权限与 `hosts` 域名白名单；桌面端单次超时默认 20s，Android 端支持最长 30s |
+| `coda.crypto` | `md5`/`sha1`/`sha256`/`sha512`/`hash`/`hmac`/`aes`/`des`/`tripleDes`/`rsa`/`modPow`/`randomBytes`/`uuid`（桌面端另含 `x25519`） | 宿主原生加速，支持 `RSA-OAEP-SHA256`、`RSA-OAEP-SHA1`、`RSA-PKCS1` 与裸模数 RSA-65537 无填充 |
 | `coda.codec` | `utf8`/`base64`/`hex`/`latin1`/`zlib`/`gzip`/`concat` | 宿主原生字节编解码与压缩解压 |
+| `coda.media` | `createAudioBlob`、`appendAudioChunk`、`finishAudioBlob`、`discardAudioBlob`、`publishAudio` | 跨插件严格归属隔离；单文件上限 64 MiB，总缓存上限 128 MiB（LRU + 30 分钟 TTL 自动淘汰） |
 | `coda.storage` | 隔离键值存储（JSON） | 单插件上限 4 MB，需声明 `storage` 权限 |
 | `coda.secrets` | 凭据槽位读写 | 仅允许访问 `plugin.json` 的 `secrets[]` 白名单槽位 |
-| `coda.i18n` / `coda.log` | 本地化文本插值与分级日志 | 归集至插件中心运行日志面板 |
+| `coda.i18n` / `coda.log` | 本地化文本插值与分级日志 | 自动脱敏并归集至插件中心运行日志面板 |
 
-## 3. 插件包结构校验
+### 2.1 通用密码学原语契约（`coda.crypto`）
+外部插件在全端（桌面 `bridge-rs` 与 Android 本地 QuickJS）可直接依赖以下跨端对齐原语，无需在 JS 内编写慢速大整数或纯脚本加密：
+
+- **非对称加密 `coda.crypto.rsa.encrypt(data, publicKey, options)`**：
+  - `options.padding` 支持：
+    - `'oaep-sha256'`（别名 `'oaep_sha256'`、`'oaep256'`）：RSAES-OAEP，摘要与 MGF1 均固定使用 **SHA-256**（全端严格一致）。
+    - `'oaep'`（别名 `'oaep-sha1'`、`'oaep_sha1'`）：RSAES-OAEP，摘要与 MGF1 使用 SHA-1。
+    - `'pkcs1'`（默认，别名 `'pkcs1v15'`）：RSAES-PKCS1-v1_5。
+    - `'none'`（别名 `'nopadding'`）：当 `publicKey` 不含 `BEGIN` PEM 头时按十六进制裸模数执行 `data^0x10001 mod N`。
+  - `publicKey` 支持 X.509 SPKI PEM（`BEGIN PUBLIC KEY`）；桌面端另兼容 PKCS#1 PEM（`BEGIN RSA PUBLIC KEY`）。
+  - `options.output` 支持 `'bytes'`（默认，`Uint8Array`）、`'base64'`、`'base64url'`、`'hex'`。
+- **大整数模幂 `coda.crypto.modPow(baseHex, exponentHex, modulusHex, width?)`**：
+  - 全端原生大整数模幂，返回小写十六进制字符串；指定 `width`（最大 32768）时左侧补零至定长。
+- **对称加密 `coda.crypto.aes.encrypt / decrypt(data, key, options)`**：
+  - 支持 `mode`: `'cbc'` / `'ecb'` / `'ctr'` / `'gcm'`，128 / 192 / 256 位密钥（GCM 支持 128/256 位与 `aad`/`tag`），`padding: false | 'none'` 关闭分组填充。
+
+### 2.2 通用本地二进制 / 分块音频通道（`coda.media`）
+当外部插件需要在客户端完成音频分片下载、解密、容器重组或动态转封装，并向播放器交付可拖拽寻址（Seekable）的本地音频流时，使用 `coda.media` 通道，避免把数 MB~数十 MB 的音频常驻 JS 堆内存或自建明文 HTTP 端口。
+
+```js
+// 1) 流式分块写入（推荐：适合分片解密后逐块落盘，低内存占用）
+const handle = coda.media.createAudioBlob({ mimeType: 'audio/mp4', ext: 'm4a' });
+try {
+  for (const chunk of decryptedChunks) {
+    coda.media.appendAudioChunk(handle, chunk); // Uint8Array / ArrayBuffer / { base64 } / { hex }
+  }
+  const blob = coda.media.finishAudioBlob(handle);
+  // 返回 { url, mimeType, size }，可直接作为 getAudioSource 的返回值
+  return { url: blob.url, mimeType: blob.mimeType, quality: 'aac-256' };
+} catch (err) {
+  coda.media.discardAudioBlob(handle);
+  throw err;
+}
+
+// 2) 便捷一次性发布（宿主自动按 512 KiB 切片写入）
+const blob = coda.media.publishAudio(fullAudioBytes, { mimeType: 'audio/mp4', ext: 'm4a' });
+```
+
+- **支持的容器扩展名白名单**：`m4a`、`mp4`、`mp3`、`flac`、`ogg`、`opus`、`wav`、`aac`（未指定时按 `mimeType` 自动推断，缺省 `m4a`）。
+- **跨端交付机制**：
+  - **桌面 / Web（`bridge-rs`）**：`finishAudioBlob` 返回不透明 URI `coda-blob://<32位十六进制句柄>`（不暴露宿主磁盘路径）。`/api/playback/resolve` 校验该 Blob 归属于当前解析插件后，签发短时会话绑定票据 `/api/proxy/audio?ticket=<ticket>`；`/api/proxy/audio` 直接以流式分块提供完整 `HEAD`/`GET`、`Content-Type`、`Accept-Ranges: bytes` 与 `HTTP 206 Partial Content` 断点拖拽能力。
+  - **Android 本地引擎**：写入当前插件隔离缓存目录并返回 `file://` URI，由 Media3 `DefaultDataSource` 直接本地寻址播放。
+- **生命周期与隔离**：
+  - 严格按 `plugin_id` 隔离读写与回放授权，插件 A 无法引用或读取插件 B 创建的 Blob。
+  - 未提交句柄 5 分钟超时回收（单插件并发上限 16 个）；已提交 Blob 30 分钟 TTL，总容量超过 128 MiB 时按 LRU 淘汰最久未访问文件；插件卸载或停用时立即清理该插件的全部临时音频文件。
+
+### 2.3 受控本机回环音频流白名单（可选）
+若外部插件在用户本机配合独立本地辅助服务提供流式音频，且其 `plugin.json` 的 `hosts` 中显式声明了 `127.0.0.1`：
+- 仅当解析出的 `audio.url` 满足 `http://127.0.0.1:<非特权端口 1024..=65535>/<非空路径>`（不含用户信息与路径穿越）时，宿主才签发带 `allow_loopback_stream` 标记的音频代理票据，并放行 `HEAD`/`Range` 探活与 `/api/proxy/audio?ticket=...` 转发。
+- 非票据直传 `url=`、图片代理 `/api/proxy/image`、其他内网网段及未声明 `127.0.0.1` 的插件仍保持完整 SSRF 阻断。
+
+## 3. 插件包结构校验与通用音质 / 超时声明
 - 必须包含有效 `plugin.json`（`coda: 1`、合规 `id`、`version`、安全的相对 `.js` 入口 `main`、非空 `sources`）。
 - 上传或 URL 安装时自动校验 ZIP 路径安全（阻断路径穿越）并计算/比对 SHA-256 摘要。
-- 各 `sources[]` 条目可声明 `profile`（`qualities`、`defaultQuality`、`supportsQualitySwitch`、`playback`、`lyrics`、`browse`），`playback.audio@1` 可选实现 `getTrackQualities(song)` 返回单曲音质数组，也可用对象的 `qualities` 或 `items` 字段提供。宿主保留插件顺序、标识和不可用原因。查询失败或没有有效档位时仅使用当前音源的 `profile.qualities`，两者均为空时不生成切换菜单。无法获取合法完整流时应返回或抛出带标准错误码的结构化错误，宿主默认严格保持原来源不自动换源。
+- **音质目录与不可用档位保留**：
+  - 各 `sources[]` 条目可声明 `profile`（`qualities`、`defaultQuality`、`supportsQualitySwitch`、`playback`、`lyrics`、`browse`）。
+  - `playback.audio@1` 可选实现 `getTrackQualities(song)` 返回单曲音质数组（或 `{ qualities / items }` 对象）。
+  - 任何在 `profile.qualities` 中静态声明为 `available: false` 且 `selectable: false` 的档位，即使动态 `getTrackQualities` 未返回该项，宿主全端也会按静态位置予以保留并展示为置灰不可选状态；所有置灰档位若未提供 `reason`，全端统一默认提示「暂不可用」。
+  - 查询失败或没有有效档位时仅使用当前音源的 `profile.qualities`，两者均为空时不生成切换菜单。无法获取合法完整流时应返回或抛出带标准错误码的结构化错误，宿主默认严格保持原来源不自动换源。
+- **通用解析超时声明（`profile.playback.resolveTimeoutMs`）**：
+  - 插件可在 `sources[].profile.playback.resolveTimeoutMs` 声明单曲音频解析超时毫秒数（宿主限制在 `[8500, 60000]` 毫秒区间内），用于兼容需要多段握手、拉取分片或本地重封装的音源；未声明时遵循宿主默认值（Android 普通源 12s、海外源 40s）。
 
 ## 4. 可选的插件账号授权
 
@@ -44,3 +104,64 @@ const auth = {
 4. Web 授权页先按运营方预设的精确来源列表校验 `origin`，再调用 `window.opener.postMessage({ type: 'codaomni-auth', state, credential }, origin)`。取消时使用 `error: 'cancelled'` 替换凭据字段。宿主验证来源、窗口引用和状态后关闭弹窗，禁止通配目标来源。
 5. 结果仅消费一次。`credential` 是至多 8192 字节的 UTF-8 字符串，不含控制字符、首尾空白。沿用现有 `auth/cookie` 接口的 `cookie` 字段传递不透明授权结果，插件必须实现 `validate` 和 `restoreSession`。校验须明确返回布尔值 `true`。验证失败或恢复异常时不保存登录状态。
 6. 在验证身份、同步资料库与播放时分别检查服务权限。某个平台只有网页登录页或不允许内嵌认证时，继续使用它支持的官方扫码、系统认证或手动方式，不应通过登录页提取用户会话。
+
+## 5. 插件自带原生动态库隔离加载契约（草案 v1：`coda.native`）
+
+> 状态：**草案（Draft v1）** — 用于规范外部插件在纯 JS + 通用密码学原语仍不足以完成本地解码/容器处理时，如何通过**插件包自带、宿主零内置、进程隔离**的方式按需加载原生动态库（`.dll` / `.so` / `.dylib`）。宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
+
+### 5.1 清单声明（`plugin.json`）
+插件如需声明原生扩展模块，须同时满足：
+1. 在 `permissions` 中显式声明 `"native-addon"`（宿主安装或首次启用前须向用户弹出明确的风险确认与授权开关，默认关闭）。
+2. 在 `nativeAddons` 字段中按标准目标三元组声明相对路径与强制 SHA-256 摘要：
+
+```json
+{
+  "permissions": ["net", "storage", "native-addon"],
+  "nativeAddons": {
+    "x86_64-pc-windows-msvc": {
+      "path": "native/win-x64/addon.dll",
+      "sha256": "<64位小写十六进制摘要>"
+    },
+    "aarch64-linux-android": {
+      "path": "native/android-arm64/libaddon.so",
+      "sha256": "<64位小写十六进制摘要>"
+    }
+  }
+}
+```
+
+### 5.2 平台无关 C ABI 导出符号（`coda_plugin_addon_v1`）
+动态库仅需导出 4 个标准 C ABI 符号，所有请求与响应均采用 UTF-8 JSON 信封，二进制块通过 Base64 或 `coda.media` 句柄路径传递，避免跨语言结构体内存布局耦合：
+
+```c
+// 返回支持的 ABI 版本号，v1 固定返回 1
+uint32_t coda_addon_abi_version(void);
+
+// 返回 UTF-8 JSON 描述字符串（如 {"name":"...","version":"...","methods":[...]}），由宿主调用 coda_addon_free 释放
+char* coda_addon_info(void);
+
+// 执行同步方法调用：method 与 req_json 均为以 '\0' 结尾的 UTF-8 字符串
+// 返回 UTF-8 JSON：{"ok": <any>} 或 {"error": {"code": "...", "message": "..."}}
+// 返回指针必须由宿主通过 coda_addon_free 释放
+char* coda_addon_invoke(const char* method, const char* req_json);
+
+// 释放由 coda_addon_info / coda_addon_invoke 分配的字符串内存
+void coda_addon_free(char* ptr);
+```
+
+### 5.3 JS 侧调用接口（草案）
+```js
+// 查询当前运行环境是否启用并加载了插件声明的原生扩展
+const info = await coda.native.info(); // null 表示未授权或当前架构无对应二进制
+// 异步调用插件自带原生扩展方法（宿主在独立子进程/受限工作线程中执行并施加重试与超时保护）
+const result = await coda.native.invoke('transformAudio', {
+  inputBase64: '...',
+  outputMimeType: 'audio/mp4',
+});
+```
+
+### 5.4 安全与隔离边界
+1. **强制完整性与目录边界校验**：加载前必须重新校验相对路径位于插件解包目录内、禁止符号链接逃逸，并实时核验文件 SHA-256 与清单声明完全一致。
+2. **独立子进程隔离（桌面端）**：桌面端 `bridge-rs` 将原生动态库加载在独立无特权子进程（worker process）内，通过匿名管道/stdin-stdout 帧协议通信；子进程崩溃、内存泄漏或超时（单次调用默认上限 30s）均不影响宿主主进程稳定性。
+3. **无宿主凭据越权**：原生子进程不继承宿主其他插件的存储目录、Cookie 或密钥文件，仅接收当前调用显式传入的参数；若需要输出大体积音频，优先由子进程写入宿主分配的临时 Blob 文件并交由 `coda.media` 托管流式播放。
+4. **严格零内置**：主端仓库仅保留通用加载器与 ABI 契约测试桩，不打包、不分发、不硬编码任何第三方或商业平台的动态库。

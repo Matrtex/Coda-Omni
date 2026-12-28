@@ -487,11 +487,7 @@ internal fun QualityPickerDropdown(
                 val canSelect = tier.available && tier.selectable
                 val selected = preferredQuality == tier.id
                 val rowAlpha = if (canSelect) 1f else 0.45f
-                val disabledHint = if (tier.id.equals("alac", ignoreCase = true)) {
-                    "暂不可用"
-                } else {
-                    tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用"
-                }
+                val disabledHint = tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

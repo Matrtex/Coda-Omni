@@ -14,11 +14,8 @@ pub(crate) struct QualityRow {
     pub cmd_index: Option<usize>,
 }
 
-/// 归一化禁用音质档位的悬停提示：ALAC 统一提示「暂不可用」，其余优先保留原因并兜底「暂不可用」。
-pub(crate) fn disabled_quality_tooltip(id: &str, reason: &str) -> String {
-    if id.trim().eq_ignore_ascii_case("alac") {
-        return "暂不可用".to_owned();
-    }
+/// 归一化禁用音质档位的悬停提示：优先保留插件声明原因，缺省兜底「暂不可用」。
+pub(crate) fn disabled_quality_tooltip(reason: &str) -> String {
     let trimmed = reason.trim();
     if trimmed.is_empty() {
         "暂不可用".to_owned()
@@ -41,7 +38,7 @@ pub(crate) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
                     .flatten();
                 let selected = !active_id.is_empty() && opt.id.eq_ignore_ascii_case(active_id);
                 let tooltip = if cmd_index.is_none() {
-                    disabled_quality_tooltip(&opt.id, &opt.reason)
+                    disabled_quality_tooltip(&opt.reason)
                 } else {
                     String::new()
                 };

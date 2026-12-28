@@ -36,17 +36,17 @@ fn loopback_allowlist_checks_are_strict() {
     assert!(!hosts_allow_loopback_ip(&["localhost".into()]));
     assert!(!hosts_allow_loopback_ip(&["127.0.0.2".into()]));
 
-    assert!(is_controlled_loopback_stream_url("http://127.0.0.1:47900/api/itunes/drm/stream/tok"));
-    assert!(!is_controlled_loopback_stream_url("http://127.0.0.1:47900/api/proxy/audio?ticket=abc"));
+    assert!(is_controlled_loopback_stream_url("http://127.0.0.1:48100/api/local/audio/stream/tok"));
+    assert!(!is_controlled_loopback_stream_url("http://127.0.0.1:48100/api/proxy/audio?ticket=abc"));
     assert!(!is_controlled_loopback_stream_url("http://127.0.0.1/no-port"));
-    assert!(!is_controlled_loopback_stream_url("http://user@127.0.0.1:47900/stream"));
-    assert!(!is_controlled_loopback_stream_url("http://127.0.0.2:47900/stream"));
-    assert!(!is_controlled_loopback_stream_url("http://localhost:47900/stream"));
+    assert!(!is_controlled_loopback_stream_url("http://user@127.0.0.1:48100/stream"));
+    assert!(!is_controlled_loopback_stream_url("http://127.0.0.2:48100/stream"));
+    assert!(!is_controlled_loopback_stream_url("http://localhost:48100/stream"));
     assert!(!is_controlled_loopback_stream_url("http://169.254.169.254/latest/meta-data/"));
 
-    assert!(is_safe_plugin_audio_url("http://127.0.0.1:47900/stream/1", true));
-    assert!(!is_safe_plugin_audio_url("http://127.0.0.1:47900/stream/1", false));
-    assert!(!is_safe_plugin_audio_url("http://10.0.0.1:47900/stream/1", true));
+    assert!(is_safe_plugin_audio_url("http://127.0.0.1:48100/stream/1", true));
+    assert!(!is_safe_plugin_audio_url("http://127.0.0.1:48100/stream/1", false));
+    assert!(!is_safe_plugin_audio_url("http://10.0.0.1:48100/stream/1", true));
 }
 
 #[tokio::test]
@@ -66,7 +66,7 @@ async fn proxy_allows_only_ticketed_loopback_audio_and_blocks_raw_query_or_image
         let _ = sock.write_all(body).await;
     });
 
-    let url = format!("http://127.0.0.1:{port}/api/itunes/drm/stream/tok1");
+    let url = format!("http://127.0.0.1:{port}/api/local/audio/stream/tok1");
     let tickets = ProxyTicketStore::default();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
@@ -152,7 +152,7 @@ async fn end_to_end_plugin_loopback_probe_proxy_and_disabled_alac_preservation()
                     {{ id: 'aac-256', label: '会员整曲 AAC 256K', badge: 'VIP', available: true, selectable: true }},
                     {{ id: 'higher', label: '官方试听预览', badge: '预览', available: true, selectable: true }}
                 ], defaultQuality: 'aac-256', supportsQualitySwitch: true }}),
-                getAudioSource: (_s, q) => ({{ url: 'http://127.0.0.1:{hub_port}/api/itunes/drm/stream/ok', quality: q }})
+                getAudioSource: (_s, q) => ({{ url: 'http://127.0.0.1:{hub_port}/api/local/audio/stream/ok', quality: q }})
             }} }}
         }});"#
     );
@@ -196,7 +196,7 @@ async fn end_to_end_plugin_loopback_probe_proxy_and_disabled_alac_preservation()
         r#"module.exports.activate = coda => coda.sources.register({{
             id: 'localhub-no',
             capabilities: {{ 'playback.audio@1': {{
-                getAudioSource: (_s, q) => ({{ url: 'http://127.0.0.1:{hub_port}/api/itunes/drm/stream/no', quality: q }})
+                getAudioSource: (_s, q) => ({{ url: 'http://127.0.0.1:{hub_port}/api/local/audio/stream/no', quality: q }})
             }} }}
         }});"#
     );

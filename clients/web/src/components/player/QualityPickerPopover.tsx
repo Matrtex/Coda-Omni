@@ -75,8 +75,7 @@ export const QualityPickerPopover: React.FC<QualityPickerPopoverProps> = ({
           {qualities.map((opt) => {
             const canSelect = opt.available && opt.selectable !== false;
             const isSelected = normalizedActive === opt.id.trim();
-            const isAlac = opt.id.trim().toLowerCase() === 'alac';
-            const disabledTip = isAlac ? '暂不可用' : opt.reason?.trim() || '暂不可用';
+            const disabledTip = opt.reason?.trim() || '暂不可用';
             const labelText =
               opt.label && opt.label.trim().toLowerCase() !== opt.id.trim().toLowerCase()
                 ? opt.label

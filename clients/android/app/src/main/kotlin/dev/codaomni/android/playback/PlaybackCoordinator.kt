@@ -327,12 +327,7 @@ class PlaybackCoordinator(
         val song = currentSong ?: return
         val matched = availableQualities.firstOrNull { it.id == quality.trim() } ?: return
         if (!matched.available || !matched.selectable) {
-            val tip = if (matched.id.equals("alac", ignoreCase = true)) {
-                "暂不可用"
-            } else {
-                matched.reason?.takeIf { it.isNotBlank() } ?: "暂不可用"
-            }
-            showToast(tip)
+            showToast(matched.reason?.takeIf { it.isNotBlank() } ?: "暂不可用")
             return
         }
         val version = bridge.playbackGeneration.value

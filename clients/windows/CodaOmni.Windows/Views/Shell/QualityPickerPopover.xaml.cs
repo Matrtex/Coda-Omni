@@ -140,9 +140,7 @@ public partial class QualityPickerPopover : UserControl
         {
             var isSelected = string.Equals(opt.Id, currentQuality, StringComparison.Ordinal);
             var canClick = opt.Available && opt.Selectable;
-            var disabledTip = string.Equals(opt.Id, "alac", StringComparison.OrdinalIgnoreCase)
-                ? "暂不可用"
-                : (string.IsNullOrWhiteSpace(opt.Reason) ? "暂不可用" : opt.Reason);
+            var disabledTip = string.IsNullOrWhiteSpace(opt.Reason) ? "暂不可用" : opt.Reason;
             var btn = new Button
             {
                 Tag = opt.Id,

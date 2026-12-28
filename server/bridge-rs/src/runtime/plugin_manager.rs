@@ -6,7 +6,7 @@ use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
     PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry, PluginMetadataFile,
 };
-use crate::http::network::NetworkProxyManager;
+use crate::http::{media_blob::MediaBlobStore, network::NetworkProxyManager};
 use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
 use lifecycle::PluginSlot;
 use serde_json::{json, Value};
@@ -45,6 +45,7 @@ pub struct PluginManager {
     cookies_dir: PathBuf,
     meta_path: PathBuf,
     network: Arc<NetworkProxyManager>,
+    media_blobs: Arc<MediaBlobStore>,
     meta: RwLock<PluginMetadataFile>,
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
@@ -58,7 +59,7 @@ fn sort_summaries(list: &mut [ActiveSourceSummary]) {
 }
 
 impl PluginManager {
-    pub fn new(data_dir: &Path, network: Arc<NetworkProxyManager>) -> Result<Self, String> {
+    pub fn new(data_dir: &Path, network: Arc<NetworkProxyManager>, media_blobs: Arc<MediaBlobStore>) -> Result<Self, String> {
         let plugins_dir = data_dir.join("plugins");
         let storage_dir = data_dir.join("plugin-storage");
         let secrets_dir = data_dir.join("plugin-secrets");
@@ -78,6 +79,7 @@ impl PluginManager {
             cookies_dir,
             meta_path,
             network,
+            media_blobs,
             meta: RwLock::new(meta),
             records: RwLock::new(HashMap::new()),
             sources: RwLock::new(HashMap::new()),
@@ -550,12 +552,9 @@ impl PluginManager {
     }
 
     fn unload_plugin(&self, plugin_id: &str) {
-        if let Ok(mut actors) = self.actors.write() {
-            actors.remove(plugin_id);
-        }
-        if let Ok(mut sources) = self.sources.write() {
-            sources.retain(|_, s| s.plugin_id != plugin_id);
-        }
+        if let Ok(mut actors) = self.actors.write() { actors.remove(plugin_id); }
+        if let Ok(mut sources) = self.sources.write() { sources.retain(|_, s| s.plugin_id != plugin_id); }
+        self.media_blobs.purge_plugin(plugin_id);
     }
 
     async fn load_plugin_from_entry(&self, entry: &PluginMetadataEntry) -> Result<InstalledPluginRecord, String> {

@@ -78,7 +78,7 @@ def _options(raw: object) -> tuple[QualityOption, ...]:
         available = item.get('available') is not False
         selectable = item.get('selectable') is not False
         reason = _text(item.get('reason'))
-        if not reason and key.lower() == 'alac' and (not available or not selectable):
+        if not reason and (not available or not selectable):
             reason = '暂不可用'
         options[key] = QualityOption(
             key=key,
@@ -105,29 +105,28 @@ def parse_track_qualities(
     items = data.get('qualities')
     if not isinstance(items, list):
         items = data.get('items')
-    # 全部受限的单曲目录仍然有效，不能重新开放平台默认档位；但静态 profile 中置灰的 ALAC 不应隐藏。
+    # 全部受限的单曲目录仍然有效，不能重新开放平台默认档位；静态 profile 中显式不可用且不可选的档位被省略时置灰保留。
     dynamic = _options(raw if isinstance(raw, list) else items)
     profile_options = _options(profile.get('qualities'))
     if dynamic:
-        if not any(q.key.lower() == 'alac' for q in dynamic):
-            alac_idx = next((i for i, q in enumerate(profile_options) if q.key.lower() == 'alac' and not q.enabled), -1)
-            if alac_idx >= 0:
-                src_alac = profile_options[alac_idx]
-                disabled_alac = QualityOption(
-                    key=src_alac.key,
-                    label=src_alac.label,
-                    badge=src_alac.badge,
-                    detail=src_alac.detail,
-                    available=False,
-                    selectable=False,
-                    reason='暂不可用',
-                    actual_quality=src_alac.actual_quality,
-                )
-                options = (disabled_alac,) + dynamic if alac_idx == 0 else dynamic + (disabled_alac,)
-            else:
-                options = dynamic
-        else:
-            options = dynamic
+        head: list[QualityOption] = []
+        tail: list[QualityOption] = []
+        existing = {q.key.lower() for q in dynamic}
+        for idx, pq in enumerate(profile_options):
+            if pq.available or pq.selectable or pq.key.lower() in existing:
+                continue
+            disabled = QualityOption(
+                key=pq.key,
+                label=pq.label,
+                badge=pq.badge,
+                detail=pq.detail,
+                available=False,
+                selectable=False,
+                reason=pq.reason or '暂不可用',
+                actual_quality=pq.actual_quality,
+            )
+            (head if idx == 0 else tail).append(disabled)
+        options = tuple(head) + dynamic + tuple(tail)
     else:
         options = profile_options
     can_switch = data.get('supportsQualitySwitch')

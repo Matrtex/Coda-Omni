@@ -56,7 +56,7 @@ fn normalize_qualities(raw: &Value) -> Vec<Value> {
             next.entry("selectable".to_string()).or_insert(Value::Bool(true));
             let disabled = next.get("available").and_then(Value::as_bool) == Some(false)
                 || next.get("selectable").and_then(Value::as_bool) == Some(false);
-            if id.eq_ignore_ascii_case("alac") && disabled {
+            if disabled {
                 let empty_reason = next
                     .get("reason")
                     .and_then(Value::as_str)
@@ -348,24 +348,31 @@ pub(crate) async fn resolve_track_qualities_payload(
     let profile_qualities = qualities_from_profile(profile);
     if qualities.is_empty() {
         qualities = profile_qualities;
-    } else if !qualities.iter().any(|q| q["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case("alac"))) {
-        // 插件在 profile 中声明了不可用的 ALAC 无损档位时，动态列表省略它也不应隐藏，改为置灰保留。
-        if let Some((idx, alac)) = profile_qualities.iter().enumerate().find(|(_, q)| {
-            q["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case("alac"))
-                && (q["available"] == false || q["selectable"] == false)
-        }) {
-            let mut item = alac.clone();
+    } else {
+        // 插件在 profile 中静态声明为不可用且不可选的档位，动态列表省略时仍置灰保留，供用户查看状态。
+        let mut head = Vec::new();
+        let mut tail = Vec::new();
+        for (idx, q) in profile_qualities.into_iter().enumerate() {
+            let Some(qid) = q["id"].as_str() else { continue };
+            let static_disabled = q["available"] == false && q["selectable"] == false;
+            if !static_disabled || qualities.iter().any(|d| d["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(qid))) {
+                continue;
+            }
+            let mut item = q;
             if let Some(obj) = item.as_object_mut() {
                 obj.insert("available".to_string(), Value::Bool(false));
                 obj.insert("selectable".to_string(), Value::Bool(false));
-                obj.insert("reason".to_string(), Value::String("暂不可用".to_string()));
+                if obj.get("reason").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()) {
+                    obj.insert("reason".to_string(), Value::String("暂不可用".to_string()));
+                }
             }
-            if idx == 0 {
-                qualities.insert(0, item);
-            } else {
-                qualities.push(item);
-            }
+            if idx == 0 { head.push(item); } else { tail.push(item); }
         }
+        if !head.is_empty() {
+            head.append(&mut qualities);
+            qualities = head;
+        }
+        qualities.append(&mut tail);
     }
     let supports_switch = !qualities.is_empty() && dynamic.get("supportsQualitySwitch")
         .and_then(Value::as_bool)

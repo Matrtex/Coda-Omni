@@ -34,9 +34,7 @@ fn anchored(w: f32, h: f32, anchor: Rect, width: f32, height: f32) -> Rect {
 
 fn subtitle(q: &QualityOption) -> String {
     if !q.available || !q.selectable {
-        return if q.id.trim().eq_ignore_ascii_case("alac") {
-            "暂不可用".into()
-        } else if q.reason.is_empty() {
+        return if q.reason.is_empty() {
             "当前不可用".into()
         } else {
             q.reason.clone()
@@ -283,7 +281,7 @@ impl Scene {
             let enabled = q.is_none_or(|v| v.available && v.selectable);
             let detail = q.map_or_else(|| "自动匹配账号和歌曲".to_owned(), subtitle);
             let disabled_tip = (!enabled)
-                .then(|| q.map(|lv| disabled_quality_tooltip(&lv.id, &lv.reason)))
+                .then(|| q.map(|lv| disabled_quality_tooltip(&lv.reason)))
                 .flatten();
             let area = menu_hit(item, clip);
             let (face, h, d) = if enabled {

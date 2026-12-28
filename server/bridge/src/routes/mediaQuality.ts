@@ -17,7 +17,7 @@ export function normalizeQualities(raw: unknown): TrackQualityOption[] {
     const available = item.available !== false;
     const selectable = item.selectable !== false;
     const rawReason = typeof item.reason === 'string' ? item.reason.trim() : '';
-    const reason = rawReason || (id.toLowerCase() === 'alac' && (!available || !selectable) ? '暂不可用' : undefined);
+    const reason = rawReason || (!available || !selectable ? '暂不可用' : undefined);
     options.push({
       ...item,
       id,
@@ -46,20 +46,24 @@ export async function trackQualityCatalog(manager: PluginHostManager, song: Song
   const dynamic = normalizeQualities(Array.isArray(raw) ? raw : items);
   const profileQualities = normalizeQualities(profile?.qualities);
   const qualities = dynamic.length ? [...dynamic] : profileQualities;
-  if (dynamic.length && !qualities.some((q) => q.id.toLowerCase() === 'alac')) {
-    const alacIdx = profileQualities.findIndex(
-      (q) => q.id.toLowerCase() === 'alac' && (!q.available || q.selectable === false)
-    );
-    if (alacIdx >= 0) {
-      const disabledAlac: TrackQualityOption = {
-        ...profileQualities[alacIdx]!,
+  if (dynamic.length) {
+    const head: TrackQualityOption[] = [];
+    const tail: TrackQualityOption[] = [];
+    for (let idx = 0; idx < profileQualities.length; idx++) {
+      const pq = profileQualities[idx]!;
+      if (pq.available || pq.selectable !== false) continue;
+      if (qualities.some((q) => q.id.toLowerCase() === pq.id.toLowerCase())) continue;
+      const disabledTier: TrackQualityOption = {
+        ...pq,
         available: false,
         selectable: false,
-        reason: '暂不可用',
+        reason: pq.reason?.trim() || '暂不可用',
       };
-      if (alacIdx === 0) qualities.unshift(disabledAlac);
-      else qualities.push(disabledAlac);
+      if (idx === 0) head.push(disabledTier);
+      else tail.push(disabledTier);
     }
+    if (head.length) qualities.unshift(...head);
+    if (tail.length) qualities.push(...tail);
   }
   const canSwitch = typeof data.supportsQualitySwitch === 'boolean'
     ? data.supportsQualitySwitch

@@ -1,6 +1,7 @@
 // QuickJS 同步宿主 RPC 操作实现：承载三生态的密码学、编解码、存储、Cookie、本地模块加载与源注册。
 
 use crate::domain::models::{now_ms, PluginFormat, PluginLogEntry};
+use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
 use crate::runtime::cookie_jar::{PluginCookie, PluginCookieJar};
 use crate::runtime::crypto_host::{
@@ -50,6 +51,7 @@ pub struct SandboxState {
     pub logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     pub(crate) body_budget: super::http_body::BodyBudget,
     pub network: Arc<NetworkProxyManager>,
+    pub media_blobs: Option<Arc<MediaBlobStore>>,
     pub overseas: bool,
     pub device_id: String,
 }
@@ -499,6 +501,31 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
             }
             out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
             Ok(json!({ "base64": B64_STD.encode(out), "boundary": boundary }))
+        }
+        "media_blob_create" => {
+            let store = state.media_blobs.as_ref().ok_or(("unsupported", "当前沙盒未启用本地音频通道".to_string()))?;
+            let mime = args.get("mimeType").and_then(|v| v.as_str());
+            let ext = args.get("ext").and_then(|v| v.as_str());
+            let id = store.create(&state.plugin_id, mime, ext).map_err(|e| ("media", e))?;
+            Ok(Value::String(id))
+        }
+        "media_blob_append" => {
+            let store = state.media_blobs.as_ref().ok_or(("unsupported", "当前沙盒未启用本地音频通道".to_string()))?;
+            let handle = args.get("handle").and_then(|v| v.as_str()).unwrap_or("");
+            let chunk = decode_input(args.get("data").unwrap_or(&Value::Null), None).map_err(|e| ("media", e))?;
+            let total = store.append(&state.plugin_id, handle, &chunk).map_err(|e| ("media", e))?;
+            Ok(json!({ "size": total }))
+        }
+        "media_blob_finish" => {
+            let store = state.media_blobs.as_ref().ok_or(("unsupported", "当前沙盒未启用本地音频通道".to_string()))?;
+            let handle = args.get("handle").and_then(|v| v.as_str()).unwrap_or("");
+            let done = store.finish(&state.plugin_id, handle).map_err(|e| ("media", e))?;
+            Ok(json!({ "url": done.url, "mimeType": done.mime_type, "size": done.size }))
+        }
+        "media_blob_discard" => {
+            let store = state.media_blobs.as_ref().ok_or(("unsupported", "当前沙盒未启用本地音频通道".to_string()))?;
+            let handle = args.get("handle").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(Value::Bool(store.discard(&state.plugin_id, handle)))
         }
         other => Err(("unsupported", format!("未知宿主同步调用: {other}"))),
     }

@@ -128,13 +128,20 @@ impl<'a> PlaybackSession<'a> {
             .get("matchedSourceId")
             .and_then(Value::as_str)
             .unwrap_or(self.source);
-        let (overseas, allow_loopback_host) = self
+        let (plugin_id, overseas, allow_loopback_host) = self
             .st
             .plugin_manager
             .get_source_runtime(provider_id)
-            .map(|rt| (rt.overseas, rt.allow_loopback_stream))
-            .unwrap_or((false, false));
-        attach_proxy_ticket(self.st, &mut audio, scope.clone(), overseas, allow_loopback_host);
+            .map(|rt| (rt.plugin_id, rt.overseas, rt.allow_loopback_stream))
+            .unwrap_or_else(|| (String::new(), false, false));
+        attach_proxy_ticket(
+            self.st,
+            &mut audio,
+            scope.clone(),
+            &plugin_id,
+            overseas,
+            allow_loopback_host,
+        );
         let mut payload = json!({
             "status":if trial {"trial_only"} else {"playable"},
             "audio":audio,
@@ -160,6 +167,7 @@ fn attach_proxy_ticket(
     st: &BridgeState,
     audio: &mut Value,
     scope: Scope,
+    plugin_id: &str,
     overseas: bool,
     allow_loopback_host: bool,
 ) {
@@ -173,6 +181,22 @@ fn attach_proxy_ticket(
     else {
         return;
     };
+    if url.starts_with(super::media_blob::CODA_BLOB_SCHEME) {
+        if let Some((path, mime)) = st.media_blobs.resolve_for_plugin(plugin_id, &url) {
+            let ticket = st
+                .proxy_tickets
+                .issue_scoped_local_blob(path, mime.clone(), scope);
+            if !ticket.is_empty() {
+                obj.insert(
+                    "proxiedUrl".to_string(),
+                    Value::String(format!("/api/proxy/audio?ticket={ticket}")),
+                );
+                obj.entry("mimeType".to_string())
+                    .or_insert_with(|| Value::String(mime));
+            }
+        }
+        return;
+    }
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return;
     }

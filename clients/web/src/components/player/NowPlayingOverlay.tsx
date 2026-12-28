@@ -347,9 +347,7 @@ export const NowPlayingOverlay: React.FC = () => {
                   sourceName={qualitySourceName}
                   unavailable={Boolean(unavailableMessage)}
                   onSelect={(qualityId) => void switchQuality(qualityId)}
-                  onUnavailableSelect={(opt) =>
-                    notify(opt.id.trim().toLowerCase() === 'alac' ? '暂不可用' : opt.reason || '暂不可用')
-                  }
+                  onUnavailableSelect={(opt) => notify(opt.reason?.trim() || '暂不可用')}
                 />
 
                 <span style={{ textAlign: 'right' }}>-{formatDuration(remainMs)}</span>

@@ -39,7 +39,7 @@ internal fun parseTrackQualityOption(obj: JSONObject?, source: QualityTierOption
     val available = obj.optBoolean("available", true)
     val selectable = obj.optBoolean("selectable", true)
     val rawReason = obj.optCleanStringOrNull("reason")
-    val reason = rawReason ?: if (id.equals("alac", ignoreCase = true) && (!available || !selectable)) "暂不可用" else null
+    val reason = rawReason ?: if (!available || !selectable) "暂不可用" else null
     return QualityTierOption(
         id = id,
         label = label,
@@ -80,16 +80,16 @@ internal fun parseTrackQualitiesJson(
         .ifEmpty { root?.optJSONArray("availableQualities").parseTiers(source) }
     val rows = if (dynamicRows.isEmpty()) {
         profileTiers
-    } else if (dynamicRows.none { it.id.equals("alac", ignoreCase = true) }) {
-        val alacIdx = profileTiers.indexOfFirst { it.id.equals("alac", ignoreCase = true) && (!it.available || !it.selectable) }
-        if (alacIdx >= 0) {
-            val disabledAlac = profileTiers[alacIdx].copy(available = false, selectable = false, reason = "暂不可用")
-            if (alacIdx == 0) listOf(disabledAlac) + dynamicRows else dynamicRows + disabledAlac
-        } else {
-            dynamicRows
-        }
     } else {
-        dynamicRows
+        val head = mutableListOf<QualityTierOption>()
+        val tail = mutableListOf<QualityTierOption>()
+        profileTiers.forEachIndexed { idx, tier ->
+            if (!tier.available && !tier.selectable && dynamicRows.none { it.id.equals(tier.id, ignoreCase = true) }) {
+                val disabled = tier.copy(available = false, selectable = false, reason = tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用")
+                if (idx == 0) head.add(disabled) else tail.add(disabled)
+            }
+        }
+        head + dynamicRows + tail
     }
     val declared = root?.optCleanStringOrNull("defaultQuality") ?: profile?.optCleanStringOrNull("defaultQuality")
     val enabled = profile?.optBoolean("supportsQualitySwitch", true) ?: true

@@ -426,6 +426,7 @@ impl LxSourceManager {
             logs: self.logs.clone(),
             body_budget: Default::default(),
             network: self.network.clone(),
+            media_blobs: None,
             overseas: false,
             device_id: meta.id.clone(),
         });

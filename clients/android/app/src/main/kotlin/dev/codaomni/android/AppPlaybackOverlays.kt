@@ -110,12 +110,7 @@ internal fun AppPlaybackOverlays(
                 onCycleSleepTimer = { playback.cycleSleepTimer() },
                 onSelectQuality = { qualityId -> playback.switchQuality(qualityId) },
                 onUnavailableQuality = { tier ->
-                    val tip = if (tier.id.equals("alac", ignoreCase = true)) {
-                        "暂不可用"
-                    } else {
-                        tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用"
-                    }
-                    playback.showToast(tip)
+                    playback.showToast(tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用")
                 },
                 onCommentsVisibilityChanged = feed::showPanel,
                 onSwitchCommentSort = feed::sort,

@@ -187,8 +187,15 @@ class TrackQualitiesTest {
         assertEquals("aac-256", result.defaultQuality)
         assertEquals(listOf("aac-256", "higher"), result.playbackTiers("", true))
 
-        assertEquals(STANDARD_AUDIO_RESOLVE_TIMEOUT_MS, resolveAudioTimeoutMs(overseas = false, catalog = null))
-        assertEquals(EXTENDED_AUDIO_RESOLVE_TIMEOUT_MS, resolveAudioTimeoutMs(overseas = true, catalog = null))
-        assertEquals(EXTENDED_AUDIO_RESOLVE_TIMEOUT_MS, resolveAudioTimeoutMs(overseas = false, catalog = result))
+        assertEquals(STANDARD_AUDIO_RESOLVE_TIMEOUT_MS, resolveAudioTimeoutMs(overseas = false, profile = null))
+        assertEquals(EXTENDED_AUDIO_RESOLVE_TIMEOUT_MS, resolveAudioTimeoutMs(overseas = true, profile = null))
+        assertEquals(
+            45_000L,
+            resolveAudioTimeoutMs(overseas = false, profile = JSONObject("""{"playback":{"resolveTimeoutMs":45000}}""")),
+        )
+        assertEquals(
+            MAX_PLUGIN_RESOLVE_TIMEOUT_MS,
+            resolveAudioTimeoutMs(overseas = false, profile = JSONObject("""{"playback":{"resolveTimeoutMs":999999}}""")),
+        )
     }
 }
