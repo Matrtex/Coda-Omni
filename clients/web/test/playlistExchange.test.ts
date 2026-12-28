@@ -15,7 +15,11 @@ import {
 } from '@coda-omni/core';
 import { buildPlaylistJsonFilename } from '../src/services/playlistFile.js';
 import { verifyImportedCoversInBrowser } from '../src/services/playlistCover.js';
-import { commitLocalPlaylistsPersistence } from '../src/services/playlistStorage.js';
+import {
+  commitLocalPlaylistsPersistence,
+  formatPlatformSyncNotice,
+  syncPlatformPlaylistsAtomic,
+} from '../src/services/playlistStorage.js';
 
 function resolveFixturesDir(): string {
   let dir = path.dirname(fileURLToPath(import.meta.url));
@@ -211,4 +215,54 @@ test('Web 端按歌单原子提交（新建含首曲与批量同步）在写失�
   const persisted = JSON.parse(backing.get('coda-omni:playlists:v1')!);
   assert.equal(persisted.length, 2);
   assert.equal(persisted[0].id, 'pl-atomic-1');
+});
+
+test('Web 端平台歌单同步：详情失败跳过创建、正常空列表允许创建、写失败中止并区分已保存/失败/未尝试', async () => {
+  const prev = decodePlaylistExchange(fs.readFileSync(path.join(FIXTURES_DIR, 'v1-single-mixed.json'), 'utf-8'));
+  const sampleSong = prev[0]!.songs[0]!;
+  const remotePlaylists = [
+    { id: 'r1', title: '详情抛错歌单' },
+    { id: 'r2', title: '正常空歌单' },
+    { id: 'r3', title: '含曲目成功歌单' },
+    { id: 'r4', title: '触发写失败歌单' },
+    { id: 'r5', title: '未尝试歌单A' },
+    { id: 'r6', title: '未尝试歌单B' },
+  ];
+
+  const createdTitles: string[] = [];
+  const fetchedIds: string[] = [];
+  const summary = await syncPlatformPlaylistsAtomic(
+    remotePlaylists,
+    { id: 'source-alpha', name: '测试平台', shortName: '测试' },
+    async (pl) => {
+      fetchedIds.push(pl.id);
+      if (pl.id === 'r1') throw new Error('network error');
+      if (pl.id === 'r2') return { songs: [] };
+      return { songs: [sampleSong] };
+    },
+    (title, description, tracks) => {
+      if (title.startsWith('触发写失败歌单')) return null;
+      createdTitles.push(title);
+      return {
+        id: `local-${createdTitles.length}`,
+        title,
+        description,
+        createdAt: 1,
+        updatedAt: 1,
+        songs: tracks,
+      };
+    }
+  );
+
+  assert.deepEqual(summary, { saved: 2, detailFailed: 1, writeFailed: 1, untried: 2 });
+  assert.equal(summary.saved + summary.detailFailed + summary.writeFailed + summary.untried, remotePlaylists.length);
+  // r1 详情失败不创建；r2 正常返回空列表允许创建；r3 成功；r4 写失败中止后 r5/r6 不再拉取或尝试
+  assert.deepEqual(createdTitles, ['正常空歌单 · 测试', '含曲目成功歌单 · 测试']);
+  assert.deepEqual(fetchedIds, ['r1', 'r2', 'r3', 'r4']);
+
+  const notice = formatPlatformSyncNotice('测试平台', 3, summary);
+  assert.ok(notice.includes('已保存歌单 2 个'));
+  assert.ok(notice.includes('1 个歌单详情拉取失败已跳过'));
+  assert.ok(notice.includes('1 个歌单写入本地存储失败'));
+  assert.ok(notice.includes('2 个歌单未尝试'));
 });

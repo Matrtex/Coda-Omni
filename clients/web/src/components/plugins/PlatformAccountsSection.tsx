@@ -2,13 +2,13 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { CloudDownload, LogIn, LogOut, Power, Trash2 } from 'lucide-react';
-import type { Song } from '@coda-omni/core';
 import { useApp } from '../../state/AppContext';
 import {
   bridgeApi,
   buildProxiedImageUrl,
   type PlatformAuthSummaryItem,
 } from '../../services/bridgeApi';
+import { formatPlatformSyncNotice, syncPlatformPlaylistsAtomic } from '../../services/playlistStorage';
 import { PlatformLogo } from '../common/CodaIcons';
 import { GlassButton, GlassCard } from '../common/LiquidGlassUI';
 import { PlatformAuthModal } from './PlatformAuthModal';
@@ -60,44 +60,19 @@ export const PlatformAccountsSection: React.FC = () => {
           likedImported += 1;
         }
       }
-      const targetPlaylists = (lib.playlists || []).slice(0, 8);
-      let playlistsCreated = 0;
-      let playlistsFailed = 0;
-      let detailFailed = 0;
-      for (const pl of targetPlaylists) {
-        let tracks: Song[] = [];
-        try {
-          const detail = await bridgeApi.invokeSource<{ songs?: typeof lib.likedSongs }>(
+      const summary = await syncPlatformPlaylistsAtomic(
+        lib.playlists || [],
+        item.source,
+        (pl) =>
+          bridgeApi.invokeSource<{ songs?: typeof lib.likedSongs }>(
             item.source.id,
             'catalog@1',
             'getPlaylistDetail',
             [pl]
-          );
-          tracks = (detail?.songs || []).slice(0, 80).map((track) => ({
-            ...track,
-            sourceId: track.sourceId || item.source.id,
-          }));
-        } catch {
-          detailFailed += 1;
-        }
-        const created = createLocalPlaylist(
-          `${pl.title} · ${item.source.shortName}`,
-          pl.description || `同步自 ${item.source.name}`,
-          null,
-          tracks,
-          true
-        );
-        if (!created) {
-          playlistsFailed = targetPlaylists.length - playlistsCreated;
-          break;
-        }
-        playlistsCreated += 1;
-      }
-      const notes: string[] = [];
-      if (playlistsFailed > 0) notes.push(`${playlistsFailed} 个歌单写入本地存储失败未保存`);
-      if (detailFailed > 0) notes.push(`${detailFailed} 个歌单曲目详情拉取失败`);
-      const suffix = notes.length > 0 ? `（部分失败：${notes.join('，')}）` : '';
-      notify(`已同步「${item.source.name}」：新增喜欢 ${likedImported} 首，保存歌单 ${playlistsCreated} 个${suffix}`);
+          ),
+        (title, desc, tracks) => createLocalPlaylist(title, desc, null, tracks, true)
+      );
+      notify(formatPlatformSyncNotice(item.source.name, likedImported, summary));
     } catch (err) {
       notify(`同步资料库失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
