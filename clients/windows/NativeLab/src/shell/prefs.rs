@@ -29,6 +29,36 @@ impl DesktopLyricsStyle {
     }
 }
 
+/// 桌面悬浮歌词配色预设，默认暖金护眼，兼顾杂乱桌面图标与极简纯白审美。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopLyricsPreset {
+    #[default]
+    WarmGold,
+    PureMoon,
+    ClearCyan,
+}
+
+impl DesktopLyricsPreset {
+    pub const ALL: [Self; 3] = [Self::WarmGold, Self::PureMoon, Self::ClearCyan];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WarmGold => "暖金护眼",
+            Self::PureMoon => "纯净月白",
+            Self::ClearCyan => "清透青金",
+        }
+    }
+
+    pub fn swatch(self) -> u32 {
+        match self {
+            Self::WarmGold => 0xffe48f,
+            Self::PureMoon => 0xffffff,
+            Self::ClearCyan => 0x7cffee,
+        }
+    }
+}
+
 /// 桌面悬浮歌词字号缩放范围与三档快捷预设（小 / 中 / 大）。
 pub const DESKTOP_FONT_SCALE_MIN: f32 = 0.75;
 pub const DESKTOP_FONT_SCALE_MAX: f32 = 1.60;
@@ -56,6 +86,7 @@ pub struct Prefs {
     pub pinned: bool,
     pub desktop: bool,
     pub desktop_style: DesktopLyricsStyle,
+    pub desktop_color_preset: DesktopLyricsPreset,
     pub desktop_font_scale: f32,
     pub desktop_fisheye_size: Option<(u16, u16)>,
     pub hotkeys: bool,
@@ -86,6 +117,7 @@ impl Default for Prefs {
             pinned: false,
             desktop: false,
             desktop_style: DesktopLyricsStyle::Classic,
+            desktop_color_preset: DesktopLyricsPreset::WarmGold,
             desktop_font_scale: 1.0,
             desktop_fisheye_size: None,
             hotkeys: false,
@@ -162,6 +194,18 @@ impl Model {
                         DesktopLyricsStyle::Classic => "桌面歌词已切换为经典居中模式",
                         DesktopLyricsStyle::LeftFisheye => "桌面歌词已切换为左侧鱼眼模式",
                     });
+                }
+                true
+            }
+            Cmd::DesktopColorPreset(preset) => {
+                if self.shell.panel == Some(super::Panel::DesktopLyricsMenu) {
+                    self.dismiss_track_menu_now();
+                }
+                if self.shell.prefs.desktop_color_preset != preset {
+                    self.shell.prefs.desktop_color_preset = preset;
+                    self.save();
+                    self.shell
+                        .notice(format!("桌面歌词配色已切换为「{}」", preset.label()));
                 }
                 true
             }

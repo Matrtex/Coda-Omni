@@ -72,6 +72,10 @@ pub struct Plugin {
     pub(crate) web_token_label: String,
     pub(crate) login_label: String,
     pub(crate) lx: bool,
+    pub has_native_addon: bool,
+    pub native_addon_approved: bool,
+    pub(crate) password_mode: crate::signin::PasswordAccountMode,
+    pub(crate) password_requires_native_addon: bool,
     has_library: bool,
     owner: String,
     epoch: String,
@@ -109,6 +113,10 @@ impl Default for Plugin {
             web_token_label: String::new(),
             login_label: String::new(),
             lx: false,
+            has_native_addon: false,
+            native_addon_approved: false,
+            password_mode: crate::signin::PasswordAccountMode::Phone,
+            password_requires_native_addon: false,
             has_library: false,
             owner: String::new(),
             epoch: String::new(),
@@ -122,6 +130,14 @@ impl Plugin {
     }
     pub fn methods(&self) -> &[crate::signin::Method] {
         &self.methods
+    }
+
+    pub(crate) fn password_account_mode(&self) -> crate::signin::PasswordAccountMode {
+        self.password_mode
+    }
+
+    pub(crate) fn password_needs_native_addon_approval(&self) -> bool {
+        self.has_native_addon && !self.native_addon_approved && self.password_requires_native_addon
     }
 
     pub fn auth_hint(&self) -> String {
@@ -357,6 +373,8 @@ impl Online {
             p.logged_in.hash(h);
             p.update.hash(h);
             p.nickname.hash(h);
+            p.has_native_addon.hash(h);
+            p.native_addon_approved.hash(h);
         }
         self.catalog.len().hash(h);
         self.songs.len().hash(h);

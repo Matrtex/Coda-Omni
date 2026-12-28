@@ -3,6 +3,7 @@
 mod album_fallback;
 pub mod auth;
 pub mod bootstrap;
+mod catalog_variants;
 pub mod desktop_auth;
 pub mod discovery;
 mod favorites_sort;

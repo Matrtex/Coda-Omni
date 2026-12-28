@@ -143,7 +143,12 @@ impl Online {
         let stale = root["stale"] == true;
         let has_err = root["error"].is_string() && !string(&root["error"]).is_empty();
         if !root["availablePlatforms"].is_array() || (has_err && !stale) {
-            if !keep_input { self.status = "插件目录暂不可用，已保留已有列表".into(); }
+            if !keep_input {
+                if root["repoUrl"].is_string() {
+                    self.hub = string(&root["repoUrl"]);
+                }
+                self.status = super::updates::hub_failure_message(root, false);
+            }
             return false;
         }
         self.catalog = array(&root["availablePlatforms"])
@@ -320,6 +325,18 @@ impl Online {
         });
     }
 
+    pub fn set_native_addon_approved(&mut self, index: usize, approved: bool) {
+        let Some(p) = self.plugins.get(index).filter(|p| !p.lx && p.has_native_addon) else { return };
+        let path = format!("/api/plugins/{}/native-addon", escape(&p.package));
+        let body = json!({ "approved": approved });
+        self.submit(Group::Mutation, move |task| {
+            let root = task.http.json("PATCH", &path, &body)?;
+            if !root["plugin"]["id"].is_string() { return Err("插件服务未确认原生扩展授权状态"); }
+            let msg = if approved { "已启用原生扩展模块授权" } else { "已停用原生扩展模块授权" };
+            task.deliver(move |o| o.mutated(msg))
+        });
+    }
+
     pub fn uninstall(&mut self, index: usize) {
         self.cancel_login();
         let Some(p) = self.plugins.get(index) else {
@@ -386,6 +403,8 @@ pub(super) fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
         }
         let fallback = if row["format"] == "qplug" { 200 } else { DEFAULT_PLUGIN_ORDER };
         let order = super::results::parse_order(&manifest["order"], fallback);
+        let has_native_addon = row["hasNativeAddon"] == true;
+        let native_addon_approved = has_native_addon && row["nativeAddonApproved"] == true;
         let base = Plugin {
             name,
             id: package.clone(),
@@ -394,6 +413,8 @@ pub(super) fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
             order,
             enabled: row["mode"] != "disabled",
             installed: true,
+            has_native_addon,
+            native_addon_approved,
             ..Default::default()
         };
         let mut found = false;

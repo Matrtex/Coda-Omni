@@ -94,14 +94,30 @@ pub(super) struct Layout {
     pub height: i32,
     pub hint: String,
     pub notice_tall: bool,
+    pub password_mode: PasswordAccountMode,
+    pub blocked_notice: String,
 }
 
 impl Layout {
+    pub fn is_blocked(&self) -> bool {
+        !self.blocked_notice.is_empty()
+    }
+
     pub fn new(method: &Method, count: usize, manual: &ManualOptions) -> Self {
         let mut controls = vec![];
         let mut add = |id, label: String, area| controls.push(Control { id, label, area });
         add(CLOSE_BTN, String::new(), CLOSE_RECT);
         let mut y = BODY;
+        let password_mode = if *method == Method::Password {
+            manual.password_mode
+        } else {
+            PasswordAccountMode::Phone
+        };
+        let blocked_notice = if *method == Method::Password {
+            manual.native_addon_notice.trim().to_owned()
+        } else {
+            String::new()
+        };
         let (title, icon, confirm, default_hint) = match method {
             Method::Sms => (
                 "短信验证",
@@ -130,6 +146,8 @@ impl Layout {
         };
         let hint = if *method == Method::Manual && !manual.hint.trim().is_empty() {
             manual.hint.trim().to_owned()
+        } else if !blocked_notice.is_empty() {
+            blocked_notice.clone()
         } else {
             default_hint.to_owned()
         };
@@ -141,18 +159,33 @@ impl Layout {
         } else {
             let sms = *method == Method::Sms;
             if *method != Method::Manual {
-                add(LABEL, "区号".into(), [MARGIN, y, 80, 20]);
-                add(
-                    if sms { PREFIX } else { COUNTRY },
-                    "+86".into(),
-                    [MARGIN, y + 26, 80, 42],
-                );
-                add(
-                    LABEL + 1,
-                    if sms { "手机号" } else { "账号" }.into(),
-                    [116, y, INNER - 92, 20],
-                );
-                add(ACCOUNT, String::new(), [116, y + 26, INNER - 92, 42]);
+                let show_country = sms || password_mode.shows_country_code();
+                if show_country {
+                    add(LABEL, "区号".into(), [MARGIN, y, 80, 20]);
+                    add(
+                        if sms { PREFIX } else { COUNTRY },
+                        "+86".into(),
+                        [MARGIN, y + 26, 80, 42],
+                    );
+                    add(
+                        LABEL + 1,
+                        if sms {
+                            "手机号"
+                        } else {
+                            password_mode.account_label()
+                        }
+                        .into(),
+                        [116, y, INNER - 92, 20],
+                    );
+                    add(ACCOUNT, String::new(), [116, y + 26, INNER - 92, 42]);
+                } else {
+                    add(
+                        LABEL + 1,
+                        password_mode.account_label().into(),
+                        [MARGIN, y, INNER, 20],
+                    );
+                    add(ACCOUNT, String::new(), [MARGIN, y + 26, INNER, 42]);
+                }
                 y += 84;
             } else if !manual.web_url.is_empty() && !manual.web_host.is_empty() {
                 add(
@@ -196,7 +229,12 @@ impl Layout {
             );
         }
         let btn_y = y + notice_h + 26;
-        add(CANCEL, "取消".into(), [MARGIN, btn_y, 124, 42]);
+        let cancel_label = if blocked_notice.is_empty() {
+            "取消"
+        } else {
+            "关闭"
+        };
+        add(CANCEL, cancel_label.into(), [MARGIN, btn_y, 124, 42]);
         add(
             SUBMIT,
             confirm.into(),
@@ -209,6 +247,8 @@ impl Layout {
             height: btn_y + 66,
             hint,
             notice_tall,
+            password_mode,
+            blocked_notice,
         }
     }
 }
@@ -240,6 +280,89 @@ impl View {
         } else {
             0
         }
+    }
+
+    pub(super) fn effective_area(&self, c: &Control) -> Option<[i32; 4]> {
+        if self.country_hidden.get() && self.layout.password_mode == PasswordAccountMode::Phone {
+            if c.id == COUNTRY || c.id == LABEL {
+                return None;
+            }
+            if c.id == ACCOUNT || c.id == LABEL + 1 {
+                return Some([MARGIN, c.area[1], INNER, c.area[3]]);
+            }
+        }
+        Some(c.area)
+    }
+
+    unsafe fn place_control(&self, hwnd: HWND, c: &Control, dpi: u32, line_h: i32, font: Option<HFONT>) {
+        let Ok(child) = GetDlgItem(Some(hwnd), c.id) else {
+            return;
+        };
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let Some(area) = self.effective_area(c) else {
+            let _ = ShowWindow(child, SW_HIDE);
+            return;
+        };
+        let off = px(self.inset(), dpi);
+        let [mut x, mut y, mut w, mut h] = area.map(|d| px(d, dpi));
+        x += off;
+        y += off;
+        if c.edit() {
+            x += px(12, dpi);
+            w -= px(24, dpi);
+            y += (h - line_h) / 2;
+            h = line_h;
+        }
+        if let Some(f) = font {
+            SendMessageW(child, WM_SETFONT, Some(WPARAM(f.0 as usize)), None);
+        }
+        if c.id == LIST {
+            let row = px(ROW, dpi);
+            h = row * (area[3] / ROW);
+            SendMessageW(child, LB_SETITEMHEIGHT, None, Some(LPARAM(row as isize)));
+        }
+        let _ = ShowWindow(child, SW_SHOW);
+        let _ = SetWindowPos(child, None, x, y, w, h, flags);
+        if self.framed.get() {
+            let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
+        }
+        let _ = InvalidateRect(Some(child), None, false);
+    }
+
+    pub(super) unsafe fn sync_country_visibility(&self, hwnd: HWND) {
+        if self.layout.password_mode != PasswordAccountMode::Phone
+            || GetDlgItem(Some(hwnd), COUNTRY).is_err()
+        {
+            return;
+        }
+        let Ok(account) = GetDlgItem(Some(hwnd), ACCOUNT) else {
+            return;
+        };
+        let want_hidden = text(account).contains('@');
+        if want_hidden == self.country_hidden.get() {
+            return;
+        }
+        self.country_hidden.set(want_hidden);
+        if let Ok(lbl) = GetDlgItem(Some(hwnd), LABEL + 1) {
+            set(
+                lbl,
+                if want_hidden {
+                    "邮箱"
+                } else {
+                    self.layout.password_mode.account_label()
+                },
+            );
+        }
+        let dpi = self.dpi.get().max(96);
+        let line_h = self.line_h.get().max(px(18, dpi));
+        for c in &self.layout.controls {
+            if matches!(c.id, LABEL | COUNTRY | ACCOUNT) || c.id == LABEL + 1 {
+                self.place_control(hwnd, c, dpi, line_h, None);
+            }
+        }
+        self.repaint_chrome(hwnd);
+        self.redraw_children(hwnd);
+        let _ = InvalidateRect(Some(hwnd), None, false);
     }
 
     unsafe fn identity_tip(&self, hwnd: HWND, dpi: u32) -> WinResult<()> {
@@ -354,31 +477,10 @@ impl View {
         SelectObject(dc, old);
         ReleaseDC(Some(hwnd), dc);
         let previous = self.font.replace(font);
-        let off = px(self.inset());
+        let line_h = (metrics.tmHeight + 1).max(px(18));
+        self.line_h.set(line_h);
         for c in &self.layout.controls {
-            if let Ok(child) = GetDlgItem(Some(hwnd), c.id) {
-                let [mut x, mut y, mut w, mut h] = c.area.map(px);
-                x += off;
-                y += off;
-                if c.edit() {
-                    x += px(12);
-                    w -= px(24);
-                    let line = (metrics.tmHeight + 1).max(px(18));
-                    y += (h - line) / 2;
-                    h = line;
-                }
-                SendMessageW(child, WM_SETFONT, Some(WPARAM(font.0 as usize)), None);
-                if c.id == LIST {
-                    let row = px(ROW);
-                    h = row * (c.area[3] / ROW);
-                    SendMessageW(child, LB_SETITEMHEIGHT, None, Some(LPARAM(row as isize)));
-                }
-                let _ = SetWindowPos(child, None, x, y, w, h, flags | SWP_FRAMECHANGED);
-                if self.framed.get() {
-                    let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
-                }
-                let _ = InvalidateRect(Some(child), None, false);
-            }
+            self.place_control(hwnd, c, dpi, line_h, Some(font));
         }
         if !previous.is_invalid() {
             let _ = DeleteObject(previous.into());

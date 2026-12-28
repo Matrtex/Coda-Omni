@@ -163,7 +163,10 @@ pub(crate) async fn set_plugin_native_addon(
         .plugin_manager
         .set_native_addon_approved(&id, body.approved)
     {
-        Ok(plugin) => ok(json!({ "plugin": plugin })),
+        Ok(plugin) => {
+            invalidate_plugin(&st, &plugin);
+            ok(json!({ "plugin": plugin }))
+        }
         Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
     }
 }

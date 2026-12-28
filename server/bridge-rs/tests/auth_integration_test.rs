@@ -91,6 +91,7 @@ module.exports.activate = function (coda) {
         },
         async smsLogin(req) {
           return {
+            ok: true,
             nickname: '短信用户',
             credentials: { cookie: 'SMS=' + req.phone + ':' + req.code }
           };
@@ -151,6 +152,8 @@ module.exports.activate = function (coda) {
     assert_eq!(auth["supported"], Value::Bool(true));
     assert_eq!(auth["qr"], Value::Bool(true));
     assert_eq!(auth["sms"], Value::Bool(true));
+    assert_eq!(auth["passwordAccountKind"], "phone");
+    assert_eq!(auth["requiresCountryCode"], Value::Bool(true));
     assert_eq!(auth["cookie"], Value::Bool(true));
     assert_eq!(auth["webLogin"], true);
     assert_eq!(auth["hasLibrary"], true);

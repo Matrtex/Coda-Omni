@@ -202,6 +202,27 @@ impl Client {
         serde_json::from_slice(&bytes).map_err(|_| "服务响应格式无效")
     }
 
+    /// 发送字节请求并在非 2xx 时保留桥接返回的结构化 JSON 错误体，供登录两步挑战与报错透传复用。
+    pub fn send_with_error_json(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> std::result::Result<Value, (Option<Value>, &'static str)> {
+        let mut bytes = Vec::new();
+        let mut error_body = Vec::new();
+        match self.read_inner(method, path, body, 16 << 20, 35_000, Some(&mut error_body), |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        }) {
+            Ok(()) => serde_json::from_slice(&bytes).map_err(|_| (None, "服务响应格式无效")),
+            Err(fallback) => {
+                let parsed = serde_json::from_slice::<Value>(&error_body).ok();
+                Err((parsed, fallback))
+            }
+        }
+    }
+
     pub fn download(&self, method: &str, path: &str, body: &[u8], limit: usize) -> Result<Vec<u8>> {
         self.download_with_timeout(method, path, body, limit, 35_000)
     }

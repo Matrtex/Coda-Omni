@@ -10,6 +10,91 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const QUALITIES_TIMEOUT_MS: u64 = 3_000;
+const NATIVE_ADDON_QUALITIES_TIMEOUT_MS: u64 = 8_000;
+const QUALITIES_CACHE_TTL: Duration = Duration::from_secs(120);
+
+/// 声明原生扩展模块的插件在冷启动 worker 与实网探针时需要更充裕的动态音质探测超时。
+pub(super) fn qualities_timeout_ms(has_native_addon: bool) -> u64 {
+    if has_native_addon {
+        NATIVE_ADDON_QUALITIES_TIMEOUT_MS
+    } else {
+        QUALITIES_TIMEOUT_MS
+    }
+}
+
+fn track_qualities_cache_key(source_id: &str, song: &Value) -> Option<String> {
+    let song_id = song.get("id").and_then(|v| {
+        v.as_str()
+            .map(str::to_owned)
+            .or_else(|| v.as_i64().map(|n| n.to_string()))
+            .or_else(|| v.as_u64().map(|n| n.to_string()))
+    })?;
+    if source_id.is_empty() || song_id.is_empty() {
+        return None;
+    }
+    Some(format!("qualities:{source_id}:{song_id}"))
+}
+
+fn merge_dynamic_profile(base_profile: Option<&Value>, payload: &Value) -> Option<Value> {
+    let qualities = payload.get("qualities")?.as_array()?;
+    if qualities.is_empty() {
+        return None;
+    }
+    let mut obj = base_profile
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    obj.insert("qualities".to_string(), Value::Array(qualities.clone()));
+    if let Some(def) = payload.get("defaultQuality").filter(|v| v.is_string()) {
+        obj.insert("defaultQuality".to_string(), def.clone());
+    }
+    if let Some(sw) = payload.get("supportsQualitySwitch").filter(|v| v.is_boolean()) {
+        obj.insert("supportsQualitySwitch".to_string(), sw.clone());
+    }
+    Some(Value::Object(obj))
+}
+
+/// 复用当前作用域内已缓存的单曲动态音质目录，供最优可用自动选档按需识别动态开放的高音质档位。
+pub(super) fn cached_effective_profile(
+    st: &BridgeState,
+    source_id: &str,
+    song: &Value,
+    base_profile: Option<&Value>,
+) -> Option<Value> {
+    let key = track_qualities_cache_key(source_id, song)?;
+    let (cached, _) = st.media_cache.get_scoped(&key)?;
+    merge_dynamic_profile(base_profile, &cached)
+}
+
+/// 检查用户偏好档位是否在静态 profile 中被标记为不可用/不可选（需要动态探测解锁）。
+pub(super) fn is_static_disabled_tier(profile: Option<&Value>, requested: &str) -> bool {
+    let req = requested.trim();
+    if req.is_empty() {
+        return false;
+    }
+    qualities_from_profile(profile).into_iter().any(|q| {
+        q.get("id").and_then(Value::as_str) == Some(req)
+            && (q["available"] == false || q["selectable"] == false)
+    })
+}
+
+/// 在 best_available 自动选档时按需合并缓存态单曲动态档位；若用户显式偏好静态置灰档位则触发一次动态探测。
+pub(super) async fn resolve_best_available_profile(
+    st: &BridgeState,
+    source_id: &str,
+    song: &Value,
+    requested: &str,
+    base_profile: Option<&Value>,
+) -> Option<Value> {
+    if let Some(merged) = cached_effective_profile(st, source_id, song, base_profile) {
+        return Some(merged);
+    }
+    if is_static_disabled_tier(base_profile, requested) {
+        let payload = resolve_track_qualities_payload(st, source_id, song).await;
+        return merge_dynamic_profile(base_profile, &payload);
+    }
+    None
+}
 
 /// 官方播放器限定原源时，不把曲目信息交给其他插件或脚本尝试补全试听。
 pub(super) fn fallback_policy(profile: Option<&Value>, cross: bool, lx: bool) -> (bool, bool) {
@@ -327,9 +412,10 @@ pub(crate) async fn resolve_track_qualities_payload(
     };
 
     let mut dynamic = Value::Null;
+    let scope = st.auth_store.scope(source_id);
     if rt.capabilities.iter().any(|c| c == "playback.audio@1") {
         if let Ok(Ok(raw)) = tokio::time::timeout(
-            Duration::from_millis(QUALITIES_TIMEOUT_MS),
+            Duration::from_millis(qualities_timeout_ms(rt.has_native_addon)),
             st.plugin_manager.invoke_capability(
                 source_id,
                 "playback.audio@1",
@@ -344,6 +430,7 @@ pub(crate) async fn resolve_track_qualities_payload(
     }
 
     let mut qualities = normalize_qualities(&dynamic);
+    let has_dynamic = !qualities.is_empty();
     let profile = rt.profile.as_ref();
     let profile_qualities = qualities_from_profile(profile);
     let explicit_no_switch = dynamic
@@ -389,14 +476,21 @@ pub(crate) async fn resolve_track_qualities_payload(
         .or_else(|| qualities.iter().find(|q| q["available"] != false && q["selectable"] != false).and_then(|q| q.get("id")?.as_str()))
         .or_else(|| qualities.first()?.get("id")?.as_str());
 
-    json!({
+    let payload = json!({
         "sourceId": rt.source_id,
         "sourceName": rt.name,
         "supportsQualitySwitch": supports_switch,
         "defaultQuality": default_quality,
         "qualities": qualities,
         "profile": rt.profile,
-    })
+    });
+    if has_dynamic {
+        if let Some(key) = track_qualities_cache_key(source_id, song) {
+            st.media_cache
+                .insert_scoped(key, payload.clone(), QUALITIES_CACHE_TTL, scope);
+        }
+    }
+    payload
 }
 
 pub(crate) async fn resolve_track_qualities(

@@ -4,13 +4,14 @@ mod lifecycle;
 
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
-    PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry, PluginMetadataFile,
+    NativeAddonApproval, PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry,
+    PluginMetadataFile,
 };
 use crate::http::{media_blob::MediaBlobStore, network::NetworkProxyManager};
 use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
 use lifecycle::PluginSlot;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +34,7 @@ pub struct SourceRuntimeEntry {
     pub order: i32,
     pub overseas: bool,
     pub allow_loopback_stream: bool,
+    pub has_native_addon: bool,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
     pub profile: Option<Value>,
@@ -46,7 +48,7 @@ pub struct PluginManager {
     meta_path: PathBuf,
     network: Arc<NetworkProxyManager>,
     media_blobs: Arc<MediaBlobStore>,
-    native_addon_approvals: Arc<RwLock<HashSet<String>>>,
+    native_addon_approvals: Arc<RwLock<HashMap<String, NativeAddonApproval>>>,
     meta: RwLock<PluginMetadataFile>,
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
@@ -73,7 +75,7 @@ impl PluginManager {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        let approvals: HashSet<String> = meta.plugins.iter().filter(|p| p.native_addon_approved).map(|p| p.id.clone()).collect();
+        let approvals = Self::initial_native_approvals(&meta);
         Ok(Self {
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
             native_addon_approvals: Arc::new(RwLock::new(approvals)),
@@ -88,7 +90,7 @@ impl PluginManager {
         self.allow_loopback_catalog.store(true, Ordering::Release);
     }
 
-    fn is_allowed_catalog_url(&self, raw_url: &str) -> bool {
+    pub fn is_allowed_catalog_url(&self, raw_url: &str) -> bool {
         if crate::runtime::cookie_jar::is_safe_external_url(raw_url) {
             return true;
         }
@@ -332,7 +334,10 @@ impl PluginManager {
         catalog: Option<(&str, Option<&str>)>,
     ) -> Result<InstalledPluginRecord, String> {
         let sha256 = sha256_hex(zip_bytes);
-        if let Some(exp) = expected_sha256.filter(|s| !s.trim().is_empty()) {
+        if let Some(exp) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+            if !crate::http::discovery::is_valid_sha256_hex(exp) {
+                return Err("插件包 SHA-256 摘要格式无效，已拒绝安装".to_string());
+            }
             if !exp.eq_ignore_ascii_case(&sha256) {
                 return Err(format!("插件包 SHA-256 校验失败：期望 {exp}，实际 {sha256}"));
             }
@@ -361,11 +366,13 @@ impl PluginManager {
         let target_dir = self.plugins_dir.join(&parsed.id);
         write_entries_to_dir(&entries, prefix, &target_dir)?;
 
-        let keep_approved = self.keep_native_approval(&parsed.id, &sha256);
+        let pkg_sha = crate::runtime::native_addon::compute_disk_package_sha256(&target_dir)?;
+        let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&target_dir, &parsed.permissions, &parsed.native_addons).ok().flatten();
+        let approval = self.keep_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(), sha256, directory: target_dir.to_string_lossy().into_owned(),
-            is_dev_folder: false, native_addon_approved: keep_approved,
+            installed_at: now_ms(), sha256: pkg_sha, directory: target_dir.to_string_lossy().into_owned(),
+            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval,
         };
         if let Ok(mut meta) = self.meta.write() {
             meta.plugins.retain(|p| p.id != entry_meta.id);
@@ -386,11 +393,13 @@ impl PluginManager {
         catalog: Option<(&str, Option<&str>)>,
     ) -> Result<InstalledPluginRecord, String> {
         let mut urls = vec![raw_url.trim().to_string()];
-        if let Some(fb) = crate::http::discovery::derive_fallback_download_url(raw_url) {
-            urls.push(fb);
-        }
+        urls.extend(crate::http::discovery::derive_fallback_download_urls(raw_url));
         let mut last_err = String::from("下载插件失败");
-        for target in urls {
+        for (idx, target) in urls.into_iter().enumerate() {
+            if idx > 0 && !expected_sha256.is_some_and(crate::http::discovery::is_valid_sha256_hex) {
+                last_err = "镜像回退要求有效的 64 位 SHA-256 摘要，已拒绝不安全下载".to_string();
+                break;
+            }
             let Ok(parsed) = Url::parse(&target) else {
                 return Err("无效的插件下载地址".to_string());
             };
@@ -400,7 +409,7 @@ impl PluginManager {
             if !self.is_allowed_catalog_url(&target) {
                 return Err("不允许从内网或受限地址下载插件（SSRF 防护）".to_string());
             }
-            match self.network.client_for_url(&target).get(&target).timeout(Duration::from_secs(30)).send().await {
+            match self.network.get_with_proxy_retry(&target, &[], Duration::from_secs(30)).await {
                 Ok(res) if res.status().is_success() => match res.bytes().await {
                     Ok(bytes) => match self.install_checked_zip(&bytes, expected_sha256, catalog).await {
                         Ok(rec) => return Ok(rec),
@@ -424,12 +433,13 @@ impl PluginManager {
         let raw_bytes = fs::read(&manifest_path).map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
         let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 格式无效".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
-        let dir_sha = sha256_hex(&raw_bytes);
-        let keep_approved = self.keep_native_approval(&parsed.id, &dir_sha);
+        let dir_sha = crate::runtime::native_addon::compute_disk_package_sha256(&resolved)?;
+        let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
+        let approval = self.keep_native_approval(&parsed.id, &dir_sha, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
             installed_at: now_ms(), sha256: dir_sha, directory: resolved.to_string_lossy().into_owned(),
-            is_dev_folder, native_addon_approved: keep_approved,
+            is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval,
         };
         if let Ok(mut meta) = self.meta.write() {
             meta.plugins.retain(|p| p.id != entry_meta.id);
@@ -509,36 +519,21 @@ impl PluginManager {
     }
 
     pub async fn fetch_repo_feed(&self, raw_url: &str) -> Result<Value, String> {
-        let parsed = Url::parse(raw_url).map_err(|_| "无效的插件源地址".to_string())?;
+        self.fetch_repo_feed_with_timeout(raw_url, Duration::from_secs(15)).await
+    }
+
+    pub async fn fetch_repo_feed_with_timeout(&self, raw_url: &str, timeout: Duration) -> Result<Value, String> {
+        Url::parse(raw_url).map_err(|_| "无效的插件源地址".to_string())?;
         if !self.is_allowed_catalog_url(raw_url) {
             return Err("不允许拉取内网或受限插件源地址（SSRF 防护）".to_string());
         }
-        let res = self.network.client_for_url(raw_url).get(raw_url).timeout(Duration::from_secs(15)).send().await
+        let res = self.network.get_with_proxy_retry(raw_url, &[], timeout).await
             .map_err(|e| format!("拉取插件源失败: {e}"))?;
         if !res.status().is_success() {
             return Err(format!("拉取插件源失败: HTTP {}", res.status().as_u16()));
         }
         let data: Value = res.json().await.map_err(|e| format!("解析插件源 JSON 失败: {e}"))?;
-        let name = data.get("name").and_then(|v| v.as_str()).unwrap_or_else(|| parsed.host_str().unwrap_or("插件源"));
-        let plugins: Vec<Value> = data
-            .get("plugins")
-            .and_then(|v| v.as_array())
-            .ok_or("插件目录缺少有效的 plugins 列表")?
-            .iter()
-            .cloned()
-            .map(|mut item| {
-                if let Some(obj) = item.as_object_mut() {
-                    if let Some(raw_u) = obj.get("url").or_else(|| obj.get("downloadUrl")).and_then(|v| v.as_str()).map(str::to_string) {
-                        if let Ok(abs) = parsed.join(&raw_u) { obj.insert("url".to_string(), Value::String(abs.to_string())); }
-                    }
-                    if let Some(raw_i) = obj.get("iconUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string) {
-                        if let Ok(abs) = parsed.join(&raw_i) { obj.insert("iconUrl".to_string(), Value::String(abs.to_string())); }
-                    }
-                }
-                item
-            })
-            .collect();
-        Ok(json!({ "name": name, "url": raw_url, "plugins": plugins, "fetchedAt": now_ms() }))
+        crate::http::discovery::validate_catalog_feed(raw_url, data, |u| self.is_allowed_catalog_url(u))
     }
 
     fn unload_plugin(&self, plugin_id: &str) {

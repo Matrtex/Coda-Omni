@@ -2,7 +2,11 @@
 mod chrome;
 mod layout;
 mod paint;
-use super::{active, Choice, Input, ManualOptions, Method, Result};
+mod two_factor;
+use super::{
+    active, Choice, Input, ManualOptions, Method, PasswordAccountMode, Result, SubmitError,
+    SubmitOutcome, TwoFactorState,
+};
 use layout::*;
 pub(crate) use layout::{px, work_area};
 pub(crate) use paint::Canvas;
@@ -53,6 +57,8 @@ struct View {
     tooltip: Cell<HWND>,
     details: HSTRING,
     invalid: Cell<i32>,
+    country_hidden: Cell<bool>,
+    line_h: Cell<i32>,
     font: Cell<HFONT>,
     dpi: Cell<u32>,
     #[cfg(test)]
@@ -128,19 +134,27 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             } else if matches!(code, EN_SETFOCUS | EN_KILLFOCUS) {
                 v.repaint_chrome(h);
                 let _ = InvalidateRect(Some(h), None, false);
-            } else if code == EN_CHANGE && v.invalid.replace(0) != 0 {
-                if let Ok(notice) = GetDlgItem(Some(h), NOTICE) {
-                    set(notice, &v.layout.hint);
+            } else if code == EN_CHANGE {
+                if id == ACCOUNT {
+                    v.sync_country_visibility(h);
                 }
-                v.repaint_chrome(h);
-                let _ = InvalidateRect(Some(h), None, false);
+                if !v.layout.is_blocked() && v.invalid.replace(0) != 0 {
+                    if let Ok(notice) = GetDlgItem(Some(h), NOTICE) {
+                        set(notice, &v.layout.hint);
+                    }
+                    v.repaint_chrome(h);
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
             }
         }
         WM_LBUTTONDOWN => {
             let (x, y) = (l.0 as i16 as i32, (l.0 >> 16) as i16 as i32);
             let off = px(v.inset(), v.dpi.get());
             for c in v.layout.controls.iter().filter(|c| c.edit()) {
-                let [left, top, width, height] = c.area.map(|d| px(d, v.dpi.get()));
+                let Some(area) = v.effective_area(c) else {
+                    continue;
+                };
+                let [left, top, width, height] = area.map(|d| px(d, v.dpi.get()));
                 let (left, top) = (left + off, top + off);
                 if (left..left + width).contains(&x) && (top..top + height).contains(&y) {
                     if let Ok(child) = GetDlgItem(Some(h), c.id) {
@@ -249,13 +263,15 @@ impl Form {
             .iter()
             .filter_map(|m| match m { Method::Account(_, label) => Some(label.clone()), _ => None })
             .collect();
+        let country_hidden = !layout.password_mode.shows_country_code();
         let view = Box::new(View {
             canvas: Canvas::new(light, layout.icon)?, chrome: RefCell::new(None),
             framed: Cell::new(framed), layout, name: name.to_string(),
             identity: identity.to_string(), web_url: manual.web_url.clone(), accounts,
             action: Cell::new(0), hovered: Cell::default(), focus: Cell::default(),
             tooltip: Cell::default(), details: HSTRING::from(format!("{name}\n{identity}")),
-            invalid: Cell::new(0), font: Cell::default(), dpi: Cell::new(dpi),
+            invalid: Cell::new(0), country_hidden: Cell::new(country_hidden),
+            line_h: Cell::new(18), font: Cell::default(), dpi: Cell::new(dpi),
             #[cfg(test)]
             drawn: RefCell::new(Vec::new()),
         });
@@ -282,6 +298,9 @@ impl Form {
             SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
         }
         form.view.resize(hwnd, GetDpiForWindow(hwnd).max(96), work, true)?;
+        if form.view.layout.is_blocked() {
+            form.apply_blocked_ui();
+        }
         Ok(form)
     }
 
@@ -298,25 +317,12 @@ impl Form {
 
     unsafe fn status(&self, message: &str, invalid: i32) {
         self.view.invalid.set(invalid);
-        if invalid != 0 {
+        if invalid != 0 && invalid != NOTICE {
             let _ = SetFocus(Some(self.field(invalid)));
         }
         set(self.field(NOTICE), message);
         self.view.repaint_chrome(self.hwnd);
         let _ = InvalidateRect(Some(self.hwnd), None, false);
-    }
-
-    unsafe fn busy(&self, loading: bool) {
-        for id in [COUNTRY, ACCOUNT, SECRET, SUBMIT, PASTE, SEND, OPEN_WEB] {
-            if let Ok(field) = GetDlgItem(Some(self.hwnd), id) {
-                let _ = EnableWindow(field, !loading);
-            }
-        }
-        set(
-            self.field(CANCEL),
-            if loading { "关闭窗口" } else { "取消" },
-        );
-        self.view.redraw_children(self.hwnd);
     }
 
     unsafe fn key(&self, key: VIRTUAL_KEY) -> Option<i32> {
@@ -396,59 +402,23 @@ impl Form {
         Ok(0)
     }
 
-    unsafe fn input(&self, method: &Method, send_sms: bool) -> Option<Input> {
-        let mut input = Input {
-            method: method.clone(),
-            send_sms,
-            account: if *method == Method::Manual {
-                String::new()
-            } else {
-                text(self.field(ACCOUNT))
-            },
-            secret: if send_sms {
-                String::new()
-            } else {
-                text(self.field(SECRET))
-            },
-            country: if *method == Method::Password {
-                text(self.field(COUNTRY))
-            } else {
-                "86".into()
-            },
-        };
-        if let Err(err) = input.validate() {
-            let id = match method {
-                Method::Sms if super::number(&input.account).is_err() => ACCOUNT,
-                Method::Password if input.account.trim().is_empty() => ACCOUNT,
-                Method::Password
-                    if input.secret.len() <= 65536
-                        && !input.secret.chars().any(char::is_control)
-                        && !input.secret.trim().is_empty() =>
-                {
-                    COUNTRY
-                }
-                _ => SECRET,
-            };
-            self.status(err, id);
-            None
-        } else {
-            Some(input)
-        }
-    }
-
     unsafe fn run(
         &self,
         source_id: &str,
         methods: &[Method],
         active_fn: impl Fn() -> bool,
         send: mpsc::SyncSender<Input>,
-        recv: mpsc::Receiver<Result<()>>,
+        recv: mpsc::Receiver<std::result::Result<SubmitOutcome, SubmitError>>,
     ) -> Result<Choice> {
         let method = methods.first().ok_or(FAILED)?;
-        let start = match method {
-            Method::Account(..) => LIST,
-            Method::Manual => SECRET,
-            _ => ACCOUNT,
+        let start = if self.view.layout.is_blocked() {
+            CANCEL
+        } else {
+            match method {
+                Method::Account(..) => LIST,
+                Method::Manual => SECRET,
+                _ => ACCOUNT,
+            }
         };
         let _guard = active::register(source_id, self.hwnd);
         let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
@@ -460,23 +430,46 @@ impl Form {
         self.view.redraw_children(self.hwnd);
         let mut pending = None::<bool>;
         let mut cooldown = None::<Instant>;
+        let mut two_factor = TwoFactorState::default();
+        let mut last_account = (String::new(), String::new());
         let mut last = None;
         let mut closed = false;
         while active_fn() && IsWindow(Some(self.hwnd)).as_bool() {
             if let Some(sms) = pending {
                 match recv.try_recv() {
-                    Ok(Ok(())) if !sms => return Ok(Choice::Done),
+                    Ok(Ok(SubmitOutcome::Done)) if !sms => return Ok(Choice::Done),
                     Ok(_) if closed => return Err(CLOSED),
                     Ok(reply) => {
-                        self.busy(false);
                         pending = None;
                         match reply {
-                            Ok(()) => {
+                            Ok(SubmitOutcome::Done) => {
+                                self.busy(false, two_factor.is_active());
                                 cooldown = Some(Instant::now());
                                 self.status("验证码已发送，请输入收到的短信验证码。", 0);
                                 let _ = SetFocus(Some(self.field(SECRET)));
                             }
-                            Err(err) => self.status(err, if sms { ACCOUNT } else { SECRET }),
+                            Ok(outcome @ SubmitOutcome::TwoFactorRequired { .. }) => {
+                                let (msg, is_retry) = match &outcome {
+                                    SubmitOutcome::TwoFactorRequired {
+                                        message,
+                                        is_retry_error,
+                                        ..
+                                    } => (message.clone(), *is_retry_error),
+                                    SubmitOutcome::Done => (String::new(), false),
+                                };
+                                two_factor.apply_outcome(&last_account.0, &last_account.1, &outcome);
+                                self.busy(false, two_factor.is_active());
+                                self.apply_two_factor_ui(true, &msg, is_retry);
+                            }
+                            Err(err) => {
+                                let reset = two_factor.apply_error(&err);
+                                self.busy(false, two_factor.is_active());
+                                if reset {
+                                    self.apply_two_factor_ui(false, &err.message, true);
+                                } else {
+                                    self.status(&err.message, if sms { ACCOUNT } else { SECRET });
+                                }
+                            }
                         }
                     }
                     Err(mpsc::TryRecvError::Empty) => (),
@@ -528,9 +521,10 @@ impl Form {
                             _ => Err("请选择可用账号"),
                         };
                     }
-                    if let Some(input) = self.input(method, action == SEND) {
+                    if let Some(input) = self.input(method, action == SEND, &two_factor) {
+                        last_account = (input.account.clone(), input.country.clone());
                         self.clear();
-                        self.busy(true);
+                        self.busy(true, two_factor.is_active());
                         self.status(if input.send_sms { "正在发送验证码…" } else { "正在验证…" }, 0);
                         pending = Some(input.send_sms);
                         send.try_send(input).map_err(|_| FAILED)?;
@@ -553,7 +547,7 @@ pub(crate) fn choose(
     manual: &ManualOptions,
     light: bool,
     active_fn: impl Fn() -> bool,
-    submit: impl Fn(Input) -> Result<()> + Send,
+    submit: impl Fn(Input) -> std::result::Result<SubmitOutcome, SubmitError> + Send,
 ) -> Result<Choice> {
     if !active_fn() {
         return Err(CLOSED);
@@ -586,5 +580,7 @@ pub(crate) fn choose(
     })
 }
 
+#[cfg(test)]
+mod password_ux_tests;
 #[cfg(test)]
 mod tests;

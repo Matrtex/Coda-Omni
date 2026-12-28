@@ -2,6 +2,7 @@
 
 use crate::model::{LyricsState, Model};
 use std::time::{Duration, Instant};
+use unicode_segmentation::UnicodeSegmentation;
 use windows::Win32::{
     Foundation::{POINT, RECT, SIZE},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
@@ -34,6 +35,7 @@ pub(super) const DRAG_CMD: u8 = 6;
 pub(super) const UNLOCK_CMD: u8 = 7;
 pub(super) const TOGGLE_STYLE_CMD: u8 = 8;
 pub(super) const FIT_LEFT_CMD: u8 = 9;
+pub(super) const CONTEXT_MENU_CMD: u8 = 10;
 pub(super) const LOCKED_DWELL_MS: u64 = 400;
 pub(super) const SINGLE_HEIGHT: f32 = 98.;
 pub(super) const DOUBLE_HEIGHT: f32 = 124.;
@@ -459,7 +461,7 @@ pub(super) fn current_line(m: &Model) -> DesktopLine<'_> {
             span: None,
         };
     };
-    // 选行与逐字时间轴与主舞台完全共享 smooth_time()，纯行级 LRC 整行点亮不做虚假匀速扫光。
+    // 选行与逐字时间轴与主舞台共享 smooth_time()；纯行级 LRC 恢复 sung_cursor 平滑进度覆盖。
     let seconds = m.smooth_time() + m.shell.prefs.offset as f64 * 0.5;
     let span = (!m.demo())
         .then(|| m.media.verbatim_span(i, seconds))
@@ -467,7 +469,23 @@ pub(super) fn current_line(m: &Model) -> DesktopLine<'_> {
     let progress = if span.is_some() {
         m.media.word_progress(i, seconds).unwrap_or(1.)
     } else if seconds >= *begin {
-        1.
+        let end = m
+            .media
+            .lyric_end
+            .get(i)
+            .copied()
+            .filter(|&e| e.is_finite() && e > *begin)
+            .unwrap_or_else(|| {
+                m.lines()
+                    .get(i + 1)
+                    .map(|s| s.0)
+                    .filter(|&e| e.is_finite() && e > *begin)
+                    .unwrap_or_else(|| (*begin + 4.2).max(m.duration() as f64))
+            });
+        let count = text.graphemes(true).count().max(1);
+        (crate::motion::sung_cursor(count, (seconds - *begin) as f32, (end - *begin) as f32)
+            / count as f32)
+            .clamp(0., 1.)
     } else {
         0.
     };

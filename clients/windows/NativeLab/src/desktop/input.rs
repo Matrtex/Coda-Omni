@@ -4,7 +4,7 @@ use super::{
     fisheye::geometry::compute_resized_rect,
     layout::{
         anchor_from_rect, button, edge_cursor_id, hover_button, monitor_work_and_dpi,
-        resize_edge_at, DRAG_CMD, TOGGLE_STYLE_CMD,
+        resize_edge_at, CONTEXT_MENU_CMD, DRAG_CMD,
     },
 };
 use std::cell::Cell;
@@ -243,7 +243,7 @@ pub(super) unsafe extern "system" fn procedure(
             state.hover_edge = 0;
             state.tracking = false;
         }
-        WM_RBUTTONUP if !state.locked_mode => state.command = TOGGLE_STYLE_CMD,
+        WM_RBUTTONUP if !state.locked_mode => state.command = CONTEXT_MENU_CMD,
         WM_DPICHANGED | WM_DISPLAYCHANGE => state.display_changed = true,
         WM_CLOSE => state.command = 5,
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),

@@ -7,7 +7,7 @@ use crate::{
     interactions::Kind,
     model::{Action, Model},
     online::Shelf,
-    paint::{rect, rgba, Font::*, Rect},
+    paint::{rect, rgba, workspace_color, Font::*, Rect},
     shell::Cmd,
     view::Scene,
 };
@@ -17,6 +17,37 @@ use windows::{
     Win32::Graphics::Direct2D::{Common::*, *},
 };
 use windows_numerics::{Matrix3x2, Vector2};
+
+/// 歌手 Hero 底部柔和多段缓动（S-curve）垂直融底色标：严格同色相单调融入页面底色，消除浅色厚白带与生硬横切缝。
+pub(super) fn artist_hero_bottom_fade_stops(light: bool) -> [(f32, u32); 9] {
+    let bg = workspace_color(light) & 0x00ff_ffff;
+    let pack = |alpha: u32| (alpha << 24) | bg;
+    if light {
+        [
+            (0.560, pack(0x00)),
+            (0.640, pack(0x0c)),
+            (0.710, pack(0x20)),
+            (0.780, pack(0x42)),
+            (0.840, pack(0x70)),
+            (0.890, pack(0xa6)),
+            (0.940, pack(0xd6)),
+            (0.975, pack(0xf2)),
+            (1.000, pack(0xff)),
+        ]
+    } else {
+        [
+            (0.480, pack(0x00)),
+            (0.580, pack(0x10)),
+            (0.670, pack(0x2a)),
+            (0.750, pack(0x52)),
+            (0.820, pack(0x84)),
+            (0.880, pack(0xb6)),
+            (0.940, pack(0xe0)),
+            (0.975, pack(0xf5)),
+            (1.000, pack(0xff)),
+        ]
+    }
+}
 
 /// 计算歌手 Hero 横幅响应高度，与 WPF ArtistDetailPageView.UpdateResponsiveLayout 一致。
 pub(super) fn artist_hero_height(banner_w: f32) -> f32 {
@@ -141,29 +172,34 @@ impl Scene {
                 self.draw_artist_portrait_layers(bmp, hero_r, banner_w, hero_h)?;
             }
 
-            // 2. 克制电影级两侧径向暗角。
+            // 2. 克制电影级两侧径向暗角与顶部极轻护字微影。
             self.draw_hero_vignette(hero_r, banner_w, hero_h)?;
+            let top_scrim = argb_linear_gradient(
+                &self.p,
+                Vector2 {
+                    X: hero_r.left,
+                    Y: hero_r.top,
+                },
+                Vector2 {
+                    X: hero_r.left,
+                    Y: hero_r.top + hero_h * 0.24,
+                },
+                [
+                    (0.0, if m.light { 0x10000000 } else { 0x180b0b0d }),
+                    (0.55, if m.light { 0x05000000 } else { 0x070b0b0d }),
+                    (1.0, 0x00000000),
+                ],
+            )?;
+            unsafe {
+                self.p.dc.FillRectangle(&hero_r, &top_scrim);
+            }
 
-            // 3. 底部无缝融底遮罩（深浅双色 1:1 复刻 ArtistHeroBottomFadeBrush）。
-            let fade_stops: [(f32, u32); 6] = if m.light {
-                [
-                    (0.00, 0x0c000000),
-                    (0.24, 0x00000000),
-                    (0.58, 0x00000000),
-                    (0.74, 0x48080a10),
-                    (0.91, 0xe2fafafb),
-                    (1.00, 0xfffafafb),
-                ]
-            } else {
-                [
-                    (0.00, 0x140b0b0d),
-                    (0.24, 0x000b0b0d),
-                    (0.58, 0x000b0b0d),
-                    (0.74, 0x580b0b0d),
-                    (0.90, 0xd40b0b0d),
-                    (1.00, 0xff0b0b0d),
-                ]
-            };
+            // 3. 浅色模式下仅在艺名与平台标签背后铺极柔和局部椭圆暗雾，避免整条横幅出现暗白断层。
+            if m.light {
+                self.draw_hero_title_scrim(hero_r, banner_w)?;
+            }
+
+            // 4. 底部多段缓动（eased）无缝融底渐变，平滑融入工作区真实底色（无厚白带/横切缝）。
             let fade_brush = argb_linear_gradient(
                 &self.p,
                 Vector2 {
@@ -174,13 +210,13 @@ impl Scene {
                     X: hero_r.left,
                     Y: hero_r.bottom,
                 },
-                fade_stops,
+                artist_hero_bottom_fade_stops(m.light),
             )?;
             unsafe {
                 self.p.dc.FillRectangle(&hero_r, &fade_brush);
             }
 
-            // 4. 居中底部视觉焦点：40px 艺名、平台微标签与三正圆操作钮。
+            // 5. 居中底部视觉焦点：40px 艺名、平台微标签与三正圆操作钮。
             self.draw_hero_focal_controls(m, item, hero_r, banner_w)?;
             Ok(())
         })();
@@ -350,6 +386,42 @@ impl Scene {
         Ok(())
     }
 
+    fn draw_hero_title_scrim(&self, hero_r: Rect, banner_w: f32) -> Result<()> {
+        let cx = hero_r.left + banner_w * 0.5;
+        let cy = hero_r.bottom - 118.;
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: rgba(0x0a0c12, 0.28),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.55,
+                color: rgba(0x0a0c12, 0.12),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: rgba(0x0a0c12, 0.0),
+            },
+        ];
+        unsafe {
+            let rt: &ID2D1RenderTarget = &self.p.dc;
+            let coll =
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let brush = self.p.dc.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: Vector2 { X: cx, Y: cy },
+                    gradientOriginOffset: Vector2::default(),
+                    radiusX: (banner_w * 0.34).clamp(180., 340.),
+                    radiusY: 66.,
+                },
+                None,
+                &coll,
+            )?;
+            self.p.dc.FillRectangle(&hero_r, &brush);
+        }
+        Ok(())
+    }
+
     fn draw_hero_focal_controls(
         &self,
         m: &mut Model,
@@ -494,5 +566,33 @@ mod tests {
         assert_eq!(wide.bottom, 500.);
         assert_eq!(wide.left, 500.);
         assert_eq!(wide.right, 1500.);
+    }
+
+    #[test]
+    fn hero_bottom_fade_uses_monotone_eased_stops_matching_workspace_color() {
+        for light in [true, false] {
+            let stops = artist_hero_bottom_fade_stops(light);
+            let bg = workspace_color(light) & 0x00ff_ffff;
+            assert_eq!(stops.first().unwrap().1 >> 24, 0x00);
+            assert_eq!(stops.last().unwrap().0, 1.0);
+            assert_eq!(stops.last().unwrap().1, 0xff00_0000 | bg);
+            // 同色相无暗白突变，且位置与透明度严格单调递增。
+            for pair in stops.windows(2) {
+                let (p0, c0) = pair[0];
+                let (p1, c1) = pair[1];
+                assert!(p1 > p0, "停靠点位置应严格递增");
+                assert_eq!(c0 & 0x00ff_ffff, bg, "融底停靠点必须严格复用工作区底色");
+                assert_eq!(c1 & 0x00ff_ffff, bg, "融底停靠点必须严格复用工作区底色");
+                let a0 = (c0 >> 24) as i32;
+                let a1 = (c1 >> 24) as i32;
+                assert!(a1 > a0, "融底透明度应严格单调递增");
+                assert!(a1 - a0 <= 60, "相邻停靠点透明度跳变过大易出横带: {a0}->{a1}");
+            }
+            // 浅色模式按钮中心附近（y=0.89）保持柔和过渡（<72% 不透明），杜绝厚白带。
+            if light {
+                let at_btn = stops.iter().find(|(p, _)| (*p - 0.89).abs() < 0.01).unwrap();
+                assert!((at_btn.1 >> 24) <= 0xb0, "浅色按钮背后不应压成厚白带");
+            }
+        }
     }
 }

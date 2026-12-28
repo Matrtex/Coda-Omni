@@ -31,6 +31,7 @@ export interface BootstrapPayload {
   connectedCount: number;
   availablePlatforms: BootstrapPlatformItem[];
   error?: string;
+  errorCode?: string;
 }
 
 export const bootstrapApi = {

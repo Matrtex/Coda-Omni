@@ -1,26 +1,23 @@
 // 插件通用本地临时音频 Blob 存储与 HTTP Range 206 流式分发模块（平台无关，支持分块写入、配额回收与跨插件隔离）。
 
-use axum::body::Body;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
-use bytes::Bytes;
-use futures_util::stream;
-use serde_json::json;
+#[path = "media_blob_stream.rs"]
+mod stream_resp;
+pub use stream_resp::serve_blob_response;
+
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 pub const CODA_BLOB_SCHEME: &str = "coda-blob://";
-const MAX_SINGLE_BLOB_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_TOTAL_BLOB_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_SINGLE_BLOB_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_TOTAL_BLOB_BYTES: u64 = 1024 * 1024 * 1024;
+const EXTERNAL_STAGING_RESERVE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_STAGING_PER_PLUGIN: usize = 16;
 const STAGING_TTL: Duration = Duration::from_secs(5 * 60);
 const READY_TTL: Duration = Duration::from_secs(30 * 60);
-const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct FinishedBlob {
@@ -35,6 +32,7 @@ struct StagingBlob {
     path: PathBuf,
     mime_type: String,
     size: u64,
+    reserved: u64,
     updated_at: Instant,
 }
 
@@ -55,6 +53,9 @@ struct BlobStoreInner {
 
 pub struct MediaBlobStore {
     root_dir: PathBuf,
+    max_single_bytes: u64,
+    max_total_bytes: u64,
+    staging_ttl: Duration,
     inner: Mutex<BlobStoreInner>,
 }
 
@@ -119,8 +120,35 @@ fn parse_blob_id(url: &str) -> Option<&str> {
     }
 }
 
+/// 校验单个音频 Blob 字节数是否在有效范围内（非空且不超过 512 MiB 上限）。
+pub fn validate_single_blob_size(size: u64) -> Result<(), String> {
+    if size == 0 {
+        return Err("原生扩展未写入有效音频数据".to_string());
+    }
+    if size > MAX_SINGLE_BLOB_BYTES {
+        return Err(format!(
+            "原生扩展输出音频超过上限 ({MAX_SINGLE_BLOB_BYTES} 字节)"
+        ));
+    }
+    Ok(())
+}
+
 impl MediaBlobStore {
     pub fn new(data_dir: &Path) -> Result<Self, String> {
+        Self::with_limits(
+            data_dir,
+            MAX_SINGLE_BLOB_BYTES,
+            MAX_TOTAL_BLOB_BYTES,
+            STAGING_TTL,
+        )
+    }
+
+    pub fn with_limits(
+        data_dir: &Path,
+        max_single_bytes: u64,
+        max_total_bytes: u64,
+        staging_ttl: Duration,
+    ) -> Result<Self, String> {
         let root_dir = data_dir.join("media-blobs");
         if root_dir.exists() {
             let _ = fs::remove_dir_all(&root_dir);
@@ -128,13 +156,26 @@ impl MediaBlobStore {
         fs::create_dir_all(&root_dir).map_err(|e| format!("初始化音频 Blob 目录失败: {e}"))?;
         Ok(Self {
             root_dir,
+            max_single_bytes,
+            max_total_bytes,
+            staging_ttl,
             inner: Mutex::new(BlobStoreInner::default()),
         })
     }
 
-    fn gc_locked(inner: &mut BlobStoreInner, now: Instant) {
+    fn total_bytes_locked(inner: &BlobStoreInner) -> u64 {
+        let ready: u64 = inner.ready.values().map(|b| b.size).sum();
+        let staging: u64 = inner
+            .staging
+            .values()
+            .map(|b| b.size.max(b.reserved))
+            .sum();
+        ready.saturating_add(staging)
+    }
+
+    fn gc_locked(inner: &mut BlobStoreInner, now: Instant, max_total: u64, staging_ttl: Duration) {
         inner.staging.retain(|_, b| {
-            let alive = now.saturating_duration_since(b.updated_at) < STAGING_TTL;
+            let alive = now.saturating_duration_since(b.updated_at) < staging_ttl;
             if !alive {
                 let _ = fs::remove_file(&b.path);
             }
@@ -147,9 +188,8 @@ impl MediaBlobStore {
             }
             alive
         });
-        let mut total: u64 = inner.ready.values().map(|b| b.size).sum::<u64>()
-            + inner.staging.values().map(|b| b.size).sum::<u64>();
-        while total > MAX_TOTAL_BLOB_BYTES {
+        let mut total = Self::total_bytes_locked(inner);
+        while total > max_total {
             let Some(oldest_id) = inner
                 .ready
                 .iter()
@@ -165,25 +205,75 @@ impl MediaBlobStore {
         }
     }
 
+    /// 全局预留并硬限 `staging + ready <= max_total_bytes`：优先回收过期 staging 与 LRU ready，仍超限时立即拒绝。
+    fn ensure_quota_locked(
+        inner: &mut BlobStoreInner,
+        additional: u64,
+        max_total: u64,
+        staging_ttl: Duration,
+        now: Instant,
+    ) -> Result<(), String> {
+        Self::gc_locked(inner, now, max_total, staging_ttl);
+        let mut total = Self::total_bytes_locked(inner);
+        while total.saturating_add(additional) > max_total {
+            let Some(oldest_id) = inner
+                .ready
+                .iter()
+                .min_by_key(|(_, b)| b.last_accessed)
+                .map(|(k, _)| k.clone())
+            else {
+                return Err(format!(
+                    "音频 Blob 总配额已达上限 ({max_total} 字节)，请稍后重试"
+                ));
+            };
+            if let Some(removed) = inner.ready.remove(&oldest_id) {
+                total = total.saturating_sub(removed.size);
+                let _ = fs::remove_file(&removed.path);
+            }
+        }
+        Ok(())
+    }
+
     pub fn create(
         &self,
         plugin_id: &str,
         mime_type: Option<&str>,
         ext: Option<&str>,
     ) -> Result<String, String> {
-        self.create_staging_path(plugin_id, mime_type, ext).map(|(id, _)| id)
+        self.create_staging_with_reserve(plugin_id, mime_type, ext, 1)
+            .map(|(id, _)| id)
     }
 
-    /// 分配待写入临时音频 Blob 句柄与宿主隔离路径（供分块写入或隔离原生扩展直写复用）。
+    /// 分配待写入临时音频 Blob 句柄与宿主隔离路径（供隔离原生扩展直写复用，预留配额并受 1 GiB 全局硬限约束）。
     pub fn create_staging_path(
         &self,
         plugin_id: &str,
         mime_type: Option<&str>,
         ext: Option<&str>,
     ) -> Result<(String, PathBuf), String> {
+        let reserve = EXTERNAL_STAGING_RESERVE_BYTES
+            .min(self.max_single_bytes)
+            .min(self.max_total_bytes)
+            .max(1);
+        self.create_staging_with_reserve(plugin_id, mime_type, ext, reserve)
+    }
+
+    fn create_staging_with_reserve(
+        &self,
+        plugin_id: &str,
+        mime_type: Option<&str>,
+        ext: Option<&str>,
+        reserve_bytes: u64,
+    ) -> Result<(String, PathBuf), String> {
         let now = Instant::now();
         let mut inner = self.inner.lock().map_err(|_| "音频 Blob 锁异常".to_string())?;
-        Self::gc_locked(&mut inner, now);
+        Self::ensure_quota_locked(
+            &mut inner,
+            reserve_bytes,
+            self.max_total_bytes,
+            self.staging_ttl,
+            now,
+        )?;
         let active_for_plugin = inner
             .staging
             .values()
@@ -204,6 +294,7 @@ impl MediaBlobStore {
                 path: path.clone(),
                 mime_type: norm_mime,
                 size: 0,
+                reserved: reserve_bytes,
                 updated_at: now,
             },
         );
@@ -213,28 +304,46 @@ impl MediaBlobStore {
     pub fn append(&self, plugin_id: &str, handle: &str, chunk: &[u8]) -> Result<u64, String> {
         let now = Instant::now();
         let mut inner = self.inner.lock().map_err(|_| "音频 Blob 锁异常".to_string())?;
+        let (next_size, delta, path) = {
+            let entry = inner
+                .staging
+                .get(handle)
+                .ok_or_else(|| "音频 Blob 句柄不存在或已提交".to_string())?;
+            if entry.owner_plugin_id != plugin_id {
+                return Err("无权写入其他插件的音频 Blob".to_string());
+            }
+            let next_size = entry.size.saturating_add(chunk.len() as u64);
+            if next_size > self.max_single_bytes {
+                return Err(format!("单个音频 Blob 超过上限 ({} 字节)", self.max_single_bytes));
+            }
+            let delta = next_size.saturating_sub(entry.size.max(entry.reserved));
+            (next_size, delta, entry.path.clone())
+        };
+        if delta > 0 {
+            Self::ensure_quota_locked(
+                &mut inner,
+                delta,
+                self.max_total_bytes,
+                self.staging_ttl,
+                now,
+            )?;
+        }
         let entry = inner
             .staging
             .get_mut(handle)
-            .ok_or_else(|| "音频 Blob 句柄不存在或已提交".to_string())?;
-        if entry.owner_plugin_id != plugin_id {
-            return Err("无权写入其他插件的音频 Blob".to_string());
-        }
-        let next_size = entry.size.saturating_add(chunk.len() as u64);
-        if next_size > MAX_SINGLE_BLOB_BYTES {
-            return Err(format!("单个音频 Blob 超过上限 ({MAX_SINGLE_BLOB_BYTES} 字节)"));
-        }
+            .ok_or_else(|| "音频 Blob 句柄已过期".to_string())?;
         if !chunk.is_empty() {
             let mut file = OpenOptions::new()
                 .append(true)
-                .open(&entry.path)
+                .open(&path)
                 .map_err(|e| format!("写入音频 Blob 失败: {e}"))?;
             file.write_all(chunk)
                 .map_err(|e| format!("写入音频 Blob 失败: {e}"))?;
         }
         entry.size = next_size;
+        entry.reserved = entry.reserved.max(next_size);
         entry.updated_at = now;
-        Self::gc_locked(&mut inner, now);
+        Self::gc_locked(&mut inner, now, self.max_total_bytes, self.staging_ttl);
         Ok(next_size)
     }
 
@@ -267,7 +376,7 @@ impl MediaBlobStore {
                 expires_at: now + READY_TTL,
             },
         );
-        Self::gc_locked(&mut inner, now);
+        Self::gc_locked(&mut inner, now, self.max_total_bytes, self.staging_ttl);
         Ok(FinishedBlob {
             id: handle.to_string(),
             url: format!("{CODA_BLOB_SCHEME}{handle}"),
@@ -276,7 +385,7 @@ impl MediaBlobStore {
         })
     }
 
-    /// 提交由外部隔离进程直接写入临时路径的音频 Blob，强制校验非空与 64 MiB 单文件上限。
+    /// 提交由外部隔离进程直接写入临时路径的音频 Blob，强制校验非空、单文件上限与 1 GiB 全局配额。
     pub fn finish_external(
         &self,
         plugin_id: &str,
@@ -299,9 +408,19 @@ impl MediaBlobStore {
             let _ = fs::remove_file(&staging.path);
             return Err("原生扩展未写入有效音频数据".to_string());
         }
-        if size > MAX_SINGLE_BLOB_BYTES {
+        if size > self.max_single_bytes {
             let _ = fs::remove_file(&staging.path);
-            return Err(format!("原生扩展输出音频超过上限 ({MAX_SINGLE_BLOB_BYTES} 字节)"));
+            return Err(format!("原生扩展输出音频超过上限 ({} 字节)", self.max_single_bytes));
+        }
+        if let Err(err) = Self::ensure_quota_locked(
+            &mut inner,
+            size,
+            self.max_total_bytes,
+            self.staging_ttl,
+            now,
+        ) {
+            let _ = fs::remove_file(&staging.path);
+            return Err(err);
         }
         let ext = staging
             .path
@@ -324,7 +443,7 @@ impl MediaBlobStore {
                 expires_at: now + READY_TTL,
             },
         );
-        Self::gc_locked(&mut inner, now);
+        Self::gc_locked(&mut inner, now, self.max_total_bytes, self.staging_ttl);
         Ok(FinishedBlob {
             id: handle.to_string(),
             url: format!("{CODA_BLOB_SCHEME}{handle}"),
@@ -395,6 +514,21 @@ impl MediaBlobStore {
             keep
         });
     }
+    #[cfg(test)]
+    pub(super) fn backdate_staging_for_test(&self, handle: &str, age: Duration) -> bool {
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        let Some(entry) = inner.staging.get_mut(handle) else {
+            return false;
+        };
+        if let Some(past) = entry.updated_at.checked_sub(age) {
+            entry.updated_at = past;
+            true
+        } else {
+            false
+        }
+    }
 }
 
 impl Drop for MediaBlobStore {
@@ -410,108 +544,6 @@ impl Drop for MediaBlobStore {
     }
 }
 
-fn parse_byte_range(header: &str, total: u64) -> Option<Result<(u64, u64), ()>> {
-    let spec = header.trim().strip_prefix("bytes=")?;
-    let first = spec.split(',').next()?.trim();
-    let (start_s, end_s) = first.split_once('-')?;
-    if total == 0 {
-        return Some(Err(()));
-    }
-    if start_s.is_empty() {
-        let suffix: u64 = end_s.trim().parse().ok()?;
-        if suffix == 0 {
-            return Some(Err(()));
-        }
-        let start = total.saturating_sub(suffix);
-        return Some(Ok((start, total - 1)));
-    }
-    let start: u64 = start_s.trim().parse().ok()?;
-    if start >= total {
-        return Some(Err(()));
-    }
-    let end = if end_s.trim().is_empty() {
-        total - 1
-    } else {
-        end_s.trim().parse::<u64>().ok()?.min(total - 1)
-    };
-    if end < start {
-        return Some(Err(()));
-    }
-    Some(Ok((start, end)))
-}
-
-fn blob_err(status: StatusCode, code: &str, msg: &str) -> Response {
-    (status, axum::Json(json!({ "code": code, "error": msg, "message": msg }))).into_response()
-}
-
-/// 为已授权票据绑定的本地音频 Blob 提供标准 HTTP HEAD/GET 与 206 Range 断点续传响应。
-pub async fn serve_blob_response(
-    path: &Path,
-    mime_type: &str,
-    req_headers: &HeaderMap,
-    is_head: bool,
-) -> Response {
-    let Ok(meta) = tokio::fs::metadata(path).await else {
-        return blob_err(StatusCode::NOT_FOUND, "blob_missing", "临时音频缓存已过期或不存在");
-    };
-    let total = meta.len();
-    let mut headers = HeaderMap::new();
-    headers.insert("cache-control", HeaderValue::from_static("no-store"));
-    headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
-    if let Ok(hv) = HeaderValue::from_str(mime_type) {
-        headers.insert("content-type", hv);
-    }
-
-    let (status, start, length) = match req_headers.get(reqwest::header::RANGE).and_then(|v| v.to_str().ok()) {
-        Some(raw_range) => match parse_byte_range(raw_range, total) {
-            Some(Ok((s, e))) => {
-                let len = e - s + 1;
-                if let Ok(hv) = HeaderValue::from_str(&format!("bytes {s}-{e}/{total}")) {
-                    headers.insert("content-range", hv);
-                }
-                (StatusCode::PARTIAL_CONTENT, s, len)
-            }
-            Some(Err(())) => {
-                if let Ok(hv) = HeaderValue::from_str(&format!("bytes */{total}")) {
-                    headers.insert("content-range", hv);
-                }
-                let mut resp = Response::new(Body::empty());
-                *resp.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
-                *resp.headers_mut() = headers;
-                return resp;
-            }
-            None => (StatusCode::OK, 0, total),
-        },
-        None => (StatusCode::OK, 0, total),
-    };
-    if let Ok(hv) = HeaderValue::from_str(&length.to_string()) {
-        headers.insert("content-length", hv);
-    }
-    let body = if is_head || length == 0 {
-        Body::empty()
-    } else {
-        let Ok(mut file) = tokio::fs::File::open(path).await else {
-            return blob_err(StatusCode::NOT_FOUND, "blob_missing", "无法打开临时音频缓存");
-        };
-        if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
-            return blob_err(StatusCode::INTERNAL_SERVER_ERROR, "blob_seek_failed", "读取音频偏移失败");
-        }
-        let limited = file.take(length);
-        let byte_stream = stream::unfold(limited, |mut reader| async move {
-            let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
-            match reader.read(&mut buf).await {
-                Ok(0) => None,
-                Ok(n) => {
-                    buf.truncate(n);
-                    Some((Ok::<Bytes, std::io::Error>(Bytes::from(buf)), reader))
-                }
-                Err(e) => Some((Err(e), reader)),
-            }
-        });
-        Body::from_stream(byte_stream)
-    };
-    let mut response = Response::new(body);
-    *response.status_mut() = status;
-    *response.headers_mut() = headers;
-    response
-}
+#[cfg(test)]
+#[path = "media_blob_tests.rs"]
+mod tests;

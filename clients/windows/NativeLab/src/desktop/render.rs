@@ -56,7 +56,7 @@ pub(super) unsafe fn configure_smooth_text(
     }
 }
 
-/// 经典与鱼眼共用的极轻柔和投影（彻底替代生硬四向硬描边，零额外 GPU pass）。
+/// 经典与鱼眼共用的背景杂乱度自适应紧凑柔影（干净壁纸轻柔、杂乱彩色图标环绕托底，零硬描边/锯齿/额外 GPU pass）。
 pub(super) unsafe fn draw_soft_shadow(
     target: &ID2D1RenderTarget,
     glyphs: &IDWriteTextLayout,
@@ -64,15 +64,31 @@ pub(super) unsafe fn draw_soft_shadow(
     on_dark_bg: bool,
     opacity: f32,
     scale: f32,
+    shadow_boost: f32,
 ) -> Result<()> {
     let opts = D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
+    let boost = shadow_boost.clamp(0.0, 1.0);
     if on_dark_bg {
-        let far = target.CreateSolidColorBrush(&color(0xff000000, (0.14 * opacity).clamp(0., 1.)), None)?;
-        let near = target.CreateSolidColorBrush(&color(0xff000000, (0.24 * opacity).clamp(0., 1.)), None)?;
-        target.DrawTextLayout(point(origin.X, origin.Y + 2.2 * scale), glyphs, &far, opts);
+        let halo_a = ((0.06 + 0.11 * boost) * opacity).clamp(0.0, 1.0);
+        let near_a = ((0.20 + 0.18 * boost) * opacity).clamp(0.0, 1.0);
+        let far_a = ((0.12 + 0.12 * boost) * opacity).clamp(0.0, 1.0);
+        let r = (0.85 + 0.20 * boost) * scale;
+        let halo = target.CreateSolidColorBrush(&color(0xff06090f, halo_a), None)?;
+        let near = target.CreateSolidColorBrush(&color(0xff06090f, near_a), None)?;
+        let far = target.CreateSolidColorBrush(&color(0xff06090f, far_a), None)?;
+        for (dx, dy) in [(-r, -r), (r, -r), (-r, r), (r, r)] {
+            target.DrawTextLayout(point(origin.X + dx, origin.Y + dy), glyphs, &halo, opts);
+        }
+        target.DrawTextLayout(point(origin.X, origin.Y + 2.0 * scale), glyphs, &far, opts);
         target.DrawTextLayout(point(origin.X, origin.Y + 1.0 * scale), glyphs, &near, opts);
     } else {
+        let r = 0.85 * scale;
+        let halo = target.CreateSolidColorBrush(&color(0xffffffff, (0.04 * opacity).clamp(0., 1.)), None)?;
         let lift = target.CreateSolidColorBrush(&color(0xffffffff, (0.18 * opacity).clamp(0., 1.)), None)?;
+        for (dx, dy) in [(-r, -r), (r, -r), (-r, r), (r, r)] {
+            target.DrawTextLayout(point(origin.X + dx, origin.Y + dy), glyphs, &halo, opts);
+        }
+        target.DrawTextLayout(point(origin.X, origin.Y + 2.0 * scale), glyphs, &halo, opts);
         target.DrawTextLayout(point(origin.X, origin.Y + 1.0 * scale), glyphs, &lift, opts);
     }
     Ok(())
@@ -376,13 +392,13 @@ impl Canvas {
         &self,
         from: Vector2,
         to: Vector2,
-        stops: &[(f32, u32)],
+        stops: &[(f32, u32, f32)],
     ) -> Result<ID2D1LinearGradientBrush> {
         let list: Vec<_> = stops
             .iter()
-            .map(|&(pos, argb)| D2D1_GRADIENT_STOP {
+            .map(|&(pos, argb, alpha)| D2D1_GRADIENT_STOP {
                 position: pos.clamp(0., 1.),
-                color: color(argb, 1.),
+                color: color(argb, alpha),
             })
             .collect();
         unsafe {
@@ -441,6 +457,7 @@ impl Canvas {
                     self.ink[0].is_on_dark_bg(),
                     1.0,
                     self.font_scale.clamp(0.85, 1.4),
+                    self.ink[0].shadow_boost_norm(),
                 )?;
             }
             if !self.translation.text.is_empty() {
@@ -452,10 +469,14 @@ impl Canvas {
                     &self.translation.glyphs,
                     origin,
                     self.ink[1].is_on_dark_bg(),
-                    0.85,
+                    0.88,
                     (self.font_scale * 0.85).clamp(0.75, 1.2),
+                    self.ink[1].shadow_boost_norm(),
                 )?;
-                let fill = t.CreateSolidColorBrush(&color(self.ink[1].sub, 1.), None)?;
+                let fill = t.CreateSolidColorBrush(
+                    &color(self.ink[1].sub, self.ink[1].sub_opacity()),
+                    None,
+                )?;
                 t.DrawTextLayout(
                     origin,
                     &self.translation.glyphs,
@@ -493,9 +514,10 @@ impl Canvas {
         let t = &self.target;
         let opts = D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
         unsafe {
-            // 原文始终单次绘制（未唱纯灰 / 已唱纯白或深炭灰 / 逐字单通道渐变），彻底杜绝叠绘半透明边缘发毛。
+            // 原文始终单次绘制（未唱亮白 / 已唱预设主色 / 逐字单通道渐变），彻底杜绝叠绘半透明边缘发毛。
+            let pending_a = ink.pending_opacity();
             if p <= 0. {
-                t.DrawTextLayout(at, &self.primary.glyphs, &self.solid(ink.pending, 1.)?, opts);
+                t.DrawTextLayout(at, &self.primary.glyphs, &self.solid(ink.pending, pending_a)?, opts);
             } else if p >= 1. {
                 t.DrawTextLayout(at, &self.primary.glyphs, &self.solid(ink.sung, 1.)?, opts);
             } else {
@@ -506,10 +528,10 @@ impl Canvas {
                     point(x - 19., at.Y),
                     point(split_x, at.Y),
                     &[
-                        (0., ink.sung),
-                        (0.58, ink.glow),
-                        (0.88, ink.tip),
-                        (1., ink.pending),
+                        (0., ink.sung, 1.),
+                        (0.58, ink.glow, 1.),
+                        (0.88, ink.tip, 1.),
+                        (1., ink.pending, pending_a),
                     ],
                 )?;
                 let left_clip = D2D_RECT_F {
@@ -529,7 +551,7 @@ impl Canvas {
                 t.PopAxisAlignedClip();
                 if split_x < self.width {
                     t.PushAxisAlignedClip(&right_clip, D2D1_ANTIALIAS_MODE_ALIASED);
-                    t.DrawTextLayout(at, &self.primary.glyphs, &self.solid(ink.pending, 1.)?, opts);
+                    t.DrawTextLayout(at, &self.primary.glyphs, &self.solid(ink.pending, pending_a)?, opts);
                     t.PopAxisAlignedClip();
                 }
             }

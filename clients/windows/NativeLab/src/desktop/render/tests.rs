@@ -126,9 +126,13 @@ fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result
                     .chunks_exact(4)
                     .zip(initial.chunks_exact(4))
                     .enumerate()
-                    .filter(|(_, (now, base))| if mode == "white" {
-                        base[2].saturating_sub(now[2]) > 24
-                    } else { now[0].saturating_sub(base[0]) > 24 })
+                    .filter(|(_, (now, base))| {
+                        now[0]
+                            .abs_diff(base[0])
+                            .max(now[1].abs_diff(base[1]))
+                            .max(now[2].abs_diff(base[2]))
+                            > 24
+                    })
                     .map(|(i, _)| i % c.size.cx as usize)
                     .max()
                     .unwrap();

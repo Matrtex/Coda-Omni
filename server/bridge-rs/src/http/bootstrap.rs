@@ -1,8 +1,8 @@
 // 去中心化社区插件自动发现与自定义源引导路由：默认零配置按 topic:coda-omni-plugin 自动发现并短时缓存，支持按需下载与免责确认。
 
 use super::discovery::{
-    discover_community_catalog, is_newer_semver, normalize_hub_or_deeplink_url,
-    COMMUNITY_PLUGIN_TOPIC, DISCOVERY_CACHE_TTL_MS,
+    derive_fallback_download_urls, discover_community_catalog, is_newer_semver,
+    normalize_hub_or_deeplink_url, COMMUNITY_PLUGIN_TOPIC, DISCOVERY_CACHE_TTL_MS,
 };
 use super::{auth, err_resp, ok, BridgeState};
 use crate::domain::models::{now_ms, PluginEnableMode};
@@ -107,6 +107,34 @@ fn save_cached_feed(data_dir: &Path, feed: &Value) {
     }
 }
 
+const LOCAL_REPO_BLOCKED_MSG: &str =
+    "当前插件源指向本地或内网地址并被安全规则拦截，请在高级选项留空重置为默认社区源";
+
+async fn fetch_custom_feed_with_fallback(st: &BridgeState, raw_url: &str) -> Result<Value, String> {
+    if !st.plugin_manager.is_allowed_catalog_url(raw_url) {
+        return Err(LOCAL_REPO_BLOCKED_MSG.to_string());
+    }
+    match st.plugin_manager.fetch_repo_feed(raw_url).await {
+        Ok(feed) => Ok(feed),
+        Err(primary_err) => {
+            for mirror in derive_fallback_download_urls(raw_url) {
+                if let Ok(mut feed) = st
+                    .plugin_manager
+                    .fetch_repo_feed_with_timeout(&mirror, std::time::Duration::from_secs(10))
+                    .await
+                {
+                    if let Some(obj) = feed.as_object_mut() {
+                        obj.insert("url".to_string(), Value::String(raw_url.to_string()));
+                        obj.insert("mirrorUrl".to_string(), Value::String(mirror));
+                    }
+                    return Ok(feed);
+                }
+            }
+            Err(primary_err)
+        }
+    }
+}
+
 async fn resolve_effective_feed(
     st: &BridgeState,
     custom_url: Option<&str>,
@@ -121,7 +149,7 @@ async fn resolve_effective_feed(
                 }
             }
         }
-        match st.plugin_manager.fetch_repo_feed(url).await {
+        match fetch_custom_feed_with_fallback(st, url).await {
             Ok(mut feed) => {
                 if let Some(obj) = feed.as_object_mut() {
                     obj.insert("discoveryMode".to_string(), Value::String("custom".to_string()));
@@ -195,6 +223,8 @@ fn sync_installed_orders_from_feed(st: &BridgeState, feed: &Value) {
     }
 }
 
+pub(crate) use super::catalog_variants::select_catalog_package;
+
 fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Vec<Value> {
     if !stale {
         sync_installed_orders_from_feed(st, feed);
@@ -227,20 +257,19 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
         .cloned()
         .unwrap_or_default();
 
+    let feed_url = feed.get("url").and_then(Value::as_str);
+    let targets = crate::runtime::native_addon::current_target_candidates();
     let mut sorted: Vec<Value> = raw_list
         .into_iter()
         .filter_map(|mut item| {
+            let base_url = item
+                .get("catalogUrl")
+                .and_then(Value::as_str)
+                .or(feed_url);
+            let (dl_url, variant_sha, variant_size, matched_variant) =
+                select_catalog_package(&item, targets, base_url)?;
             let obj = item.as_object_mut()?;
             let id = obj.get("id").and_then(|v| v.as_str())?.to_string();
-            let dl_url = obj
-                .get("url")
-                .or_else(|| obj.get("downloadUrl"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if dl_url.is_empty() {
-                return None;
-            }
             let remote_ver = obj
                 .get("version")
                 .and_then(|v| v.as_str())
@@ -255,6 +284,14 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
                 .map(|iv| is_newer_semver(&remote_ver, iv))
                 .unwrap_or(false);
             obj.insert("url".to_string(), Value::String(dl_url));
+            if matched_variant {
+                if let Some(sha) = variant_sha {
+                    obj.insert("sha256".to_string(), Value::String(sha));
+                }
+                if let Some(sz) = variant_size {
+                    obj.insert("sizeBytes".to_string(), Value::from(sz));
+                }
+            }
             obj.insert("installed".to_string(), Value::Bool(installed));
             obj.insert("enabled".to_string(), Value::Bool(enabled));
             obj.insert("updateAvailable".to_string(), Value::Bool(update_available));
@@ -313,18 +350,33 @@ pub(crate) async fn get_bootstrap(
                 "availablePlatforms": platforms,
             }))
         }
-        Err(err) => ok(json!({
-            "configured": custom_url.is_some(),
-            "stale": false,
-            "discoveryMode": if custom_url.is_some() { "custom" } else { "community" },
-            "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
-            "repoUrl": custom_url,
-            "catalogName": "社区扩展目录",
-            "disclaimerAccepted": cfg.disclaimer_accepted,
-            "connectedCount": sources.len(),
-            "availablePlatforms": [],
-            "error": err,
-        })),
+        Err(err) => {
+            let error_code = if custom_url
+                .as_deref()
+                .is_some_and(|u| !st.plugin_manager.is_allowed_catalog_url(u))
+                || err.contains("SSRF")
+                || err.contains("内网")
+            {
+                "local_repo_blocked"
+            } else if custom_url.is_some() {
+                "custom_repo_failed"
+            } else {
+                "discovery_failed"
+            };
+            ok(json!({
+                "configured": custom_url.is_some(),
+                "stale": false,
+                "discoveryMode": if custom_url.is_some() { "custom" } else { "community" },
+                "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
+                "repoUrl": custom_url,
+                "catalogName": "社区扩展目录",
+                "disclaimerAccepted": cfg.disclaimer_accepted,
+                "connectedCount": sources.len(),
+                "availablePlatforms": [],
+                "error": err,
+                "errorCode": error_code,
+            }))
+        }
     }
 }
 
@@ -381,7 +433,7 @@ pub(crate) async fn set_bootstrap_config(
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
 
-    let mut feed = match st.plugin_manager.fetch_repo_feed(&url).await {
+    let mut feed = match fetch_custom_feed_with_fallback(&st, &url).await {
         Ok(f) => f,
         Err(e) => return err_resp(StatusCode::BAD_GATEWAY, e),
     };

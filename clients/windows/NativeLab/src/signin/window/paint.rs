@@ -346,7 +346,9 @@ impl View {
         }
         fill_sq(shift(24., 83., 392., 1.), 0., fg, 0.09)?;
         for field in self.layout.controls.iter().filter(|f| f.edit()) {
-            let [x, y, w, h] = field.area.map(|p| p as f32);
+            let Some([x, y, w, h]) = self.effective_area(field).map(|a| a.map(|p| p as f32)) else {
+                continue;
+            };
             let r = shift(x, y, w, h);
             fill_sq(r, 12., c.field, 1.)?;
             let (color, alpha, stroke) = if self.invalid.get() == field.id {

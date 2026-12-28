@@ -86,10 +86,13 @@ async fn finalize_login_session(
     (profile, membership)
 }
 
+#[path = "auth_direct.rs"]
+mod direct;
 #[path = "restore.rs"]
 mod restore;
 #[path = "web_grant.rs"]
 mod web_grant;
+pub(crate) use direct::PasswordLoginBody;
 pub use restore::restore_saved_sessions;
 pub(super) use restore::restore_package;
 
@@ -163,6 +166,10 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         "qr": inspect.get("qr").and_then(|v| v.as_bool()).unwrap_or(false),
         "sms": inspect.get("sms").and_then(|v| v.as_bool()).unwrap_or(false),
         "password": inspect.get("password").and_then(|v| v.as_bool()).unwrap_or(false),
+        "twoStep": inspect.get("twoStep").and_then(|v| v.as_bool()).unwrap_or(false),
+        "passwordAccountKind": inspect.get("passwordAccountKind").cloned().unwrap_or(Value::Null),
+        "requiresCountryCode": inspect.get("requiresCountryCode").cloned().unwrap_or(Value::Null),
+        "passwordRequiresNativeAddon": inspect.get("passwordRequiresNativeAddon").and_then(|v| v.as_bool()).unwrap_or(false),
         "localQuick": inspect.get("localQuick").and_then(|v| v.as_bool()).unwrap_or(false),
         "cookie": inspect.get("cookie").and_then(|v| v.as_bool()).unwrap_or(false),
         "webLogin": inspect.get("webLogin").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -372,15 +379,7 @@ pub(crate) async fn sms_login(
         Ok(v) => v,
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
-    finish_direct_auth_resp(&st, &id, &raw).await
-}
-
-#[derive(Deserialize)]
-pub(crate) struct PasswordLoginBody {
-    phone: String,
-    password: String,
-    #[serde(rename = "countryCode")]
-    country_code: Option<String>,
+    direct::finish_direct_auth_resp(&st, &id, &raw).await
 }
 
 pub(crate) async fn password_login(
@@ -388,20 +387,7 @@ pub(crate) async fn password_login(
     Path(id): Path<String>,
     Json(body): Json<PasswordLoginBody>,
 ) -> Response {
-    let payload = json!({
-        "phone": body.phone.trim(),
-        "password": body.password,
-        "countryCode": body.country_code.unwrap_or_else(|| "86".to_string()),
-    });
-    let raw = match st
-        .plugin_manager
-        .invoke_capability(&id, "auth@1", "passwordLogin", &[payload])
-        .await
-    {
-        Ok(v) => v,
-        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
-    };
-    finish_direct_auth_resp(&st, &id, &raw).await
+    direct::handle_password_login(&st, &id, body).await
 }
 
 pub(crate) async fn get_local_accounts(
@@ -442,24 +428,7 @@ pub(crate) async fn local_quick_login(
         Ok(v) => v,
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
-    finish_direct_auth_resp(&st, &id, &raw).await
-}
-
-async fn finish_direct_auth_resp(st: &BridgeState, id: &str, raw: &Value) -> Response {
-    let creds = raw
-        .get("credentials")
-        .map(extract_string_map)
-        .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| extract_string_map(raw));
-    let nickname = raw.get("nickname").and_then(|v| v.as_str()).map(|s| s.to_string());
-    let avatar = raw.get("avatarUrl").and_then(|v| v.as_str()).map(|s| s.to_string());
-    let (profile, membership) = finalize_login_session(st, id, creds, nickname, avatar).await;
-    ok(json!({
-        "ok": true,
-        "loggedIn": true,
-        "profile": profile,
-        "membership": membership,
-    }))
+    direct::finish_direct_auth_resp(&st, &id, &raw).await
 }
 
 #[derive(Deserialize)]

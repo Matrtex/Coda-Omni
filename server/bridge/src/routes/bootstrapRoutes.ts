@@ -5,13 +5,59 @@ import path from 'node:path';
 import type http from 'node:http';
 import { URL } from 'node:url';
 import { isNewerSemver } from '../installer/pluginVersion.js';
-import type { PluginHostManager } from '../runtime/pluginHost.js';
+import { isValidSha256Hex, type PluginHostManager } from '../runtime/pluginHost.js';
 import { type NodeAuthSessionStore, restoreNodeSavedSessions } from './authRoutes.js';
 
 const COMMUNITY_PLUGIN_TOPIC = 'coda-omni-plugin';
 const COMMUNITY_DISCOVERY_API =
   'https://api.github.com/search/repositories?q=topic:coda-omni-plugin&sort=stars&order=desc&per_page=10';
+const JSDELIVR_MIRROR_HOSTS = ['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net'] as const;
+const DISCOVERED_REPOS_FILE = 'discovered-repos.json';
 const CACHE_TTL_MS = 10 * 60 * 1000;
+
+interface DiscoveredRepo {
+  fullName: string;
+  branch: string;
+}
+
+function readPersistedRepos(dataDir: string): DiscoveredRepo[] {
+  const filePath = path.join(dataDir, DISCOVERED_REPOS_FILE);
+  try {
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as DiscoveredRepo[];
+      if (Array.isArray(parsed)) {
+        const valid = parsed
+          .filter((r) => r && typeof r.fullName === 'string' && r.fullName.includes('/'))
+          .map((r) => ({ fullName: r.fullName.trim(), branch: (r.branch || 'main').trim() || 'main' }))
+          .slice(0, 6);
+        if (valid.length > 0) return valid;
+      }
+    }
+  } catch {
+    // 忽略损坏的仓库缓存
+  }
+  const cached = readCache(dataDir, 'community');
+  if (!cached) return [];
+  const seen = new Set<string>();
+  const out: DiscoveredRepo[] = [];
+  for (const item of cached.plugins) {
+    const repo = typeof item.sourceRepo === 'string' ? item.sourceRepo.trim() : '';
+    if (repo && repo.includes('/') && !seen.has(repo)) {
+      seen.add(repo);
+      out.push({ fullName: repo, branch: 'main' });
+    }
+  }
+  return out.slice(0, 6);
+}
+
+function savePersistedRepos(dataDir: string, repos: DiscoveredRepo[]): void {
+  if (repos.length === 0) return;
+  try {
+    fs.writeFileSync(path.join(dataDir, DISCOVERED_REPOS_FILE), JSON.stringify(repos, null, 2), 'utf-8');
+  } catch {
+    // 忽略写入失败
+  }
+}
 
 async function resolveBranchHeadSha(fullName: string, branch: string): Promise<string | null> {
   try {
@@ -113,40 +159,52 @@ function saveCache(dataDir: string, feed: CachedFeed): void {
   fs.writeFileSync(path.join(dataDir, 'bootstrap-cache.json'), JSON.stringify(feed, null, 2), 'utf-8');
 }
 
-async function discoverCommunityFeed(pluginManager: PluginHostManager): Promise<CachedFeed> {
+async function discoverCommunityFeed(dataDir: string, pluginManager: PluginHostManager): Promise<CachedFeed> {
   const apiUrl = process.env.CODA_DISCOVERY_API_URL?.trim() || COMMUNITY_DISCOVERY_API;
-  const res = await fetch(apiUrl, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'Coda-Omni-Extension-Discovery/1.0',
-    },
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!res.ok) throw new Error(`社区扩展发现接口响应异常: HTTP ${res.status}`);
-  const payload = (await res.json()) as {
-    items?: Array<{ full_name?: string; default_branch?: string; archived?: boolean; disabled?: boolean }>;
-  };
-  const repos = (payload.items ?? [])
-    .filter((r) => !r.archived && !r.disabled && r.full_name && r.full_name.includes('/'))
-    .slice(0, 6);
+  let repos: DiscoveredRepo[] = [];
+  let githubApiOk = false;
+  let discoveryErr: Error | null = null;
+  try {
+    const res = await fetch(apiUrl, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Coda-Omni-Extension-Discovery/1.0',
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`社区扩展发现接口响应异常: HTTP ${res.status}`);
+    const payload = (await res.json()) as {
+      items?: Array<{ full_name?: string; default_branch?: string; archived?: boolean; disabled?: boolean }>;
+    };
+    repos = (payload.items ?? [])
+      .filter((r) => !r.archived && !r.disabled && r.full_name && r.full_name.includes('/'))
+      .slice(0, 6)
+      .map((r) => ({ fullName: r.full_name!.trim(), branch: (r.default_branch || 'main').trim() || 'main' }));
+    savePersistedRepos(dataDir, repos);
+    githubApiOk = true;
+  } catch (err) {
+    discoveryErr = err instanceof Error ? err : new Error(String(err));
+    repos = readPersistedRepos(dataDir);
+    if (repos.length === 0) throw discoveryErr;
+  }
 
   const seenIds = new Set<string>();
   const merged: Array<Record<string, unknown>> = [];
   let catalogName = '社区扩展目录';
 
   for (const repo of repos) {
-    const fullName = repo.full_name!.trim();
-    const branch = (repo.default_branch || 'main').trim();
-    const headSha = await resolveBranchHeadSha(fullName, branch);
+    const { fullName, branch } = repo;
+    const headSha = githubApiOk ? await resolveBranchHeadSha(fullName, branch) : null;
     const candidates = [
       ...(headSha
         ? [
-            `https://cdn.jsdelivr.net/gh/${fullName}@${headSha}/dist/catalog.json`,
+            ...JSDELIVR_MIRROR_HOSTS.map((h) => `https://${h}/gh/${fullName}@${headSha}/dist/catalog.json`),
             `https://raw.githubusercontent.com/${fullName}/${headSha}/dist/catalog.json`,
           ]
         : []),
-      `https://cdn.jsdelivr.net/gh/${fullName}@${branch}/dist/catalog.json`,
+      ...JSDELIVR_MIRROR_HOSTS.map((h) => `https://${h}/gh/${fullName}@${branch}/dist/catalog.json`),
       `https://cdn.jsdelivr.net/gh/${fullName}@${branch}/catalog.json`,
+      `https://fastly.jsdelivr.net/gh/${fullName}@${branch}/catalog.json`,
       `https://raw.githubusercontent.com/${fullName}/${branch}/dist/catalog.json`,
       `https://raw.githubusercontent.com/${fullName}/${branch}/catalog.json`,
     ];
@@ -167,6 +225,10 @@ async function discoverCommunityFeed(pluginManager: PluginHostManager): Promise<
         // 尝试下一个候选通道
       }
     }
+  }
+
+  if (!githubApiOk && merged.length === 0) {
+    throw discoveryErr ?? new Error('社区扩展发现与镜像目录均暂不可达');
   }
 
   merged.sort((a, b) => Number(a.order ?? 100) - Number(b.order ?? 100) || String(a.id).localeCompare(String(b.id)));
@@ -207,7 +269,7 @@ async function resolveEffectiveFeed(
     if (cached && isCacheFresh(cached)) return { mode: 'community', feed: cached, stale: false };
   }
   try {
-    const feed = await discoverCommunityFeed(pluginManager);
+    const feed = await discoverCommunityFeed(dataDir, pluginManager);
     if (feed.plugins.length > 0) {
       saveCache(dataDir, feed);
       return { mode: 'community', feed, stale: false };
@@ -288,6 +350,9 @@ export async function tryHandleBootstrapRoutes(
         availablePlatforms: enrichPlatforms(pluginManager, feed.plugins, stale),
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const localBlocked = Boolean(repoUrl && !pluginManager.isAllowedCatalogUrl(repoUrl)) || /SSRF|内网/.test(msg);
+      const errorCode = localBlocked ? 'local_repo_blocked' : repoUrl ? 'custom_repo_failed' : 'discovery_failed';
       sendJson(res, 200, {
         configured: Boolean(repoUrl),
         stale: false,
@@ -298,7 +363,10 @@ export async function tryHandleBootstrapRoutes(
         disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
         connectedCount,
         availablePlatforms: [],
-        error: err instanceof Error ? err.message : String(err),
+        error: localBlocked
+          ? '当前插件源指向本地或内网地址并被安全规则拦截，请在高级选项留空重置为默认社区源'
+          : msg,
+        errorCode,
       });
     }
     return true;
@@ -391,6 +459,10 @@ export async function tryHandleBootstrapRoutes(
       const version = typeof item.version === 'string' ? item.version : undefined;
       if (version && item.installedVersion && isNewerSemver(String(item.installedVersion), version)) {
         failed.push({ id, error: '目录版本低于已安装版本，已保留本机插件' });
+        continue;
+      }
+      if (!isValidSha256Hex(item.sha256)) {
+        failed.push({ id, error: '插件目录条目缺少有效的 64 位 SHA-256 摘要，已拒绝安装' });
         continue;
       }
       try {
