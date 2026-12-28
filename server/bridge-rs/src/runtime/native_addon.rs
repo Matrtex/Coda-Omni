@@ -87,29 +87,21 @@ fn clean_display_path(path: &Path) -> String {
     raw.into_owned()
 }
 
-fn find_declared_target(state: &SandboxState) -> Option<(&'static str, &crate::domain::models::NativeAddonDecl)> {
+fn find_declared_target_in<'a>(
+    native_addons: &'a std::collections::HashMap<String, crate::domain::models::NativeAddonDecl>,
+) -> Option<(&'static str, &'a crate::domain::models::NativeAddonDecl)> {
     for &key in current_target_candidates() {
-        if let Some(decl) = state.native_addons.get(key) {
+        if let Some(decl) = native_addons.get(key) {
             return Some((key, decl));
         }
     }
     None
 }
 
-/// 严格校验权限声明、用户显式授权、目录边界、禁止符号链接逃逸及实时 SHA-256 摘要。
-fn resolve_and_verify_addon(state: &SandboxState) -> Result<(String, PathBuf), (&'static str, String)> {
-    if !state.permissions.contains("native-addon") {
-        return Err(("permission-denied", "插件未声明 native-addon 权限".to_string()));
-    }
-    let Some((target_key, decl)) = find_declared_target(state) else {
-        return Err(("native-unsupported", "当前系统架构未声明匹配的原生扩展模块".to_string()));
-    };
-    if !state.is_native_addon_approved() {
-        return Err((
-            "native-not-approved",
-            "插件原生扩展尚未获得用户授权，请先在插件管理中启用授权".to_string(),
-        ));
-    }
+fn verify_addon_file_and_hash(
+    plugin_dir: &Path,
+    decl: &crate::domain::models::NativeAddonDecl,
+) -> Result<(PathBuf, String), (&'static str, String)> {
     let rel = decl.path.trim().replace('\\', "/");
     if rel.is_empty() || rel.starts_with('/') || rel.contains("..") || rel.contains(':') || rel.contains('\0') {
         return Err(("permission-denied", format!("非法原生扩展路径: {}", decl.path)));
@@ -120,9 +112,9 @@ fn resolve_and_verify_addon(state: &SandboxState) -> Result<(String, PathBuf), (
             format!("原生扩展文件后缀与当前系统不匹配（需要 {}）", expected_addon_ext()),
         ));
     }
-    let canon_root = fs::canonicalize(&state.directory)
+    let canon_root = fs::canonicalize(plugin_dir)
         .map_err(|e| ("io-error", format!("插件目录不可访问: {e}")))?;
-    let candidate = state.directory.join(&rel);
+    let candidate = plugin_dir.join(&rel);
     let sym_meta = fs::symlink_metadata(&candidate)
         .map_err(|_| ("not-found", format!("原生扩展文件不存在: {rel}")))?;
     if sym_meta.file_type().is_symlink() {
@@ -146,6 +138,47 @@ fn resolve_and_verify_addon(state: &SandboxState) -> Result<(String, PathBuf), (
         return Err((
             "integrity-error",
             format!("原生扩展 SHA-256 校验失败：期望 {}，实际 {actual_sha}", decl.sha256),
+        ));
+    }
+    Ok((canon_addon, actual_sha))
+}
+
+/// 实算并校验当前平台原生动态库二进制的 SHA-256，供安装、重启加载与授权绑定原子核验使用。
+pub fn compute_verified_addon_sha256(
+    plugin_dir: &Path,
+    permissions: &[String],
+    native_addons: &std::collections::HashMap<String, crate::domain::models::NativeAddonDecl>,
+) -> Result<Option<String>, String> {
+    if !permissions.iter().any(|p| p == "native-addon") {
+        return Ok(None);
+    }
+    let Some((_, decl)) = find_declared_target_in(native_addons) else {
+        return Ok(None);
+    };
+    verify_addon_file_and_hash(plugin_dir, decl)
+        .map(|(_, sha)| Some(sha))
+        .map_err(|(_, msg)| msg)
+}
+
+/// 严格校验权限声明、目录边界、禁止符号链接逃逸、实时 SHA-256 摘要及三元组授权绑定。
+fn resolve_and_verify_addon(state: &SandboxState) -> Result<(String, PathBuf), (&'static str, String)> {
+    if !state.permissions.contains("native-addon") {
+        return Err(("permission-denied", "插件未声明 native-addon 权限".to_string()));
+    }
+    let Some((target_key, decl)) = find_declared_target_in(&state.native_addons) else {
+        return Err(("native-unsupported", "当前系统架构未声明匹配的原生扩展模块".to_string()));
+    };
+    if !state.is_native_addon_approved_for(&decl.sha256) {
+        return Err((
+            "native-not-approved",
+            "插件原生扩展尚未获得用户授权，请先在插件管理中启用授权".to_string(),
+        ));
+    }
+    let (canon_addon, actual_sha) = verify_addon_file_and_hash(&state.directory, decl)?;
+    if !state.is_native_addon_approved_for(&actual_sha) {
+        return Err((
+            "native-not-approved",
+            "插件原生扩展摘要与已授权记录不匹配，请重新授权".to_string(),
         ));
     }
     Ok((target_key.to_string(), canon_addon))
@@ -332,9 +365,11 @@ fn validate_method_name(method: &str) -> Result<&str, (&'static str, String)> {
 
 /// 查询当前插件可用且已授权的原生扩展信息；未声明、未授权或当前架构无二进制时返回 null。
 pub async fn handle_native_info(state: Arc<SandboxState>) -> Result<Value, (&'static str, String)> {
+    let Some((_, decl)) = find_declared_target_in(&state.native_addons) else {
+        return Ok(Value::Null);
+    };
     if !state.permissions.contains("native-addon")
-        || !state.is_native_addon_approved()
-        || find_declared_target(&state).is_none()
+        || !state.is_native_addon_approved_for(&decl.sha256)
     {
         return Ok(Value::Null);
     }

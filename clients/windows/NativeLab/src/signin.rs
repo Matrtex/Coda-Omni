@@ -36,6 +36,10 @@ pub(crate) enum Choice {
     Done,
 }
 
+pub(crate) const TWO_FACTOR_CODE_LABEL: &str = "双重认证验证码（4 至 8 位）";
+pub(crate) const TWO_FACTOR_DEFAULT_PROMPT: &str = "请输入 4 至 8 位数字验证码完成登录。";
+pub(crate) const TWO_FACTOR_CODE_ERR: &str = "请输入 4 至 8 位数字验证码";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SubmitOutcome {
     Done,
@@ -211,7 +215,7 @@ impl Input {
             Method::Password if !self.pending_token.trim().is_empty() => {
                 let code = self.secret.trim();
                 if !(4..=8).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err("请输入 4 至 8 位数字验证码");
+                    return Err(TWO_FACTOR_CODE_ERR);
                 }
                 self.secret = code.to_owned();
                 let country = self.country.trim().trim_start_matches('+');
@@ -374,28 +378,42 @@ mod tests {
         assert!(entered && tf.is_active());
         assert_eq!(tf.pending_token.as_deref(), Some("tok-123"));
 
-        let mut otp_bad = Input {
-            method: Method::Password,
-            send_sms: false,
-            account: tf.account.clone(),
-            secret: "abc".into(),
-            country: tf.country.clone(),
-            pending_token: tf.pending_token.clone().unwrap(),
-        };
-        assert!(otp_bad.validate().is_err());
+        for bad in ["", "123", "123456789", "12ab56"] {
+            let mut otp_bad = Input {
+                method: Method::Password,
+                send_sms: false,
+                account: tf.account.clone(),
+                secret: bad.into(),
+                country: tf.country.clone(),
+                pending_token: tf.pending_token.clone().unwrap(),
+            };
+            assert_eq!(otp_bad.validate().unwrap_err(), TWO_FACTOR_CODE_ERR);
+        }
 
-        let mut otp_ok = Input {
-            method: Method::Password,
-            send_sms: false,
-            account: tf.account.clone(),
-            secret: " 654321 ".into(),
-            country: tf.country.clone(),
-            pending_token: tf.pending_token.clone().unwrap(),
-        };
-        assert!(otp_ok.validate().is_ok());
-        assert_eq!(otp_ok.secret, "654321");
+        for good in ["1234", " 654321 ", "12345678"] {
+            let mut otp_ok = Input {
+                method: Method::Password,
+                send_sms: false,
+                account: tf.account.clone(),
+                secret: good.into(),
+                country: tf.country.clone(),
+                pending_token: tf.pending_token.clone().unwrap(),
+            };
+            assert!(otp_ok.validate().is_ok());
+            assert_eq!(otp_ok.secret, good.trim());
+        }
 
-        // 验证码错误但挑战未过期时保留 2FA 状态；挑战失效时退回密码态。
+        // 重试返回刷新后的 pending_token 时保持 2FA 状态并更新令牌；普通错误保持 2FA 状态；挑战失效时退回密码态。
+        assert!(tf.apply_outcome(
+            "listener@example.test",
+            "86",
+            &SubmitOutcome::TwoFactorRequired {
+                pending_token: "tok-retry-2".into(),
+                message: "验证码错误，请重试".into(),
+                is_retry_error: true,
+            },
+        ));
+        assert_eq!(tf.pending_token.as_deref(), Some("tok-retry-2"));
         assert!(!tf.apply_error(&SubmitError {
             message: "验证码错误".into(),
             reset_two_factor: false,

@@ -124,6 +124,14 @@ pub struct PluginLogEntry {
     pub message: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeAddonApproval {
+    pub plugin_id: String,
+    pub package_sha256: String,
+    pub native_binary_sha256: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginMetadataEntry {
@@ -137,6 +145,8 @@ pub struct PluginMetadataEntry {
     pub is_dev_folder: bool,
     #[serde(default)]
     pub native_addon_approved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_addon_approval: Option<NativeAddonApproval>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

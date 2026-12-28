@@ -233,8 +233,7 @@ fn password_request_and_reply_handle_email_and_two_factor_challenge() {
             "ok": false,
             "loggedIn": false,
             "needsTwoFactor": true,
-            "pendingToken": "tok-abc",
-            "message": "请输入 6 位验证码"
+            "pendingToken": "tok-abc"
         }),
         false,
     )
@@ -243,8 +242,29 @@ fn password_request_and_reply_handle_email_and_two_factor_challenge() {
         challenge,
         SubmitOutcome::TwoFactorRequired {
             pending_token: "tok-abc".into(),
-            message: "请输入 6 位验证码".into(),
+            message: crate::signin::TWO_FACTOR_DEFAULT_PROMPT.into(),
             is_retry_error: false,
+        }
+    );
+
+    let retry = interpret_reply(
+        "password",
+        &json!({
+            "ok": false,
+            "loggedIn": false,
+            "needsTwoFactor": true,
+            "pendingToken": "tok-abc-2",
+            "message": "验证码错误，请重试"
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        retry,
+        SubmitOutcome::TwoFactorRequired {
+            pending_token: "tok-abc-2".into(),
+            message: "验证码错误，请重试".into(),
+            is_retry_error: true,
         }
     );
 

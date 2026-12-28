@@ -78,7 +78,14 @@ impl Form {
             }
         }
         if let Ok(lbl) = GetDlgItem(Some(self.hwnd), LABEL + 2) {
-            set(lbl, if active { "双重认证验证码（6 位）" } else { "密码" });
+            set(
+                lbl,
+                if active {
+                    crate::signin::TWO_FACTOR_CODE_LABEL
+                } else {
+                    "密码"
+                },
+            );
         }
         if let Ok(secret) = GetDlgItem(Some(self.hwnd), SECRET) {
             let mask = if active { 0usize } else { '●' as usize };
@@ -90,7 +97,7 @@ impl Form {
         }
         let msg = if notice.trim().is_empty() {
             if active {
-                "请输入 6 位双重认证验证码完成登录。"
+                crate::signin::TWO_FACTOR_DEFAULT_PROMPT
             } else {
                 &self.view.layout.hint
             }

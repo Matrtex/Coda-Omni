@@ -506,16 +506,24 @@ fn password_dialog_switches_in_place_for_email_and_two_factor() -> WinResult<()>
             step1.country.clone(),
             "请输入 6 位验证码".into(),
         );
-        f.apply_two_factor_ui(true, "请输入 6 位验证码", false);
+        f.apply_two_factor_ui(true, "", false);
         assert!(!IsWindowEnabled(f.field(ACCOUNT)).as_bool());
         assert!(!IsWindowEnabled(f.field(COUNTRY)).as_bool());
         assert_eq!(SendMessageW(f.field(SECRET), EM_GETPASSWORDCHAR, None, None).0, 0);
+        assert_eq!(text(f.field(LABEL + 2)), crate::signin::TWO_FACTOR_CODE_LABEL);
+        assert_eq!(text(f.field(NOTICE)), crate::signin::TWO_FACTOR_DEFAULT_PROMPT);
         assert_eq!(text(f.field(SUBMIT)), "验证并登录");
 
-        set(f.field(SECRET), "654321");
+        // 非法长度（3 位 / 9 位）被拦截并标红，合法 4–8 位验证码均通过。
+        set(f.field(SECRET), "123");
+        assert!(f.input(&Method::Password, false, &tf).is_none());
+        assert_eq!(f.view.invalid.get(), SECRET);
+        assert_eq!(text(f.field(NOTICE)), crate::signin::TWO_FACTOR_CODE_ERR);
+
+        set(f.field(SECRET), "12345678");
         let step2 = f.input(&Method::Password, false, &tf).unwrap();
         assert_eq!(step2.pending_token, "pending-tok-9");
-        assert_eq!(step2.secret, "654321");
+        assert_eq!(step2.secret, "12345678");
 
         f.apply_two_factor_ui(false, "挑战已失效", true);
         assert!(IsWindowEnabled(f.field(ACCOUNT)).as_bool());

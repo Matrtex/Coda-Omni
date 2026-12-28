@@ -70,11 +70,15 @@ async fn catalog_variants_match_current_target_and_fallback_to_top_level_js() {
     let matched_variant_sha = sha256_hex(&matched_variant_zip);
     let fallback_top_zip = Arc::new(make_pkg("pkg-fallback", "pure-js-fallback"));
     let fallback_top_sha = sha256_hex(&fallback_top_zip);
+    let missing_sha_top_zip = Arc::new(make_pkg("pkg-nosha-var", "nosha-fallback"));
+    let missing_sha_top_sha = sha256_hex(&missing_sha_top_zip);
 
     let v_zip = matched_variant_zip.clone();
     let f_zip = fallback_top_zip.clone();
+    let n_zip = missing_sha_top_zip.clone();
     let v_sha = matched_variant_sha.clone();
     let f_sha = fallback_top_sha.clone();
+    let n_sha = missing_sha_top_sha.clone();
     let t_key = target_key.to_string();
 
     let cat_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -85,6 +89,7 @@ async fn catalog_variants_match_current_target_and_fallback_to_top_level_js() {
             get(move || {
                 let v_sha = v_sha.clone();
                 let f_sha = f_sha.clone();
+                let n_sha = n_sha.clone();
                 let t_key = t_key.clone();
                 async move {
                     axum::Json(json!({
@@ -97,7 +102,7 @@ async fn catalog_variants_match_current_target_and_fallback_to_top_level_js() {
                                 "url": "packages/pkg-var-js.codaplugin",
                                 "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
                                 "variants": {
-                                    t_key: {
+                                    t_key.clone(): {
                                         "url": "variants/pkg-var-native.codaplugin",
                                         "sha256": v_sha,
                                         "sizeBytes": 12345
@@ -114,6 +119,19 @@ async fn catalog_variants_match_current_target_and_fallback_to_top_level_js() {
                                     "unknown-os-arch": {
                                         "url": "variants/missing.codaplugin",
                                         "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+                                    }
+                                }
+                            },
+                            {
+                                "id": "pkg-nosha-var",
+                                "name": "缺摘要变体必须回退顶层",
+                                "version": "1.2.0",
+                                "url": "packages/pkg-nosha-var.codaplugin",
+                                "sha256": n_sha,
+                                "variants": {
+                                    t_key: {
+                                        "url": "variants/unverified-should-reject.codaplugin",
+                                        "sha256": "not-valid-hex"
                                     }
                                 }
                             }
@@ -133,6 +151,13 @@ async fn catalog_variants_match_current_target_and_fallback_to_top_level_js() {
             "/dist/packages/pkg-fallback.codaplugin",
             get(move || {
                 let z = f_zip.clone();
+                async move { z.as_ref().clone() }
+            }),
+        )
+        .route(
+            "/dist/packages/pkg-nosha-var.codaplugin",
+            get(move || {
+                let z = n_zip.clone();
                 async move { z.as_ref().clone() }
             }),
         );
@@ -159,9 +184,13 @@ async fn catalog_variants_match_current_target_and_fallback_to_top_level_js() {
     assert!(fb_item["url"].as_str().unwrap().ends_with("/dist/packages/pkg-fallback.codaplugin"));
     assert_eq!(fb_item["sha256"], fallback_top_sha);
 
+    let nosha_item = platforms.iter().find(|p| p["id"] == "pkg-nosha-var").unwrap();
+    assert!(nosha_item["url"].as_str().unwrap().ends_with("/dist/packages/pkg-nosha-var.codaplugin"));
+    assert_eq!(nosha_item["sha256"], missing_sha_top_sha);
+
     let conn: Value = client
         .post(format!("{base}/api/bootstrap/connect"))
-        .json(&json!({ "ids": ["pkg-var", "pkg-fallback"] }))
+        .json(&json!({ "ids": ["pkg-var", "pkg-fallback", "pkg-nosha-var"] }))
         .send()
         .await
         .unwrap()
@@ -169,7 +198,7 @@ async fn catalog_variants_match_current_target_and_fallback_to_top_level_js() {
         .await
         .unwrap();
     assert_eq!(conn["ok"], true);
-    assert_eq!(conn["connectedCount"], 2);
+    assert_eq!(conn["connectedCount"], 3);
 
     let probe_var: Value = client
         .post(format!("{base}/api/sources/pkg-var/invoke"))
@@ -217,6 +246,9 @@ async fn two_step_2fa_challenge_does_not_persist_dirty_session_and_completes_on_
           capabilities: {
             'auth@1': {
               async storeLoginBegin(p) {
+                if (p.password === 'missing-ok-bypass') {
+                  return { nickname: '未确认但含凭据', credentials: { cookie: 'BYPASS_SHOULD_FAIL' } };
+                }
                 if (!p.email || !p.email.includes('@') || p.password !== 'good-pass') {
                   return { ok: false, loggedIn: false, code: 'login_failed', message: '账号或密码不正确' };
                 }
@@ -272,7 +304,7 @@ async fn two_step_2fa_challenge_does_not_persist_dirty_session_and_completes_on_
     assert_eq!(state0["twoStep"], true);
     assert_eq!(state0["loggedIn"], false);
 
-    // 1. 错误密码必须返回 401 且绝不落库会话。
+    // 1. 错误密码及「无 ok==true 但 credentials 非空」均必须返回 401 且绝不落库会话。
     let bad_pw = client
         .post(format!("{base}/api/sources/two-step-demo/auth/password"))
         .json(&json!({ "email": "user@example.test", "password": "wrong", "preferTwoStep": true }))
@@ -280,6 +312,23 @@ async fn two_step_2fa_challenge_does_not_persist_dirty_session_and_completes_on_
         .await
         .unwrap();
     assert_eq!(bad_pw.status().as_u16(), 401);
+
+    let bypass_attempt = client
+        .post(format!("{base}/api/sources/two-step-demo/auth/password"))
+        .json(&json!({ "email": "user@example.test", "password": "missing-ok-bypass", "preferTwoStep": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bypass_attempt.status().as_u16(), 401);
+    let state_after_bypass: Value = client
+        .get(format!("{base}/api/sources/two-step-demo/auth/state"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state_after_bypass["loggedIn"], false);
 
     // 2. 正确邮箱+密码触发 2FA 挑战：返回 needsTwoFactor=true + pendingToken，且 auth/state 仍为 loggedIn=false。
     let step1: Value = client

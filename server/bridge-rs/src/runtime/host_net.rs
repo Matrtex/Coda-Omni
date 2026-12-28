@@ -1,6 +1,6 @@
 // QuickJS 异步网络宿主回调：实现 Coda (coda.net.fetch)、QPlayer (http.request) 与洛雪 (lx.request) 非阻塞 HTTP。
 
-use crate::domain::models::{ParsedManifest, PluginLogEntry};
+use crate::domain::models::{NativeAddonApproval, ParsedManifest, PluginLogEntry};
 use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
 use crate::runtime::cookie_jar::{is_host_allowed, PluginCookie, PluginCookieJar};
@@ -48,7 +48,8 @@ pub fn build_plugin_sandbox_state(
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     network: Arc<NetworkProxyManager>,
     media_blobs: Arc<MediaBlobStore>,
-    native_addon_approvals: Arc<RwLock<HashSet<String>>>,
+    package_sha256: String,
+    native_addon_approvals: Arc<RwLock<HashMap<String, NativeAddonApproval>>>,
 ) -> Arc<SandboxState> {
     let storage_file = storage_dir.join(format!("{}.json", parsed.id));
     let secrets_file = secrets_dir.join(format!("{}.json", parsed.id));
@@ -113,6 +114,7 @@ pub fn build_plugin_sandbox_state(
         body_budget: Default::default(),
         network,
         media_blobs: Some(media_blobs),
+        package_sha256,
         native_addons: parsed.native_addons.clone(),
         native_addon_approvals,
         overseas: parsed.overseas,

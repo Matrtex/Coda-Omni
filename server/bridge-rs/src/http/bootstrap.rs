@@ -195,7 +195,12 @@ fn sync_installed_orders_from_feed(st: &BridgeState, feed: &Value) {
     }
 }
 
-/// 按目标平台候选列表优先匹配目录项中的 `variants[target]`，未命中时回退顶层通用包字段。
+fn valid_sha256_hex(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim().to_ascii_lowercase();
+    (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).then_some(s)
+}
+
+/// 按目标平台候选列表优先匹配目录项中的 `variants[target]`（强制要求合法 64 位十六进制 SHA-256），未命中或摘要缺失/非法时安全回退顶层通用包。
 pub(crate) fn select_catalog_package(
     item: &Value,
     targets: &[&str],
@@ -215,25 +220,21 @@ pub(crate) fn select_catalog_package(
             .map(|u| u.to_string())
             .or_else(|| Some(trimmed.to_string()))
     };
-    let read_spec = |spec: &Value| -> Option<(String, Option<String>, Option<u64>)> {
+    let read_variant_spec = |spec: &Value| -> Option<(String, String, Option<u64>)> {
         let raw_url = spec
             .get("url")
             .or_else(|| spec.get("downloadUrl"))
             .and_then(Value::as_str)?;
         let url = resolve_url(raw_url)?;
-        let sha = spec
-            .get("sha256")
-            .and_then(Value::as_str)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let sha = valid_sha256_hex(spec.get("sha256").and_then(Value::as_str))?;
         let size = spec.get("sizeBytes").and_then(Value::as_u64);
         Some((url, sha, size))
     };
     if let Some(variants) = item.get("variants").and_then(Value::as_object) {
         for &target in targets {
             if let Some((_, spec)) = variants.iter().find(|(k, _)| k.eq_ignore_ascii_case(target)) {
-                if let Some((url, sha, size)) = read_spec(spec) {
-                    return Some((url, sha, size, true));
+                if let Some((url, sha, size)) = read_variant_spec(spec) {
+                    return Some((url, Some(sha), size, true));
                 }
             }
         }
@@ -243,13 +244,23 @@ pub(crate) fn select_catalog_package(
                     .and_then(Value::as_str)
                     .is_some_and(|t| t.eq_ignore_ascii_case(target))
             }) {
-                if let Some((url, sha, size)) = read_spec(spec) {
-                    return Some((url, sha, size, true));
+                if let Some((url, sha, size)) = read_variant_spec(spec) {
+                    return Some((url, Some(sha), size, true));
                 }
             }
         }
     }
-    let (url, sha, size) = read_spec(item)?;
+    let raw_url = item
+        .get("url")
+        .or_else(|| item.get("downloadUrl"))
+        .and_then(Value::as_str)?;
+    let url = resolve_url(raw_url)?;
+    let sha = item
+        .get("sha256")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let size = item.get("sizeBytes").and_then(Value::as_u64);
     Some((url, sha, size, false))
 }
 
@@ -315,8 +326,6 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
             if matched_variant {
                 if let Some(sha) = variant_sha {
                     obj.insert("sha256".to_string(), Value::String(sha));
-                } else {
-                    obj.remove("sha256");
                 }
                 if let Some(sz) = variant_size {
                     obj.insert("sizeBytes".to_string(), Value::from(sz));

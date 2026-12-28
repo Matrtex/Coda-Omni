@@ -143,7 +143,7 @@ pub(super) fn interpret_reply(
         return Ok(SubmitOutcome::TwoFactorRequired {
             pending_token: token,
             message: if msg.is_empty() {
-                "请输入 6 位双重认证验证码完成登录。".into()
+                crate::signin::TWO_FACTOR_DEFAULT_PROMPT.into()
             } else {
                 msg
             },

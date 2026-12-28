@@ -318,7 +318,7 @@ module.exports.activate = c => {
   let sent = false;
   let starred = false;
   function requireMock(ok) { if (!ok) throw new Error('模拟输入不一致'); }
-  function result() { return {credentials:{cookie:'dummy-test'}}; }
+  function result() { return {ok:true,credentials:{cookie:'dummy-test'}}; }
   c.sources.register({id:'simulation',capabilities:{
     'library@1':{
       getUserPlaylists:()=>[],

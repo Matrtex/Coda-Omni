@@ -4,13 +4,14 @@ mod lifecycle;
 
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
-    PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry, PluginMetadataFile,
+    NativeAddonApproval, PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry,
+    PluginMetadataFile,
 };
 use crate::http::{media_blob::MediaBlobStore, network::NetworkProxyManager};
 use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
 use lifecycle::PluginSlot;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,7 +48,7 @@ pub struct PluginManager {
     meta_path: PathBuf,
     network: Arc<NetworkProxyManager>,
     media_blobs: Arc<MediaBlobStore>,
-    native_addon_approvals: Arc<RwLock<HashSet<String>>>,
+    native_addon_approvals: Arc<RwLock<HashMap<String, NativeAddonApproval>>>,
     meta: RwLock<PluginMetadataFile>,
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
@@ -74,7 +75,7 @@ impl PluginManager {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        let approvals: HashSet<String> = meta.plugins.iter().filter(|p| p.native_addon_approved).map(|p| p.id.clone()).collect();
+        let approvals = Self::initial_native_approvals(&meta);
         Ok(Self {
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
             native_addon_approvals: Arc::new(RwLock::new(approvals)),
@@ -362,11 +363,12 @@ impl PluginManager {
         let target_dir = self.plugins_dir.join(&parsed.id);
         write_entries_to_dir(&entries, prefix, &target_dir)?;
 
-        let keep_approved = self.keep_native_approval(&parsed.id, &sha256);
+        let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&target_dir, &parsed.permissions, &parsed.native_addons).ok().flatten();
+        let approval = self.keep_native_approval(&parsed.id, &sha256, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
             installed_at: now_ms(), sha256, directory: target_dir.to_string_lossy().into_owned(),
-            is_dev_folder: false, native_addon_approved: keep_approved,
+            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval,
         };
         if let Ok(mut meta) = self.meta.write() {
             meta.plugins.retain(|p| p.id != entry_meta.id);
@@ -426,11 +428,12 @@ impl PluginManager {
         let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 格式无效".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
         let dir_sha = sha256_hex(&raw_bytes);
-        let keep_approved = self.keep_native_approval(&parsed.id, &dir_sha);
+        let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
+        let approval = self.keep_native_approval(&parsed.id, &dir_sha, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
             installed_at: now_ms(), sha256: dir_sha, directory: resolved.to_string_lossy().into_owned(),
-            is_dev_folder, native_addon_approved: keep_approved,
+            is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval,
         };
         if let Ok(mut meta) = self.meta.write() {
             meta.plugins.retain(|p| p.id != entry_meta.id);

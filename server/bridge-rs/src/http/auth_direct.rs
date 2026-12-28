@@ -167,21 +167,7 @@ pub(crate) fn evaluate_direct_auth(raw: &Value) -> DirectAuthDecision {
         }
     };
 
-    if explicit_ok == Some(false) || explicit_logged_in == Some(false) {
-        return extract_err();
-    }
-
-    let explicit_success = explicit_ok == Some(true) || explicit_logged_in == Some(true);
-    let has_error_field = obj
-        .get("error")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
-        || (!explicit_success
-            && obj
-                .get("code")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty()));
-    if has_error_field && !explicit_success {
+    if explicit_ok != Some(true) || explicit_logged_in == Some(false) {
         return extract_err();
     }
 
@@ -190,7 +176,7 @@ pub(crate) fn evaluate_direct_auth(raw: &Value) -> DirectAuthDecision {
         .map(extract_string_map)
         .filter(|m| !m.is_empty())
         .unwrap_or_default();
-    if creds.is_empty() && explicit_success {
+    if creds.is_empty() {
         if let Some(c) = obj
             .get("cookie")
             .or_else(|| obj.get("credential"))
@@ -200,14 +186,6 @@ pub(crate) fn evaluate_direct_auth(raw: &Value) -> DirectAuthDecision {
         {
             creds.insert("cookie".to_string(), c.to_string());
         }
-    }
-
-    if !explicit_success && creds.is_empty() {
-        return DirectAuthDecision::Failed {
-            code: None,
-            message: "插件未确认登录成功".to_string(),
-            needs_two_factor: None,
-        };
     }
 
     let nickname = obj
@@ -335,9 +313,42 @@ mod tests {
         let ambiguous = json!({ "status": "unknown" });
         assert!(matches!(evaluate_direct_auth(&ambiguous), DirectAuthDecision::Failed { .. }));
 
-        let legacy_ok = json!({ "nickname": "旧插件", "credentials": { "cookie": "SID=1" } });
+        // 缺少 ok == true 时，即使 credentials 非空或 loggedIn == true 也必须严格拒绝。
+        let missing_ok_with_creds = json!({
+            "nickname": "无ok凭据",
+            "credentials": { "cookie": "SID=1" }
+        });
         assert!(matches!(
-            evaluate_direct_auth(&legacy_ok),
+            evaluate_direct_auth(&missing_ok_with_creds),
+            DirectAuthDecision::Failed { .. }
+        ));
+
+        let missing_ok_with_logged_in = json!({
+            "loggedIn": true,
+            "credentials": { "cookie": "SID=2" }
+        });
+        assert!(matches!(
+            evaluate_direct_auth(&missing_ok_with_logged_in),
+            DirectAuthDecision::Failed { .. }
+        ));
+
+        let ok_but_logged_out = json!({
+            "ok": true,
+            "loggedIn": false,
+            "credentials": { "cookie": "SID=3" }
+        });
+        assert!(matches!(
+            evaluate_direct_auth(&ok_but_logged_out),
+            DirectAuthDecision::Failed { .. }
+        ));
+
+        let valid_ok = json!({
+            "ok": true,
+            "nickname": "已确认用户",
+            "credentials": { "cookie": "SID=1" }
+        });
+        assert!(matches!(
+            evaluate_direct_auth(&valid_ok),
             DirectAuthDecision::Authenticated { .. }
         ));
     }

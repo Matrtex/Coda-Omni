@@ -1,6 +1,6 @@
 // QuickJS 同步宿主 RPC 操作实现：承载三生态的密码学、编解码、存储、Cookie、本地模块加载与源注册。
 
-use crate::domain::models::{now_ms, NativeAddonDecl, PluginFormat, PluginLogEntry};
+use crate::domain::models::{now_ms, NativeAddonApproval, NativeAddonDecl, PluginFormat, PluginLogEntry};
 use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
 use crate::runtime::cookie_jar::{PluginCookie, PluginCookieJar};
@@ -52,18 +52,27 @@ pub struct SandboxState {
     pub(crate) body_budget: super::http_body::BodyBudget,
     pub network: Arc<NetworkProxyManager>,
     pub media_blobs: Option<Arc<MediaBlobStore>>,
+    pub package_sha256: String,
     pub native_addons: HashMap<String, NativeAddonDecl>,
-    pub native_addon_approvals: Arc<RwLock<HashSet<String>>>,
+    pub native_addon_approvals: Arc<RwLock<HashMap<String, NativeAddonApproval>>>,
     pub overseas: bool,
     pub device_id: String,
 }
 
 impl SandboxState {
-    pub fn is_native_addon_approved(&self) -> bool {
+    pub fn is_native_addon_approved_for(&self, binary_sha256: &str) -> bool {
+        if self.package_sha256.is_empty() || binary_sha256.is_empty() {
+            return false;
+        }
         self.native_addon_approvals
             .read()
-            .map(|set| set.contains(&self.plugin_id))
-            .unwrap_or(false)
+            .ok()
+            .and_then(|map| map.get(&self.plugin_id).cloned())
+            .is_some_and(|rec| {
+                rec.plugin_id == self.plugin_id
+                    && rec.package_sha256.eq_ignore_ascii_case(&self.package_sha256)
+                    && rec.native_binary_sha256.eq_ignore_ascii_case(binary_sha256)
+            })
     }
     pub fn push_log(&self, level: &str, message: String) {
         let clean = crate::runtime::log_sanitize::sanitize_log_message(&message);
