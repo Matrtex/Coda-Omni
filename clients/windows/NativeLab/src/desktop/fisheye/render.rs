@@ -10,7 +10,10 @@ use super::{
 use crate::{
     desktop::{
         contrast::Ink,
-        render::{color, create_toolbar_icons, draw_toolbar_chrome, point, Bitmap, Frame},
+        render::{
+            color, configure_smooth_text, create_toolbar_icons, draw_soft_shadow,
+            draw_toolbar_chrome, point, Bitmap, Frame,
+        },
     },
     media::VerbatimSpan,
     paint::rgba,
@@ -163,7 +166,7 @@ impl FisheyeCanvas {
                 dpiY: dpi as f32,
                 ..Default::default()
             })?;
-            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            configure_smooth_text(&factory, &target);
             let buffer = Bitmap::new(size.cx, size.cy)?;
             let bounds = RECT {
                 right: size.cx,
@@ -337,12 +340,11 @@ impl FisheyeCanvas {
         &self,
         from: Vector2,
         to: Vector2,
-        stops: &[(f32, u32)],
-        alpha: f32,
+        stops: &[(f32, u32, f32)],
     ) -> Result<ID2D1LinearGradientBrush> {
         let list: Vec<_> = stops
             .iter()
-            .map(|&(pos, argb)| D2D1_GRADIENT_STOP {
+            .map(|&(pos, argb, alpha)| D2D1_GRADIENT_STOP {
                 position: pos.clamp(0.0, 1.0),
                 color: color(argb, alpha),
             })
@@ -383,51 +385,40 @@ impl FisheyeCanvas {
         let t = &self.target;
         let origin = point(0.0, -label.height * 0.5);
         let ink = self.ink[0];
-        let font_ratio = (self.metrics.base_font / 25.0).clamp(0.8, 1.5);
-        let edge_r = (if is_active { 1.0 } else { 0.72 }) * font_ratio;
-        let outline_a = (if is_active { 0.62 } else { 0.44 } * xf.opacity).clamp(0.0, 1.0);
-        let rim = self.solid(ink.edge, ink.outline(outline_a).min(1.0))?;
-        let shadow = self.solid(ink.edge, (0.34 * xf.opacity).clamp(0.0, 1.0))?;
-        let base = self.solid(ink.pending, xf.opacity)?;
+        let font_ratio = (self.metrics.base_font / 27.5).clamp(0.78, 1.45);
+        let opts = D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
         unsafe {
             t.SetTransform(&mat);
-            // 100% 全透明背景下的轻量单次投影 + 对称细描边，兼顾深浅壁纸可读性与零额外 GPU pass。
-            t.DrawTextLayout(
-                point(origin.X + 0.8 * font_ratio, origin.Y + 1.6 * font_ratio),
-                &label.glyphs,
-                &shadow,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            );
-            for (dx, dy) in [(-edge_r, 0.0), (edge_r, 0.0), (0.0, -edge_r), (0.0, edge_r)] {
-                t.DrawTextLayout(
-                    point(origin.X + dx, origin.Y + dy),
-                    &label.glyphs,
-                    &rim,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
-            }
-            t.DrawTextLayout(origin, &label.glyphs, &base, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            // 复用桌面歌词共用的极轻柔和投影，彻底去掉硬描边与旋转缩放边缘锯齿。
+            draw_soft_shadow(t, &label.glyphs, origin, ink.is_on_dark_bg(), xf.opacity, font_ratio)?;
+            // 单次绘制主体字形（含逐字扫光单通道渐变），避免叠绘半透明边缘引发重影锯齿。
             if is_active {
                 let p = progress.clamp(0.0, 1.0);
                 if p >= 1.0 {
                     let sung = self.solid(ink.sung, xf.opacity)?;
-                    t.DrawTextLayout(origin, &label.glyphs, &sung, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    t.DrawTextLayout(origin, &label.glyphs, &sung, opts);
                 } else if p > 0.0 {
                     let x = label.width * p;
                     let band = 18.0 * font_ratio;
+                    let unsung_a = (0.78 * xf.opacity).clamp(0.0, 1.0);
                     let sweep = self.gradient(
                         point(x - band, origin.Y),
-                        point(x + 1.0, origin.Y),
+                        point(x + 2.0, origin.Y),
                         &[
-                            (0.0, ink.sung),
-                            (0.58, ink.glow),
-                            (0.90, ink.tip),
-                            (1.0, ink.tip & 0xffffff),
+                            (0.0, ink.sung, xf.opacity),
+                            (0.55, ink.glow, xf.opacity),
+                            (0.84, ink.tip, xf.opacity),
+                            (1.0, ink.pending, unsung_a),
                         ],
-                        xf.opacity,
                     )?;
-                    t.DrawTextLayout(origin, &label.glyphs, &sweep, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    t.DrawTextLayout(origin, &label.glyphs, &sweep, opts);
+                } else {
+                    let pending = self.solid(ink.pending, (0.82 * xf.opacity).clamp(0.0, 1.0))?;
+                    t.DrawTextLayout(origin, &label.glyphs, &pending, opts);
                 }
+            } else {
+                let base = self.solid(ink.pending, xf.opacity)?;
+                t.DrawTextLayout(origin, &label.glyphs, &base, opts);
             }
             t.SetTransform(&Matrix3x2::identity());
         }
@@ -507,25 +498,20 @@ impl FisheyeCanvas {
                                 let sub_y = m.center_y + xf.dy + m.base_font * 0.90;
                                 let sub_x = m.left_margin + xf.dx;
                                 let origin = point(sub_x, sub_y - sub.height * 0.5);
-                                let rim = self.solid(
-                                    self.ink[1].edge,
-                                    self.ink[1].outline(0.45 * xf.opacity).min(1.0),
+                                draw_soft_shadow(
+                                    &self.target,
+                                    &sub.glyphs,
+                                    origin,
+                                    self.ink[1].is_on_dark_bg(),
+                                    0.85 * xf.opacity,
+                                    0.85,
                                 )?;
                                 let fill = self.solid(self.ink[1].sub, 0.88 * xf.opacity)?;
-                                for (dx, dy) in [(-0.75, 0.0), (0.75, 0.0), (0.0, -0.75), (0.0, 0.75)]
-                                {
-                                    self.target.DrawTextLayout(
-                                        point(origin.X + dx, origin.Y + dy),
-                                        &sub.glyphs,
-                                        &rim,
-                                        D2D1_DRAW_TEXT_OPTIONS_NONE,
-                                    );
-                                }
                                 self.target.DrawTextLayout(
                                     origin,
                                     &sub.glyphs,
                                     &fill,
-                                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                                 );
                             }
                         }

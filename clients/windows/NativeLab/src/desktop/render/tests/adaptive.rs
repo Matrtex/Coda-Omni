@@ -89,17 +89,23 @@ fn adaptive_ink_tracks_local_pixels_and_excludes_own_frame() -> Result<()> {
             let cover = c.presented;
             let ink = target(&mut c, name, cover, win.frame.hover)?;
             if name == "split" {
-                assert!(ink[0].sung < 0xff202020 && ink[1].sub > 0xffe0e0e0);
+                assert!(ink[0].sung < 0xff202020 && ink[1].sub > 0xffd0d0d0);
+            }
+            if matches!(name, "black" | "slate" | "gray" | "mixed" | "hover") {
+                assert!(
+                    ink[0].is_on_dark_bg(),
+                    "{name} 背景下绝不得误切黑字白边，实际 sung={:#x}",
+                    ink[0].sung
+                );
             }
             c.set_ink(ink);
             for (kind, p) in [("sweep", 0.57), ("done", 1.)] {
                 win.frame.progress = p;
                 c.present(win.hwnd, POINT::default(), &win.frame)?;
                 let frame = pixels(&c, &format!("{name}-{kind}"));
-                if dpi == 96 && kind == "done" && !matches!(name, "mixed" | "split") {
+                if dpi == 96 && kind == "done" && !matches!(name, "mixed" | "split" | "gray") {
                     let bg = match name {
                         "white" => 0xffffff,
-                        "gray" => 0x808080,
                         "slate" => 0x555555,
                         "hover" => 0x56585e,
                         _ => 0,

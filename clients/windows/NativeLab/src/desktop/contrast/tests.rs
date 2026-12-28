@@ -1,4 +1,4 @@
-// 校验快速切窗取样频率、反向渐变、临界亮度抖动与减少动画。
+// 校验快速切窗取样频率、反向渐变、亮底迟滞防抖、暗/混杂底永不误判黑字白边与减少动画。
 use super::*;
 
 #[test]
@@ -63,26 +63,36 @@ fn hysteresis_plate_and_reduced_motion() {
     let now = Instant::now();
     assert!(!fade.step(now, [DARK; 2], false));
     assert_eq!(fade.shown, [DARK; 2]);
+    assert!(LIGHT.is_on_dark_bg() && !DARK.is_on_dark_bg());
     for light in [false, true] {
+        // 真正的均匀纯白/亮色背景切换柔和深炭灰，悬停在暗色玻璃底板上时立即切回纯净白字。
         let white = Surface {
             mean: 1.,
             spread: 0.,
         };
         assert_eq!(white.ink(0., light, LIGHT), DARK);
-        assert_eq!(white.ink(1., light, DARK), WHITE);
-        for (center, below, above) in [
-            (0.31, LIGHT, WHITE),
-            (0.465, WHITE, BLACK),
-            (0.62, BLACK, DARK),
+        assert_eq!(white.ink(1., light, DARK), LIGHT);
+
+        // 深色、中灰以及带高光杂色的深色窗口（如专辑封面旁）一律保持纯净白字，绝不误切黑字。
+        for surface in [
+            Surface { mean: 0.08, spread: 0.02 },
+            Surface { mean: 0.14, spread: 0.36 },
+            Surface { mean: 0.45, spread: 0.04 },
+            Surface { mean: 0.65, spread: 0.32 },
+            Surface { mean: 0.80, spread: 0.30 },
         ] {
-            for d in [-0.015, 0.01, -0.01, 0.015] {
-                let gray = Surface {
-                    mean: center + d,
-                    spread: 0.,
-                };
-                assert_eq!(gray.ink(0., light, above), above);
-                assert_eq!(gray.ink(0., light, below), below);
-            }
+            assert_eq!(surface.ink(0., light, LIGHT), LIGHT);
+            assert_eq!(surface.ink(0., light, DARK), LIGHT);
         }
+
+        // 亮底迟滞区间（0.62..0.72）：维持上一次状态，避免临界亮度反复闪烁。
+        for mean in [0.64, 0.67, 0.70] {
+            let band = Surface { mean, spread: 0.05 };
+            assert_eq!(band.ink(0., light, DARK), DARK);
+            assert_eq!(band.ink(0., light, LIGHT), LIGHT);
+        }
+        // 跌破 0.62 退回纯白，超过 0.72 且均匀才进入柔和深炭灰。
+        assert_eq!(Surface { mean: 0.58, spread: 0.04 }.ink(0., light, DARK), LIGHT);
+        assert_eq!(Surface { mean: 0.76, spread: 0.10 }.ink(0., light, LIGHT), DARK);
     }
 }

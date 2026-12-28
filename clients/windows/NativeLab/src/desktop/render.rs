@@ -38,6 +38,46 @@ pub(super) fn color(argb: u32, opacity: f32) -> D2D1_COLOR_F {
     rgba(argb & 0xFFFFFF, opacity * ((argb >> 24) as f32 / 255.))
 }
 
+/// 为分层窗 Direct2D 渲染目标启用高质量灰度抗锯齿与矢量轮廓字形，彻底消除缩放/倾斜锯齿。
+pub(super) unsafe fn configure_smooth_text(
+    factory: &IDWriteFactory,
+    target: &ID2D1RenderTarget,
+) {
+    target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    if let Ok(params) = factory.CreateCustomRenderingParams(
+        1.8,
+        0.35,
+        0.0,
+        DWRITE_PIXEL_GEOMETRY_FLAT,
+        DWRITE_RENDERING_MODE_OUTLINE,
+    ) {
+        target.SetTextRenderingParams(&params);
+    }
+}
+
+/// 经典与鱼眼共用的极轻柔和投影（彻底替代生硬四向硬描边，零额外 GPU pass）。
+pub(super) unsafe fn draw_soft_shadow(
+    target: &ID2D1RenderTarget,
+    glyphs: &IDWriteTextLayout,
+    origin: Vector2,
+    on_dark_bg: bool,
+    opacity: f32,
+    scale: f32,
+) -> Result<()> {
+    let opts = D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
+    if on_dark_bg {
+        let far = target.CreateSolidColorBrush(&color(0xff000000, (0.14 * opacity).clamp(0., 1.)), None)?;
+        let near = target.CreateSolidColorBrush(&color(0xff000000, (0.24 * opacity).clamp(0., 1.)), None)?;
+        target.DrawTextLayout(point(origin.X, origin.Y + 2.2 * scale), glyphs, &far, opts);
+        target.DrawTextLayout(point(origin.X, origin.Y + 1.0 * scale), glyphs, &near, opts);
+    } else {
+        let lift = target.CreateSolidColorBrush(&color(0xffffffff, (0.18 * opacity).clamp(0., 1.)), None)?;
+        target.DrawTextLayout(point(origin.X, origin.Y + 1.0 * scale), glyphs, &lift, opts);
+    }
+    Ok(())
+}
+
 pub(super) struct Bitmap {
     pub(super) dc: HDC,
     pub(super) bitmap: HBITMAP,
@@ -93,7 +133,13 @@ struct Label {
     size: f32,
 }
 
-fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<Label> {
+fn label(
+    factory: &IDWriteFactory,
+    text: &str,
+    size: f32,
+    min_size: f32,
+    width: f32,
+) -> Result<Label> {
     unsafe {
         let family = w!("Microsoft YaHei UI");
         let fmt = factory.CreateTextFormat(
@@ -119,7 +165,6 @@ fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<
         glyphs.GetMetrics(&mut metrics)?;
         // 先按真实字宽适量缩小，达到可读下限再让 DirectWrite 在字形边界省略。
         let fit = ((width - 2.) / metrics.widthIncludingTrailingWhitespace.max(1.)).min(1.);
-        let min_size = (size * 0.80).max(14.);
         let size = (size * fit).max(min_size);
         if fit < 1. {
             glyphs.SetFontSize(size, DWRITE_TEXT_RANGE { startPosition: 0, length: units.len() as u32 })?;
@@ -202,15 +247,21 @@ impl Canvas {
                 dpiY: dpi as f32,
                 ..Default::default()
             })?;
-            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            configure_smooth_text(&factory, &target);
             let scale = dpi as f32 / 96.;
             let buffer = Bitmap::new((limit * scale).ceil() as i32, (max_h * scale).ceil() as i32)?;
             let icons = create_toolbar_icons(&d2d)?;
             let p_size = PRIMARY_SIZE * font_scale;
             Ok(Self {
                 contours: crate::paint::Contours::new(d2d),
-                primary: label(&factory, "", p_size, limit)?,
-                translation: label(&factory, "", p_size * 0.75, limit)?,
+                primary: label(&factory, "", p_size, (24. * font_scale).max(14.), limit)?,
+                translation: label(
+                    &factory,
+                    "",
+                    p_size * 0.75,
+                    (18. * font_scale).max(12.),
+                    limit,
+                )?,
                 factory,
                 target,
                 buffer,
@@ -268,8 +319,20 @@ impl Canvas {
         }
         let available = self.limit - 40.;
         let p_size = PRIMARY_SIZE * self.font_scale;
-        self.primary = label(&self.factory, main, p_size, available)?;
-        self.translation = label(&self.factory, aux, self.primary.size * 0.75, available)?;
+        self.primary = label(
+            &self.factory,
+            main,
+            p_size,
+            (24. * self.font_scale).max(14.),
+            available,
+        )?;
+        self.translation = label(
+            &self.factory,
+            aux,
+            self.primary.size * 0.75,
+            (18. * self.font_scale).max(12.),
+            available,
+        )?;
         self.width = (self.primary.width.max(self.translation.width) + 52.)
             .ceil()
             .clamp(232_f32.min(self.limit), self.limit);
@@ -356,7 +419,7 @@ impl Canvas {
         true
     }
 
-    // 只在换行或换色时重建静态层，逐字推进仅移动扫光遮罩。
+    // 只在换行或换色时重建静态层：缓存原文柔影与整句译文，原文主体在 draw 中单次绘制避免边缘二次叠绘锯齿。
     fn cache_text(&self) -> Result<ID2D1Bitmap> {
         unsafe {
             let t = self.target.CreateCompatibleRenderTarget(
@@ -365,33 +428,39 @@ impl Canvas {
                 None,
                 D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
             )?;
-            t.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            configure_smooth_text(&self.factory, &t);
             t.BeginDraw();
             t.Clear(Some(&rgba(0, 0.)));
-            for (label, y, base, rim, edge, opacity) in [
-                (&self.primary, self.primary_y(), self.ink[0].pending, self.ink[0], 1.0, 0.60),
-                (&self.translation, self.translation_y(), self.ink[1].sub, self.ink[1], 0.8, 0.50),
-            ] {
-                if label.text.is_empty() {
-                    continue;
-                }
-                let x = (self.width - label.width) * 0.5;
-                let y = y - label.height * 0.5;
-                // 对称贴边，保留白底可见的轮廓，避免小号译文的笔画间隙被投影填满。
-                let outline = self.solid(rim.edge, rim.outline(opacity))?;
-                for (dx, dy) in [(-edge, 0.), (edge, 0.), (0., -edge), (0., edge)] {
-                    t.DrawTextLayout(
-                        point(x + dx, y + dy),
-                        &label.glyphs,
-                        &outline,
-                        D2D1_DRAW_TEXT_OPTIONS_NONE,
-                    );
-                }
-                t.DrawTextLayout(
+            if !self.primary.text.is_empty() {
+                let x = (self.width - self.primary.width) * 0.5;
+                let y = self.primary_y() - self.primary.height * 0.5;
+                draw_soft_shadow(
+                    &t,
+                    &self.primary.glyphs,
                     point(x, y),
-                    &label.glyphs,
-                    &self.solid(base, 1.)?,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    self.ink[0].is_on_dark_bg(),
+                    1.0,
+                    self.font_scale.clamp(0.85, 1.4),
+                )?;
+            }
+            if !self.translation.text.is_empty() {
+                let x = (self.width - self.translation.width) * 0.5;
+                let y = self.translation_y() - self.translation.height * 0.5;
+                let origin = point(x, y);
+                draw_soft_shadow(
+                    &t,
+                    &self.translation.glyphs,
+                    origin,
+                    self.ink[1].is_on_dark_bg(),
+                    0.85,
+                    (self.font_scale * 0.85).clamp(0.75, 1.2),
+                )?;
+                let fill = t.CreateSolidColorBrush(&color(self.ink[1].sub, 1.), None)?;
+                t.DrawTextLayout(
+                    origin,
+                    &self.translation.glyphs,
+                    &fill,
+                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                 );
             }
             t.EndDraw(None, None)?;
@@ -412,40 +481,58 @@ impl Canvas {
                 );
             }
         }
+        if self.primary.text.is_empty() {
+            return Ok(());
+        }
         let at = point(
             (self.width - self.primary.width) * 0.5,
             self.primary_y() - self.primary.height * 0.5,
         );
         let p = f.progress.clamp(0., 1.);
         let ink = self.ink[0];
-        if p <= 0. {
-            return Ok(());
-        }
         let t = &self.target;
+        let opts = D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
         unsafe {
-            // 纯行级歌词和已唱完的行用纯色，避免在末字留下静止的伪波峰。
-            if p >= 1. {
-                t.DrawTextLayout(
-                    at,
-                    &self.primary.glyphs,
-                    &self.solid(ink.sung, 1.)?,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
-                return Ok(());
+            // 原文始终单次绘制（未唱纯灰 / 已唱纯白或深炭灰 / 逐字单通道渐变），彻底杜绝叠绘半透明边缘发毛。
+            if p <= 0. {
+                t.DrawTextLayout(at, &self.primary.glyphs, &self.solid(ink.pending, 1.)?, opts);
+            } else if p >= 1. {
+                t.DrawTextLayout(at, &self.primary.glyphs, &self.solid(ink.sung, 1.)?, opts);
+            } else {
+                // 按整像素边界拆分为互不重叠的左右裁剪区：左区绘制柔和扫光渐变，右区复用纯色未唱画刷，零叠绘锯齿且未唱侧像素完全恒定。
+                let x = at.X + self.primary.width * p;
+                let split_x = (x + 1.).ceil().clamp(0., self.width);
+                let body = self.gradient(
+                    point(x - 19., at.Y),
+                    point(split_x, at.Y),
+                    &[
+                        (0., ink.sung),
+                        (0.58, ink.glow),
+                        (0.88, ink.tip),
+                        (1., ink.pending),
+                    ],
+                )?;
+                let left_clip = D2D_RECT_F {
+                    left: 0.,
+                    top: 0.,
+                    right: split_x,
+                    bottom: self.height,
+                };
+                let right_clip = D2D_RECT_F {
+                    left: split_x,
+                    top: 0.,
+                    right: self.width,
+                    bottom: self.height,
+                };
+                t.PushAxisAlignedClip(&left_clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                t.DrawTextLayout(at, &self.primary.glyphs, &body, opts);
+                t.PopAxisAlignedClip();
+                if split_x < self.width {
+                    t.PushAxisAlignedClip(&right_clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                    t.DrawTextLayout(at, &self.primary.glyphs, &self.solid(ink.pending, 1.)?, opts);
+                    t.PopAxisAlignedClip();
+                }
             }
-            // 以字形命中点为边界，固定 DIP 宽的亮带只跟随当前音节，不提前点亮整行末尾。
-            let x = at.X + self.primary.width * p;
-            let body = self.gradient(
-                point(x - 19., at.Y),
-                point(x + 1., at.Y),
-                &[
-                    (0., ink.sung),
-                    (0.58, ink.glow),
-                    (0.90, ink.tip),
-                    (1., ink.tip & 0xffffff),
-                ],
-            )?;
-            t.DrawTextLayout(at, &self.primary.glyphs, &body, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
         Ok(())
     }

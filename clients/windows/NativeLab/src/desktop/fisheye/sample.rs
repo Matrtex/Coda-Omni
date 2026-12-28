@@ -1,4 +1,4 @@
-// 左侧鱼眼中心当前行背景亮度取样：仅读上下两条 1 像素扫描线，跳过自身像素，零 GPU 负担。
+// 左侧鱼眼背景亮度取样：在左侧文字核心区的上下行隙采集 4 道 1px 扫描线，跳过自身像素，复用桌面歌词统一明暗配色体系。
 
 use super::render::FisheyeCanvas;
 use crate::desktop::{
@@ -39,14 +39,19 @@ impl FisheyeCanvas {
     fn scan_center(&self, source: HDC, bounds: RECT, pos: POINT) -> Option<[Surface; 2]> {
         let scale = self.dpi as f32 / 96.0;
         let m = self.metrics;
-        let sample_w = ((m.width - m.left_margin * 2.0).max(80.0) * scale).ceil() as i32;
-        let strips = Bitmap::new(sample_w, 2).ok()?;
+        // 仅在左侧歌词文字核心宽度（约 72%）内取样，避免右侧相邻卡片/专辑封面的高光污染亮度统计。
+        let sample_w = ((m.max_text_width * 0.72).max(80.0) * scale).ceil() as i32;
         let x0 = pos.x + (m.left_margin * scale).round() as i32;
-        let offset = (m.base_font * 0.44).clamp(10.0, 22.0);
+        // 取样在当前行上下空白行隙（避开主字形本身），并覆盖上下各两道 1px 扫描线以稳定统计。
+        let near = (m.base_font * 0.78).clamp(18.0, 44.0);
+        let far = (near * 2.1).min((m.height - m.center_y - 16.0).max(near + 8.0));
         let ys = [
-            pos.y + ((m.center_y - offset) * scale).round() as i32,
-            pos.y + ((m.center_y + offset) * scale).round() as i32,
+            pos.y + ((m.center_y - far) * scale).round() as i32,
+            pos.y + ((m.center_y - near) * scale).round() as i32,
+            pos.y + ((m.center_y + near) * scale).round() as i32,
+            pos.y + ((m.center_y + far) * scale).round() as i32,
         ];
+        let strips = Bitmap::new(sample_w, ys.len() as i32).ok()?;
         unsafe {
             for (side, &y) in ys.iter().enumerate() {
                 BitBlt(
@@ -74,7 +79,7 @@ impl FisheyeCanvas {
                     && y < bounds.bottom
                 {
                     let own = unsafe { self.buffer.pixel(x0 + u - bounds.left, y - bounds.top) }?;
-                    if own >> 24 > 1 {
+                    if own >> 24 > 0 {
                         continue;
                     }
                 }
@@ -89,7 +94,7 @@ impl FisheyeCanvas {
                 sq += value * value;
             }
         }
-        if n < 4.0 {
+        if n < 8.0 {
             return None;
         }
         let mean = sum / n;

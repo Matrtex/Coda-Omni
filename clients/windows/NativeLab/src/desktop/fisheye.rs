@@ -111,7 +111,7 @@ impl Overlay {
         self.anchor = load_anchor(self.file.as_deref(), style, saved_size);
         self.canvas = None;
         self.fisheye.reset();
-        self.contrast.defer();
+        self.contrast.reset_surface();
         self.redraw = true;
     }
 
