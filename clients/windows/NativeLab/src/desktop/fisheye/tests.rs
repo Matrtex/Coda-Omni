@@ -307,10 +307,19 @@ fn fullwidth_extended_cjk_and_grapheme_clusters_preserve_width_and_never_split_s
         assert!(display_width(&p.text) <= MAX_DISPLAY_UNITS + 0.001);
     }
 
-    // 扩展汉字（Ext B / Ext C / Ext G / 兼容补充区）全部识别为 CJK 并按 2.0 计宽。
-    for ch in ['𠮷', '𪜀', '𰻞', '你'] {
+    // 扩展汉字（Ext B / Ext C / Ext G / Ext I 首尾 / 兼容补充区）全部识别为 CJK 并按 2.0 计宽。
+    for ch in ['𠮷', '𪜀', '𰻞', '你', '\u{2EBF0}', '\u{2EE5F}'] {
         assert!(is_cjk(ch), "扩展汉字应识别为 CJK: U+{:X}", ch as u32);
         assert_eq!(char_display_width(ch), 2.0);
+        let s = ch.to_string();
+        assert_eq!(grapheme_display_width(&s), 2.0);
+    }
+    let ext_i_10: String = ['\u{2EBF0}', '\u{2EE5F}'].into_iter().cycle().take(10).collect();
+    assert_eq!(display_width(&ext_i_10), 20.0);
+    let ext_i_pieces = split_lyric_line(&ext_i_10, MAX_DISPLAY_UNITS, &[]);
+    assert!(ext_i_pieces.len() >= 2, "连续 10 个扩展 I 区汉字应断行: {ext_i_pieces:?}");
+    for p in &ext_i_pieces {
+        assert!(display_width(&p.text) <= MAX_DISPLAY_UNITS + 0.001);
     }
     let ext_line = "𠮷𪜀𰻞𠮷𪜀𰻞𠮷𪜀𰻞𠮷𪜀𰻞";
     assert_eq!(display_width(ext_line), 24.0);

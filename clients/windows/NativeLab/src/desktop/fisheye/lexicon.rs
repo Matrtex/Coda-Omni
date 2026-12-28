@@ -44,7 +44,7 @@ pub(super) fn is_common_cjk_phrase(s: &str) -> bool {
     COMMON_CJK_PHRASES.contains(&s)
 }
 
-/// 识别中日韩汉字（含扩展 A–I、兼容表意与补充区）、假名、注音与谚文。
+/// 识别中日韩汉字（含扩展 A–F、扩展 I U+2EBF0..=U+2EE5F、扩展 G–H、兼容表意与补充区）、假名、注音与谚文。
 pub fn is_cjk(ch: char) -> bool {
     let cp = ch as u32;
     matches!(
@@ -57,7 +57,7 @@ pub fn is_cjk(ch: char) -> bool {
             | 0xA960..=0xA97F
             | 0xAC00..=0xD7FF
             | 0xF900..=0xFAFF
-            | 0x20000..=0x2EBEF
+            | 0x20000..=0x2EE5F
             | 0x2F800..=0x2FA1F
             | 0x30000..=0x323AF
     )
