@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -437,6 +438,7 @@ internal fun QualityPickerDropdown(
     qualities: List<QualityTierOption> = emptyList(),
     sourceName: String = "",
     onSelectQuality: (String) -> Unit,
+    onUnavailableQuality: (QualityTierOption) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
@@ -484,13 +486,24 @@ internal fun QualityPickerDropdown(
             qualities.forEach { tier ->
                 val canSelect = tier.available && tier.selectable
                 val selected = preferredQuality == tier.id
-                val rowAlpha = if (canSelect) 1f else 0.78f
+                val rowAlpha = if (canSelect) 1f else 0.45f
+                val disabledHint = tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(IosSquircleShape(11.dp))
                         .background(if (selected) panel.activeAccent.copy(alpha = 0.16f) else Color.Transparent)
-                        .clickable(enabled = canSelect) { onSelectQuality(tier.id) }
+                        .then(
+                            if (canSelect) {
+                                Modifier.clickable { onSelectQuality(tier.id) }
+                            } else {
+                                Modifier
+                                    .clickable(enabled = false, onClick = {})
+                                    .pointerInput(tier.id) {
+                                        detectTapGestures { onUnavailableQuality(tier) }
+                                    }
+                            },
+                        )
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -515,8 +528,8 @@ internal fun QualityPickerDropdown(
                         )
                     }
                     Text(
-                        text = if (canSelect) tier.tag else (tier.reason ?: "不可用"),
-                        color = if (selected && canSelect) panel.activeAccent else panel.secondaryInk,
+                        text = if (canSelect) tier.tag else disabledHint,
+                        color = (if (selected && canSelect) panel.activeAccent else panel.secondaryInk).copy(alpha = rowAlpha),
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,

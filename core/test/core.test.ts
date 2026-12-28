@@ -6,6 +6,7 @@ import {
   formatArtists,
   formatDuration,
   formatQualityLabel,
+  getQualityDisplayName,
   validatePluginManifest,
   parseLyricsPayload,
   findLyricCursor,
@@ -38,6 +39,10 @@ test('音质与时长格式化符合规范', () => {
     '无损 · 约937.7 kbps'
   );
   assert.equal(formatQualityLabel('jymaster', { brandName: '母带全景' }), '母带（母带全景）');
+  assert.equal(getQualityDisplayName('aac-256'), 'AAC 256K');
+  assert.equal(getQualityDisplayName('AAC-256'), 'AAC 256K');
+  assert.equal(getQualityDisplayName('alac'), '无损 ALAC');
+  assert.equal(formatQualityLabel('aac-256', { bitrate: 256_000 }), 'AAC 256K · 256 kbps');
 });
 
 test('plugin.json 清单校验准确拦截非法字段', () => {

@@ -129,6 +129,8 @@ class QualityPicker:
             if option is current:
                 button.add_css_class('active')
             button.set_sensitive(option.enabled)
+            if not option.enabled:
+                button.set_tooltip_text(option.reason or '暂不可用')
 
             def on_pick(_button: object, key: str = option.key) -> None:
                 popover.popdown()

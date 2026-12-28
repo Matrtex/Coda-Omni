@@ -327,7 +327,7 @@ class PlaybackCoordinator(
         val song = currentSong ?: return
         val matched = availableQualities.firstOrNull { it.id == quality.trim() } ?: return
         if (!matched.available || !matched.selectable) {
-            showToast(matched.reason ?: "当前曲目暂不支持该音质档位")
+            showToast(matched.reason?.takeIf { it.isNotBlank() } ?: "暂不可用")
             return
         }
         val version = bridge.playbackGeneration.value

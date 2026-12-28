@@ -104,11 +104,19 @@ pub fn extract_proxy_host(raw: Option<&str>) -> Option<String> {
 
 /// 构建带连接超时、单次读取空闲超时、DNS 后置 IP 校验与逐跳 SSRF 重定向防护的客户端（不设总请求时长上限，避免长音频流中途断流）。
 pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
+    build_http_client_with_read_timeout(proxy_url, HTTP_READ_TIMEOUT)
+}
+
+/// 支持自定义读空闲超时的防 SSRF 客户端构建器（供本机解码流放宽首包等待时间）。
+pub fn build_http_client_with_read_timeout(
+    proxy_url: Option<&str>,
+    read_timeout: Duration,
+) -> Result<reqwest::Client, String> {
     let proxy_host = extract_proxy_host(proxy_url);
     let mut builder = reqwest::Client::builder()
         .user_agent("Coda-Omni/0.1 (Noncommercial)")
         .connect_timeout(HTTP_CONNECT_TIMEOUT)
-        .read_timeout(HTTP_READ_TIMEOUT)
+        .read_timeout(read_timeout)
         .redirect(crate::runtime::cookie_jar::safe_external_redirect_policy())
         .dns_resolver(std::sync::Arc::new(
             crate::runtime::cookie_jar::SafeExternalDnsResolver::new(proxy_host),

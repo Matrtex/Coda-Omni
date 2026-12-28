@@ -6,10 +6,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.math.BigInteger
 import java.net.URI
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.spec.MGF1ParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import java.util.UUID
@@ -21,6 +23,8 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.OAEPParameterSpec
+import javax.crypto.spec.PSource
 import javax.crypto.spec.SecretKeySpec
 
 internal object PluginCryptoOps {
@@ -126,6 +130,7 @@ internal object PluginCryptoOps {
         }
         "crypto_sym" -> handleSymmetric(p)
         "crypto_rsa" -> handleRsaEncrypt(p)
+        "crypto_modpow" -> handleModPow(p)
         "crypto_random" -> {
             val len = p.optInt("len", 16).coerceIn(1, 4096)
             val bytes = ByteArray(len)
@@ -178,22 +183,65 @@ internal object PluginCryptoOps {
         return formatOutput(out, output)
     }
 
+    private fun handleModPow(p: JSONObject): String {
+        val baseHex = p.optString("baseHex", "0").replace(Regex("\\s+"), "")
+        val expHex = p.optString("exponentHex", "1").replace(Regex("\\s+"), "")
+        val modHex = p.optString("modulusHex", "2").replace(Regex("\\s+"), "")
+        val width = if (p.isNull("width")) null else p.optInt("width", 0).takeIf { it in 1..32_768 }
+        return modPowHex(baseHex, expHex, modHex, width)
+    }
+
+    private fun modPowHex(baseHex: String, expHex: String, modHex: String, width: Int?): String {
+        val b = BigInteger(baseHex.ifEmpty { "0" }, 16)
+        val e = BigInteger(expHex.ifEmpty { "1" }, 16)
+        val m = BigInteger(modHex, 16)
+        require(m > BigInteger.ONE) { "modPow 模数必须大于 1" }
+        val out = b.modPow(e, m).toString(16)
+        return if (width != null && width > out.length) "0".repeat(width - out.length) + out else out
+    }
+
     private fun handleRsaEncrypt(p: JSONObject): Any {
         val data = decodeHostBytes(p.opt("data"))
-        val pem = p.optString("publicKey")
+        val rawKey = p.optString("publicKey")
+        val pad = p.optString("padding", "pkcs1").trim().lowercase()
+        val output = p.optString("output", "bytes")
+        if (pad in setOf("none", "nopadding") && !rawKey.contains("BEGIN")) {
+            val modClean = rawKey.replace(Regex("\\s+"), "")
+            val dataHex = if (data.isEmpty()) "00" else DirectHttp.bytesToHex(data, upper = false)
+            val outHex = modPowHex(dataHex, "10001", modClean, modClean.length)
+            val evenHex = if (outHex.length % 2 == 1) "0$outHex" else outHex
+            return formatOutput(hexToBytes(evenHex), output)
+        }
+        val pem = rawKey
             .replace("-----BEGIN PUBLIC KEY-----", "")
             .replace("-----END PUBLIC KEY-----", "")
             .replace(Regex("\\s+"), "")
         val keyBytes = Base64.getDecoder().decode(pem)
         val pubKey = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(keyBytes))
-        val transformation = when (p.optString("padding", "pkcs1").lowercase()) {
-            "none", "nopadding" -> "RSA/ECB/NoPadding"
-            "oaep" -> "RSA/ECB/OAEPWithSHA-1AndMGF1Padding"
-            else -> "RSA/ECB/PKCS1Padding"
+        val cipher = when (pad) {
+            "none", "nopadding" -> Cipher.getInstance("RSA/ECB/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, pubKey)
+            }
+            "oaep-sha256", "oaep_sha256", "oaep256" -> Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding").apply {
+                init(
+                    Cipher.ENCRYPT_MODE,
+                    pubKey,
+                    OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT),
+                )
+            }
+            "oaep", "oaep-sha1", "oaep_sha1" -> Cipher.getInstance("RSA/ECB/OAEPWithSHA-1AndMGF1Padding").apply {
+                init(
+                    Cipher.ENCRYPT_MODE,
+                    pubKey,
+                    OAEPParameterSpec("SHA-1", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT),
+                )
+            }
+            "pkcs1", "pkcs1v15", "" -> Cipher.getInstance("RSA/ECB/PKCS1Padding").apply {
+                init(Cipher.ENCRYPT_MODE, pubKey)
+            }
+            else -> throw IllegalArgumentException("不支持的 RSA 填充模式: $pad")
         }
-        val cipher = Cipher.getInstance(transformation)
-        cipher.init(Cipher.ENCRYPT_MODE, pubKey)
-        return formatOutput(cipher.doFinal(data), p.optString("output", "bytes"))
+        return formatOutput(cipher.doFinal(data), output)
     }
 
     private fun inflateBytes(data: ByteArray, fmt: String): ByteArray {

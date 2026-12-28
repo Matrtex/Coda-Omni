@@ -13,6 +13,7 @@ use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use md5::Md5;
 use num_bigint::BigUint;
 use rand::RngCore;
+use rsa::pkcs1::DecodeRsaPublicKey;
 use rsa::pkcs8::DecodePublicKey;
 use rsa::PublicKey as RsaPublicKey;
 use serde_json::{json, Value};
@@ -337,7 +338,8 @@ pub fn mod_pow_hex(
 }
 
 pub fn rsa_encrypt(data: &[u8], public_key: &str, padding: &str) -> Result<Vec<u8>, String> {
-    if padding == "none" && !public_key.contains("BEGIN PUBLIC KEY") {
+    let pad = padding.trim().to_ascii_lowercase();
+    if matches!(pad.as_str(), "none" | "nopadding") && !public_key.contains("BEGIN") {
         let mod_clean: String = public_key.chars().filter(|c| !c.is_whitespace()).collect();
         let data_hex = if data.is_empty() {
             "00".to_string()
@@ -353,18 +355,24 @@ pub fn rsa_encrypt(data: &[u8], public_key: &str, padding: &str) -> Result<Vec<u
         return hex::decode(even_hex).map_err(|e| format!("RSA 裸模数结果解码失败: {e}"));
     }
 
-    let key = RsaPublicKey::from_public_key_pem(public_key)
-        .map_err(|e| format!("解析 RSA 公钥 PEM 失败: {e}"))?;
-    match padding {
-        "oaep" => key
+    let key = if public_key.contains("BEGIN RSA PUBLIC KEY") {
+        RsaPublicKey::from_pkcs1_pem(public_key)
+            .map_err(|e| format!("解析 RSA PKCS#1 公钥 PEM 失败: {e}"))?
+    } else {
+        RsaPublicKey::from_public_key_pem(public_key)
+            .map_err(|e| format!("解析 RSA 公钥 PEM 失败: {e}"))?
+    };
+    match pad.as_str() {
+        "oaep" | "oaep-sha1" | "oaep_sha1" => key
             .oaep_encrypt::<Sha1>(data)
             .map_err(|e| format!("RSA-OAEP-SHA1 加密失败: {e}")),
-        "oaep-sha256" => key
+        "oaep-sha256" | "oaep_sha256" | "oaep256" => key
             .oaep_encrypt::<Sha256>(data)
             .map_err(|e| format!("RSA-OAEP-SHA256 加密失败: {e}")),
-        _ => key
+        "pkcs1" | "pkcs1v15" | "" => key
             .pkcs1v15_encrypt(data)
             .map_err(|e| format!("RSA-PKCS1 加密失败: {e}")),
+        other => Err(format!("不支持的 RSA 填充模式: {other}")),
     }
 }
 

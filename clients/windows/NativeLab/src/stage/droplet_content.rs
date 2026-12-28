@@ -18,7 +18,7 @@ pub(super) fn render_quality_droplet(
     light: bool,
     dot_col: u32,
     interactive: bool,
-) -> Result<()> {
+) -> Result<Option<(Rect, String)>> {
     let (fg, fg_a) = glass::ink(light, false);
     let (sub, sub_a) = glass::ink(light, true);
     let src = quality_source_name(m).unwrap_or("在线音乐");
@@ -59,13 +59,14 @@ pub(super) fn render_quality_droplet(
             sub_a,
         )?;
         m.shell.droplet.scroll_limit = 0.;
-        return Ok(());
+        return Ok(None);
     }
     p.clip(clip);
     let cursor = m.hotspots.len();
     let x = r.left + 7.;
     let w = (r.right - r.left - 14.).max(1.);
     let mut t = start - m.shell.droplet.scroll;
+    let mut hovered_tip = None;
     for item in rows {
         let row = rect(x, t, w, 29.);
         if row.bottom > clip.top && row.top < clip.bottom {
@@ -138,6 +139,19 @@ pub(super) fn render_quality_droplet(
             if interactive {
                 if let Some(cmd_idx) = item.cmd_index {
                     m.register(row, Action::Do(Cmd::Quality(cmd_idx)));
+                } else {
+                    m.register(row, Action::Do(Cmd::Block));
+                    let visible = Rect {
+                        top: row.top.max(clip.top),
+                        bottom: row.bottom.min(clip.bottom),
+                        ..row
+                    };
+                    if visible.bottom > visible.top
+                        && inside(visible, m.cursor.0, m.cursor.1)
+                        && !item.tooltip.is_empty()
+                    {
+                        hovered_tip = Some((visible, item.tooltip));
+                    }
                 }
             }
         }
@@ -157,7 +171,7 @@ pub(super) fn render_quality_droplet(
     m.shell.droplet.scroll_limit = (t + m.shell.droplet.scroll - clip.bottom).max(0.);
     m.shell.droplet.scroll_to = m.shell.droplet.scroll_to.min(m.shell.droplet.scroll_limit);
     p.unclip();
-    Ok(())
+    Ok(hovered_tip)
 }
 
 pub(super) fn render_volume_droplet(

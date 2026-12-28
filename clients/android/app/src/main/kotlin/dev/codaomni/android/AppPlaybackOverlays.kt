@@ -111,6 +111,9 @@ internal fun AppPlaybackOverlays(
                 onCycleLoopMode = { playback.cycleLoopMode() },
                 onCycleSleepTimer = { playback.cycleSleepTimer() },
                 onSelectQuality = { qualityId -> playback.switchQuality(qualityId) },
+                onUnavailableQuality = { tier ->
+                    playback.showToast(tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用")
+                },
                 onCommentsVisibilityChanged = feed::showPanel,
                 onSwitchCommentSort = feed::sort,
                 onSubmitCommentNote = {

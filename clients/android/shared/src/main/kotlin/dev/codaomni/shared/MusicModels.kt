@@ -324,7 +324,9 @@ object MusicFormatters {
         fun names(label: String, vararg ids: String) = ids.forEach { put(it, label) }
         names("标准", "standard", "128k", "low")
         names("较高", "higher", "192k", "medium")
+        names("AAC 256K", "aac-256", "aac256", "aac_256")
         names("极高", "exhigh", "high", "320k", "hq")
+        names("无损 ALAC", "alac")
         names("无损", "lossless", "sq", "flac")
         names("Hi-Res", "hires", "hr", "hi-res", "hi_res", "flac24bit")
         names("高清臻音", "jyeffect", "effect", "surround")
