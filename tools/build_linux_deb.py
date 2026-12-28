@@ -90,7 +90,7 @@ def build_linux_deb(version: str, out_deb: Path) -> Path:
         'Priority: optional\n'
         'Architecture: all\n'
         f'Installed-Size: {installed_kb}\n'
-        'Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-gstreamer-1.0\n'
+        'Depends: python3 (>= 3.10), python3-gi, python3-pil, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-gstreamer-1.0\n'
         'Maintainer: Coda-Omni Contributors <https://github.com/Matrtex/Coda-Omni>\n'
         'Homepage: https://github.com/Matrtex/Coda-Omni\n'
         'Description: Coda-Omni 原生全平台音乐客户端 (GTK4 + Libadwaita)\n'
