@@ -5,6 +5,14 @@ use std::{io::{BufRead, BufReader, Write}, net::TcpListener, sync::{atomic::{Ato
 
 const DEMO_SHA: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
+fn next_version(delta: u16) -> String {
+    let [maj, min, pat] = version(VERSION).expect("有效三段版本号");
+    match pat.checked_add(delta) {
+        Some(p) => format!("{maj}.{min}.{p}"),
+        None => format!("{maj}.{}.0", min + 1),
+    }
+}
+
 fn candidate(suffix: &str) -> Value {
     let name = format!("Coda-Omni-1.2.4-Windows-x64-{suffix}");
     json!({"ok":true,"hasUpdate":true,"currentVersion":"1.2.3","latestVersion":"1.2.4",
@@ -251,15 +259,11 @@ fn verifies_download_before_handoff_and_blocks_replacement() {
 
 #[test]
 fn auto_check_prompts_without_click_and_cancel_prevents_download_and_repeat() {
+    let (v1, v2) = (next_version(1), next_version(2));
     let root = temp_root("auto-prompt");
-    let updates_dir = root.join(BRIDGE_DATA).join("updates");
-    let srv = MockBridgeServer::start(
-        updates_dir,
-        official_check_response(VERSION, "0.1.19", 3, DEMO_SHA),
-    );
+    let srv = MockBridgeServer::start(root.join(BRIDGE_DATA).join("updates"), official_check_response(VERSION, &v1, 3, DEMO_SHA));
     let mut m = Model::new();
-    m.online
-        .attach_mock_client(srv.port, root.clone(), "e".repeat(64));
+    m.online.attach_mock_client(srv.port, root.clone(), "e".repeat(64));
     assert!(m.online.plugins.is_empty());
 
     let now = Instant::now();
@@ -284,14 +288,11 @@ fn auto_check_prompts_without_click_and_cancel_prevents_download_and_repeat() {
     assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 1);
     assert_eq!(srv.state.download_calls.load(Ordering::Acquire), 0);
     assert_eq!(srv.state.bootstrap_calls.load(Ordering::Acquire), 0);
-    assert_eq!(
-        *srv.state.last_check_path.lock().unwrap(),
-        format!("/api/update/check?platform=windows&currentVersion={VERSION}")
-    );
+    assert_eq!(*srv.state.last_check_path.lock().unwrap(), format!("/api/update/check?platform=windows&currentVersion={VERSION}"));
     assert_eq!(m.shell.panel, Some(Panel::AppUpdate));
     assert!(m.online.release.has_offer());
     assert!(!m.online.release.exit);
-    assert!(m.online.release.prompt_summary().contains("v0.1.19"));
+    assert!(m.online.release.prompt_summary().contains(&format!("v{v1}")));
 
     // 插件配置刷新独立于应用更新，不会清除 offer 或重复检查版本。
     m.command(Cmd::DesktopUpdate(true));
@@ -317,8 +318,8 @@ fn auto_check_prompts_without_click_and_cancel_prevents_download_and_repeat() {
     m.shell.leaving = false;
     assert_eq!(srv.state.download_calls.load(Ordering::Acquire), 0);
 
-    // 保留旧 offer（0.1.19）跨过 6 小时检查周期：
-    // 1) 同版本 0.1.19 到期复查仍保留入口，且 prompted_version 独立去重不重复弹窗。
+    // 保留旧 offer（v1）跨过 6 小时检查周期：
+    // 1) 同版本 v1 到期复查仍保留入口，且 prompted_version 独立去重不重复弹窗。
     let before_6h = Instant::now() + APP_CHECK_INTERVAL - Duration::from_secs(10);
     assert!(!m.online.check_app_update_if_due_at(true, before_6h, false));
     let after_6h_same = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
@@ -327,12 +328,11 @@ fn auto_check_prompts_without_click_and_cancel_prevents_download_and_repeat() {
     assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 2);
     assert_eq!(m.shell.panel, None);
     assert!(m.online.release.has_offer());
-    assert!(m.online.release.prompt_summary().contains("v0.1.19"));
+    assert!(m.online.release.prompt_summary().contains(&format!("v{v1}")));
 
-    // 2) 即使 Bridge 重连后再次到点自动检查同一 0.1.19，也不会重复弹窗。
+    // 2) 即使 Bridge 重连后再次到点自动检查同一 v1，也不会重复弹窗。
     m.online.simulate_disconnect();
-    m.online
-        .attach_mock_client(srv.port, root.clone(), "e".repeat(64));
+    m.online.attach_mock_client(srv.port, root.clone(), "e".repeat(64));
     let due2 = Instant::now() + APP_STARTUP_CHECK_DELAY + Duration::from_secs(1);
     assert!(m.online.check_app_update_if_due_at(true, due2, false));
     drain_model(&mut m);
@@ -340,16 +340,15 @@ fn auto_check_prompts_without_click_and_cancel_prevents_download_and_repeat() {
     assert_eq!(m.shell.panel, None);
     assert!(m.online.release.has_offer());
 
-    // 3) 保留旧 offer（不手动清空）跨过 6 小时，远端发布更高版本 0.1.20：更新 offer 并仅弹一次。
-    *srv.state.check_resp.lock().unwrap() =
-        official_check_response(VERSION, "0.1.20", 3, DEMO_SHA);
+    // 3) 保留旧 offer（不手动清空）跨过 6 小时，远端发布更高版本 v2：更新 offer 并仅弹一次。
+    *srv.state.check_resp.lock().unwrap() = official_check_response(VERSION, &v2, 3, DEMO_SHA);
     let after_6h_newer = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
     assert!(m.online.check_app_update_if_due_at(true, after_6h_newer, false));
     drain_model(&mut m);
     assert_eq!(srv.state.check_calls.load(Ordering::Acquire), 4);
     assert_eq!(m.shell.panel, Some(Panel::AppUpdate));
-    assert!(m.online.release.prompt_summary().contains("v0.1.20"));
-    // 取消 0.1.20 后再次跨 6 小时复查同版本 0.1.20，不会重复弹窗。
+    assert!(m.online.release.prompt_summary().contains(&format!("v{v2}")));
+    // 取消 v2 后再次跨 6 小时复查同版本 v2，不会重复弹窗。
     m.command(Cmd::Dismiss);
     m.shell.panel = None;
     m.shell.leaving = false;
@@ -362,11 +361,8 @@ fn auto_check_prompts_without_click_and_cancel_prevents_download_and_repeat() {
 
     // 4) 保留旧 offer 跨过 6 小时，远端撤回版本（返回 up_to_date / 无更新）：清除 offer 与角标。
     *srv.state.check_resp.lock().unwrap() = json!({
-        "ok": true,
-        "status": "up_to_date",
-        "hasUpdate": false,
-        "currentVersion": VERSION,
-        "latestVersion": VERSION
+        "ok": true, "status": "up_to_date", "hasUpdate": false,
+        "currentVersion": VERSION, "latestVersion": VERSION
     });
     let after_6h_retract = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
     assert!(m.online.check_app_update_if_due_at(true, after_6h_retract, false));
@@ -385,15 +381,16 @@ fn confirm_downloads_verified_full_and_recovers_on_launch_or_download_failure() 
     if LAB {
         return;
     }
+    let v1 = next_version(1);
+    let setup_name = format!("Coda-Omni-{v1}-Windows-x64-Full-Setup.exe");
     let root = temp_root("confirm-dl");
     let updates_dir = root.join(BRIDGE_DATA).join("updates");
     let srv = MockBridgeServer::start(
         updates_dir.clone(),
-        official_check_response(VERSION, "0.1.19", 3, DEMO_SHA),
+        official_check_response(VERSION, &v1, 3, DEMO_SHA),
     );
     let mut m = Model::new();
-    m.online
-        .attach_mock_client(srv.port, root.clone(), "e".repeat(64));
+    m.online.attach_mock_client(srv.port, root.clone(), "e".repeat(64));
     let due = Instant::now() + APP_STARTUP_CHECK_DELAY + Duration::from_secs(1);
     assert!(m.online.check_app_update_if_due_at(true, due, false));
     drain_model(&mut m);
@@ -408,7 +405,7 @@ fn confirm_downloads_verified_full_and_recovers_on_launch_or_download_failure() 
     m.command(Cmd::DesktopUpdate(false));
     drain_model(&mut m);
     assert_eq!(srv.state.download_calls.load(Ordering::Acquire), 1);
-    let downloaded = updates_dir.join("Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe");
+    let downloaded = updates_dir.join(&setup_name);
     assert_eq!(fs::read(&downloaded).unwrap(), b"abc");
     // 测试二进制同目录不含真实 coda-manifest.json，因此在校验通过后、启动安装器前安全停止：
     // 必须返回明确的缺失清单提示、恢复 offer 入口便于重试，且重排 30 分钟退避复查（不会立即重复请求）。
@@ -440,10 +437,9 @@ fn confirm_downloads_verified_full_and_recovers_on_launch_or_download_failure() 
 
     // 3) 校验/清单不一致（BAD，例如文件摘要不匹配）：退回「检查更新」提供重查，并重排 30 分钟退避。
     *srv.state.download_state.lock().unwrap() = "ready".into();
-    let bad_file = updates_dir.join("Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe");
+    let bad_file = updates_dir.join(&setup_name);
     // 篡改服务返回的校验文件大小以触发 BAD。
-    *srv.state.check_resp.lock().unwrap() =
-        official_check_response(VERSION, "0.1.19", 999, DEMO_SHA);
+    *srv.state.check_resp.lock().unwrap() = official_check_response(VERSION, &v1, 999, DEMO_SHA);
     m.online.release.offer = None;
     m.command(Cmd::DesktopUpdate(false));
     drain_model(&mut m);
@@ -467,6 +463,7 @@ fn offline_and_bad_asset_auto_check_stay_silent_while_manual_reports_and_dedups(
     if LAB {
         return;
     }
+    let v1 = next_version(1);
     let root = temp_root("offline-bad");
     let updates_dir = root.join(BRIDGE_DATA).join("updates");
     let offline = json!({"ok":true,"status":"offline","currentVersion":VERSION,"latestVersion":VERSION,"hasUpdate":false});
@@ -491,7 +488,7 @@ fn offline_and_bad_asset_auto_check_stay_silent_while_manual_reports_and_dedups(
     // 3. 错包/缺摘要响应：自动检查静默忽略，手动检查报清单不一致且不下载。
     *srv.state.check_resp.lock().unwrap() = json!({
         "ok":true,"status":"update_available","hasUpdate":true,"currentVersion":VERSION,
-        "latestVersion":"0.1.19","assetName":"","assetUrl":"","assetSize":0,"assetSha256":null
+        "latestVersion":v1,"assetName":"","assetUrl":"","assetSize":0,"assetSha256":null
     });
     m.online.release.message.clear();
     let due_retry = Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1);
@@ -510,7 +507,7 @@ fn offline_and_bad_asset_auto_check_stay_silent_while_manual_reports_and_dedups(
     // 4. 自动检查在途时用户点击手动检查：合并为同一次请求，不并发重复请求。
     let before = srv.state.check_calls.load(Ordering::Acquire);
     srv.state.check_delay_ms.store(120, Ordering::Release);
-    *srv.state.check_resp.lock().unwrap() = official_check_response(VERSION, "0.1.19", 3, DEMO_SHA);
+    *srv.state.check_resp.lock().unwrap() = official_check_response(VERSION, &v1, 3, DEMO_SHA);
     let due_merge = Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1);
     assert!(m.online.check_app_update_if_due_at(true, due_merge, false));
     m.command(Cmd::DesktopUpdate(false));
@@ -527,10 +524,11 @@ fn open_panel_receiving_newer_version_does_not_reprompt_and_retract_clears_badge
     if LAB {
         return;
     }
+    let (v1, v2) = (next_version(1), next_version(2));
     let root = temp_root("open-panel-b");
     let srv = MockBridgeServer::start(
         root.join(BRIDGE_DATA).join("updates"),
-        official_check_response(VERSION, "0.1.19", 3, DEMO_SHA),
+        official_check_response(VERSION, &v1, 3, DEMO_SHA),
     );
     let mut m = Model::new();
     m.online.attach_mock_client(srv.port, root.clone(), "e".repeat(64));
@@ -538,19 +536,19 @@ fn open_panel_receiving_newer_version_does_not_reprompt_and_retract_clears_badge
     assert!(m.online.check_app_update_if_due_at(true, due, false));
     drain_model(&mut m);
     assert_eq!(m.shell.panel, Some(Panel::AppUpdate));
-    assert!(m.online.release.prompt_summary().contains("v0.1.19"));
+    assert!(m.online.release.prompt_summary().contains(&format!("v{v1}")));
 
-    // 旧面板开着展示 0.1.19 时到期收到更高版本 0.1.20：原地更新并同步消费 0.1.20 待提示。
-    *srv.state.check_resp.lock().unwrap() = official_check_response(VERSION, "0.1.20", 3, DEMO_SHA);
+    // 旧面板开着展示 v1 时到期收到更高版本 v2：原地更新并同步消费 v2 待提示。
+    *srv.state.check_resp.lock().unwrap() = official_check_response(VERSION, &v2, 3, DEMO_SHA);
     let after_6h = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
     assert!(m.online.check_app_update_if_due_at(true, after_6h, false));
     drain_model(&mut m);
     assert_eq!(m.shell.panel, Some(Panel::AppUpdate));
-    assert!(m.online.release.prompt_summary().contains("v0.1.20"));
+    assert!(m.online.release.prompt_summary().contains(&format!("v{v2}")));
     assert!(!m.online.release.pending_prompt);
-    assert_eq!(m.online.release.prompted_version.as_deref(), Some("0.1.20"));
+    assert_eq!(m.online.release.prompted_version.as_deref(), Some(v2.as_str()));
 
-    // 关闭弹窗后再 tick 不得重弹 0.1.20。
+    // 关闭弹窗后再 tick 不得重弹 v2。
     m.command(Cmd::Dismiss);
     m.shell.panel = None;
     m.shell.leaving = false;
@@ -569,7 +567,7 @@ fn open_panel_receiving_newer_version_does_not_reprompt_and_retract_clears_badge
 
     *srv.state.check_resp.lock().unwrap() = json!({
         "ok":true,"status":"update_available","hasUpdate":true,"currentVersion":VERSION,
-        "latestVersion":"0.1.20","assetName":"","assetUrl":"","assetSize":0,"assetSha256":null
+        "latestVersion":v2,"assetName":"","assetUrl":"","assetSize":0,"assetSha256":null
     });
     assert!(m.online.check_app_update_if_due_at(true, Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1), false));
     drain_model(&mut m);
