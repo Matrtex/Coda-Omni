@@ -72,7 +72,7 @@ fn hidden_signin_controls_are_masked_and_cleared() -> WinResult<()> {
             assert_eq!(!f.field(COUNTRY).is_invalid(), m == Method::Password);
             assert_eq!(!f.field(SEND).is_invalid(), m == Method::Sms);
             assert_eq!(!f.field(PASTE).is_invalid(), m == Method::Manual);
-            assert!(f.input(&m, false).is_none());
+            assert!(f.input(&m, false, &TwoFactorState::default()).is_none());
             assert_ne!(f.view.invalid.get(), 0);
             if m != Method::Manual {
                 set(f.field(ACCOUNT), "13800000000");
@@ -90,18 +90,18 @@ fn hidden_signin_controls_are_masked_and_cleared() -> WinResult<()> {
                 );
             }
             if m == Method::Sms {
-                assert!(f.input(&m, true).unwrap().secret.is_empty());
+                assert!(f.input(&m, true, &TwoFactorState::default()).unwrap().secret.is_empty());
             }
-            let input = f.input(&m, false).unwrap();
+            let input = f.input(&m, false, &TwoFactorState::default()).unwrap();
             assert_eq!(input.secret, "1234");
             assert_eq!(input.country, "86");
             f.clear();
             assert!(text(secret).is_empty());
             assert_eq!(SendMessageW(secret, EM_CANUNDO, None, None).0, 0);
-            f.busy(true);
+            f.busy(true, false);
             assert!(!IsWindowEnabled(secret).as_bool());
             assert!(IsWindowEnabled(f.field(CANCEL)).as_bool());
-            f.busy(false);
+            f.busy(false, false);
             assert!(IsWindowEnabled(secret).as_bool());
             assert_eq!(f.key(VK_ESCAPE), Some(CANCEL));
             SendMessageW(f.hwnd, WM_CLOSE, None, None);
@@ -336,18 +336,18 @@ fn manual_warning_survives_validation_and_cancel_at_each_scale() -> WinResult<()
                 capture(&f, &format!("manual-{theme}-{dpi}"))?;
                 SendMessageW(f.field(SUBMIT), BM_CLICK, None, None);
                 assert_eq!(f.action().unwrap(), SUBMIT);
-                assert!(f.input(&Method::Manual, false).is_none());
+                assert!(f.input(&Method::Manual, false, &TwoFactorState::default()).is_none());
                 assert_eq!(text(warning), options.password_warning);
                 capture(&f, &format!("invalid-{theme}-{dpi}"))?;
                 set(f.field(SECRET), "synthetic");
-                assert!(f.input(&Method::Manual, false).is_some());
+                assert!(f.input(&Method::Manual, false, &TwoFactorState::default()).is_some());
                 f.clear();
-                f.busy(true);
+                f.busy(true, false);
                 f.status("正在验证…", 0);
                 assert_eq!(text(warning), options.password_warning);
                 SendMessageW(f.field(CANCEL), BM_CLICK, None, None);
                 assert_eq!(f.action().unwrap(), CANCEL);
-                f.busy(false);
+                f.busy(false, false);
                 f.status(&options.hint, 0);
                 assert_eq!(f.key(VK_ESCAPE), Some(CANCEL));
             }
@@ -474,10 +474,62 @@ fn capture_demo_login_forms() -> WinResult<()> {
             if name == "sms" {
                 f.clear();
                 set(f.field(ACCOUNT), "123");
-                assert!(f.input(&Method::Sms, true).is_none());
+                assert!(f.input(&Method::Sms, true, &TwoFactorState::default()).is_none());
                 capture(&f, "invalid")?;
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn password_dialog_switches_in_place_for_email_and_two_factor() -> WinResult<()> {
+    unsafe {
+        let f = Form::new(
+            "通用测试插件",
+            "来源  demo\n插件  demo",
+            &[Method::Password],
+            &ManualOptions::default(),
+            false,
+        )?;
+        set(f.field(ACCOUNT), "listener@example.test");
+        set(f.field(COUNTRY), "");
+        set(f.field(SECRET), "pass-1234");
+        let step1 = f.input(&Method::Password, false, &TwoFactorState::default()).unwrap();
+        assert_eq!(step1.account, "listener@example.test");
+        assert!(step1.pending_token.is_empty());
+
+        let mut tf = TwoFactorState::default();
+        tf.enter(
+            "pending-tok-9".into(),
+            step1.account.clone(),
+            step1.country.clone(),
+            "请输入 6 位验证码".into(),
+        );
+        f.apply_two_factor_ui(true, "", false);
+        assert!(!IsWindowEnabled(f.field(ACCOUNT)).as_bool());
+        assert!(!IsWindowEnabled(f.field(COUNTRY)).as_bool());
+        assert_eq!(SendMessageW(f.field(SECRET), EM_GETPASSWORDCHAR, None, None).0, 0);
+        assert_eq!(text(f.field(LABEL + 2)), crate::signin::TWO_FACTOR_CODE_LABEL);
+        assert_eq!(text(f.field(NOTICE)), crate::signin::TWO_FACTOR_DEFAULT_PROMPT);
+        assert_eq!(text(f.field(SUBMIT)), "验证并登录");
+
+        // 非法长度（3 位 / 9 位）被拦截并标红，合法 4–8 位验证码均通过。
+        set(f.field(SECRET), "123");
+        assert!(f.input(&Method::Password, false, &tf).is_none());
+        assert_eq!(f.view.invalid.get(), SECRET);
+        assert_eq!(text(f.field(NOTICE)), crate::signin::TWO_FACTOR_CODE_ERR);
+
+        set(f.field(SECRET), "12345678");
+        let step2 = f.input(&Method::Password, false, &tf).unwrap();
+        assert_eq!(step2.pending_token, "pending-tok-9");
+        assert_eq!(step2.secret, "12345678");
+
+        f.apply_two_factor_ui(false, "挑战已失效", true);
+        assert!(IsWindowEnabled(f.field(ACCOUNT)).as_bool());
+        assert!(IsWindowEnabled(f.field(COUNTRY)).as_bool());
+        assert_ne!(SendMessageW(f.field(SECRET), EM_GETPASSWORDCHAR, None, None).0, 0);
+        assert_eq!(text(f.field(SUBMIT)), "登录");
     }
     Ok(())
 }

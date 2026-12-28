@@ -91,6 +91,7 @@ module.exports.activate = function (coda) {
         },
         async smsLogin(req) {
           return {
+            ok: true,
             nickname: '短信用户',
             credentials: { cookie: 'SMS=' + req.phone + ':' + req.code }
           };

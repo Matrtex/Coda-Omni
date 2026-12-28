@@ -195,6 +195,75 @@ fn sync_installed_orders_from_feed(st: &BridgeState, feed: &Value) {
     }
 }
 
+fn valid_sha256_hex(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim().to_ascii_lowercase();
+    (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).then_some(s)
+}
+
+/// 按目标平台候选列表优先匹配目录项中的 `variants[target]`（强制要求合法 64 位十六进制 SHA-256），未命中或摘要缺失/非法时安全回退顶层通用包。
+pub(crate) fn select_catalog_package(
+    item: &Value,
+    targets: &[&str],
+    base_url: Option<&str>,
+) -> Option<(String, Option<String>, Option<u64>, bool)> {
+    let resolve_url = |raw: &str| -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            return Some(trimmed.to_string());
+        }
+        base_url
+            .and_then(|b| url::Url::parse(b).ok())
+            .and_then(|base| base.join(trimmed).ok())
+            .map(|u| u.to_string())
+            .or_else(|| Some(trimmed.to_string()))
+    };
+    let read_variant_spec = |spec: &Value| -> Option<(String, String, Option<u64>)> {
+        let raw_url = spec
+            .get("url")
+            .or_else(|| spec.get("downloadUrl"))
+            .and_then(Value::as_str)?;
+        let url = resolve_url(raw_url)?;
+        let sha = valid_sha256_hex(spec.get("sha256").and_then(Value::as_str))?;
+        let size = spec.get("sizeBytes").and_then(Value::as_u64);
+        Some((url, sha, size))
+    };
+    if let Some(variants) = item.get("variants").and_then(Value::as_object) {
+        for &target in targets {
+            if let Some((_, spec)) = variants.iter().find(|(k, _)| k.eq_ignore_ascii_case(target)) {
+                if let Some((url, sha, size)) = read_variant_spec(spec) {
+                    return Some((url, Some(sha), size, true));
+                }
+            }
+        }
+        for &target in targets {
+            if let Some(spec) = variants.values().find(|v| {
+                v.get("targetTriple")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.eq_ignore_ascii_case(target))
+            }) {
+                if let Some((url, sha, size)) = read_variant_spec(spec) {
+                    return Some((url, Some(sha), size, true));
+                }
+            }
+        }
+    }
+    let raw_url = item
+        .get("url")
+        .or_else(|| item.get("downloadUrl"))
+        .and_then(Value::as_str)?;
+    let url = resolve_url(raw_url)?;
+    let sha = item
+        .get("sha256")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let size = item.get("sizeBytes").and_then(Value::as_u64);
+    Some((url, sha, size, false))
+}
+
 fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Vec<Value> {
     if !stale {
         sync_installed_orders_from_feed(st, feed);
@@ -227,20 +296,19 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
         .cloned()
         .unwrap_or_default();
 
+    let feed_url = feed.get("url").and_then(Value::as_str);
+    let targets = crate::runtime::native_addon::current_target_candidates();
     let mut sorted: Vec<Value> = raw_list
         .into_iter()
         .filter_map(|mut item| {
+            let base_url = item
+                .get("catalogUrl")
+                .and_then(Value::as_str)
+                .or(feed_url);
+            let (dl_url, variant_sha, variant_size, matched_variant) =
+                select_catalog_package(&item, targets, base_url)?;
             let obj = item.as_object_mut()?;
             let id = obj.get("id").and_then(|v| v.as_str())?.to_string();
-            let dl_url = obj
-                .get("url")
-                .or_else(|| obj.get("downloadUrl"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if dl_url.is_empty() {
-                return None;
-            }
             let remote_ver = obj
                 .get("version")
                 .and_then(|v| v.as_str())
@@ -255,6 +323,14 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
                 .map(|iv| is_newer_semver(&remote_ver, iv))
                 .unwrap_or(false);
             obj.insert("url".to_string(), Value::String(dl_url));
+            if matched_variant {
+                if let Some(sha) = variant_sha {
+                    obj.insert("sha256".to_string(), Value::String(sha));
+                }
+                if let Some(sz) = variant_size {
+                    obj.insert("sizeBytes".to_string(), Value::from(sz));
+                }
+            }
             obj.insert("installed".to_string(), Value::Bool(installed));
             obj.insert("enabled".to_string(), Value::Bool(enabled));
             obj.insert("updateAvailable".to_string(), Value::Bool(update_available));

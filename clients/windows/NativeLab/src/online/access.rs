@@ -6,10 +6,22 @@ use super::{
     transport::escape,
     valid_id, Online, Plugin, Result,
 };
-use crate::signin::{self, active, Choice, Input, ManualOptions, Method};
-use serde::Serialize;
+use crate::signin::{self, active, Choice, ManualOptions, Method};
 use serde_json::Value;
 use std::path::Path;
+
+mod submit;
+pub(super) use submit::{post, Body, SecretText};
+#[cfg(test)]
+use submit::{interpret_reply, request};
+use submit::submit as submit_outcome;
+
+#[cfg(test)]
+pub(super) fn submit(task: &Task, plugin: &Plugin, input: crate::signin::Input) -> Result<()> {
+    submit_outcome(task, plugin, input)
+        .map(|_| ())
+        .map_err(|_| "平台未确认登录")
+}
 
 pub(super) fn plain(text: &str, max: usize) -> String {
     text.chars()
@@ -230,125 +242,6 @@ pub(super) fn verify(task: &Task, expected: &Plugin) -> Result<()> {
     Ok(())
 }
 
-#[derive(Serialize)]
-#[serde(untagged, rename_all_fields = "camelCase")]
-pub(super) enum Body<'a> {
-    Send {
-        phone: &'a str,
-        country_code: &'a str,
-    },
-    Code {
-        phone: &'a str,
-        country_code: &'a str,
-        code: &'a str,
-    },
-    Password {
-        phone: &'a str,
-        country_code: &'a str,
-        password: &'a str,
-    },
-    Local {
-        uin: &'a str,
-        session_token: &'a str,
-    },
-    Credential {
-        cookie: &'a str,
-    },
-    WebGrant {
-        cookie: &'a str,
-        authorization_url: &'a str,
-        plugin_id: &'a str,
-    },
-}
-
-fn request<'a>(plugin: &Plugin, input: &'a Input) -> Result<(&'static str, Body<'a>)> {
-    if !plugin.can_login || !plugin.methods.contains(&input.method) {
-        return Err("插件未提供所选登录方式");
-    }
-    let phone = input.account.trim();
-    let country_code = input.country.as_str();
-    match (&input.method, input.send_sms) {
-        (Method::Sms, true) => Ok((
-            "sms/send",
-            Body::Send {
-                phone,
-                country_code,
-            },
-        )),
-        (Method::Sms, false) => Ok((
-            "sms/login",
-            Body::Code {
-                phone,
-                country_code,
-                code: &input.secret,
-            },
-        )),
-        (Method::Password, false) => Ok((
-            "password",
-            Body::Password {
-                phone,
-                country_code,
-                password: &input.secret,
-            },
-        )),
-        (Method::Manual, false) => Ok((
-            "cookie",
-            Body::Credential {
-                cookie: input.secret.trim(),
-            },
-        )),
-        _ => Err("登录方式无效"),
-    }
-}
-
-pub(super) fn post(task: &Task, plugin: &Plugin, route: &str, body: Body<'_>) -> Result<()> {
-    verify(task, plugin)?;
-    let mut bytes = serde_json::to_vec(&body).map_err(|_| "无法编码授权请求")?;
-    let path = format!("/api/sources/{}/auth/{route}", escape(&plugin.id));
-    let result = if task.active() {
-        task.http.send("POST", &path, &bytes)
-    } else {
-        Err("已取消登录")
-    };
-    bytes.fill(0);
-    std::hint::black_box(bytes);
-    let reply = result?;
-    if route == "sms/send" {
-        if reply["ok"] != true || reply["result"] == false || reply["result"]["ok"] == false {
-            return Err("未能发送验证码，请检查号码和网络");
-        }
-    } else if reply["ok"] != true || reply["loggedIn"] != true {
-        return Err("平台未确认登录");
-    }
-    Ok(())
-}
-
-pub(super) fn submit(task: &Task, plugin: &Plugin, mut input: Input) -> Result<()> {
-    input.validate()?;
-    let (route, body) = request(plugin, &input)?;
-    post(task, plugin, route, body)
-}
-
-/// 离开作用域时覆写清空敏感令牌字节，避免残留在堆内存中。
-pub(super) struct SecretText(String);
-
-impl SecretText {
-    pub(super) fn new(value: String) -> Self {
-        Self(value)
-    }
-    pub(super) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Drop for SecretText {
-    fn drop(&mut self) {
-        let mut bytes = std::mem::take(&mut self.0).into_bytes();
-        bytes.fill(0);
-        std::hint::black_box(bytes);
-    }
-}
-
 fn authorize(
     task: &Task,
     dir: &Path,
@@ -372,7 +265,7 @@ fn authorize(
         &manual,
         light,
         || task.active(),
-        |input| submit(task, plugin, input),
+        |input| submit_outcome(task, plugin, input),
     )
     .map_err(str::to_owned)?;
     if !task.active() {
@@ -409,7 +302,7 @@ fn authorize(
                 &empty,
                 light,
                 || task.active(),
-                |_| Err("请选择账号"),
+                |_| Err("请选择账号".into()),
             )? {
                 Choice::Account(i) => Ok(i),
                 _ => Err("已取消登录"),

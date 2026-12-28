@@ -20,6 +20,7 @@ fn login() -> (TempDir, Model) {
                 account: String::new(),
                 country: String::new(),
                 send_sms: false,
+                pending_token: String::new(),
             },
         )?;
         task.deliver(|o| o.sync_plugins())

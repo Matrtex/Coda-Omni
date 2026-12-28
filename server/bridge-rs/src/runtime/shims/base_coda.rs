@@ -525,12 +525,22 @@ pub const CODA_SHIM_JS: &str = r#"
     }
     var auth = src.capabilities['auth@1'];
     var authorizeUrl = typeof auth.webLoginAuthorizeUrl === 'string' ? auth.webLoginAuthorizeUrl.trim() : '';
+    var twoStepBeginMethod = typeof auth.beginTwoStepLogin === 'function' ? 'beginTwoStepLogin'
+      : (typeof auth.storeLoginBegin === 'function' ? 'storeLoginBegin' : null);
+    var twoStepVerifyMethod = typeof auth.verifyTwoStepLogin === 'function' ? 'verifyTwoStepLogin'
+      : (typeof auth.storeLoginVerify === 'function' ? 'storeLoginVerify' : null);
+    var hasTwoStep = !!(twoStepBeginMethod && twoStepVerifyMethod);
+    var hasPasswordLogin = typeof auth.passwordLogin === 'function';
     return JSON.stringify({
       ok: {
         supported: true,
         qr: typeof auth.createQr === 'function' && typeof auth.checkLogin === 'function',
         sms: typeof auth.sendSmsCode === 'function' && typeof auth.smsLogin === 'function',
-        password: typeof auth.passwordLogin === 'function',
+        password: hasPasswordLogin || hasTwoStep,
+        hasPasswordLogin: hasPasswordLogin,
+        twoStep: hasTwoStep,
+        twoStepBeginMethod: twoStepBeginMethod,
+        twoStepVerifyMethod: twoStepVerifyMethod,
         localQuick: typeof auth.detectLocalAccounts === 'function' && typeof auth.localQuickLogin === 'function',
         cookie: typeof auth.restoreSession === 'function' || typeof auth.credentialLogin === 'function',
         webLogin: !!(authorizeUrl || auth.webLoginUrl),

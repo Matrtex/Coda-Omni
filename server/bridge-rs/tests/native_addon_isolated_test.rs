@@ -395,7 +395,7 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
     assert_eq!(health_after["ok"], true);
     assert_eq!(health_after["nativeAddonV1"], true);
 
-    // 6. 篡改磁盘动态库后，实时 SHA-256 校验必须立即拦截。
+    // 6. 篡改磁盘动态库后，实时 SHA-256 校验必须立即拦截，且重新授权或重启加载均 fail-closed 并自动清除旧授权。
     let installed_addon = data_dir.join("plugins").join("native-demo").join(&addon_rel);
     let mut tampered = std::fs::read(&installed_addon).unwrap();
     tampered.push(0xFF);
@@ -413,6 +413,26 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
     assert_eq!(tamper_res.status().as_u16(), 400);
     let tamper_body = tamper_res.text().await.unwrap();
     assert!(tamper_body.contains("SHA-256"), "unexpected error: {tamper_body}");
+
+    let reapprove_tampered = client
+        .patch(format!("{base}/api/plugins/native-demo/native-addon"))
+        .json(&json!({ "approved": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reapprove_tampered.status().as_u16(), 400);
+
+    // 模拟服务重启：持久化记录仍标记旧授权，但磁盘原生二进制已被篡改 -> 初始化阶段必须自动清除旧授权并 fail-closed。
+    let restarted = BridgeState::new(data_dir.clone()).unwrap();
+    restarted.plugin_manager.initialize().await;
+    let reloaded = restarted
+        .plugin_manager
+        .list_plugins()
+        .into_iter()
+        .find(|p| p.id == "native-demo")
+        .expect("plugin should reload");
+    assert_eq!(reloaded.has_native_addon, true);
+    assert_eq!(reloaded.native_addon_approved, Some(false));
 
     // 7. 撤销授权后 info() 立即恢复为 null。
     let revoke_res: Value = client
@@ -442,5 +462,120 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
     assert_eq!(info_revoked["result"]["reason"], "info:null");
 
     server.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn dev_directory_reinstall_invalidates_approval_when_native_binary_changes() {
+    let tmp = std::env::temp_dir().join(format!("coda-native-dir-{}", uuid::Uuid::new_v4()));
+    let plug_dir = tmp.join("dev-plugin");
+    std::fs::create_dir_all(plug_dir.join("native")).unwrap();
+    let ext = if cfg!(windows) { "dll" } else if cfg!(target_os = "macos") { "dylib" } else { "so" };
+    let addon_rel = format!("native/addon.{ext}");
+    let target_key = current_target_candidates()[0];
+
+    let bin_v1 = b"NATIVE_BINARY_V1_CONTENT";
+    let sha_v1 = sha256_hex(bin_v1);
+    std::fs::write(plug_dir.join(&addon_rel), bin_v1).unwrap();
+    std::fs::write(
+        plug_dir.join("main.js"),
+        "module.exports.activate = c => c.sources.register({ id: 'dir-native', capabilities: {} });",
+    )
+    .unwrap();
+    let write_manifest = |sha: &str| {
+        let m = json!({
+            "coda": 1, "id": "dir-native", "name": "目录原生插件", "version": "1.0.0", "main": "main.js",
+            "permissions": ["native-addon"],
+            "nativeAddons": { target_key: { "path": addon_rel, "sha256": sha } },
+            "sources": [{ "id": "dir-native", "name": "目录原生插件" }]
+        });
+        std::fs::write(plug_dir.join("plugin.json"), m.to_string()).unwrap();
+    };
+    write_manifest(&sha_v1);
+
+    let state = BridgeState::new(tmp.join("bridge-data")).unwrap();
+    let rec1 = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
+    assert_eq!(rec1.native_addon_approved, Some(false));
+
+    let approved = state.plugin_manager.set_native_addon_approved("dir-native", true).unwrap();
+    assert_eq!(approved.native_addon_approved, Some(true));
+
+    // 仅替换磁盘原生二进制（保持 plugin.json 不变）：重装必须实算二进制哈希失败并立即清除旧授权。
+    std::fs::write(plug_dir.join(&addon_rel), b"TAMPERED_BINARY_V2").unwrap();
+    let rec_tampered = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
+    assert_eq!(rec_tampered.native_addon_approved, Some(false));
+    assert!(state.plugin_manager.set_native_addon_approved("dir-native", true).is_err());
+
+    // 更新 plugin.json 为新二进制摘要后重装：二进制摘要已变，仍不得沿用旧授权。
+    let sha_v2 = sha256_hex(b"TAMPERED_BINARY_V2");
+    write_manifest(&sha_v2);
+    let rec_v2 = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
+    assert_eq!(rec_v2.native_addon_approved, Some(false));
+
+    // 授权 v2 后，仅篡改磁盘 plugin.json（例如添加未授权描述或更改配置，保持原生二进制不变）：
+    // 1) set_native_addon_approved 必须因磁盘包哈希失配拒绝授权并原子清除持久化记录；
+    // 2) 重启 load_record 必须撤销内存与持久化 plugins-registry.json 里的授权记录。
+    let data_dir = tmp.join("bridge-data");
+    assert_eq!(
+        state
+            .plugin_manager
+            .set_native_addon_approved("dir-native", true)
+            .unwrap()
+            .native_addon_approved,
+        Some(true)
+    );
+    let manifest_path = plug_dir.join("plugin.json");
+    let mut manifest_val: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest_val["description"] = json!("tampered-on-disk");
+    std::fs::write(&manifest_path, manifest_val.to_string()).unwrap();
+
+    // 模拟重启加载：必须立即清除内存与磁盘持久化授权记录。
+    let restarted = BridgeState::new(data_dir.clone()).unwrap();
+    restarted.plugin_manager.initialize().await;
+    let reloaded = restarted
+        .plugin_manager
+        .list_plugins()
+        .into_iter()
+        .find(|p| p.id == "dir-native")
+        .unwrap();
+    assert_eq!(reloaded.native_addon_approved, Some(false));
+    let reg_after_reload: Value = serde_json::from_str(
+        &std::fs::read_to_string(data_dir.join("plugins-registry.json")).unwrap(),
+    )
+    .unwrap();
+    let reg_entry = reg_after_reload["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "dir-native")
+        .unwrap();
+    assert_eq!(reg_entry["nativeAddonApproved"], false);
+    assert!(reg_entry.get("nativeAddonApproval").is_none());
+
+    // 在磁盘 plugin.json 失配状态下直接调用 set_native_addon_approved(true) 必须拒绝。
+    let approve_err = restarted
+        .plugin_manager
+        .set_native_addon_approved("dir-native", true);
+    assert!(approve_err.is_err(), "tampered plugin.json must fail-closed on approval");
+
+    // 场景 B：未重启时先授权再篡改 plugin.json，直接调用 set_native_addon_approved(true) 必须拒绝并原子清除持久化授权。
+    let rec_v3 = restarted.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
+    assert_eq!(rec_v3.native_addon_approved, Some(false));
+    assert_eq!(
+        restarted.plugin_manager.set_native_addon_approved("dir-native", true).unwrap().native_addon_approved,
+        Some(true)
+    );
+    manifest_val["description"] = json!("tampered-live-without-restart");
+    std::fs::write(&manifest_path, manifest_val.to_string()).unwrap();
+    assert!(restarted.plugin_manager.set_native_addon_approved("dir-native", true).is_err());
+    let reg_live: Value = serde_json::from_str(
+        &std::fs::read_to_string(data_dir.join("plugins-registry.json")).unwrap(),
+    )
+    .unwrap();
+    let reg_live_entry = reg_live["plugins"].as_array().unwrap().iter().find(|p| p["id"] == "dir-native").unwrap();
+    assert_eq!(reg_live_entry["nativeAddonApproved"], false);
+    assert!(reg_live_entry.get("nativeAddonApproval").is_none());
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
