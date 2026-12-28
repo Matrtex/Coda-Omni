@@ -100,7 +100,7 @@ fn is_newer_version(latest: &str, current: &str) -> bool {
     parse_semver(latest) > parse_semver(current)
 }
 
-/// 解析发行版元数据并构建检查更新响应，Windows 始终返回完整安装包并过滤 .codadelta。
+/// 解析发行版元数据并构建检查更新响应，Windows 仅选择版本精确匹配且摘要有效的官方 Full 安装包。
 fn build_check_update_result(
     body: &Value,
     repo: &str,
@@ -134,14 +134,31 @@ fn build_check_update_result(
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let (asset_name, asset_url, asset_size) =
-        pick_platform_asset(&assets, platform).unwrap_or_default();
     let verified = assets::verified(&assets, repo, tag);
-    let digest = verified
-        .iter()
-        .find(|a| a.name == asset_name)
-        .map(|a| a.digest.clone());
-    let message = if has_update {
+    let is_windows = matches!(platform.to_ascii_lowercase().as_str(), "windows" | "win" | "win32");
+    let (asset_name, asset_url, asset_size, digest, allowed_downloads) = if is_windows {
+        if let Some(asset) = assets::select_windows_full(&verified, tag, &latest) {
+            (
+                asset.name.clone(),
+                asset.url.clone(),
+                asset.size,
+                Some(asset.digest.clone()),
+                vec![asset],
+            )
+        } else {
+            (String::new(), String::new(), 0, None, Vec::new())
+        }
+    } else {
+        let (name, url, size) = pick_platform_asset(&assets, platform).unwrap_or_default();
+        let digest = verified
+            .iter()
+            .find(|a| a.name == name)
+            .map(|a| a.digest.clone());
+        (name, url, size, digest, verified)
+    };
+    let message = if has_update && is_windows && asset_name.is_empty() {
+        format!("发现新版本 v{latest}（当前 v{current}），但尚未匹配到已校验的官方完整安装包")
+    } else if has_update {
         format!("发现新版本 v{latest}（当前 v{current}），支持一键热更新")
     } else {
         format!("当前已是最新版本 v{current}")
@@ -164,13 +181,13 @@ fn build_check_update_result(
         "hotUpdateSupported": true,
         "message": message
     });
-    (payload, verified)
+    (payload, allowed_downloads)
 }
 
 fn pick_platform_asset(assets: &[Value], platform: &str) -> Option<(String, String, u64)> {
     let p = platform.to_lowercase();
     let patterns: &[&str] = match p.as_str() {
-        "windows" | "win" | "win32" => &["setup.exe", ".msi", "windows-x64.exe", ".exe"],
+        "windows" | "win" | "win32" => &["windows-x64-full-setup.exe"],
         "linux" => &[".deb", ".appimage", "linux-x64.tar.gz"],
         "android" => &["android.apk", ".apk"],
         "wearos" | "wear" => &["wearos.apk", ".apk"],
@@ -461,88 +478,5 @@ pub(crate) async fn hot_refresh_runtime(State(st): State<Arc<BridgeState>>) -> R
     }))
 }
 
-#[test]
-fn update_assets_match_only_the_requested_platform() {
-    let assets = ["Windows-x64-Full-Setup.exe", "WearOS.apk", "Android.apk"]
-        .map(|name| json!({"name": name, "browser_download_url": format!("https://example.org/{name}")}));
-    assert_eq!(pick_platform_asset(&assets, "windows").unwrap().0, "Windows-x64-Full-Setup.exe");
-    assert_eq!(pick_platform_asset(&assets, "android").unwrap().0, "Android.apk");
-    assert_eq!(pick_platform_asset(&assets, "wear").unwrap().0, "WearOS.apk");
-    assert!(pick_platform_asset(&assets, "unknown").is_none());
-}
-
-#[test]
-fn check_update_picks_full_setup_and_never_exposes_codadelta() {
-    let full_sha = "1".repeat(64);
-    let delta_sha = "2".repeat(64);
-    let manifest_sha = "3".repeat(64);
-    let full_name = "Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe";
-    let delta_name = format!("Coda-Omni-0.1.19-Windows-x64-from-{}.codadelta", "a".repeat(64));
-    let manifest_name = "Coda-Omni-0.1.19-Windows-x64-manifest.json";
-    let repo = "Matrtex/Coda-Omni";
-    let release_page = "https://github.com/Matrtex/Coda-Omni/releases";
-
-    // 场景 1：仅含 Full-Setup 与 manifest（0.1.18 无增量升级目标发布形态）
-    let body_no_delta = json!({
-        "tag_name": "v0.1.19",
-        "html_url": "https://github.com/Matrtex/Coda-Omni/releases/tag/v0.1.19",
-        "body": "完整包升级",
-        "published_at": "2026-12-28T00:00:00Z",
-        "assets": [
-            {
-                "name": full_name,
-                "size": 5_007_536,
-                "digest": format!("sha256:{full_sha}"),
-                "browser_download_url": format!("https://github.com/{repo}/releases/download/v0.1.19/{full_name}")
-            },
-            {
-                "name": manifest_name,
-                "size": 547,
-                "digest": format!("sha256:{manifest_sha}"),
-                "browser_download_url": format!("https://github.com/{repo}/releases/download/v0.1.19/{manifest_name}")
-            }
-        ]
-    });
-    let (resp, verified) = build_check_update_result(&body_no_delta, repo, "windows", "0.1.18", release_page);
-    assert_eq!(resp["hasUpdate"], true);
-    assert_eq!(resp["latestVersion"], "0.1.19");
-    assert_eq!(resp["assetName"], full_name);
-    assert_eq!(resp["assetSha256"], full_sha);
-    assert_eq!(resp["assetSize"], 5_007_536);
-    assert!(!verified.iter().any(|a| a.name.ends_with(".codadelta")));
-
-    // 场景 2：即使远端历史或测试发行仍附带 .codadelta，也始终选择 Full-Setup 且拒绝将 .codadelta 加入可下载清单
-    let body_with_delta = json!({
-        "tag_name": "v0.1.19",
-        "html_url": "https://github.com/Matrtex/Coda-Omni/releases/tag/v0.1.19",
-        "assets": [
-            {
-                "name": delta_name,
-                "size": 100_000,
-                "digest": format!("sha256:{delta_sha}"),
-                "browser_download_url": format!("https://github.com/{repo}/releases/download/v0.1.19/{delta_name}")
-            },
-            {
-                "name": full_name,
-                "size": 5_007_536,
-                "digest": format!("sha256:{full_sha}"),
-                "browser_download_url": format!("https://github.com/{repo}/releases/download/v0.1.19/{full_name}")
-            }
-        ]
-    });
-    let (resp2, verified2) = build_check_update_result(&body_with_delta, repo, "windows", "0.1.18", release_page);
-    assert_eq!(resp2["assetName"], full_name);
-    assert_eq!(resp2["assetSha256"], full_sha);
-    assert_eq!(verified2.len(), 1);
-    assert_eq!(verified2[0].name, full_name);
-}
-
-#[test]
-fn check_update_query_ignores_legacy_delta_flag() {
-    let uri: axum::http::Uri = "/api/update/check?platform=windows&currentVersion=0.1.18&delta=true"
-        .parse()
-        .unwrap();
-    let Query(q) = Query::<CheckUpdateQuery>::try_from_uri(&uri).unwrap();
-    assert_eq!(q.platform.as_deref(), Some("windows"));
-    assert_eq!(q.current_version.as_deref(), Some("0.1.18"));
-}
+#[cfg(test)]
+mod tests;

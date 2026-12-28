@@ -1,4 +1,5 @@
 // 浮层固定采样底图，只平移内容；舞台内联评论/队列由主舞台承载，非舞台保持抽屉。
+mod app_update;
 mod dialogs;
 mod platform_menu;
 mod popovers;
@@ -247,6 +248,7 @@ impl Scene {
             }
             Add(i) => centered(364., add_panel_height(m, i, height)),
             Disclaimer => centered(495., 270.),
+            AppUpdate => centered(456., 228.),
             Sleep => centered(294., 300.),
             _ => centered(369., 184.),
         };
@@ -378,6 +380,7 @@ impl Scene {
                     Add(_) => "加入歌单",
                     Sleep => "定时关闭",
                     Disclaimer => "第三方插件使用说明",
+                    AppUpdate => "发现新版本",
                     _ => "",
                 };
                 p.text(
@@ -503,6 +506,7 @@ impl Scene {
             Comments => render_comments_body(p, m, r, x, w, light, &mut t, start)?,
             Quit => render_quit_body(p, m, x, w, t, c, light)?,
             Disclaimer => render_disclaimer_body(p, m, x, w, &mut t, c)?,
+            AppUpdate => app_update::render_app_update_body(p, m, x, w, t, c, light)?,
             Delete(_) | RemovePlugin(_) => render_confirm_body(p, m, panel, x, w, t, c)?,
             _ => render_menu_ops_body(p, m, panel, r, x, w, &mut t, start)?,
         }

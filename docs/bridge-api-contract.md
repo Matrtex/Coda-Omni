@@ -184,7 +184,7 @@
 | `POST` | `/api/network/proxy/test` | Body?: `NetworkProxyConfig`（同用户名下回传空串或 `"********"` 时复用已存密码；后台 `spawn_blocking` 探测系统代理） | `200` `{ ok, effectiveProxy(脱敏), checks[3] }`；`400` 配置非法 |
 | `GET` | `/api/sync` | 无 | `200` `{ snapshot: Value \| null }` |
 | `PUT` | `/api/sync` | Body: `{ snapshot: { version: 1, ... } }` | `200` `{ ok: true, updatedAt }`；`400` 格式无效；`500` 写盘失败 |
-| `GET` | `/api/update/check` | Query: `platform?="windows"`, `currentVersion?`（旧客户端传入的 `delta` 参数会被静默忽略） | `200` `{ ok, status, currentVersion, latestVersion, hasUpdate, assetName, assetUrl, assetSize, assetSha256?, hotUpdateSupported, message, ... }`；Windows 始终返回完整安装包 `Full-Setup.exe` 且不返回 `.codadelta`；未匹配到平台时 `assetName` 和 `assetUrl` 为空，`assetSize` 为 0；`502` 元数据解析失败 |
+| `GET` | `/api/update/check` | Query: `platform?="windows"`, `currentVersion?`（旧客户端传入的 `delta` 参数会被静默忽略） | `200` `{ ok, status, currentVersion, latestVersion, hasUpdate, assetName, assetUrl, assetSize, assetSha256?, hotUpdateSupported, message, ... }`；Windows 仅返回与目标版本精确匹配、官方地址一致且 SHA-256 摘要有效的 `Coda-Omni-<latest>-Windows-x64-Full-Setup.exe`，否则清空 `assetName`/`assetUrl`/`assetSize` 与可下载白名单，且绝不返回 `.codadelta`；未匹配到平台时 `assetName` 和 `assetUrl` 为空，`assetSize` 为 0；`502` 元数据解析失败 |
 | `POST` | `/api/update/download` | Body: `{ url, assetName, version? }` | `200` `{ ok, state: "downloading", assetName, targetPath }`；`403` 未在已校验发行清单或请求 `.codadelta`；`409` 下载中；`500` 建目录失败 |
 | `GET` | `/api/update/status` | 无 | `200` `UpdateDownloadStatus`（`state`、`version`、`assetName`、`downloadedBytes`、`totalBytes`、`percent`、`filePath`、`sha256`、`message`） |
 | `POST` | `/api/update/hot-refresh` | 无 | `200` `{ ok, version, refreshedAt, activePlatforms, message }`（当前为轻量状态回显占位接口，返回运行版本与活跃平台计数，不执行插件热重载） |

@@ -536,6 +536,17 @@ impl Model {
             self.shell.busy = busy;
             dirty = true;
         }
+        if let Some(msg) = self.online.take_release_notice() {
+            self.shell.notice(msg);
+            dirty = true;
+        }
+        if self.shell.panel.is_none()
+            && self.shell.edit.is_none()
+            && self.online.take_app_update_prompt()
+        {
+            self.show_panel(Panel::AppUpdate);
+            dirty = true;
+        }
         if let Some(msg) = self.online.take_update_notice() {
             self.shell.last_status.clone_from(&self.online.status);
             self.shell.notice(msg);

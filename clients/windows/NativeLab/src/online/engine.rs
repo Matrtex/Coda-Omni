@@ -233,6 +233,8 @@ struct Engine {
     group_gen: std::collections::HashMap<Group, u64>,
     tickets: std::collections::HashMap<Group, Arc<CancelToken>>,
     bridge: Option<Bridge>,
+    #[cfg(test)]
+    mock_client: Option<Arc<Client>>,
 }
 impl Drop for Engine {
     fn drop(&mut self) {
@@ -285,18 +287,11 @@ impl Online {
                 })
                 .map_err(|_| "无法启动后台服务")?;
             Ok(Engine {
-                exe: program,
-                tx,
-                rx,
-                pools,
-                pending: 1,
-                starting: true,
-                images: 0,
-                logins: 0,
-                group_pending: Default::default(),
-                group_gen: Default::default(),
-                tickets: Default::default(),
-                bridge: None,
+                exe: program, tx, rx, pools, pending: 1, starting: true, images: 0, logins: 0,
+                group_pending: Default::default(), group_gen: Default::default(),
+                tickets: Default::default(), bridge: None,
+                #[cfg(test)]
+                mock_client: None,
             })
         };
         match start() {
@@ -333,18 +328,9 @@ impl Online {
             let (tx, rx) = mpsc::sync_channel(4);
             let pools = std::array::from_fn(|_| mpsc::sync_channel(1).0);
             self.runtime.0 = Some(Engine {
-                exe: PathBuf::new(),
-                tx,
-                rx,
-                pools,
-                pending: 0,
-                starting: false,
-                images: 0,
-                logins: 0,
-                group_pending: Default::default(),
-                group_gen: Default::default(),
-                tickets: Default::default(),
-                bridge: None,
+                exe: PathBuf::new(), tx, rx, pools, pending: 0, starting: false, images: 0,
+                logins: 0, group_pending: Default::default(), group_gen: Default::default(),
+                tickets: Default::default(), bridge: None, mock_client: None,
             });
         }
         if let Some(e) = self.runtime.0.as_mut() {
@@ -380,6 +366,24 @@ impl Online {
         child.wait().unwrap();
     }
 
+    #[cfg(test)]
+    pub(super) fn attach_mock_client(&mut self, port: u16, root: PathBuf, session: String) {
+        let (tx, rx) = mpsc::sync_channel(64);
+        let pools = std::array::from_fn(|_| pool(1, 16).unwrap());
+        let client = Arc::new(Client::new(port, Arc::new(AtomicBool::new(true)), session));
+        self.root = root;
+        self.ready = true;
+        self.runtime.0 = Some(Engine {
+            exe: PathBuf::new(), tx, rx, pools, pending: 0, starting: false, images: 0, logins: 0,
+            group_pending: Default::default(), group_gen: Default::default(),
+            tickets: Default::default(), bridge: None, mock_client: Some(client),
+        });
+        self.release.schedule_startup_check();
+    }
+
+    #[cfg(test)]
+    pub(super) fn simulate_disconnect(&mut self) { self.disconnect(); }
+
     fn disconnect(&mut self) {
         self.runtime.0 = None;
         for p in self.plugins.iter().filter(|p| p.enabled && !p.lx) {
@@ -398,6 +402,7 @@ impl Online {
             accepted: self.accepted,
             hub: std::mem::take(&mut self.hub),
             proxy: std::mem::take(&mut self.proxy),
+            release: self.release.after_disconnect(),
             last_restart: self.last_restart,
             invalidated: std::mem::take(&mut self.invalidated),
             suspended: std::mem::take(&mut self.suspended),
@@ -451,6 +456,7 @@ impl Online {
                                 self.updates.next_check =
                                     Some(Instant::now() + super::updates::STARTUP_CHECK_DELAY);
                             }
+                            self.release.schedule_startup_check();
                             if std::mem::take(&mut self.retry_catalog) {
                                 self.refresh();
                             } else {
@@ -504,9 +510,10 @@ impl Online {
         let Some(engine) = self.runtime.0.as_mut() else {
             return false;
         };
-        let Some(bridge) = engine.bridge.as_ref() else {
-            return false;
-        };
+        let client = engine.bridge.as_ref().map(|b| &b.client);
+        #[cfg(test)]
+        let client = client.or(engine.mock_client.as_ref());
+        let Some(client) = client else { return false; };
         let generation = engine.group_gen.get(&group).copied().unwrap_or(0);
         let ticket = engine
             .tickets
@@ -514,7 +521,7 @@ impl Online {
             .or_insert_with(|| Arc::new(CancelToken::new()))
             .clone();
         let task = Task {
-            http: bridge.client.with_cancel(ticket.clone()),
+            http: client.with_cancel(ticket.clone()),
             ticket,
             tx: engine.tx.clone(),
         };

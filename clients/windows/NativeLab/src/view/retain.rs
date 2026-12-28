@@ -310,6 +310,7 @@ pub(crate) fn sidebar_cache_key(
     m.shell.scrolling.bars[1].opacity.v.to_bits().hash(&mut h);
     m.online.selected.hash(&mut h);
     m.online.update_count().hash(&mut h);
+    m.online.release.has_offer().hash(&mut h);
     m.online.catalog.iter().filter(|c| c.update).count().hash(&mut h);
     m.online.plugins.len().hash(&mut h);
     for pl in &m.online.plugins {
