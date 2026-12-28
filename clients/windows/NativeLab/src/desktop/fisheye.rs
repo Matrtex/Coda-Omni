@@ -2,6 +2,7 @@
 
 mod blur;
 pub mod geometry;
+mod label;
 mod lexicon;
 pub mod render;
 mod sample;
@@ -49,6 +50,25 @@ use windows::{
         },
     },
 };
+
+/// 左侧鱼眼定时器节拍：切行滚动/弹性放大期间无论锁定与否均保持 16ms（~60fps），收敛后立刻回落静息节拍。
+pub(super) fn fisheye_timer_interval_ms(
+    spring_animating: bool,
+    locked: bool,
+    hover_moving: bool,
+    dwell_active: bool,
+    active_lyrics: bool,
+    progress: f32,
+    target: f32,
+) -> u32 {
+    if spring_animating {
+        16
+    } else if locked {
+        locked_timer_interval_ms(hover_moving, dwell_active, active_lyrics, progress, target)
+    } else {
+        timer_interval_ms(hover_moving, active_lyrics, progress, target)
+    }
+}
 
 pub(super) fn anchor_path(classic_file: Option<&Path>, style: DesktopLyricsStyle) -> Option<PathBuf> {
     let base = classic_file?;
@@ -206,17 +226,15 @@ impl Overlay {
         );
         let active_lyrics = m.playing() && !m.lines().is_empty();
         let animating = hover_moving || snap.animating;
-        let base_interval = if locked {
-            locked_timer_interval_ms(
-                animating,
-                self.dwell.dwelling_or_visible(),
-                active_lyrics,
-                progress,
-                target,
-            )
-        } else {
-            timer_interval_ms(animating, active_lyrics, progress, target)
-        };
+        let base_interval = fisheye_timer_interval_ms(
+            snap.animating,
+            locked,
+            hover_moving,
+            self.dwell.dwelling_or_visible(),
+            active_lyrics,
+            progress,
+            target,
+        );
         let pos = clamp_fisheye(self.anchor, canvas_size, work);
         let hovered = if !locked && self.hover { hover_btn } else { 0 };
         let unlock_alpha = if locked { self.dwell.alpha } else { 0.0 };
@@ -238,14 +256,16 @@ impl Overlay {
             hover: 0.0,
             ..frame
         };
-        let (recolored, interval) = self.contrast.update(
+        let geom_changed = moved || display_changed || reset;
+        let (recolored, interval) = self.contrast.update_with_sampling(
             self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?,
             bounds,
             pos,
             &contrast_frame,
             m.shell.prefs.desktop_color_preset,
-            moved || display_changed || snap.line_changed || reset,
+            geom_changed,
             base_interval,
+            !snap.animating || geom_changed,
         );
         self.set_timer(interval);
         let state_changed = self.frame.light != m.light
@@ -276,7 +296,7 @@ impl Overlay {
         {
             return Ok(());
         }
-        let min_gap = if animating { 14 } else { 30 };
+        let min_gap = if animating { 8 } else { 30 };
         if unchanged && self.clock.elapsed() < Duration::from_millis(min_gap) {
             return Ok(());
         }

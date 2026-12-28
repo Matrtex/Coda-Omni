@@ -1,11 +1,15 @@
 // 左侧鱼眼桌面歌词单通道 Direct2D/DirectWrite 渲染器，支持动态尺寸/字号自适应与零额外 GPU pass。
 
 use super::{
-    blur::{create_bound_dc_target, draw_defocused_row, SoftCacheStamp, SoftGlyphCache},
+    blur::{
+        blur_blend_weights, create_bound_dc_target, draw_defocused_row, sprite_dest_rect,
+        RowSprite, SoftCacheStamp, SoftGlyphCache, ROW_SPRITE_PAD,
+    },
     geometry::{
         resolve_fisheye_dimensions, row_matrix, row_transform_for_metrics, FisheyeMetrics,
         TOOLBAR_HEIGHT,
     },
+    label::{create_left_label, create_min_format, LeftLabel},
     FisheyeSnapshot,
 };
 use crate::{
@@ -21,7 +25,7 @@ use crate::{
 };
 use std::collections::HashMap;
 use windows::{
-    core::{w, Result},
+    core::Result,
     Win32::{
         Foundation::*,
         Graphics::{
@@ -35,92 +39,6 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 const LAYOUT_CACHE_LIMIT: usize = 40;
-
-pub(super) struct LeftLabel {
-    pub(super) glyphs: IDWriteTextLayout,
-    pub(super) width: f32,
-    pub(super) height: f32,
-}
-
-fn create_min_format(factory: &IDWriteFactory, min_size: f32) -> Result<IDWriteTextFormat> {
-    unsafe {
-        let fmt = factory.CreateTextFormat(
-            w!("Microsoft YaHei UI"),
-            None,
-            DWRITE_FONT_WEIGHT_BOLD,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            min_size,
-            w!("zh-CN"),
-        )?;
-        fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
-        fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-        fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        Ok(fmt)
-    }
-}
-
-fn create_left_label(
-    factory: &IDWriteFactory,
-    text: &str,
-    size: f32,
-    min_size: f32,
-    max_width: f32,
-) -> Result<LeftLabel> {
-    unsafe {
-        let fmt = factory.CreateTextFormat(
-            w!("Microsoft YaHei UI"),
-            None,
-            DWRITE_FONT_WEIGHT_BOLD,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            size,
-            w!("zh-CN"),
-        )?;
-        fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
-        fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-        fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        let units: Vec<u16> = text
-            .encode_utf16()
-            .map(|u| match u {
-                10..=13 | 0x85 | 0x2028 | 0x2029 => 32,
-                _ => u,
-            })
-            .collect();
-        let height = (size * 1.55).ceil();
-        let glyphs = factory.CreateTextLayout(&units, &fmt, max_width, height)?;
-        let mut metrics = DWRITE_TEXT_METRICS::default();
-        glyphs.GetMetrics(&mut metrics)?;
-        let fit = ((max_width - 2.0) / metrics.widthIncludingTrailingWhitespace.max(1.0)).min(1.0);
-        if fit < 1.0 {
-            let shrunk = (size * fit).max(min_size);
-            glyphs.SetFontSize(
-                shrunk,
-                DWRITE_TEXT_RANGE {
-                    startPosition: 0,
-                    length: units.len() as u32,
-                },
-            )?;
-            glyphs.GetMetrics(&mut metrics)?;
-        }
-        let sign = factory.CreateEllipsisTrimmingSign(&fmt)?;
-        glyphs.SetTrimming(
-            &DWRITE_TRIMMING {
-                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                ..Default::default()
-            },
-            &sign,
-        )?;
-        let measured = metrics.widthIncludingTrailingWhitespace.max(metrics.width);
-        let width = (measured + 2.0).ceil().min(max_width).max(1.0);
-        glyphs.SetMaxWidth(width)?;
-        Ok(LeftLabel {
-            glyphs,
-            width,
-            height,
-        })
-    }
-}
 
 pub(crate) struct FisheyeCanvas {
     d2d: ID2D1Factory,
@@ -375,7 +293,8 @@ impl FisheyeCanvas {
     fn draw_row(
         &self,
         label: &LeftLabel,
-        soft: Option<&ID2D1Bitmap>,
+        sprite: Option<&RowSprite>,
+        active_shadow: Option<&ID2D1Bitmap>,
         anchor_x: f32,
         anchor_y: f32,
         distance: f32,
@@ -395,18 +314,28 @@ impl FisheyeCanvas {
         let opts = D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
         unsafe {
             t.SetTransform(&mat);
-            // 复用桌面歌词共用的背景杂乱度自适应紧凑柔影，彻底去掉硬描边与旋转缩放边缘锯齿。
-            draw_soft_shadow(
-                t,
-                &label.glyphs,
-                origin,
-                ink.is_on_dark_bg(),
-                xf.opacity,
-                font_ratio,
-                ink.shadow_boost_norm(),
-            )?;
-            // 单次绘制主体字形（含逐字扫光单通道渐变），非当前行按距离叠加轻量缓存低分柔化。
             if is_active {
+                // 当前行柔影复用离屏缓存位图，前景保持 1 次矢量轮廓绘制以兼顾弹性放大锐度与扫光渐变精度。
+                if let Some(shadow_bmp) = active_shadow {
+                    let dest = sprite_dest_rect(label, origin.Y);
+                    t.DrawBitmap(
+                        shadow_bmp,
+                        Some(&dest),
+                        xf.opacity.clamp(0.0, 1.0),
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                } else {
+                    draw_soft_shadow(
+                        t,
+                        &label.glyphs,
+                        origin,
+                        ink.is_on_dark_bg(),
+                        xf.opacity,
+                        font_ratio,
+                        ink.shadow_boost_norm(),
+                    )?;
+                }
                 let p = progress.clamp(0.0, 1.0);
                 let pending_a = (ink.pending_opacity() * xf.opacity).clamp(0.0, 1.0);
                 if p >= 1.0 {
@@ -431,7 +360,7 @@ impl FisheyeCanvas {
                     t.DrawTextLayout(origin, &label.glyphs, &pending, opts);
                 }
             } else {
-                draw_defocused_row(t, label, soft, ink.inactive, xf.opacity, xf.blur)?;
+                draw_defocused_row(t, label, sprite, ink, font_ratio, xf.opacity, xf.blur)?;
             }
             t.SetTransform(&Matrix3x2::identity());
         }
@@ -467,29 +396,65 @@ impl FisheyeCanvas {
             right: m.width - 2.0,
             bottom: m.height - 4.0,
         };
+        let font_ratio = (m.base_font / 27.5).clamp(0.78, 1.45);
         unsafe {
             for attempt in 0..2 {
-                let stamp = SoftCacheStamp::from_state(
+                let stamp = SoftCacheStamp::from_ink(
                     snap.revision,
-                    self.ink[0].inactive,
+                    self.ink[0],
                     self.dpi,
-                    self.metrics.base_font,
+                    m.base_font,
                     self.device_generation,
                 );
                 self.soft_cache.sync_key(stamp);
                 for row in &snap.rows {
                     let is_active = Some(row.index) == snap.active_index;
-                    if !is_active && (row.index as f32 - snap.scroll_pos).abs() > 0.65 {
-                        if let Some(label) = self.cache.get(&(row.index, row.text.clone())) {
-                            let _ = self.soft_cache.ensure(
+                    if let Some(label) = self.cache.get(&(row.index, row.text.clone())) {
+                        if is_active {
+                            let _ = self.soft_cache.ensure_active_shadow(
                                 &self.target,
                                 &self.factory,
+                                snap.revision,
                                 row.index,
                                 &row.text,
                                 label,
                                 self.ink[0],
+                                font_ratio,
                             );
+                        } else {
+                            let dist = row.index as f32 - snap.scroll_pos;
+                            let xf = row_transform_for_metrics(dist, false, snap.pop_scale, &m);
+                            if xf.visible {
+                                let (sharp_w, soft_w, extra_w) = blur_blend_weights(xf.blur);
+                                let need_soft = soft_w > 0.005 || extra_w > 0.005;
+                                let need_crisp = !need_soft || sharp_w > 0.005;
+                                let _ = self.soft_cache.ensure_row(
+                                    &self.target,
+                                    &self.factory,
+                                    row.index,
+                                    &row.text,
+                                    label,
+                                    self.ink[0],
+                                    font_ratio,
+                                    need_crisp,
+                                    need_soft,
+                                );
+                            }
                         }
+                    }
+                }
+                if !snap.active_translation.is_empty() {
+                    if let Some((_, sub)) = &self.sub_cache {
+                        let _ = self.soft_cache.ensure_sub_sprite(
+                            &self.target,
+                            &self.factory,
+                            &snap.active_translation,
+                            sub,
+                            self.ink[1],
+                            m.sub_font,
+                            self.dpi,
+                            self.device_generation,
+                        );
                     }
                 }
                 self.target.BeginDraw();
@@ -507,17 +472,19 @@ impl FisheyeCanvas {
                     self.target
                         .PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                     let inner = (|| -> Result<()> {
+                        let active_shadow = self.soft_cache.active_shadow();
                         for &idx in &order {
                             let row = &snap.rows[idx];
                             if let Some(label) = self.cache.get(&(row.index, row.text.clone())) {
                                 let dist = row.index as f32 - snap.scroll_pos;
                                 let is_active = Some(row.index) == snap.active_index;
-                                let soft = (!is_active)
+                                let sprite = (!is_active)
                                     .then(|| self.soft_cache.get(row.index, &row.text))
                                     .flatten();
                                 self.draw_row(
                                     label,
-                                    soft,
+                                    sprite,
+                                    if is_active { active_shadow } else { None },
                                     m.left_margin,
                                     m.center_y,
                                     dist,
@@ -535,27 +502,44 @@ impl FisheyeCanvas {
                                 let xf =
                                     row_transform_for_metrics(active_d, true, snap.pop_scale, &m);
                                 if xf.visible {
+                                    let sub_x = m.left_margin + xf.dx;
                                     let sub_y = m.center_y + xf.dy + m.base_font * 0.90;
-                                    let origin = point(m.left_margin + xf.dx, sub_y - sub.height * 0.5);
-                                    draw_soft_shadow(
-                                        &self.target,
-                                        &sub.glyphs,
-                                        origin,
-                                        self.ink[1].is_on_dark_bg(),
-                                        0.88 * xf.opacity,
-                                        0.85,
-                                        self.ink[1].shadow_boost_norm(),
-                                    )?;
-                                    let fill = self.solid(
-                                        self.ink[1].sub,
-                                        (self.ink[1].sub_opacity() * xf.opacity).clamp(0.0, 1.0),
-                                    )?;
-                                    self.target.DrawTextLayout(
-                                        origin,
-                                        &sub.glyphs,
-                                        &fill,
-                                        D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                                    );
+                                    if let Some(bmp) = self.soft_cache.sub_sprite() {
+                                        let dest = D2D_RECT_F {
+                                            left: sub_x - ROW_SPRITE_PAD,
+                                            top: sub_y - sub.height * 0.5 - ROW_SPRITE_PAD,
+                                            right: sub_x + sub.width + ROW_SPRITE_PAD,
+                                            bottom: sub_y + sub.height * 0.5 + ROW_SPRITE_PAD,
+                                        };
+                                        self.target.DrawBitmap(
+                                            bmp,
+                                            Some(&dest),
+                                            xf.opacity.clamp(0.0, 1.0),
+                                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                            None,
+                                        );
+                                    } else {
+                                        let origin = point(sub_x, sub_y - sub.height * 0.5);
+                                        draw_soft_shadow(
+                                            &self.target,
+                                            &sub.glyphs,
+                                            origin,
+                                            self.ink[1].is_on_dark_bg(),
+                                            0.88 * xf.opacity,
+                                            0.85,
+                                            self.ink[1].shadow_boost_norm(),
+                                        )?;
+                                        let fill = self.solid(
+                                            self.ink[1].sub,
+                                            (self.ink[1].sub_opacity() * xf.opacity).clamp(0.0, 1.0),
+                                        )?;
+                                        self.target.DrawTextLayout(
+                                            origin,
+                                            &sub.glyphs,
+                                            &fill,
+                                            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                                        );
+                                    }
                                 }
                             }
                         }

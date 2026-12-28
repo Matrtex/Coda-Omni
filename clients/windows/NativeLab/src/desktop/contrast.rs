@@ -447,16 +447,31 @@ impl Adaptive {
         moved: bool,
         interval: u32,
     ) -> (bool, u32) {
+        self.update_with_sampling(canvas, bounds, pos, frame, preset, moved, interval, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_sampling<S: ContrastSurface>(
+        &mut self,
+        canvas: &mut S,
+        bounds: RECT,
+        pos: POINT,
+        frame: &Frame,
+        preset: DesktopLyricsPreset,
+        moved: bool,
+        interval: u32,
+        allow_sample: bool,
+    ) -> (bool, u32) {
         let now = Instant::now();
         let foreground = unsafe { GetForegroundWindow() };
         let event = SWITCHED.replace(false) || foreground != self.foreground || moved;
         self.foreground = foreground;
-        // 背板覆盖时不把它再当作桌面。离开后等上一帧背板完全消失再读字间空隙。
+        // 背板覆盖时不把它再当作桌面。离开后等上一帧背板完全消失再读字间空隙；动画期间暂缓同步桌屏取样以免掉帧。
         if frame.hover > 0. {
             self.covered = true;
         } else if std::mem::take(&mut self.covered) {
             self.schedule.pending = true;
-        } else if self.schedule.due(now, event) {
+        } else if allow_sample && self.schedule.due(now, event) {
             self.animate = animations();
             if let Some(sample) = canvas.sample_surface(bounds, pos) {
                 // 同步取样不排队。读回期间前台又改变则丢弃，下一次只读取最新位置。
@@ -466,6 +481,8 @@ impl Adaptive {
                     self.schedule.pending = true;
                 }
             }
+        } else if !allow_sample && event {
+            self.schedule.pending = true;
         }
         let target = std::array::from_fn(|i| {
             self.surface[i].ink_for_preset(frame.hover, frame.light, preset, self.fade.target[i])

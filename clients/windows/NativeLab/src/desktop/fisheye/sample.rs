@@ -30,7 +30,11 @@ impl ContrastSurface for FisheyeCanvas {
         if self.ink == ink {
             return false;
         }
-        if self.ink[0].inactive != ink[0].inactive {
+        if self.ink[0].inactive != ink[0].inactive
+            || self.ink[0].shadow_boost != ink[0].shadow_boost
+            || self.ink[0].is_on_dark_bg() != ink[0].is_on_dark_bg()
+            || self.ink[1] != ink[1]
+        {
             self.invalidate_soft_cache();
         }
         self.ink = ink;

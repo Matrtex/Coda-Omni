@@ -175,6 +175,7 @@ fn spring_guards_non_finite_targets_values_and_dt() {
 
 #[test]
 fn soft_glyph_cache_stamp_tracks_dpi_scale_and_device_generation() {
+    use crate::desktop::contrast::{DARK, WARM_GOLD};
     let base = SoftCacheStamp::from_state(1, 0xffeef2f8, 96, 27.5, 0);
     assert_ne!(base, SoftCacheStamp::from_state(2, 0xffeef2f8, 96, 27.5, 0));
     assert_ne!(base, SoftCacheStamp::from_state(1, 0xfff2f5fa, 96, 27.5, 0));
@@ -183,6 +184,102 @@ fn soft_glyph_cache_stamp_tracks_dpi_scale_and_device_generation() {
     assert_ne!(base, SoftCacheStamp::from_state(1, 0xffeef2f8, 96, 27.5, 1));
     assert_eq!(SoftCacheStamp::from_state(1, 0xffeef2f8, 96, f32::NAN, 0).scale_q, 0);
     assert_eq!(SOFT_CACHE_LIMIT, 40);
+
+    // 柔影档位或明暗背景体系变化时也必须触发整行离屏位图缓存失效。
+    let dark_low = SoftCacheStamp::from_ink(1, WARM_GOLD.with_shadow_boost(0), 96, 27.5, 0);
+    let dark_hi = SoftCacheStamp::from_ink(1, WARM_GOLD.with_shadow_boost(192), 96, 27.5, 0);
+    let light_bg = SoftCacheStamp::from_ink(1, DARK, 96, 27.5, 0);
+    assert_ne!(dark_low, dark_hi);
+    assert_ne!(dark_low, light_bg);
+}
+
+#[test]
+fn locked_fisheye_spring_animation_keeps_60fps_and_defers_contrast_sampling() {
+    use super::fisheye_timer_interval_ms;
+    use crate::desktop::{
+        contrast::{Adaptive, ContrastSurface, Ink, Surface},
+        render::Frame,
+    };
+    use windows::Win32::Foundation::{POINT, RECT};
+
+    // 1. 锁定穿透且无悬停时，只要鱼眼切行/弹性动画进行中必须保持 16ms（~60fps），不得降到 50ms（20fps）。
+    assert_eq!(fisheye_timer_interval_ms(true, true, false, false, true, 0.5, 0.5), 16);
+    assert_eq!(fisheye_timer_interval_ms(true, false, false, false, true, 0.0, 0.0), 16);
+    // 收敛静息后立即回落原低功耗节拍（非锁定暂停 0ms，锁定无悬停静止 250ms）。
+    assert_eq!(fisheye_timer_interval_ms(false, false, false, false, false, 0.0, 0.0), 0);
+    assert_eq!(fisheye_timer_interval_ms(false, true, false, false, false, 0.0, 0.0), 250);
+
+    // 2. 动画期间 allow_sample=false 绝不触发同步桌面 BitBlt 取样；动画结束后立即恢复取样。
+    struct CountingSurface(usize);
+    impl ContrastSurface for CountingSurface {
+        fn sample_surface(&self, _: RECT, _: POINT) -> Option<[Surface; 2]> {
+            Some([Surface { mean: 0.15, spread: 0.25 }; 2])
+        }
+        fn apply_ink(&mut self, _: [Ink; 2]) -> bool {
+            self.0 += 1;
+            true
+        }
+    }
+    struct ProbeSurface {
+        samples: std::cell::Cell<usize>,
+    }
+    impl ContrastSurface for ProbeSurface {
+        fn sample_surface(&self, _: RECT, _: POINT) -> Option<[Surface; 2]> {
+            self.samples.set(self.samples.get() + 1);
+            Some([Surface { mean: 0.15, spread: 0.25 }; 2])
+        }
+        fn apply_ink(&mut self, _: [Ink; 2]) -> bool {
+            false
+        }
+    }
+    let mut adaptive = Adaptive::new();
+    let mut probe = ProbeSurface { samples: std::cell::Cell::new(0) };
+    let frame = Frame {
+        progress: 0.2,
+        hover: 0.0,
+        unlock_alpha: 0.0,
+        unlock_hover: false,
+        unlock_press: false,
+        playing: true,
+        light: false,
+        fisheye: true,
+        pressed: 0,
+        hovered: 0,
+    };
+    let _ = adaptive.update_with_sampling(
+        &mut probe,
+        RECT::default(),
+        POINT::default(),
+        &frame,
+        DesktopLyricsPreset::WarmGold,
+        false,
+        16,
+        false,
+    );
+    assert_eq!(probe.samples.get(), 0, "动画帧不得触发同步桌面取样");
+    let _ = adaptive.update_with_sampling(
+        &mut probe,
+        RECT::default(),
+        POINT::default(),
+        &frame,
+        DesktopLyricsPreset::WarmGold,
+        false,
+        33,
+        true,
+    );
+    assert_eq!(probe.samples.get(), 1, "动画结束后应正常恢复背景取样");
+    let mut c = CountingSurface(0);
+    let _ = adaptive.update_with_sampling(
+        &mut c,
+        RECT::default(),
+        POINT::default(),
+        &frame,
+        DesktopLyricsPreset::WarmGold,
+        false,
+        33,
+        false,
+    );
+    assert_eq!(c.0, 1);
 }
 
 #[test]
@@ -324,5 +421,83 @@ fn fisheye_renders_all_three_presets_with_outer_blur_and_cluttered_shadow() -> w
         let blank = unsafe { canvas.buffer.pixel(10, canvas.size.cy - 20) }.unwrap();
         assert_eq!(blank >> 24, 0, "预设 {:?} 不得绘制任何黑框底板", preset);
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "测量左侧鱼眼动画单帧渲染耗时（Windows Direct2D/DirectWrite 实测）"]
+fn fisheye_animation_frame_timing_benchmark() -> windows::core::Result<()> {
+    use super::render::FisheyeCanvas;
+    use crate::desktop::{
+        contrast::{spread_to_shadow_boost, Ink},
+        layout::monitor_work_and_dpi,
+        Overlay,
+    };
+
+    let mut m = Model::new();
+    m.media.lyrics = (0..20)
+        .map(|i| (i as f64 * 3.0, format!("爱人会失去可爱 对焦她的爱 第{:02}句", i + 1)))
+        .collect();
+    m.media.lyric_end = (0..20).map(|i| (i + 1) as f64 * 3.0).collect();
+    m.media.translations = (0..20).map(|_| "我只需要你做一件事 记低这感慨".into()).collect();
+    m.media.lyrics_revision = 1;
+    m.media.playing = true;
+    m.shell.prefs.desktop_style = DesktopLyricsStyle::LeftFisheye;
+
+    let win = Overlay::open(None, DesktopLyricsStyle::LeftFisheye, None)?;
+    let (work, dpi) = monitor_work_and_dpi(win.anchor);
+    let mut canvas = FisheyeCanvas::new_configured(dpi, work, None, 1.0)?;
+    let ink = Ink::for_preset(DesktopLyricsPreset::WarmGold)
+        .with_shadow_boost(spread_to_shadow_boost(0.32));
+    canvas.ink = [ink; 2];
+
+    let mut state = FisheyeState::default();
+    let mut now = Instant::now();
+    m.media.position = 18.0;
+    let init_snap = state.sync_with_half(&m, now, canvas.metrics.visible_half_rows);
+    let mut frame = crate::desktop::render::Frame {
+        progress: 0.45,
+        hover: 0.0,
+        unlock_alpha: 0.0,
+        unlock_hover: false,
+        unlock_press: false,
+        playing: true,
+        light: false,
+        fisheye: true,
+        pressed: 0,
+        hovered: 0,
+    };
+    // 预热首帧
+    canvas.present(win.hwnd, windows::Win32::Foundation::POINT::default(), &frame, &init_snap)?;
+
+    // 触发切行（第 6 句 -> 第 7 句），连续渲染 30 帧真实动画（滚动 + 弹性放大 + 扫光）
+    m.media.position = 21.05;
+    let mut times_ms = Vec::with_capacity(30);
+    for i in 0..30 {
+        now += Duration::from_millis(16);
+        m.media.position = 21.05 + i as f64 * 0.016;
+        let snap = state.sync_with_half(&m, now, canvas.metrics.visible_half_rows);
+        frame.progress = snap.active_progress;
+        let t0 = Instant::now();
+        canvas.present(win.hwnd, windows::Win32::Foundation::POINT::default(), &frame, &snap)?;
+        times_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    let first = times_ms[0];
+    let avg = times_ms.iter().sum::<f64>() / times_ms.len() as f64;
+    let steady_avg = times_ms[1..].iter().sum::<f64>() / (times_ms.len() - 1) as f64;
+    let max = times_ms.iter().copied().fold(0.0f64, f64::max);
+    let min = times_ms.iter().copied().fold(f64::INFINITY, f64::min);
+    eprintln!(
+        "FISHEYE_BENCH size={}x{} dpi={} rows={} first={:.2}ms avg={:.2}ms steady_avg={:.2}ms min={:.2}ms max={:.2}ms",
+        canvas.size.cx,
+        canvas.size.cy,
+        dpi,
+        canvas.metrics.visible_row_count(),
+        first,
+        avg,
+        steady_avg,
+        min,
+        max
+    );
     Ok(())
 }
