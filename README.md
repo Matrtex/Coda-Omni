@@ -55,33 +55,116 @@
 
 <h2 id="界面预览">界面预览</h2>
 
-### Windows
+按平台对称分区展示，默认折叠次要视图以保持页面紧凑；点击各分区折叠栏可查看完整实机与参考截图。
 
-以下为原 WPF 桌面端视觉参考（摄于 `v0.1.1` 时期）。当前正式版已迁移至 Rust 原生桌面端，侧栏声源下拉、无限 2D 专辑墙搜索、左缘伴唱歌词与液态玻璃托盘等最新版实机截图待补拍；功能与视觉对照见[迁移与验收说明](docs/WINDOWS_MIGRATION.md)。
+### Windows 桌面端（Rust 原生实机）
 
-<div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/home-dark.png"><img src="docs/images/screenshots/windows/home-light.png" width="48%" alt="Windows 主页（旧版参考）"></picture>
-  &nbsp;
-  <img src="docs/images/screenshots/windows/lyrics-dark.png" width="48%" alt="Windows 正在播放与歌词（旧版参考）">
-</div>
+基于最新 `NativeLab`（Win32 / Direct2D / D3D11 / DirectComposition）实机截取。主页随 GitHub 深浅主题自动切换。
 
-### Android
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/home-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/windows/home-light.png">
+        <img src="docs/images/screenshots/windows/home-dark.png" width="100%" alt="Windows 主页与聚合歌单库">
+      </picture>
+      <br><sub>主页与聚合歌单库（深 / 浅主题自适应）</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/screenshots/windows/lyrics-dark.png" width="100%" alt="Windows 播放大屏与逐字歌词">
+      <br><sub>播放大屏与逐字柔焦歌词</sub>
+    </td>
+  </tr>
+</table>
 
-以下为早期版本实机参考（摄于 `v0.1.2` 时期）。自 `v0.1.7` 至 `v0.1.18` 起，「我的」个人主页、全宽贴底液态玻璃导航栏、悬浮播放胶囊、聚焦歌词与折叠屏自适应布局均已重构，新版实机截图待补拍。
+<details>
+  <summary>展开更多 Windows 实机界面（左侧鱼眼桌面歌词 · 自建歌单与自选封面 · 音乐平台与插件中心）</summary>
+  <br>
+  <table>
+    <tr>
+      <td width="33%" align="center" valign="top">
+        <img src="docs/images/screenshots/windows/desktop-lyrics-fisheye.png" width="100%" alt="Windows 左侧鱼眼透明桌面歌词">
+        <br><sub>左侧鱼眼透明桌面歌词</sub>
+      </td>
+      <td width="33%" align="center" valign="top">
+        <img src="docs/images/screenshots/windows/playlist-cover-dark.png" width="100%" alt="Windows 自建歌单与自选封面">
+        <br><sub>自建歌单与自选封面（离线 JSON v1）</sub>
+      </td>
+      <td width="33%" align="center" valign="top">
+        <img src="docs/images/screenshots/windows/sources-dark.png" width="100%" alt="Windows 音乐平台与插件中心">
+        <br><sub>音乐平台与插件中心</sub>
+      </td>
+    </tr>
+  </table>
+</details>
 
-<div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/home-light.png"><img src="docs/images/screenshots/android/home-light.png" width="28%" alt="Android 主页（早期版本参考）"></picture>
-  &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/discover-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/discover-light.png"><img src="docs/images/screenshots/android/discover-light.png" width="28%" alt="Android 新发现（早期版本参考）"></picture>
-  &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/artist-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/artist-light.png"><img src="docs/images/screenshots/android/artist-light.png" width="28%" alt="Android 歌手主页（早期版本参考）"></picture>
-  <br><br>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/nowplaying-light.png"><img src="docs/images/screenshots/android/nowplaying-light.png" width="28%" alt="Android 正在播放（早期版本参考）"></picture>
-  &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png"><img src="docs/images/screenshots/android/lyrics-light.png" width="28%" alt="Android 同步歌词（早期版本参考）"></picture>
-  &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-light.png"><img src="docs/images/screenshots/android/profile-light.png" width="28%" alt="Android 我的页面（早期版本参考）"></picture>
-</div>
+### Android 移动端（新 UI 截图预留）
+
+> 主力支持端（手机 / 平板 / 折叠屏 / Wear OS）。自 `v0.1.7` 起，「我的」个人主页、全宽贴底液态玻璃导航栏、悬浮播放胶囊与聚焦歌词已完成重构，最新版实机截图将在下一轮 UI 细节调整后补拍。
+
+<details>
+  <summary>展开早期版本实机参考（v0.1.2，6 张，深 / 浅主题自适应）</summary>
+  <br>
+  <table>
+    <tr>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/home-light.png"><img src="docs/images/screenshots/android/home-light.png" width="84%" alt="Android 主页（早期版本参考）"></picture>
+        <br><sub>主页（早期参考）</sub>
+      </td>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/discover-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/discover-light.png"><img src="docs/images/screenshots/android/discover-light.png" width="84%" alt="Android 新发现（早期版本参考）"></picture>
+        <br><sub>新发现（早期参考）</sub>
+      </td>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/artist-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/artist-light.png"><img src="docs/images/screenshots/android/artist-light.png" width="84%" alt="Android 歌手主页（早期版本参考）"></picture>
+        <br><sub>歌手主页（早期参考）</sub>
+      </td>
+    </tr>
+    <tr>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/nowplaying-light.png"><img src="docs/images/screenshots/android/nowplaying-light.png" width="84%" alt="Android 正在播放（早期版本参考）"></picture>
+        <br><sub>正在播放（早期参考）</sub>
+      </td>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png"><img src="docs/images/screenshots/android/lyrics-light.png" width="84%" alt="Android 同步歌词（早期版本参考）"></picture>
+        <br><sub>同步歌词（早期参考）</sub>
+      </td>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-light.png"><img src="docs/images/screenshots/android/profile-light.png" width="84%" alt="Android 我的页面（早期版本参考）"></picture>
+        <br><sub>我的（早期参考）</sub>
+      </td>
+    </tr>
+  </table>
+</details>
+
+### Linux & Web（参考工程截图预留）
+
+| 平台 | 状态 | 预览说明 |
+| --- | --- | --- |
+| [Linux 桌面端](clients/linux/README.md) | 参考工程 | GTK4 / Libadwaita 原生客户端，待补充最新实机截图 |
+| Web / PWA | 参考工程 | React 19 参考前端，下方折叠区保留已有参考截图（深 / 浅主题自适应） |
+
+<details>
+  <summary>展开 Web / PWA 参考截图（3 张主力视图）</summary>
+  <br>
+  <table>
+    <tr>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/workbench-hero-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/workbench-hero-light.png"><img src="docs/images/screenshots/web/workbench-hero-light.png" width="100%" alt="Web 主工作台（参考）"></picture>
+        <br><sub>主工作台（参考）</sub>
+      </td>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/nowplaying-lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/nowplaying-lyrics-light.png"><img src="docs/images/screenshots/web/nowplaying-lyrics-light.png" width="100%" alt="Web 播放与歌词（参考）"></picture>
+        <br><sub>播放与歌词（参考）</sub>
+      </td>
+      <td width="33%" align="center" valign="top">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/plugins-sandbox-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/plugins-sandbox-light.png"><img src="docs/images/screenshots/web/plugins-sandbox-light.png" width="100%" alt="Web 插件沙盒（参考）"></picture>
+        <br><sub>插件沙盒（参考）</sub>
+      </td>
+    </tr>
+  </table>
+</details>
 
 <h2 id="本地开发">本地开发</h2>
 
