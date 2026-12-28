@@ -286,6 +286,8 @@ pub(crate) fn stage_idle_key(
     m.online.current_quality_id.hash(&mut h);
     m.online.qualities.len().hash(&mut h);
     m.online.supports_quality_switch.hash(&mut h);
+    m.media.waiting_for_stream().hash(&mut h);
+    m.shell.resolve.is_some().hash(&mut h);
     m.hit_slot(m.cursor.0, m.cursor.1).hash(&mut h);
     m.shell.micro.hash_hover(m.cursor.0, m.cursor.1, &mut h);
     m.captured().hash(&mut h);

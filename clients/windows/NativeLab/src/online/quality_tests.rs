@@ -123,6 +123,7 @@ fn preview_status_survives_catalog_refresh_until_an_actual_replacement() {
         url: String::new(),
         lrc: String::new(),
         quality: "higher".into(),
+        actual_quality: String::new(),
         is_preview: true,
         lx: false,
         switching: false,

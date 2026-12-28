@@ -72,8 +72,8 @@ class TrackQualitiesTest {
     @Test
     fun aliasesAreLocalizedWithoutChangingTheProtocolId() {
         val groups = mapOf(
-            "标准" to "standard 128k low", "较高" to "higher 192k medium", "AAC 256K" to "aac-256 aac256 aac_256",
-            "极高" to "exhigh high 320k hq", "无损 ALAC" to "alac", "无损" to "lossless sq flac",
+            "标准" to "standard 128k low", "较高" to "higher 192k medium", "高质量" to "aac-256 aac256 aac_256",
+            "极高" to "exhigh high 320k hq", "无损" to "alac lossless sq flac", "试听" to "trial preview",
             "Hi-Res" to "hires hr hi-res hi_res flac24bit",
             "高清臻音" to "jyeffect effect surround", "全景声" to "sky atmos dolby spatial immersive",
             "母带" to "jymaster master",
@@ -169,7 +169,7 @@ class TrackQualitiesTest {
                   "profile": {
                     "qualities": [
                       {"id": "alac", "label": "alac", "badge": "暂停", "available": false, "selectable": false},
-                      {"id": "aac-256", "label": "AAC 256K", "available": true, "selectable": true},
+                      {"id": "aac-256", "label": "高质量", "available": true, "selectable": true},
                       {"id": "higher", "label": "官方试听预览", "available": true, "selectable": true}
                     ]
                   }
@@ -179,11 +179,11 @@ class TrackQualitiesTest {
             "demo",
         )
         assertEquals(listOf("alac", "aac-256", "higher"), result.menuQualities.map { it.id })
-        assertEquals("无损 ALAC", result.menuQualities[0].label)
+        assertEquals("无损", result.menuQualities[0].label)
         assertFalse(result.menuQualities[0].available)
         assertFalse(result.menuQualities[0].selectable)
         assertEquals("暂不可用", result.menuQualities[0].reason)
-        assertEquals("AAC 256K", result.menuQualities[1].label)
+        assertEquals("高质量", result.menuQualities[1].label)
         assertEquals("aac-256", result.defaultQuality)
         assertEquals(listOf("aac-256", "higher"), result.playbackTiers("", true))
 

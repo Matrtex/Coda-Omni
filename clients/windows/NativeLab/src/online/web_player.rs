@@ -236,6 +236,21 @@ mod tests {
             crate::stage::quality_badge_text(&m, true).as_deref(),
             Some("试听 · 平台仅返回片段")
         );
+        // 解析中即使曲目具备官方播放器路径，也不得提前闪成「官方播放器 ↗」；仅确认为试听回退后才展示。
+        m.shell.resolve = Some((0, None));
+        let (resolving, _, _, _) = crate::stage::quality_trigger_width_for_test(&m, 0, true, true);
+        assert_eq!(resolving, "demo · 正在解析…");
+        m.shell.resolve = None;
+        let (trial_player, _, _, _) =
+            crate::stage::quality_trigger_width_for_test(&m, 0, true, true);
+        assert_eq!(trial_player, "试听 · 官方播放器 ↗ · demo");
+        m.online.current_preview = false;
+        m.online.current_quality_id = "lossless".into();
+        m.online.current_actual_quality_id = "alac".into();
+        let (full_track, _, _, _) =
+            crate::stage::quality_trigger_width_for_test(&m, 0, true, true);
+        assert_eq!(full_track, "demo · 无损");
+        m.online.current_preview = true;
         assert!(m.shell.pending.is_none());
         assert!(m.player_url(0).is_some());
         let cmd = crate::shell::Cmd::OpenPlayer(0);

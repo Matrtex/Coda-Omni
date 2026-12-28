@@ -224,8 +224,9 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
         ("sky", "全景声"),
         ("exhigh", "极高"),
         ("flac24bit", "Hi-Res"),
-        ("aac-256", "AAC 256K"),
-        ("alac", "无损 ALAC"),
+        ("aac-256", "高质量"),
+        ("alac", "无损"),
+        ("trial", "试听"),
     ] {
         m.online.current_quality_id = raw.into();
         assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some(expected));

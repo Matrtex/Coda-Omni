@@ -516,6 +516,7 @@ impl Model {
         }
         if let Some(quality) = self.media.take_quality() {
             self.online.current_quality_id = quality;
+            self.online.current_actual_quality_id.clear();
             self.online.current_preview = false;
             let label = crate::stage::quality_badge_text(self, true);
             self.shell.bump_ui_rev();

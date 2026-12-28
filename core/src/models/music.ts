@@ -38,12 +38,14 @@ export const QUALITY_DISPLAY_NAME: Record<Quality, string> = {
   jymaster: '母带',
 };
 
-/** 扩展音质键兜底展示名（如 AAC 256K / 无损 ALAC，不污染通用降级序列） */
+/** 扩展音质键兜底展示名（与 Hub 统一为 无损 / 高质量 / 试听，不污染通用降级序列） */
 export const EXTRA_QUALITY_DISPLAY_NAME: Record<string, string> = {
-  'aac-256': 'AAC 256K',
-  aac256: 'AAC 256K',
-  aac_256: 'AAC 256K',
-  alac: '无损 ALAC',
+  'aac-256': '高质量',
+  aac256: '高质量',
+  aac_256: '高质量',
+  alac: '无损',
+  trial: '试听',
+  preview: '试听',
 };
 
 /** 将标准或扩展音质键解析为用户可读展示名 */

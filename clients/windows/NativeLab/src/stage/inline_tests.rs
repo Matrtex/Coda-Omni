@@ -526,3 +526,75 @@ fn tools_indicator_ignores_default_repeat_all_and_quality_capsule_is_28dip_cente
     assert!(dock::quality_trigger_fill_alpha(false, 1., 0., 1.) > 0.05);
     assert!(dock::quality_trigger_fill_alpha(true, 0., 1., 1.) > 0.04);
 }
+
+#[test]
+fn stage_resolving_label_never_flashes_official_player_and_matches_hub_quality_names() {
+    use crate::{
+        online::{Plugin, Song},
+        stage::dock::quality_trigger_width,
+    };
+    let mut m = Model::new();
+    let mut pl = Plugin::default();
+    pl.id = "demo-apple".into();
+    pl.name = "演示音频源".into();
+    pl.installed = true;
+    pl.enabled = true;
+    pl.logged_in = true;
+    pl.player_origin = Some("https://player.example.test".into());
+    m.online.plugins.push(pl);
+    let mut song = Song::default();
+    song.source = "demo-apple".into();
+    song.id = "100".into();
+    song.title = "测试曲目".into();
+    song.artist = "测试歌手".into();
+    let id = m.media.prepare_stream(
+        "10:demo-apple:100",
+        Track {
+            path: Default::default(),
+            title: song.title.clone(),
+            artist: song.artist.clone(),
+            album: String::new(),
+            duration: 200.,
+        },
+    );
+    m.shell.streams.insert(id, song.clone());
+    m.media.queue.push(id);
+    m.media.current = id;
+    m.shell.prefs.platform_qualities.insert("demo-apple".into(), "lossless".into());
+
+    // 1. 解析进行中（shell.resolve 为 Some）：只显示「<来源> · 正在解析…」，绝不提前闪成「官方播放器 ↗」或偏好音质。
+    m.shell.resolve = Some((id, None));
+    let (resolving_label, _, can_pick, _) = quality_trigger_width(&m, id, true, true);
+    assert_eq!(resolving_label, "演示音频源 · 正在解析…");
+    assert!(!can_pick);
+    assert!(!resolving_label.contains("官方播放器"));
+
+    // 2. 切档解析中同样显示等待态，不闪变旧音质。
+    m.online.current_quality_id = "lossless".into();
+    m.shell.resolve = Some((id, Some("higher".into())));
+    let (switching_label, _, can_pick, _) = quality_trigger_width(&m, id, true, true);
+    assert_eq!(switching_label, "演示音频源 · 正在解析…");
+    assert!(!can_pick);
+
+    // 3. 解析完成为无损整曲（quality=lossless, actualQuality=alac）：展示「无损」，绝不误标官方播放器。
+    m.shell.resolve = None;
+    m.online.current_quality_id = "lossless".into();
+    m.online.current_actual_quality_id = "alac".into();
+    m.online.current_preview = false;
+    let (lossless_label, _, _, _) = quality_trigger_width(&m, id, true, true);
+    assert_eq!(lossless_label, "演示音频源 · 无损");
+    assert!(!lossless_label.contains("官方播放器"));
+
+    // 4. 解析回退为高质量整曲（quality=lossless, actualQuality=aac-256）：展示「高质量」。
+    m.online.current_actual_quality_id = "aac-256".into();
+    let (hq_label, _, _, _) = quality_trigger_width(&m, id, true, true);
+    assert_eq!(hq_label, "演示音频源 · 高质量");
+    assert!(!hq_label.contains("官方播放器"));
+
+    // 5. 确认为试听回退且无官方播放器路径时显示试听文案；有官方播放器路径且不可选档时才切换「试听 · 官方播放器 ↗」。
+    m.online.current_actual_quality_id.clear();
+    m.online.current_quality_id = "higher".into();
+    m.online.current_preview = true;
+    let (trial_label, _, _, _) = quality_trigger_width(&m, id, true, true);
+    assert!(trial_label.contains("试听"), "{trial_label}");
+}

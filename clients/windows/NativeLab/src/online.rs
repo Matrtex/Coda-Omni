@@ -290,6 +290,10 @@ impl Online {
         self.group_active(engine::Group::Lyrics)
     }
 
+    pub fn loading_playback(&self) -> bool {
+        self.group_active(engine::Group::Playback)
+    }
+
     #[cfg(test)]
     pub fn set_lyrics_loading_for_test(&mut self, loading: bool) {
         self.inject_group_pending(engine::Group::Lyrics, usize::from(loading));
@@ -356,6 +360,8 @@ impl Online {
         self.status.hash(h);
         self.sign_in.as_ref().map(|v| (v.method, v.site_opened, &v.error, v.busy)).hash(h);
         self.current_preview.hash(h);
+        self.current_actual_quality_id.hash(h);
+        self.loading_playback().hash(h);
         self.lx_status.hash(h);
         self.hub.hash(h);
         self.explore_topic.hash(h);
@@ -407,6 +413,7 @@ pub struct Playback {
     pub song: Song,
     pub lrc: String,
     pub quality: String,
+    pub actual_quality: String,
     pub is_preview: bool,
     pub lx: bool,
     pub(crate) switching: bool,
@@ -463,6 +470,7 @@ pub struct Online {
     pub quality_options: Vec<QualityOption>,
     pub supports_quality_switch: bool,
     pub current_quality_id: String,
+    pub current_actual_quality_id: String,
     pub current_preview: bool,
     pub page_total: Option<usize>,
     quality_state: quality::QualityState,

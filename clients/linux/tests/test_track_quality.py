@@ -189,10 +189,10 @@ class QualityPickerTest(unittest.TestCase):
             },
         }, 'src')
         self.assertEqual([q.key for q in catalog.options], ['alac', 'aac-256', 'higher'])
-        self.assertEqual(catalog.options[0].label, '无损 ALAC')
+        self.assertEqual(catalog.options[0].label, '无损')
         self.assertFalse(catalog.options[0].enabled)
         self.assertEqual(catalog.options[0].reason, '暂不可用')
-        self.assertEqual(catalog.options[1].label, 'AAC 256K')
+        self.assertEqual(catalog.options[1].label, '高质量')
         self.app.bridge.fetch_track_qualities.return_value = catalog
         self._load()
         self.gtk.Button.return_value.set_tooltip_text.assert_called_with('暂不可用')

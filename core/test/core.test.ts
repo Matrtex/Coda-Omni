@@ -39,10 +39,11 @@ test('音质与时长格式化符合规范', () => {
     '无损 · 约937.7 kbps'
   );
   assert.equal(formatQualityLabel('jymaster', { brandName: '母带全景' }), '母带（母带全景）');
-  assert.equal(getQualityDisplayName('aac-256'), 'AAC 256K');
-  assert.equal(getQualityDisplayName('AAC-256'), 'AAC 256K');
-  assert.equal(getQualityDisplayName('alac'), '无损 ALAC');
-  assert.equal(formatQualityLabel('aac-256', { bitrate: 256_000 }), 'AAC 256K · 256 kbps');
+  assert.equal(getQualityDisplayName('aac-256'), '高质量');
+  assert.equal(getQualityDisplayName('AAC-256'), '高质量');
+  assert.equal(getQualityDisplayName('alac'), '无损');
+  assert.equal(getQualityDisplayName('trial'), '试听');
+  assert.equal(formatQualityLabel('aac-256', { bitrate: 256_000 }), '高质量 · 256 kbps');
 });
 
 test('plugin.json 清单校验准确拦截非法字段', () => {

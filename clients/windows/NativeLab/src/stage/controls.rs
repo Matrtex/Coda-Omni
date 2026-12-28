@@ -33,10 +33,10 @@ pub(crate) fn localized_quality_label<'a>(id: &str, label: &'a str) -> &'a str {
     match name.unwrap_or(id.trim()).to_ascii_lowercase().as_str() {
         "standard" | "128k" | "low" => "标准",
         "higher" | "192k" | "medium" => "较高",
-        "aac-256" | "aac256" | "aac_256" => "AAC 256K",
+        "aac-256" | "aac256" | "aac_256" => "高质量",
         "exhigh" | "high" | "320k" | "hq" => "极高",
-        "alac" => "无损 ALAC",
-        "lossless" | "sq" | "flac" => "无损",
+        "alac" | "lossless" | "sq" | "flac" => "无损",
+        "trial" | "preview" => "试听",
         "hires" | "hr" | "hi-res" | "hi_res" | "flac24bit" => "Hi-Res",
         "jyeffect" | "effect" | "surround" => "高清臻音",
         "sky" | "atmos" | "dolby" | "spatial" | "immersive" => "全景声",
@@ -51,6 +51,10 @@ pub(crate) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
     }
     if m.online.current_preview {
         return Some(m.online.preview_message().into());
+    }
+    let actual_id = m.online.current_actual_quality_id.trim();
+    if !actual_id.is_empty() {
+        return Some(localized_quality_label(actual_id, "").to_owned());
     }
     // 尚未起播时保留平台偏好，实际起播后只显示回执确认的档位。
     let current_id = match m.online.current_quality_id.trim() {
