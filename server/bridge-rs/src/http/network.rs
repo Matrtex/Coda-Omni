@@ -1,9 +1,9 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
 use super::network_sys::{
-    build_http_client, build_loopback_direct_client, detect_system_proxy_coalesced,
-    extract_proxy_host, is_loopback_url, local_loopback_override, preflight_proxy_dns,
-    redact_proxy_url,
+    build_http_client, build_loopback_direct_client, current_system_proxy_generation,
+    detect_system_proxy_on_failure, extract_proxy_host, is_loopback_url, local_loopback_override,
+    preflight_proxy_dns, redact_proxy_url,
 };
 pub use super::network_sys::{
     detect_system_proxy, detect_system_proxy_fresh, is_loopback_url as is_loopback_url_for_catalog,
@@ -342,12 +342,13 @@ impl NetworkProxyManager {
             for (k, v) in headers { req = req.header(*k, *v); }
             req.send()
         };
+        let before_gen = current_system_proxy_generation();
         let used_proxy = self.proxied_client.read().ok().and_then(|g| g.0.clone());
         match send_once(self.client_for_url(raw_url)).await {
             Ok(resp) => Ok(resp),
             Err(err) if (err.is_connect() || err.is_timeout()) && self.current_config().mode == "system" => {
-                let fresh = tokio::task::spawn_blocking(|| {
-                    detect_system_proxy_coalesced(Duration::from_millis(500))
+                let fresh = tokio::task::spawn_blocking(move || {
+                    detect_system_proxy_on_failure(before_gen, Duration::from_millis(500))
                 })
                 .await
                 .unwrap_or(None);

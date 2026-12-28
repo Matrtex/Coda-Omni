@@ -8,7 +8,14 @@ const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(20);
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1,0.0.0.0";
 
-static SYS_PROXY_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+struct SysProxyCacheState {
+    generation: u64,
+    refreshed_at: Instant,
+    proxy: Option<String>,
+    last_failure_probe: Option<Instant>,
+}
+
+static SYS_PROXY_CACHE: Mutex<Option<SysProxyCacheState>> = Mutex::new(None);
 static SYS_PROXY_REFRESH_LOCK: Mutex<()> = Mutex::new(());
 
 fn host_matches_domain(host: &str, domain: &str) -> bool {
@@ -262,33 +269,88 @@ fn detect_system_proxy_uncached() -> Option<String> {
     None
 }
 
+/// 读取当前系统代理缓存代数，供故障重试按代数合并并发探测。
+pub fn current_system_proxy_generation() -> u64 {
+    SYS_PROXY_CACHE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.generation))
+        .unwrap_or(0)
+}
+
 /// 带短时 TTL 缓存与单飞互斥的系统代理探测，避免并发缓存失效惊群重复调用 reg.exe。
 pub fn detect_system_proxy() -> Option<String> {
     detect_system_proxy_coalesced(SYS_PROXY_CACHE_TTL)
 }
 
-/// 按最小刷新间隔合并并发代理探测（用于故障重试防惊群）。
+/// 按最小刷新间隔合并并发代理探测。
 pub fn detect_system_proxy_coalesced(min_age: Duration) -> Option<String> {
     let now = Instant::now();
     if let Ok(guard) = SYS_PROXY_CACHE.lock() {
-        if let Some((at, ref cached)) = *guard {
-            if now.duration_since(at) < min_age {
-                return cached.clone();
+        if let Some(ref state) = *guard {
+            if now.duration_since(state.refreshed_at) < min_age {
+                return state.proxy.clone();
             }
         }
     }
     let _singleflight = SYS_PROXY_REFRESH_LOCK.lock().ok();
     let now = Instant::now();
     if let Ok(guard) = SYS_PROXY_CACHE.lock() {
-        if let Some((at, ref cached)) = *guard {
-            if now.duration_since(at) < min_age {
-                return cached.clone();
+        if let Some(ref state) = *guard {
+            if now.duration_since(state.refreshed_at) < min_age {
+                return state.proxy.clone();
             }
         }
     }
     let fresh = detect_system_proxy_uncached();
     if let Ok(mut guard) = SYS_PROXY_CACHE.lock() {
-        *guard = Some((Instant::now(), fresh.clone()));
+        let next_gen = guard.as_ref().map_or(1, |s| s.generation.wrapping_add(1).max(1));
+        *guard = Some(SysProxyCacheState {
+            generation: next_gen,
+            refreshed_at: Instant::now(),
+            proxy: fresh.clone(),
+            last_failure_probe: None,
+        });
+    }
+    fresh
+}
+
+/// 连接故障触发的单飞系统代理刷新：若已有并发请求刷新至更新代数则直接复用；
+/// 否则立即重测一次（不受正常启动缓存 500ms 遮蔽），仅在同一死代理连续失败时按 `cooldown` 节流防惊群。
+pub fn detect_system_proxy_on_failure(before_gen: u64, cooldown: Duration) -> Option<String> {
+    if let Ok(guard) = SYS_PROXY_CACHE.lock() {
+        if let Some(ref state) = *guard {
+            if state.generation > before_gen {
+                return state.proxy.clone();
+            }
+        }
+    }
+    let _singleflight = SYS_PROXY_REFRESH_LOCK.lock().ok();
+    let now = Instant::now();
+    if let Ok(guard) = SYS_PROXY_CACHE.lock() {
+        if let Some(ref state) = *guard {
+            if state.generation > before_gen {
+                return state.proxy.clone();
+            }
+            if state
+                .last_failure_probe
+                .is_some_and(|at| now.duration_since(at) < cooldown)
+            {
+                return state.proxy.clone();
+            }
+        }
+    }
+    let fresh = detect_system_proxy_uncached();
+    if let Ok(mut guard) = SYS_PROXY_CACHE.lock() {
+        let prev_proxy = guard.as_ref().and_then(|s| s.proxy.clone());
+        let next_gen = guard.as_ref().map_or(1, |s| s.generation.wrapping_add(1).max(1));
+        let unchanged = prev_proxy == fresh;
+        *guard = Some(SysProxyCacheState {
+            generation: next_gen,
+            refreshed_at: Instant::now(),
+            proxy: fresh.clone(),
+            last_failure_probe: unchanged.then(Instant::now),
+        });
     }
     fresh
 }
@@ -298,7 +360,13 @@ pub fn detect_system_proxy_fresh() -> Option<String> {
     let _singleflight = SYS_PROXY_REFRESH_LOCK.lock().ok();
     let fresh = detect_system_proxy_uncached();
     if let Ok(mut guard) = SYS_PROXY_CACHE.lock() {
-        *guard = Some((Instant::now(), fresh.clone()));
+        let next_gen = guard.as_ref().map_or(1, |s| s.generation.wrapping_add(1).max(1));
+        *guard = Some(SysProxyCacheState {
+            generation: next_gen,
+            refreshed_at: Instant::now(),
+            proxy: fresh.clone(),
+            last_failure_probe: None,
+        });
     }
     fresh
 }
@@ -440,5 +508,33 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.is_connect() || err.to_string().contains("SSRF"), "直连回环域名必须被拦截: {err}");
+    }
+
+    #[test]
+    fn failure_refresh_probes_immediately_after_fresh_detect_and_coalesces_by_generation() {
+        let prev = std::env::var("HTTPS_PROXY").ok();
+        std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:49101");
+        assert_eq!(detect_system_proxy_fresh().as_deref(), Some("http://127.0.0.1:49101"));
+        let gen1 = current_system_proxy_generation();
+
+        // 模拟 Linux 毫秒级 ECONNREFUSED：距上次 fresh 探测不足 1ms，代理已切换时故障刷新必须立即读到新代理。
+        std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:49102");
+        let refreshed = detect_system_proxy_on_failure(gen1, Duration::from_millis(500));
+        assert_eq!(refreshed.as_deref(), Some("http://127.0.0.1:49102"));
+        let gen2 = current_system_proxy_generation();
+        assert!(gen2 > gen1);
+
+        // 同批并发请求仍携带旧代数 gen1 进入故障刷新时，直接复用 gen2 结果而不重复探测。
+        std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:49103");
+        assert_eq!(
+            detect_system_proxy_on_failure(gen1, Duration::from_millis(500)).as_deref(),
+            Some("http://127.0.0.1:49102")
+        );
+
+        match prev {
+            Some(v) => std::env::set_var("HTTPS_PROXY", v),
+            None => std::env::remove_var("HTTPS_PROXY"),
+        }
+        let _ = detect_system_proxy_fresh();
     }
 }
