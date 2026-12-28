@@ -8,6 +8,36 @@ import {
 } from '@coda-omni/core';
 import type { LocalPlaylist, PlaylistCoverImage } from '@coda-omni/core';
 
+/** 在浏览器环境中对外部导入歌单的每个自选封面执行真实解码器核验（防损坏像素体），失败整批拒绝。 */
+export async function verifyImportedCoversInBrowser(playlists: LocalPlaylist[]): Promise<void> {
+  if (typeof window === 'undefined') return;
+  for (const pl of playlists) {
+    if (!pl.coverImage) continue;
+    const { cover } = validatePlaylistCoverImage(pl.coverImage);
+    const bin = atob(cover.dataBase64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: cover.mimeType });
+    if (typeof createImageBitmap === 'function') {
+      const bmp = await createImageBitmap(blob).catch(() => {
+        throw new Error(`歌单「${pl.title}」的封面图片解码失败或已损坏`);
+      });
+      try {
+        if (
+          bmp.width !== cover.width ||
+          bmp.height !== cover.height ||
+          bmp.width > PLAYLIST_COVER_MAX_DIMENSION ||
+          bmp.height > PLAYLIST_COVER_MAX_DIMENSION
+        ) {
+          throw new Error(`歌单「${pl.title}」的封面实际像素尺寸与声明不符`);
+        }
+      } finally {
+        bmp.close();
+      }
+    }
+  }
+}
+
 const MAX_INPUT_IMAGE_BYTES = 16 * 1024 * 1024;
 const JPEG_QUALITIES = [0.88, 0.8, 0.72, 0.62, 0.52, 0.42];
 const FALLBACK_SIDES = [PLAYLIST_COVER_MAX_DIMENSION, 384, 256, 192];

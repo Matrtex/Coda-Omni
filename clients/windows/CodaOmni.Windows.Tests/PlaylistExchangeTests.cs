@@ -186,7 +186,7 @@ public static class PlaylistExchangeTests
         AssertTrue(deepThrew, "拒绝超深嵌套");
 
         var oversizeThrew = false;
-        var prefix = "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"playlists\":[{\"id\":\"p\",\"title\":\"big\",\"description\":\"";
+        var prefix = "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p\",\"title\":\"big\",\"description\":\"";
         var suffix = "\",\"songs\":[]}]}";
         var exactPad = PlaylistExchangeService.MaxBytes - Encoding.UTF8.GetByteCount(prefix) - Encoding.UTF8.GetByteCount(suffix);
         var exactPayload = prefix + new string('a', exactPad) + suffix;
@@ -243,11 +243,10 @@ public static class PlaylistExchangeTests
             try { Directory.Delete(coverDir, recursive: true); } catch { }
         }
 
-        // 4 MiB 单文件总封面预算校验
-        var tinyPng = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
-        var padded = new byte[tinyPng.Length + 110 * 1024];
-        Buffer.BlockCopy(tinyPng, 0, padded, 0, tinyPng.Length);
-        var bigCover = new PlaylistCoverImage { MimeType = "image/png", Width = 1, Height = 1, DataBase64 = Convert.ToBase64String(padded) };
+        // 4 MiB 单文件总封面预算校验（真实可完整解码的 ~110 KiB 合法无元数据 PNG）
+        var validBigPng = BuildSyntheticPngWithMetadata(192, 192, null);
+        AssertTrue(validBigPng.Length > 100 * 1024 && validBigPng.Length <= PlaylistCoverService.MaxBytes, "构造合法 ~110 KiB 封面");
+        var bigCover = new PlaylistCoverImage { MimeType = "image/png", Width = 192, Height = 192, DataBase64 = Convert.ToBase64String(validBigPng) };
         var overBudgetLists = Enumerable.Range(0, 40).Select(i => new CodaOmni.Windows.Models.UserPlaylistItem
         {
             Id = $"ov-{i}", Name = $"预算-{i}", CoverImage = bigCover, IsCloud = false, Songs = new()
@@ -274,7 +273,38 @@ public static class PlaylistExchangeTests
         return passed;
     }
 
-    private static byte[] BuildSyntheticPngWithMetadata(int width, int height, string secretText)
+    /// 在已加载的 WPF Application STA 上下文中验证 3D 封面流响应自建歌单自选封面更换与移除。
+    public static int VerifyCoverFlowCoverRefresh()
+    {
+        var samplePng = BuildSyntheticPngWithMetadata(128, 96, null);
+        var processedCover = PlaylistCoverService.ProcessLocalCoverBytes(samplePng);
+        var vmDir = Path.Combine(Path.GetTempPath(), $"coda-wpf-cf-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(vmDir);
+        try
+        {
+            var vm = new CodaOmni.Windows.ViewModels.MainViewModel(new LocalLibraryService(vmDir)) { SuppressSettingsSave = true };
+            var pl = vm.CreateLocalPlaylist("封面流联动歌单")!;
+            var view = new CodaOmni.Windows.Views.Pages.CoverFlowPageView { DataContext = vm };
+            view.RebuildDeck();
+            if (view.GetDeckCoverUrl(pl.PlaylistKey) is not null)
+                throw new Exception("初始新建空歌单在封面流中不应已有自选封面");
+            vm.SetLocalPlaylistCover(pl, processedCover);
+            var afterSet = view.GetDeckCoverUrl(pl.PlaylistKey);
+            if (string.IsNullOrEmpty(afterSet) || !afterSet.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal))
+                throw new Exception("设置自选封面后 3D 封面流卡组应自动同步为新封面 DataURL");
+            vm.SetLocalPlaylistCover(pl, null);
+            var afterClear = view.GetDeckCoverUrl(pl.PlaylistKey);
+            if (afterClear is not null)
+                throw new Exception("移除自选封面后 3D 封面流卡组应自动恢复默认封面");
+            return 3;
+        }
+        finally
+        {
+            try { Directory.Delete(vmDir, recursive: true); } catch { }
+        }
+    }
+
+    private static byte[] BuildSyntheticPngWithMetadata(int width, int height, string? secretText)
     {
         static uint Crc32(byte[] data)
         {
@@ -319,8 +349,11 @@ public static class PlaylistExchangeTests
             ihdr.Write(new byte[] { 8, 2, 0, 0, 0 });
             WriteChunk(ms, "IHDR", ihdr.ToArray());
         }
-        var textBytes = Encoding.UTF8.GetBytes("Comment\0" + secretText);
-        WriteChunk(ms, "tEXt", textBytes);
+        if (!string.IsNullOrEmpty(secretText))
+        {
+            var textBytes = Encoding.UTF8.GetBytes("Comment\0" + secretText);
+            WriteChunk(ms, "tEXt", textBytes);
+        }
         var raw = new byte[(width * 3 + 1) * height];
         var pos = 0;
         for (var y = 0; y < height; y++)

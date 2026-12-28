@@ -41,6 +41,7 @@ impl Media {
         if prev.0 == cover {
             return Ok(());
         }
+        let prev_unsaved = self.unsaved;
         if let Some(pl) = self.playlists.get_mut(p) {
             pl.cover_image = cover;
             pl.updated_at = now_ms();
@@ -51,6 +52,7 @@ impl Media {
                     pl.cover_image = prev.0;
                     pl.updated_at = prev.1;
                 }
+                self.unsaved = prev_unsaved;
                 return Err(err);
             }
         } else {
@@ -201,7 +203,11 @@ impl Media {
         encode_all_exchange_json(&entries, now)
     }
 
-    fn resolve_imported_song(&mut self, song: &ExchangeSong) -> Option<(usize, Option<(String, usize)>)> {
+    fn resolve_imported_song(
+        &mut self,
+        song: &ExchangeSong,
+        mutated_streams: &mut HashMap<usize, (String, String, Option<serde_json::Map<String, serde_json::Value>>)>,
+    ) -> Option<(usize, Option<(String, usize)>)> {
         let kind = song.kind.as_deref().unwrap_or(if song.source_id.eq_ignore_ascii_case("local") {
             "local"
         } else {
@@ -217,13 +223,23 @@ impl Media {
         }
         let key = stream_key_for(&song.source_id, &song.id, kind);
         if let Some(&idx) = self.stream_keys.get(&key) {
-            if self.stream_cover(idx).trim().is_empty() {
-                if let Some(cover) = song.cover_url.as_deref().and_then(sanitize_portable_cover_url) {
-                    self.set_stream_cover(idx, &cover);
+            let need_cover = self.stream_cover(idx).trim().is_empty()
+                && song.cover_url.as_deref().and_then(sanitize_portable_cover_url).is_some();
+            let need_meta = self.stream_data(idx).is_none() && song.data.is_some();
+            if need_cover || need_meta {
+                if let Some(stream) = self.streams.get(&idx) {
+                    mutated_streams
+                        .entry(idx)
+                        .or_insert_with(|| (stream.cover.clone(), stream.kind.clone(), stream.data.clone()));
                 }
-            }
-            if self.stream_data(idx).is_none() && song.data.is_some() {
-                self.set_stream_meta(idx, kind, song.data.clone());
+                if need_cover {
+                    if let Some(cover) = song.cover_url.as_deref().and_then(sanitize_portable_cover_url) {
+                        self.set_stream_cover(idx, &cover);
+                    }
+                }
+                if need_meta {
+                    self.set_stream_meta(idx, kind, song.data.clone());
+                }
             }
             return Some((idx, None));
         }
@@ -246,7 +262,33 @@ impl Media {
         Some((idx, Some((key, idx))))
     }
 
-    /// 解析并合并歌单；若当前已绑定本机资料目录，须先原子落盘确认成功，失败则完整回滚内存状态。
+    fn rollback_import_changes(
+        &mut self,
+        prev_playlists: Vec<Playlist>,
+        prev_tracks_len: usize,
+        prev_restored_len: usize,
+        prev_unsaved: bool,
+        added_stream_keys: Vec<(String, usize)>,
+        mutated_streams: HashMap<usize, (String, String, Option<serde_json::Map<String, serde_json::Value>>)>,
+    ) {
+        self.playlists = prev_playlists;
+        self.tracks.truncate(prev_tracks_len);
+        self.restored_streams.truncate(prev_restored_len);
+        for (key, idx) in added_stream_keys {
+            self.stream_keys.remove(&key);
+            self.streams.remove(&idx);
+        }
+        for (idx, (cover, kind, data)) in mutated_streams {
+            if let Some(stream) = self.streams.get_mut(&idx) {
+                stream.cover = cover;
+                stream.kind = kind;
+                stream.data = data;
+            }
+        }
+        self.unsaved = prev_unsaved;
+    }
+
+    /// 解析并合并歌单；若当前已绑定本机资料目录，须先原子落盘确认成功，失败则完整回滚内存（含既有 Stream 元数据与 unsaved）。
     pub fn import_playlists_json(&mut self, raw: &str) -> Result<PlaylistImportSummary, String> {
         let now = now_ms();
         let incoming = decode_exchange_json(raw, now)?;
@@ -261,14 +303,17 @@ impl Media {
         let prev_playlists = self.playlists.clone();
         let prev_tracks_len = self.tracks.len();
         let prev_restored_len = self.restored_streams.len();
+        let prev_unsaved = self.unsaved;
         let mut added_stream_keys: Vec<(String, usize)> = Vec::new();
+        let mut mutated_streams: HashMap<usize, (String, String, Option<serde_json::Map<String, serde_json::Value>>)> =
+            HashMap::new();
 
         let mut changed = false;
         for item in incoming {
             let mut resolved_tracks = Vec::new();
             let mut seen_tracks = HashSet::new();
             for song in &item.songs {
-                if let Some((idx, created)) = self.resolve_imported_song(song) {
+                if let Some((idx, created)) = self.resolve_imported_song(song, &mut mutated_streams) {
                     if let Some(pair) = created {
                         added_stream_keys.push(pair);
                     }
@@ -344,20 +389,29 @@ impl Media {
         if changed {
             if self.profile.is_some() {
                 if let Err(err) = self.flush_session_now() {
-                    // 写盘失败时完整回滚内存状态，保证不向用户误报成功。
-                    self.playlists = prev_playlists;
-                    self.tracks.truncate(prev_tracks_len);
-                    self.restored_streams.truncate(prev_restored_len);
-                    for (key, idx) in added_stream_keys {
-                        self.stream_keys.remove(&key);
-                        self.streams.remove(&idx);
-                    }
+                    self.rollback_import_changes(
+                        prev_playlists,
+                        prev_tracks_len,
+                        prev_restored_len,
+                        prev_unsaved,
+                        added_stream_keys,
+                        mutated_streams,
+                    );
                     return Err(err);
                 }
             } else {
                 self.changed();
             }
             self.bump_lists();
+        } else {
+            self.rollback_import_changes(
+                prev_playlists,
+                prev_tracks_len,
+                prev_restored_len,
+                prev_unsaved,
+                added_stream_keys,
+                mutated_streams,
+            );
         }
         Ok(summary)
     }

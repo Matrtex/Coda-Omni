@@ -176,6 +176,118 @@ pub fn probe_image_dimensions(bytes: &[u8], mime_type: &str) -> Option<(u32, u32
     }
 }
 
+fn verify_no_privacy_metadata(bytes: &[u8], mime: &str) -> Result<(), String> {
+    match mime {
+        "image/png" => super::playlist_cover_png::verify_clean_png_strict(bytes),
+        "image/jpeg" => {
+            if bytes.len() < 32 || bytes[0] != 0xff || bytes[1] != 0xd8 {
+                return Err("JPEG 封面头部非法".into());
+            }
+            let (mut i, mut seen_eoi) = (2usize, false);
+            while i < bytes.len() {
+                if bytes[i] != 0xff { return Err("JPEG 标记对齐损坏".into()); }
+                while i < bytes.len() && bytes[i] == 0xff { i += 1; }
+                if i >= bytes.len() { return Err("JPEG 标记截断".into()); }
+                let marker = bytes[i];
+                i += 1;
+                if marker == 0xd9 { seen_eoi = true; break; }
+                if marker == 0x01 || (0xd0..=0xd7).contains(&marker) { continue; }
+                if i + 2 > bytes.len() { return Err("JPEG 段长度截断".into()); }
+                let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+                if seg_len < 2 || i + seg_len > bytes.len() { return Err("JPEG 段内容截断".into()); }
+                if matches!(marker, 0xe1 | 0xec | 0xed | 0xfe) {
+                    return Err("歌单封面包含禁止保留的 JPEG 隐私元数据段（EXIF/XMP/IPTC/COM）".into());
+                }
+                if (0xe2..=0xef).contains(&marker) {
+                    let lower = String::from_utf8_lossy(&bytes[i + 2..(i + seg_len).min(i + 66)]).to_ascii_lowercase();
+                    if lower.contains("exif") || lower.contains("xap") || lower.contains("gps") || lower.contains("photoshop") {
+                        return Err("歌单封面包含禁止保留的 JPEG 元数据".into());
+                    }
+                }
+                if marker == 0xda {
+                    i += seg_len;
+                    while i < bytes.len() {
+                        if bytes[i] != 0xff { i += 1; continue; }
+                        while i < bytes.len() && bytes[i] == 0xff { i += 1; }
+                        if i >= bytes.len() { return Err("JPEG 熵流意外截断".into()); }
+                        let next = bytes[i];
+                        i += 1;
+                        if next == 0x00 || (0xd0..=0xd7).contains(&next) { continue; }
+                        if next == 0xd9 { seen_eoi = true; break; }
+                        i -= 2;
+                        break;
+                    }
+                    if seen_eoi { break; }
+                    continue;
+                }
+                i += seg_len;
+            }
+            if !seen_eoi || i != bytes.len() {
+                return Err("JPEG 封面截断、缺少 EOI 或存在尾随数据".into());
+            }
+            Ok(())
+        }
+        "image/webp" => {
+            if bytes.len() < 30 { return Err("WebP 封面过短".into()); }
+            let riff_size = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+            if riff_size + 8 != bytes.len() { return Err("WebP RIFF 容器长度不匹配".into()); }
+            let mut off = 12usize;
+            while off + 8 <= bytes.len() {
+                let fourcc = &bytes[off..off + 4];
+                let sz = u32::from_le_bytes(bytes[off + 4..off + 8].try_into().unwrap()) as usize;
+                let end = off + 8 + sz + (sz & 1);
+                if off + 8 + sz > bytes.len() || end > bytes.len() { return Err("WebP 数据块截断".into()); }
+                if matches!(fourcc, b"EXIF" | b"XMP " | b"ICCP") {
+                    return Err("歌单封面包含禁止保留的 WebP 元数据块".into());
+                }
+                off = end;
+            }
+            if off != bytes.len() { return Err("WebP 容器损坏".into()); }
+            Ok(())
+        }
+        _ => Err("不支持的歌单封面类型".into()),
+    }
+}
+
+fn verify_full_decode_wic(bytes: &[u8], mime: &str, expected_w: u32, expected_h: u32) -> Result<(), String> {
+    let _com = ComScope::enter();
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+            .map_err(|_| "无法初始化图像解码器".to_owned())?;
+        let stream = factory.CreateStream().map_err(|_| "创建解码流失败".to_owned())?;
+        stream.InitializeFromMemory(bytes).map_err(|_| "读取封面字节失败".to_owned())?;
+        let decoder = factory
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+            .map_err(|_| "歌单封面图片已损坏，无法解码".to_owned())?;
+        let fmt = decoder.GetContainerFormat().map_err(|_| "读取封面容器格式失败".to_owned())?;
+        let fmt_ok = match mime {
+            "image/png" => fmt == GUID_ContainerFormatPng,
+            "image/jpeg" => fmt == GUID_ContainerFormatJpeg,
+            "image/webp" => true,
+            _ => false,
+        };
+        if !fmt_ok {
+            return Err("歌单封面实际解码格式与声明的 mimeType 不符".into());
+        }
+        let frame = decoder.GetFrame(0).map_err(|_| "歌单封面图像帧损坏".to_owned())?;
+        let (mut w, mut h) = (0u32, 0u32);
+        frame.GetSize(&mut w, &mut h).map_err(|_| "读取封面像素尺寸失败".to_owned())?;
+        if w != expected_w || h != expected_h || w == 0 || h == 0 || w > PLAYLIST_COVER_MAX_DIMENSION || h > PLAYLIST_COVER_MAX_DIMENSION {
+            return Err("歌单封面实际解码尺寸与声明不符或超出上限".into());
+        }
+        let converter = factory.CreateFormatConverter().map_err(|_| "初始化像素转换器失败".to_owned())?;
+        converter
+            .Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)
+            .map_err(|_| "歌单封面像素转换失败".to_owned())?;
+        let stride = w * 4;
+        let mut pixels = vec![0u8; (stride * h) as usize];
+        converter
+            .CopyPixels(std::ptr::null(), stride, &mut pixels)
+            .map_err(|_| "歌单封面图像体损坏或被截断，完整解码失败".to_owned())?;
+        Ok(())
+    }
+}
+
 pub fn validate_cover_struct(cover: &PlaylistCoverImage) -> Result<usize, String> {
     let mime = cover.mime_type.trim().to_ascii_lowercase();
     if !matches!(mime.as_str(), "image/jpeg" | "image/png" | "image/webp") {
@@ -198,6 +310,8 @@ pub fn validate_cover_struct(cover: &PlaylistCoverImage) -> Result<usize, String
             cover.width, cover.height, pw, ph
         ));
     }
+    verify_no_privacy_metadata(&bytes, &mime)?;
+    verify_full_decode_wic(&bytes, &mime, cover.width, cover.height)?;
     Ok(bytes.len())
 }
 

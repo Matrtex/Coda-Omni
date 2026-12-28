@@ -243,11 +243,17 @@ fn parse_song(raw: &Value) -> Result<ExchangeSong, String> {
             .or_else(|| v.as_f64().filter(|d| d.is_finite() && *d > 0.).map(|d| d.round() as u64))
     });
     let cover_url = obj.get("coverUrl").and_then(Value::as_str).and_then(sanitize_portable_cover_url);
-    let kind = match obj.get("kind").and_then(Value::as_str).map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("cloud") => Some("cloud".to_owned()),
-        Some("local") => Some("local".to_owned()),
-        Some("song") => Some("song".to_owned()),
-        _ => Some(if source_id.eq_ignore_ascii_case("local") { "local" } else { "song" }.to_owned()),
+    let kind = match obj.get("kind") {
+        None | Some(Value::Null) => {
+            Some(if source_id.eq_ignore_ascii_case("local") { "local" } else { "song" }.to_owned())
+        }
+        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "cloud" => Some("cloud".to_owned()),
+            "local" => Some("local".to_owned()),
+            "song" => Some("song".to_owned()),
+            _ => return Err(format!("不支持的曲目类型 kind: {s}")),
+        },
+        Some(_) => return Err("曲目 kind 必须为字符串".into()),
     };
     Ok(ExchangeSong {
         id,
@@ -362,10 +368,8 @@ pub fn decode_exchange_json(raw: &str, now: u64) -> Result<Vec<ExchangePlaylist>
                     .and_then(Value::as_str)
                     .filter(|k| matches!(*k, "playlist" | "playlists"))
                     .ok_or_else(|| "统一歌单 JSON 缺少或包含非法根 kind".to_owned())?;
-                if let Some(exp) = obj.get("exportedAt") {
-                    if exp.as_u64().is_none() {
-                        return Err("统一歌单 JSON 包含非法 exportedAt".into());
-                    }
+                if obj.get("exportedAt").and_then(Value::as_u64).is_none() {
+                    return Err("统一歌单 JSON 缺少或包含非法 exportedAt".into());
                 }
                 let lists = obj
                     .get("playlists")

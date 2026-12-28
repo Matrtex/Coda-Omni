@@ -136,7 +136,7 @@ class LocalPlaylistsTest {
         val deep = "[".repeat(70) + "]".repeat(70)
         assertThrows(Exception::class.java) { PlaylistJson.decode(deep) }
 
-        val prefix = """{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","playlists":[{"id":"p","title":"big","description":""""
+        val prefix = """{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","exportedAt":1,"playlists":[{"id":"p","title":"big","description":""""
         val suffix = """","songs":[]}]}"""
         val exactPad = PlaylistJson.MAX_BYTES - prefix.toByteArray(Charsets.UTF_8).size - suffix.toByteArray(Charsets.UTF_8).size
         val exactPayload = prefix + "a".repeat(exactPad) + suffix
@@ -160,14 +160,69 @@ class LocalPlaylistsTest {
         val exported = PlaylistJson.encodeSingle(custom.single(), 1735349600000L)
         assertEquals(cov, PlaylistJson.decode(exported).single().coverImage)
 
-        // 超过 4 MiB 总封面预算拒绝导出与解码（不静默丢图）
-        val tiny = java.util.Base64.getDecoder().decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-        )
-        val padded = tiny + ByteArray(110 * 1024)
-        val bigCover = PlaylistCoverImage("image/png", 1, 1, java.util.Base64.getEncoder().encodeToString(padded))
+        // 超过 4 MiB 总封面预算拒绝导出与解码（使用真实可完整解码的 ~110 KiB 合法无元数据 PNG）
+        val validBigPng = buildCleanPng(192, 192)
+        assertTrue(validBigPng.size > 100 * 1024 && validBigPng.size <= PlaylistCoverValidator.MAX_BYTES)
+        val bigCover = PlaylistCoverImage("image/png", 192, 192, java.util.Base64.getEncoder().encodeToString(validBigPng))
         val many = (0 until 40).map { LocalPlaylist("预算-$it", emptyList(), id = "ov-$it", coverImage = bigCover) }
         assertThrows(Exception::class.java) { PlaylistJson.encodeAll(many, 1L) }
+    }
+
+    private fun buildCleanPng(width: Int, height: Int): ByteArray {
+        fun writeBE32(s: java.io.ByteArrayOutputStream, v: Int) {
+            s.write((v ushr 24) and 0xFF)
+            s.write((v ushr 16) and 0xFF)
+            s.write((v ushr 8) and 0xFF)
+            s.write(v and 0xFF)
+        }
+        fun writeChunk(s: java.io.ByteArrayOutputStream, type: String, data: ByteArray) {
+            val tb = type.toByteArray(Charsets.US_ASCII)
+            val crc = java.util.zip.CRC32().apply { update(tb); update(data) }.value.toInt()
+            writeBE32(s, data.size)
+            s.write(tb)
+            s.write(data)
+            writeBE32(s, crc)
+        }
+        val raw = ByteArray((width * 3 + 1) * height)
+        var pos = 0
+        for (y in 0 until height) {
+            raw[pos++] = 0
+            for (x in 0 until width) {
+                raw[pos++] = ((x * 255) / width).toByte()
+                raw[pos++] = ((y * 255) / height).toByte()
+                raw[pos++] = (((x + y) * 127) / (width + height)).toByte()
+            }
+        }
+        val z = java.io.ByteArrayOutputStream()
+        z.write(0x78)
+        z.write(0x01)
+        var off = 0
+        while (off < raw.size) {
+            val take = minOf(65535, raw.size - off)
+            z.write(if (off + take == raw.size) 1 else 0)
+            z.write(take and 0xFF)
+            z.write((take ushr 8) and 0xFF)
+            val nlen = take.inv() and 0xFFFF
+            z.write(nlen and 0xFF)
+            z.write((nlen ushr 8) and 0xFF)
+            z.write(raw, off, take)
+            off += take
+        }
+        var a = 1
+        var b = 0
+        for (byte in raw) { a = (a + (byte.toInt() and 0xFF)) % 65521; b = (b + a) % 65521 }
+        writeBE32(z, (b shl 16) or a)
+        val ihdr = java.io.ByteArrayOutputStream().apply {
+            writeBE32(this, width)
+            writeBE32(this, height)
+            write(byteArrayOf(8, 2, 0, 0, 0))
+        }.toByteArray()
+        return java.io.ByteArrayOutputStream().apply {
+            write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            writeChunk(this, "IHDR", ihdr)
+            writeChunk(this, "IDAT", z.toByteArray())
+            writeChunk(this, "IEND", ByteArray(0))
+        }.toByteArray()
     }
 
     @Test

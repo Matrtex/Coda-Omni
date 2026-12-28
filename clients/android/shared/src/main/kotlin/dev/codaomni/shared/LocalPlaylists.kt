@@ -254,10 +254,15 @@ object PlaylistJson {
             else -> 0L
         }
         val coverUrl = PlaylistSanitize.sanitizeCoverUrl(data.opt("coverUrl") as? String)
-        val rawKind = (data.opt("kind") as? String)?.trim()?.lowercase(Locale.US)
-        val kind = when (rawKind) {
-            "cloud", "local", "song" -> rawKind
-            else -> if (source.equals("local", true)) "local" else "song"
+        val kind = if (data.has("kind") && !data.isNull("kind")) {
+            val rawKindObj = data.opt("kind")
+            require(rawKindObj is String) { "曲目 kind 必须为字符串" }
+            when (val k = rawKindObj.trim().lowercase(Locale.US)) {
+                "cloud", "local", "song" -> k
+                else -> throw IllegalArgumentException("不支持的曲目类型 kind: $rawKindObj")
+            }
+        } else {
+            if (source.equals("local", true)) "local" else "song"
         }
         val rawExtra = (data.opt("data") as? JSONObject) ?: (data.opt("extra") as? JSONObject)
         val cleanExtra = rawExtra?.let { PlaylistSanitize.sanitizeJsonObject(it, 0) }
@@ -342,10 +347,9 @@ object PlaylistJson {
                 require(isStrictInt(ver) && (ver as Number).toLong() == SCHEMA_VERSION.toLong()) { "不支持的歌单协议版本" }
                 val kind = obj.opt("kind")
                 require(kind == "playlist" || kind == "playlists") { "统一歌单 JSON 缺少或包含非法根 kind" }
-                if (obj.has("exportedAt")) {
-                    val exp = obj.opt("exportedAt")
-                    require(isStrictInt(exp) && (exp as Number).toLong() >= 0L) { "统一歌单 JSON 包含非法 exportedAt" }
-                }
+                require(obj.has("exportedAt")) { "统一歌单 JSON 缺少 exportedAt" }
+                val exp = obj.opt("exportedAt")
+                require(isStrictInt(exp) && (exp as Number).toLong() >= 0L) { "统一歌单 JSON 包含非法 exportedAt" }
                 val arr = obj.opt("playlists") as? JSONArray ?: error("统一歌单 JSON 缺少有效的 playlists 数组")
                 if (kind == "playlist") require(arr.length() == 1) { "单歌单导出文件必须仅包含 1 个歌单" }
                 arr

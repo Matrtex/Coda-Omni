@@ -131,6 +131,13 @@ internal class PlaylistStore(context: Context, private val scope: CoroutineScope
         return token
     }
 
+    /** 读取待导出内容但暂不删除，确保写盘失败时可重试；写入成功后调用 clearPendingExport 清理。 */
+    fun readPendingExport(token: String): String? {
+        val target = resolveStageFile(token) ?: return null
+        if (!target.isFile) return null
+        return target.readText(Charsets.UTF_8)
+    }
+
     fun consumePendingExport(token: String): String? {
         val target = resolveStageFile(token) ?: return null
         if (!target.isFile) return null

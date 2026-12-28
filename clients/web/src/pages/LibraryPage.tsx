@@ -2,10 +2,14 @@
 
 import React, { useRef, useState } from 'react';
 import { BarChart3, Clock, Disc3, Download, FolderUp, Heart, ImagePlus, Play, Plus, Trash2, Upload, X } from 'lucide-react';
-import { playlistCoverImageToDataUri } from '@coda-omni/core';
+import { decodePlaylistExchange, playlistCoverImageToDataUri } from '@coda-omni/core';
 import type { PlaylistCoverImage } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
-import { processLocalCoverImageFile, resolveLocalPlaylistCover } from '../services/playlistCover';
+import {
+  processLocalCoverImageFile,
+  resolveLocalPlaylistCover,
+  verifyImportedCoversInBrowser,
+} from '../services/playlistCover';
 import { buildPlaylistJsonFilename, downloadPlaylistJsonFile } from '../services/playlistFile';
 import { TrackList } from '../components/common/TrackList';
 import { MediaCard } from '../components/common/MediaCard';
@@ -52,6 +56,8 @@ export const LibraryPage: React.FC = () => {
     try {
       const buf = await file.arrayBuffer();
       const text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+      const preview = decodePlaylistExchange(text);
+      await verifyImportedCoversInBrowser(preview);
       importPlaylistsJson(text);
     } catch (err) {
       notify(err instanceof Error ? `导入失败：${err.message}` : '无法导入，请检查歌单 JSON 格式与 UTF-8 编码');

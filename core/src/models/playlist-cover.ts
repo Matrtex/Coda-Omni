@@ -1,6 +1,7 @@
 // 歌单自选封面（coverImage）协议校验、尺寸/体积/总量限制与图片魔数尺寸探测工具。
 
 import type { PlaylistCoverImage, PlaylistCoverMimeType } from './music.js';
+import { verifyCleanJpeg, verifyCleanPng, verifyCleanWebp } from './playlist-cover-decode.js';
 
 export const PLAYLIST_COVER_MAX_DIMENSION = 512;
 export const PLAYLIST_COVER_MAX_BYTES = 128 * 1024;
@@ -191,6 +192,9 @@ export function validatePlaylistCoverImage(raw: unknown): {
   if (probed.width > PLAYLIST_COVER_MAX_DIMENSION || probed.height > PLAYLIST_COVER_MAX_DIMENSION) {
     throw new Error(`歌单封面实际尺寸超出 ${PLAYLIST_COVER_MAX_DIMENSION}x${PLAYLIST_COVER_MAX_DIMENSION} 上限`);
   }
+  if (mimeType === 'image/png') verifyCleanPng(bytes, width, height);
+  else if (mimeType === 'image/jpeg') verifyCleanJpeg(bytes, width, height);
+  else verifyCleanWebp(bytes, width, height);
   return {
     cover: { mimeType, width, height, dataBase64 },
     byteLength: bytes.length,

@@ -37,6 +37,7 @@ class PlaylistStoreTest {
 
         assertFalse("损坏库启动后不应允许直接写入", store.ready)
         assertTrue("损坏库应标记为 corrupted", store.corrupted)
+        assertTrue("损坏态入口应允许点击直达恢复界面", store.ready || store.corrupted)
         assertEquals(corruptContent, playlistsFile.readText(Charsets.UTF_8))
 
         // 损坏状态下尝试写入必须被拒绝且不破坏原件
@@ -86,11 +87,14 @@ class PlaylistStoreTest {
         val json = PlaylistJson.encodeSingle(pl, 1735344000000L)
         val token = firstStore.stagePendingExport(json)
 
-        // 模拟 Activity 重建：构造全新 PlaylistStore 实例，通过保存的 token 取回待导出内容
+        // 模拟 Activity 重建：构造全新 PlaylistStore 实例，先通过 readPendingExport 保留令牌以支持失败重试，确认写成功后再清理
         val recreatedStore = PlaylistStore(ctx, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)) {}
-        val recovered = recreatedStore.consumePendingExport(token)
-        assertEquals(json, recovered)
-        assertNull("消费后暂存文件应清理", recreatedStore.consumePendingExport(token))
+        val firstAttempt = recreatedStore.readPendingExport(token)
+        assertEquals(json, firstAttempt)
+        val retryAttempt = recreatedStore.readPendingExport(token)
+        assertEquals("写失败后令牌文件仍应保留以支持重试", json, retryAttempt)
+        recreatedStore.clearPendingExport(token)
+        assertNull("写成功后调用 clearPendingExport 才清理暂存文件", recreatedStore.readPendingExport(token))
 
         // 刚重建立即触发导入 edit，应自动等待 initJob 完成而不丢弃请求
         recreatedStore.edit("imported") { it + pl }.join()

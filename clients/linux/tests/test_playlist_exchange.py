@@ -118,7 +118,7 @@ class TestLinuxPlaylistExchange(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_playlist_exchange(deep)
 
-        prefix = '{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","playlists":[{"id":"p","title":"big","description":"'
+        prefix = '{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","exportedAt":1,"playlists":[{"id":"p","title":"big","description":"'
         suffix = '","songs":[]}]}'
         exact_pad = PLAYLIST_EXCHANGE_MAX_BYTES - len(prefix.encode('utf-8')) - len(suffix.encode('utf-8'))
         exact_payload = prefix + ('a' * exact_pad) + suffix
@@ -137,11 +137,27 @@ class TestLinuxPlaylistExchange(unittest.TestCase):
         self.assertEqual(redecoded[0].cover_image, custom[0].cover_image)
 
         import base64
+        import struct
+        import zlib
 
-        tiny_png = base64.b64decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        def chunk(ctype: bytes, data: bytes) -> bytes:
+            return struct.pack('>I', len(data)) + ctype + data + struct.pack('>I', zlib.crc32(ctype + data) & 0xFFFFFFFF)
+
+        w = h = 192
+        raw_rows = bytearray()
+        for y in range(h):
+            raw_rows.append(0)
+            for x in range(w):
+                raw_rows.extend(((x * 255) // w, (y * 255) // h, ((x + y) * 127) // (w + h)))
+        ihdr = struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)
+        valid_big_png = (
+            b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', ihdr)
+            + chunk(b'IDAT', zlib.compress(bytes(raw_rows), 0))
+            + chunk(b'IEND', b'')
         )
-        big_b64 = base64.b64encode(tiny_png + (b'\x00' * (110 * 1024))).decode('ascii')
+        self.assertGreater(len(valid_big_png), 100 * 1024)
+        big_b64 = base64.b64encode(valid_big_png).decode('ascii')
         over_budget = {
             'schema': PLAYLIST_EXCHANGE_SCHEMA,
             'schemaVersion': PLAYLIST_EXCHANGE_VERSION,
@@ -151,7 +167,7 @@ class TestLinuxPlaylistExchange(unittest.TestCase):
                 {
                     'id': f'p-{i}',
                     'title': f'预算-{i}',
-                    'coverImage': {'mimeType': 'image/png', 'width': 1, 'height': 1, 'dataBase64': big_b64},
+                    'coverImage': {'mimeType': 'image/png', 'width': w, 'height': h, 'dataBase64': big_b64},
                     'songs': [],
                 }
                 for i in range(40)

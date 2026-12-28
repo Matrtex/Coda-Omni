@@ -63,8 +63,8 @@
 
 | 来源格式 | 结构特征 | 兼容策略 |
 | --- | --- | --- |
-| 统一协议 v1 | 根对象含任意版本标记（`schema` / `schemaVersion` / `formatVersion` / `protocolVersion`） | 严格校验 `schema === "coda-omni.playlist-exchange"`、整数 `schemaVersion === 1`、`kind === "playlist" \| "playlists"` 与 `playlists` 数组（`playlist` 时长度必须为 1）；缺失字段、未知标记或不支持版本直接拒绝 |
-| 旧版 `SyncSnapshot` v1 | 根对象含 `version`（且无上述版本标记） | 仅允许整数 `version === 1` 且具备 `playlists` 数组；其他版本号直接拒绝 |
+| 统一协议 v1 | 根对象含任意版本标记（`schema` / `schemaVersion` / `formatVersion` / `protocolVersion`） | 严格校验 `schema === "coda-omni.playlist-exchange"`、严格整数 `schemaVersion === 1`（拒绝 `1.0` 等浮点字面量）、`kind === "playlist" \| "playlists"`、必填非负整数 `exportedAt` 与 `playlists` 数组（`playlist` 时长度必须为 1）；缺失字段、未知标记或不支持版本直接拒绝 |
+| 旧版 `SyncSnapshot` v1 | 根对象含 `version`（且无上述版本标记） | 仅允许严格整数 `version === 1`（拒绝 `1.0`）且具备 `playlists` 数组；其他版本号直接拒绝 |
 | 旧版 Windows WPF `playlists.json` | 无版本标记的顶层数组，PascalCase 字段（`Id` / `Name` / `IsCloud` / `Songs` / `SourceId` / `ArtistText` / `AlbumName` / `LocalPath`） | 跳过 `IsCloud: true` 云端只读条目；大整数 `Id` 预保护并保持字符串精度；剥离 `LocalPath` / `LocalLrcPath` |
 | 旧版 Web `localPlaylists` | 无版本标记的 `{ "localPlaylists": [...] }` | 提取本地歌单数组，兼容 `artists` 为字符串或数组、`album` 为字符串或对象 |
 | 旧版 Android 无信封数组 | 无版本标记的顶层数组 `[ { id, title/name, isCloud, songs/tracks } ]` | 跳过 `isCloud: true`，剥离外部文件里的 `localUri` 与任意扩展敏感字段 |
@@ -84,9 +84,9 @@
    - 同一文件内出现重复歌单时按同一规则折叠；对同一份 JSON 重复导入必须幂等（二次导入不产生任何变更）。
 3. **坏文件原子保护与落盘可靠性**：
    - 外部文件严格限制体积上限 **16 MiB**、**严格 UTF-8 编码**（拒绝非法 UTF-8 字节序列，不自动切回 UTF-16，允许去除前导 UTF-8 BOM）、JSON 嵌套深度 **<= 64**、禁止根对象后尾随垃圾字符。
-   - 整份文件采用**原子校验**：只要任意歌单或曲目缺少必填标识/标题、类型非法（含浮点/布尔型 ID）或版本标记不匹配，整体拒绝导入，不部分写入、不污染现有歌单与持久化文件。
-   - **原子替换与先落盘后成功**：Windows NativeLab / WPF 的导出文件与本地歌单库均采用「同目录临时文件 + 落盘同步 + 原子替换」，导入与保存须先确认落盘成功再更新内存状态并回报成功；失败时清理临时文件并完整保留原件。
-   - **Android 损坏库安全恢复与重建保活**：Android 检测到 `playlists.json` 损坏时保留原件并暂停写入，提供「先完整备份至带时间戳文件并校验，再原子恢复空库」的安全恢复路径；SAF 导出载荷暂存应用缓存并通过 `rememberSaveable` 保存轻量令牌，导入编辑自动等待初始化完成，确保 Activity 重建后请求不丢。
+   - 整份文件采用**原子校验**：只要任意歌单或曲目缺少必填标识/标题、类型非法（含浮点/布尔型 ID、非 `song|cloud|local` 的非法 `song.kind`、浮点版本号 `1.0` 或显式 v1 缺少 `exportedAt`）或版本标记不匹配，整体拒绝导入，不部分写入、不污染现有歌单与持久化文件。
+   - **原子替换、先落盘后成功与完整回滚**：Windows NativeLab / WPF 的导出文件与本地歌单库均采用「同目录临时文件 + 落盘同步 + 原子替换」，导入与保存须先确认落盘成功再回报成功；NativeLab 落盘失败时连同既有 `Stream` 的 `cover`/`kind`/`data` 与 `unsaved` 状态一并完整回滚；Web 端先同步落盘 `localStorage` 再提示成功，遇配额超限或写失败自动回滚内存并保留原存储。
+   - **Android 损坏库安全恢复与重建保活**：Android 检测到 `playlists.json` 损坏时保留原件并暂停写入，入口保持可点击并醒目标示以直达恢复界面，提供「先完整备份至带时间戳文件并校验，再原子恢复空库」的安全恢复路径；SAF 导出载荷暂存应用缓存并通过 `rememberSaveable` 保存轻量令牌，仅在写入并 `flush` 成功后消费删除，失败可保留原件直接重试；导入编辑自动等待初始化完成，确保 Activity 重建后请求不丢。
 4. **安全与隐私边界（无凭据、无音频、无本机私有路径、无签名 URL）**：
    - 导出与导入清洗拦截 URL `userinfo`（`user:pass@` / `%40`）、敏感查询/片段参数（`X-Amz-Signature` / `X-Goog-Signature` / `OSSAccessKeyId` / `vkey` / `sig` / `token` / `ticket` / `cookie` / `wsSecret` / `hdnts` 等）、`/api/proxy/` 及路径内签名段。
    - 递归清洗 `data` / `extra` 中的敏感键、Windows/Unix/Android 本机路径（`C:\`、`\\server\`、`/Users/`、`/storage/`、`file://`、`content://`）、JWT、音频直链与载荷，剔除后变空的嵌套对象/数组一并省略，避免空壳残留。
@@ -118,7 +118,7 @@
    - 缺少 `coverImage` 的旧 v1 / 旧版 WPF / Web / Android JSON 文件完全兼容，按原默认封面规则渲染。
 2. **尺寸、体积、总量与隐私约束**：
    - 端侧选图后统一**解码原始像素 -> 1:1 居中裁剪 -> 缩放到 <= 512×512 -> 重编码为干净 JPEG（<= 128 KiB）**，彻底剥离 EXIF / GPS / XMP / ICC / PNG `tEXt` 元数据；**绝不存储或导出本机图片路径**。
-   - 导入与导出均强制校验：单图 `1 <= width, height <= 512`、解码后字节数 **<= 128 KiB**、Base64 严格合法且魔数与真实像素宽高必须与声明完全一致；单份 JSON 内所有内嵌封面解码总量 **<= 4 MiB**；额外字段（如夹带 `localPath`）或损坏/超限封面一律**明确拒绝，绝不静默丢图**。
+   - 导入与导出均强制校验：单图 `1 <= width, height <= 512`、解码后字节数 **<= 128 KiB**、Base64 严格合法且魔数与真实像素宽高必须与声明完全一致；**合并前执行限资源完整图像解码（校验 CRC/zlib 完整扫描行/JPEG 熵流与 EOI/平台原生像素解码）并严格拒绝含 EXIF/GPS/XMP/IPTC/tEXt 等隐私元数据的图片**；单份 JSON 内所有内嵌封面解码总量 **<= 4 MiB**；额外字段（如夹带 `localPath`）或损坏/截断/超限封面一律**整批明确拒绝并保留原库，绝不静默丢图**。
    - **默认不上传服务器**：自选封面仅随本地持久化与离线歌单 JSON 迁移；Web 端推送 Bridge `/api/sync` 时默认剥离 `coverImage`，其他端 `/api/sync` 仅同步「我喜欢」曲目，均不上传自选封面。
    - 取消选图或选择坏图/非图片时提示错误并**完整保留原封面**；移除封面后立即恢复默认封面并离线持久化。
 3. **各端实现覆盖**：

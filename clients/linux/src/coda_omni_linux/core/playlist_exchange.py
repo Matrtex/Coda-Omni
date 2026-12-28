@@ -92,12 +92,16 @@ def _read_identity(obj: dict[str, Any], key: str, max_len: int) -> str:
     return text
 
 
-def _normalize_kind(raw_kind: Any, source_id: str) -> str:
-    if isinstance(raw_kind, str):
-        k = raw_kind.strip().lower()
-        if k in ('song', 'cloud', 'local'):
-            return k
-    return 'local' if source_id.lower() == 'local' else 'song'
+def _parse_song_kind(obj: dict[str, Any], source_id: str) -> str:
+    if 'kind' not in obj or obj['kind'] is None:
+        return 'local' if source_id.lower() == 'local' else 'song'
+    raw_kind = obj['kind']
+    if not isinstance(raw_kind, str):
+        raise ValueError('曲目 kind 必须为字符串')
+    k = raw_kind.strip().lower()
+    if k not in ('song', 'cloud', 'local'):
+        raise ValueError(f'不支持的曲目类型 kind: {raw_kind}')
+    return k
 
 
 def _dedupe_songs(songs: list[Song]) -> list[Song]:
@@ -256,7 +260,7 @@ def _parse_song(raw: Any) -> Song:
         cover_url=sanitize_portable_cover_url(obj.get('coverUrl')),
         local_path=None,
         local_lrc_path=None,
-        kind=_normalize_kind(obj.get('kind'), source_id),
+        kind=_parse_song_kind(obj, source_id),
         data=sanitize_portable_data(raw_extra),
     )
 
@@ -347,10 +351,11 @@ def decode_playlist_exchange(raw: str, now_ms: int | None = None) -> list[LocalP
         kind = obj.get('kind')
         if kind not in ('playlist', 'playlists'):
             raise ValueError('统一歌单 JSON 缺少或包含非法根 kind')
-        if 'exportedAt' in obj:
-            exp = obj.get('exportedAt')
-            if not _is_strict_int(exp) or exp < 0:
-                raise ValueError('统一歌单 JSON 包含非法 exportedAt')
+        if 'exportedAt' not in obj:
+            raise ValueError('统一歌单 JSON 缺少 exportedAt')
+        exp = obj.get('exportedAt')
+        if not _is_strict_int(exp) or exp < 0:
+            raise ValueError('统一歌单 JSON 包含非法 exportedAt')
         lists = obj.get('playlists')
         if not isinstance(lists, list):
             raise ValueError('统一歌单 JSON 缺少有效的 playlists 数组')

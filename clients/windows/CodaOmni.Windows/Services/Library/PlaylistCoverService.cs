@@ -1,6 +1,7 @@
 // Windows WPF 歌单自选封面编解码与校验服务：WIC 1:1 居中裁剪缩放（<=512px）、重编码去元数据与 128 KiB / 4 MiB 限制。
 
 using System.IO;
+using System.IO.Compression;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -126,6 +127,214 @@ public static class PlaylistCoverService
         return null;
     }
 
+    private static uint ComputeCrc32(byte[] bytes, int offset, int length)
+    {
+        var crc = 0xFFFF_FFFFu;
+        for (var i = 0; i < length; i++)
+        {
+            crc ^= bytes[offset + i];
+            for (var b = 0; b < 8; b++)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320u : crc >> 1;
+        }
+        return ~crc;
+    }
+
+    private static void VerifyCleanPngStrict(byte[] bytes)
+    {
+        if (bytes.Length < 33 || bytes[0] != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4E || bytes[3] != 0x47)
+            throw new InvalidDataException("PNG 封面文件过短或头部非法");
+        var off = 8;
+        bool seenIhdr = false, seenIend = false;
+        int w = 0, h = 0, bitDepth = 0, colorType = 0, interlace = 0;
+        using var idat = new MemoryStream();
+        while (off + 12 <= bytes.Length)
+        {
+            var len = ReadU32BE(bytes, off);
+            if (len < 0 || off + 12L + len > bytes.Length) throw new InvalidDataException("PNG 封面数据块截断");
+            var expectedCrc = (uint)ReadU32BE(bytes, off + 8 + len);
+            if (ComputeCrc32(bytes, off + 4, 4 + len) != expectedCrc)
+                throw new InvalidDataException("PNG 封面数据块 CRC32 校验失败");
+            var ctype = System.Text.Encoding.ASCII.GetString(bytes, off + 4, 4);
+            if (ctype is "eXIf" or "tEXt" or "zTXt" or "iTXt" or "tIME" or "pCAL" or "sCAL")
+                throw new InvalidDataException($"歌单封面包含禁止保留的 PNG 隐私元数据块: {ctype}");
+            if (ctype == "IHDR")
+            {
+                if (seenIhdr || len != 13) throw new InvalidDataException("PNG IHDR 块非法");
+                w = ReadU32BE(bytes, off + 8);
+                h = ReadU32BE(bytes, off + 12);
+                bitDepth = bytes[off + 16];
+                colorType = bytes[off + 17];
+                if (bytes[off + 18] != 0 || bytes[off + 19] != 0 || bytes[off + 20] > 1)
+                    throw new InvalidDataException("PNG 压缩/滤波/隔行参数非法");
+                interlace = bytes[off + 20];
+                seenIhdr = true;
+            }
+            else if (ctype == "IDAT")
+            {
+                if (!seenIhdr) throw new InvalidDataException("PNG IDAT 位于 IHDR 之前");
+                idat.Write(bytes, off + 8, len);
+            }
+            else if (ctype == "IEND")
+            {
+                if (len != 0) throw new InvalidDataException("PNG IEND 块非法");
+                seenIend = true;
+                off += 12;
+                break;
+            }
+            off += 12 + len;
+        }
+        if (!seenIhdr || !seenIend || off != bytes.Length || idat.Length == 0)
+            throw new InvalidDataException("PNG 封面缺少关键块或存在尾随数据");
+        var samples = colorType switch { 0 or 3 => 1, 2 => 3, 4 => 2, 6 => 4, _ => throw new InvalidDataException("PNG 色彩类型非法") };
+        if (bitDepth is not (1 or 2 or 4 or 8 or 16) || w < 1 || h < 1 || w > MaxDimension || h > MaxDimension)
+            throw new InvalidDataException("PNG 位深或尺寸非法");
+        var rowBytes = (w * samples * bitDepth + 7) / 8;
+        int expectedRaw;
+        if (interlace == 0)
+        {
+            expectedRaw = h * (1 + rowBytes);
+        }
+        else
+        {
+            (int xs, int ys, int xd, int yd)[] passes = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
+            expectedRaw = 0;
+            foreach (var (xs, ys, xd, yd) in passes)
+            {
+                var pw = w > xs ? (w - xs + xd - 1) / xd : 0;
+                var ph = h > ys ? (h - ys + yd - 1) / yd : 0;
+                if (pw > 0 && ph > 0) expectedRaw += ph * (1 + (pw * samples * bitDepth + 7) / 8);
+            }
+        }
+        idat.Position = 0;
+        var raw = new byte[expectedRaw];
+        try
+        {
+            using var z = new ZLibStream(idat, CompressionMode.Decompress, leaveOpen: true);
+            var total = 0;
+            while (total < expectedRaw)
+            {
+                var n = z.Read(raw, total, expectedRaw - total);
+                if (n <= 0) break;
+                total += n;
+            }
+            if (total != expectedRaw || z.ReadByte() != -1)
+                throw new InvalidDataException("PNG 像素扫描行不完整或超出声明体积");
+        }
+        catch (InvalidDataException) { throw; }
+        catch { throw new InvalidDataException("PNG 压缩流已损坏或被截断"); }
+        if (interlace == 0)
+        {
+            var stride = 1 + rowBytes;
+            for (var r = 0; r < h; r++)
+                if (raw[r * stride] > 4) throw new InvalidDataException("PNG 扫描行过滤字节非法");
+        }
+    }
+
+    private static void VerifyNoPrivacyMetadata(byte[] bytes, string mimeType)
+    {
+        if (mimeType == "image/png")
+        {
+            VerifyCleanPngStrict(bytes);
+            return;
+        }
+        if (mimeType == "image/jpeg")
+        {
+            if (bytes.Length < 32 || bytes[0] != 0xFF || bytes[1] != 0xD8)
+                throw new InvalidDataException("JPEG 封面头部非法");
+            var i = 2;
+            var seenEoi = false;
+            while (i < bytes.Length)
+            {
+                if (bytes[i] != 0xFF) throw new InvalidDataException("JPEG 标记对齐损坏");
+                while (i < bytes.Length && bytes[i] == 0xFF) i++;
+                if (i >= bytes.Length) throw new InvalidDataException("JPEG 标记截断");
+                var marker = bytes[i++];
+                if (marker == 0xD9) { seenEoi = true; break; }
+                if (marker == 0x01 || marker is >= 0xD0 and <= 0xD7) continue;
+                if (i + 2 > bytes.Length) throw new InvalidDataException("JPEG 段长度截断");
+                var segLen = ReadU16BE(bytes, i);
+                if (segLen < 2 || i + segLen > bytes.Length) throw new InvalidDataException("JPEG 段内容截断");
+                if (marker is 0xE1 or 0xEC or 0xED or 0xFE)
+                    throw new InvalidDataException("歌单封面包含禁止保留的 JPEG 隐私元数据段（EXIF/XMP/IPTC/COM）");
+                if (marker is >= 0xE2 and <= 0xEF)
+                {
+                    var head = System.Text.Encoding.Latin1.GetString(bytes, i + 2, Math.Min(64, segLen - 2)).ToLowerInvariant();
+                    if (head.Contains("exif", StringComparison.Ordinal) || head.Contains("xap", StringComparison.Ordinal)
+                        || head.Contains("gps", StringComparison.Ordinal) || head.Contains("photoshop", StringComparison.Ordinal))
+                        throw new InvalidDataException("歌单封面包含禁止保留的 JPEG 元数据");
+                }
+                if (marker == 0xDA)
+                {
+                    i += segLen;
+                    while (i < bytes.Length)
+                    {
+                        if (bytes[i++] != 0xFF) continue;
+                        while (i < bytes.Length && bytes[i] == 0xFF) i++;
+                        if (i >= bytes.Length) throw new InvalidDataException("JPEG 熵流意外截断");
+                        var next = bytes[i++];
+                        if (next == 0x00 || next is >= 0xD0 and <= 0xD7) continue;
+                        if (next == 0xD9) { seenEoi = true; break; }
+                        i -= 2;
+                        break;
+                    }
+                    if (seenEoi) break;
+                    continue;
+                }
+                i += segLen;
+            }
+            if (!seenEoi || i != bytes.Length)
+                throw new InvalidDataException("JPEG 封面截断、缺少 EOI 或存在尾随数据");
+            return;
+        }
+        if (mimeType == "image/webp")
+        {
+            if (bytes.Length < 30) throw new InvalidDataException("WebP 封面过短");
+            var riffSize = BitConverter.ToUInt32(bytes, 4);
+            if (riffSize + 8L != bytes.Length) throw new InvalidDataException("WebP RIFF 容器长度不匹配");
+            var off = 12;
+            while (off + 8 <= bytes.Length)
+            {
+                var fourcc = System.Text.Encoding.ASCII.GetString(bytes, off, 4);
+                var sz = (int)BitConverter.ToUInt32(bytes, off + 4);
+                var end = off + 8 + sz + (sz & 1);
+                if (sz < 0 || off + 8L + sz > bytes.Length || end > bytes.Length)
+                    throw new InvalidDataException("WebP 数据块截断");
+                if (fourcc is "EXIF" or "XMP " or "ICCP")
+                    throw new InvalidDataException($"歌单封面包含禁止保留的 WebP 元数据块: {fourcc.Trim()}");
+                off = end;
+            }
+            if (off != bytes.Length) throw new InvalidDataException("WebP 容器损坏");
+        }
+    }
+
+    private static void VerifyFullDecodeWic(byte[] bytes, string mimeType, int expectedW, int expectedH)
+    {
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            BitmapDecoder decoder = mimeType switch
+            {
+                "image/png" => new PngBitmapDecoder(ms, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad),
+                "image/jpeg" => new JpegBitmapDecoder(ms, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad),
+                _ => BitmapDecoder.Create(ms, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad),
+            };
+            if (decoder.Frames.Count == 0) throw new InvalidDataException("歌单封面缺少图像帧");
+            var frame = decoder.Frames[0];
+            if (frame.PixelWidth != expectedW || frame.PixelHeight != expectedH
+                || frame.PixelWidth > MaxDimension || frame.PixelHeight > MaxDimension)
+                throw new InvalidDataException("歌单封面实际解码尺寸与声明不符或超出上限");
+            var conv = new FormatConvertedBitmap(frame, PixelFormats.Pbgra32, null, 0);
+            var stride = frame.PixelWidth * 4;
+            var pixels = new byte[stride * frame.PixelHeight];
+            conv.CopyPixels(pixels, stride, 0);
+        }
+        catch (InvalidDataException) { throw; }
+        catch
+        {
+            throw new InvalidDataException("歌单封面图像体损坏或被截断，完整解码失败");
+        }
+    }
+
     public static (PlaylistCoverImage Cover, int ByteLength) Validate(PlaylistCoverImage cover)
     {
         var mime = cover.MimeType?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -138,6 +347,8 @@ public static class PlaylistCoverService
             ?? throw new InvalidDataException("歌单封面图片数据损坏或与声明的 mimeType 不符");
         if (probed.Width != cover.Width || probed.Height != cover.Height)
             throw new InvalidDataException($"歌单封面声明尺寸 ({cover.Width}x{cover.Height}) 与实际尺寸 ({probed.Width}x{probed.Height}) 不符");
+        VerifyNoPrivacyMetadata(bytes, mime);
+        VerifyFullDecodeWic(bytes, mime, cover.Width, cover.Height);
         return (new PlaylistCoverImage
         {
             MimeType = mime,

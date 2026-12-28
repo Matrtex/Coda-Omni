@@ -38,6 +38,8 @@ internal fun PlaylistEditor(actions: LibraryActions) {
     val lists = store.lists
     val current = lists.firstOrNull { it.id == store.selected }
     var pendingExportToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingExportFilename by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportRetryPending by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var title by rememberSaveable { mutableStateOf("") }
     var draftCoverToken by rememberSaveable { mutableStateOf<String?>(null) }
@@ -56,25 +58,32 @@ internal fun PlaylistEditor(actions: LibraryActions) {
 
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val token = pendingExportToken
-        pendingExportToken = null
         if (token == null) return@rememberLauncherForActivityResult
         if (uri == null) {
+            pendingExportToken = null
+            pendingExportFilename = null
+            exportRetryPending = false
             scope.launch(Dispatchers.IO) { store.clearPendingExport(token) }
             return@rememberLauncherForActivityResult
         }
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val payload = checkNotNull(store.consumePendingExport(token)) { "导出内容已失效" }
+                    val payload = checkNotNull(store.readPendingExport(token)) { "导出内容已失效" }
                     val bytes = payload.toByteArray(Charsets.UTF_8)
                     checkNotNull(resolver.openOutputStream(uri, "wt")).use { out ->
                         out.write(bytes)
                         out.flush()
                     }
+                    store.clearPendingExport(token)
                 }
+                pendingExportToken = null
+                pendingExportFilename = null
+                exportRetryPending = false
                 store.notify("已导出 JSON")
             } catch (_: Exception) {
-                store.notify("导出失败，请检查文件权限和剩余空间")
+                exportRetryPending = true
+                store.notify("导出失败，已保留暂存内容，可点「重试导出」重新保存")
             }
         }
     }
@@ -111,8 +120,14 @@ internal fun PlaylistEditor(actions: LibraryActions) {
     fun launchExport(filename: String, encode: () -> String) {
         scope.launch {
             try {
-                val token = withContext(Dispatchers.IO) { store.stagePendingExport(encode()) }
+                val oldToken = pendingExportToken
+                val token = withContext(Dispatchers.IO) {
+                    if (oldToken != null) store.clearPendingExport(oldToken)
+                    store.stagePendingExport(encode())
+                }
                 pendingExportToken = token
+                pendingExportFilename = filename
+                exportRetryPending = false
                 saveFile.launch(filename)
             } catch (_: Exception) {
                 store.notify("准备导出文件失败，请检查剩余空间")
@@ -170,6 +185,20 @@ internal fun PlaylistEditor(actions: LibraryActions) {
                         fontSize = 13.sp,
                     )
                     TextButton(onClick = { store.recoverCorruptStore() }) { Text("备份原件并恢复空库") }
+                }
+                if (exportRetryPending && pendingExportToken != null) {
+                    FlowRow {
+                        TextButton(onClick = {
+                            saveFile.launch(pendingExportFilename ?: "coda-playlists.json")
+                        }) { Text("重试导出") }
+                        TextButton(onClick = {
+                            val tok = pendingExportToken
+                            pendingExportToken = null
+                            pendingExportFilename = null
+                            exportRetryPending = false
+                            if (tok != null) scope.launch(Dispatchers.IO) { store.clearPendingExport(tok) }
+                        }) { Text("放弃导出") }
+                    }
                 }
                 if (current == null || adding != null) {
                     FlowRow {

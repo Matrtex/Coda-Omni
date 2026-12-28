@@ -167,6 +167,7 @@ public sealed partial class MainViewModel
             RefreshCollectionPlaylistGroups();
         }
 
+        OnPropertyChanged(nameof(UserPlaylists));
         OnPropertyChanged(nameof(HomeQuickPlaylists));
         OnPropertyChanged(nameof(UserPlaylistsCountText));
         OnPropertyChanged(nameof(HasUserPlaylistsVisibility));

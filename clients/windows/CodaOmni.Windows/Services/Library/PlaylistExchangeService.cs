@@ -279,8 +279,20 @@ public static class PlaylistExchangeService
         var coverUrl = obj["coverUrl"] is JsonValue cv && cv.TryGetValue<string>(out var cs)
             ? PlaylistSanitizeHelper.SanitizeCoverUrl(cs) : null;
 
-        var rawKind = obj["kind"] is JsonValue kv && kv.TryGetValue<string>(out var ks) ? ks : null;
-        var kind = NormalizeKind(rawKind, sourceId);
+        string kind;
+        if (obj.TryGetPropertyValue("kind", out var kindNode) && kindNode is not null)
+        {
+            if (kindNode is not JsonValue kv || !kv.TryGetValue<string>(out var rawKind))
+                throw new InvalidDataException("曲目 kind 必须为字符串");
+            var normKind = rawKind.Trim().ToLowerInvariant();
+            if (normKind is not ("song" or "cloud" or "local"))
+                throw new InvalidDataException($"不支持的曲目类型 kind: {rawKind}");
+            kind = normKind;
+        }
+        else
+        {
+            kind = NormalizeKind(null, sourceId);
+        }
 
         JsonElement? extraData = null;
         var rawDataNode = obj["data"] ?? obj["extra"];
@@ -408,8 +420,8 @@ public static class PlaylistExchangeService
                 throw new InvalidDataException("不支持的歌单协议版本");
             if (obj["kind"] is not JsonValue kv || !kv.TryGetValue<string>(out var kind) || kind is not ("playlist" or "playlists"))
                 throw new InvalidDataException("统一歌单 JSON 缺少或包含非法根 kind");
-            if (obj.ContainsKey("exportedAt") && (!TryGetStrictInt64(obj["exportedAt"], out var exportedAt) || exportedAt < 0))
-                throw new InvalidDataException("统一歌单 JSON 包含非法 exportedAt");
+            if (!obj.ContainsKey("exportedAt") || !TryGetStrictInt64(obj["exportedAt"], out var exportedAt) || exportedAt < 0)
+                throw new InvalidDataException("统一歌单 JSON 缺少或包含非法 exportedAt");
             if (obj["playlists"] is not JsonArray lists)
                 throw new InvalidDataException("统一歌单 JSON 缺少有效的 playlists 数组");
             if (kind == "playlist" && lists.Count != 1)

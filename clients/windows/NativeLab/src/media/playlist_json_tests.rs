@@ -269,7 +269,7 @@ fn cross_platform_handoff_roundtrip_hook() {
     assert!(!decode_exchange_json(&all, 1).unwrap().is_empty());
 }
 
-fn synthetic_png_with_metadata(width: u32, height: u32, secret_text: &str) -> Vec<u8> {
+fn synthetic_png_bytes(width: u32, height: u32, secret_text: Option<&str>) -> Vec<u8> {
     fn crc32(bytes: &[u8]) -> u32 {
         let mut crc = 0xffff_ffffu32;
         for &b in bytes {
@@ -325,11 +325,13 @@ fn synthetic_png_with_metadata(width: u32, height: u32, secret_text: &str) -> Ve
         offset += take;
     }
     zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
-    let mut text_chunk = b"Comment\0".to_vec();
-    text_chunk.extend_from_slice(secret_text.as_bytes());
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     png.extend_from_slice(&chunk(b"IHDR", &ihdr));
-    png.extend_from_slice(&chunk(b"tEXt", &text_chunk));
+    if let Some(secret) = secret_text {
+        let mut text_chunk = b"Comment\0".to_vec();
+        text_chunk.extend_from_slice(secret.as_bytes());
+        png.extend_from_slice(&chunk(b"tEXt", &text_chunk));
+    }
     png.extend_from_slice(&chunk(b"IDAT", &zlib));
     png.extend_from_slice(&chunk(b"IEND", &[]));
     png
@@ -343,7 +345,7 @@ fn custom_cover_crops_strips_metadata_persists_offline_and_rejects_corrupt_or_ov
     };
     let dir = Fixture::new();
     let root = dir.0.join("cover-profile");
-    let sample_png = synthetic_png_with_metadata(640, 400, "GPS=39.9,116.4 C:\\Users\\alice\\secret.png");
+    let sample_png = synthetic_png_bytes(640, 400, Some("GPS=39.9,116.4 C:\\Users\\alice\\secret.png"));
     let sample_path = dir.0.join("alice-photo.png");
     std::fs::write(&sample_path, &sample_png).unwrap();
 
@@ -396,18 +398,14 @@ fn custom_cover_crops_strips_metadata_persists_offline_and_rejects_corrupt_or_ov
         .unwrap();
     assert_eq!(migrated.cover_image.as_ref().map(|c| (c.width, c.height)), Some((64, 64)));
 
-    // 4 MiB 单文件封面总量预算校验
-    let tiny_png = decode_base64_strict(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-    )
-    .unwrap();
-    let mut padded = tiny_png;
-    padded.resize(padded.len() + 110 * 1024, 0);
+    // 4 MiB 单文件封面总量预算校验（使用真实可完整解码的 ~110 KiB 合法无元数据 PNG）
+    let valid_big_png = synthetic_png_bytes(192, 192, None);
+    assert!(valid_big_png.len() > 100 * 1024 && valid_big_png.len() <= PLAYLIST_COVER_MAX_BYTES);
     let big_cov = PlaylistCoverImage {
         mime_type: "image/png".into(),
-        width: 1,
-        height: 1,
-        data_base64: encode_base64(&padded),
+        width: 192,
+        height: 192,
+        data_base64: encode_base64(&valid_big_png),
     };
     let mut budget_media = Media::default();
     for i in 0..40 {
@@ -415,4 +413,87 @@ fn custom_cover_crops_strips_metadata_persists_offline_and_rejects_corrupt_or_ov
         budget_media.set_playlist_cover(p, Some(big_cov.clone())).unwrap();
     }
     assert!(budget_media.export_all_playlists_json().is_err());
+}
+
+#[test]
+fn rollback_restores_existing_stream_meta_and_unsaved_after_write_failure() {
+    let dir = Fixture::new();
+    let root = dir.0.join("rollback-stream-meta");
+    let mut media = Media::default();
+    media.restore(root.clone());
+    wait(&mut media, |m| !m.importing);
+
+    // 导入初始歌单，其中曲目 source-alpha:777 无 cover、无 data、kind=song
+    let seed = r#"{
+      "schema": "coda-omni.playlist-exchange",
+      "schemaVersion": 1,
+      "kind": "playlist",
+      "exportedAt": 1735344000000,
+      "playlists": [{
+        "id": "pl-orig",
+        "title": "原始歌单",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "songs": [{
+          "id": "777",
+          "sourceId": "source-alpha",
+          "title": "原曲",
+          "kind": "song"
+        }]
+      }]
+    }"#;
+    media.import_playlists_json(seed).unwrap();
+    assert!(!media.unsaved, "成功落盘后 unsaved 必须为 false");
+    let track_idx = media.playlists[0].tracks[0];
+    assert_eq!(media.stream_cover(track_idx), "");
+    assert_eq!(media.stream_data(track_idx), None);
+
+    // 用同名目录阻塞 session.json 的原子替换，模拟落盘失败
+    let session_path = root.join("session.json");
+    let saved_bytes = std::fs::read(&session_path).unwrap();
+    std::fs::remove_file(&session_path).unwrap();
+    std::fs::create_dir(&session_path).unwrap();
+
+    // 尝试导入新歌单并给既有曲目 777 附带新 coverUrl 与 data
+    let mutating_import = r#"{
+      "schema": "coda-omni.playlist-exchange",
+      "schemaVersion": 1,
+      "kind": "playlist",
+      "exportedAt": 1735345000000,
+      "playlists": [{
+        "id": "pl-fail",
+        "title": "失败导入歌单",
+        "createdAt": 2,
+        "updatedAt": 2,
+        "songs": [{
+          "id": "777",
+          "sourceId": "source-alpha",
+          "title": "原曲",
+          "coverUrl": "https://example.invalid/covers/must-rollback.jpg",
+          "kind": "song",
+          "data": { "mid": "must-rollback" }
+        }]
+      }]
+    }"#;
+    assert!(media.import_playlists_json(mutating_import).is_err());
+    assert_eq!(media.playlists.len(), 1, "失败后歌单数应回滚");
+    assert_eq!(media.stream_cover(track_idx), "", "失败后既有 Stream cover 应回滚");
+    assert_eq!(media.stream_data(track_idx), None, "失败后既有 Stream data 应回滚");
+    assert!(!media.unsaved, "失败后 unsaved 状态应还原为 false");
+
+    // 解除阻塞、再次保存无关歌单并重启，验证既有曲目 cover/data/kind 仍保持原样
+    std::fs::remove_dir(&session_path).unwrap();
+    std::fs::write(&session_path, saved_bytes).unwrap();
+    assert!(media.create_playlist("另存新歌单").is_some());
+    media.flush_session_now().unwrap();
+    drop(media);
+
+    let mut restarted = Media::default();
+    restarted.restore(root);
+    wait(&mut restarted, |m| !m.importing);
+    assert_eq!(restarted.playlists.len(), 2);
+    let restarted_idx = restarted.playlists[0].tracks[0];
+    assert_eq!(restarted.stream_cover(restarted_idx), "");
+    assert_eq!(restarted.stream_data(restarted_idx), None);
+    assert_eq!(restarted.stream_kind(restarted_idx), "song");
 }

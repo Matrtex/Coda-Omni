@@ -14,6 +14,7 @@ import {
   mergeLocalPlaylists,
 } from '@coda-omni/core';
 import { buildPlaylistJsonFilename } from '../src/services/playlistFile.js';
+import { commitLocalPlaylistsPersistence } from '../src/services/playlistStorage.js';
 
 function resolveFixturesDir(): string {
   let dir = path.dirname(fileURLToPath(import.meta.url));
@@ -75,7 +76,7 @@ test('Web 端可无损读写统一 v1 单/全量歌单、cloud+大整数与重�
 
   // 16 MiB 边界校验
   const prefix =
-    '{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","playlists":[{"id":"p","title":"big","description":"';
+    '{"schema":"coda-omni.playlist-exchange","schemaVersion":1,"kind":"playlist","exportedAt":1,"playlists":[{"id":"p","title":"big","description":"';
   const suffix = '","songs":[]}]}';
   const exactPad = PLAYLIST_EXCHANGE_MAX_BYTES - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
   assert.equal(decodePlaylistExchange(prefix + 'a'.repeat(exactPad) + suffix).length, 1);
@@ -91,4 +92,36 @@ test('Web 端可无损读写统一 v1 单/全量歌单、cloud+大整数与重�
   // 模拟 Bridge /api/sync 快照构建剥离 coverImage
   const syncPlaylists = customLists.map(({ coverImage: _offline, ...rest }) => rest);
   assert.equal('coverImage' in syncPlaylists[0]!, false);
+});
+
+test('Web 端本地持久化配额超限或写失败时完整回滚内存并保留原存储数据', () => {
+  const store = new Map<string, string>();
+  const prev = decodePlaylistExchange(fs.readFileSync(path.join(FIXTURES_DIR, 'v1-single-mixed.json'), 'utf-8'));
+  const incoming = decodePlaylistExchange(fs.readFileSync(path.join(FIXTURES_DIR, 'v1-custom-cover.json'), 'utf-8'));
+  store.set('coda-omni:playlists:v1', JSON.stringify(prev));
+
+  const quotaStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: () => {
+      const err = new Error('Quota exceeded');
+      err.name = 'QuotaExceededError';
+      throw err;
+    },
+  };
+  const failed = commitLocalPlaylistsPersistence(quotaStorage, 'coda-omni:playlists:v1', prev, [...prev, ...incoming]);
+  assert.equal(failed.ok, false);
+  assert.deepEqual(failed.playlists, prev);
+  assert.ok(failed.error && failed.error.includes('存储空间已满'));
+  assert.equal(store.get('coda-omni:playlists:v1'), JSON.stringify(prev));
+
+  const okStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  const succeeded = commitLocalPlaylistsPersistence(okStorage, 'coda-omni:playlists:v1', prev, [...prev, ...incoming]);
+  assert.equal(succeeded.ok, true);
+  assert.equal(succeeded.playlists.length, 2);
+  assert.equal(JSON.parse(store.get('coda-omni:playlists:v1')!).length, 2);
 });

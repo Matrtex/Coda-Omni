@@ -13,6 +13,7 @@ import {
 import {
   PLAYLIST_EXCHANGE_MAX_BYTES,
   PLAYLIST_EXCHANGE_MAX_DEPTH,
+  assertStrictIntegerJsonFields,
   checkPlaylistRawLimits,
   cleanText,
   hasControlChars,
@@ -310,13 +311,17 @@ function parseSongObject(raw: unknown): Song {
       ? Math.round(durationRaw)
       : undefined;
   const coverUrl = sanitizePortableCoverUrl(obj.coverUrl);
-  const rawKind = typeof obj.kind === 'string' ? obj.kind.trim().toLowerCase() : '';
-  const kind: Song['kind'] =
-    rawKind === 'cloud' || rawKind === 'local' || rawKind === 'song'
-      ? rawKind
-      : sourceId.toLowerCase() === 'local'
-        ? 'local'
-        : 'song';
+  let kind: Song['kind'];
+  if ('kind' in obj && obj.kind !== undefined && obj.kind !== null) {
+    if (typeof obj.kind !== 'string') throw new Error('曲目 kind 必须为字符串');
+    const rawKind = obj.kind.trim().toLowerCase();
+    if (rawKind !== 'cloud' && rawKind !== 'local' && rawKind !== 'song') {
+      throw new Error(`不支持的曲目类型 kind: ${obj.kind}`);
+    }
+    kind = rawKind;
+  } else {
+    kind = sourceId.toLowerCase() === 'local' ? 'local' : 'song';
+  }
   const data = sanitizePortableData(obj.data);
   const song: Song = {
     id,
@@ -394,6 +399,7 @@ function parsePlaylistArray(rows: unknown[], fallbackNow: number): LocalPlaylist
 /** 解码统一 v1 或旧版 WPF/Web/Android/单歌单/单曲 JSON；有任何版本标记时严格校验根 kind 与版本。 */
 export function decodePlaylistExchange(raw: string, now = Date.now()): LocalPlaylist[] {
   const stripped = checkPlaylistRawLimits(raw);
+  assertStrictIntegerJsonFields(stripped);
   const root: unknown = JSON.parse(quoteLargeIntegerIdFields(stripped));
   const fallbackNow = Math.round(now);
 
@@ -417,10 +423,12 @@ export function decodePlaylistExchange(raw: string, now = Date.now()): LocalPlay
       throw new Error(`统一歌单 JSON 缺少或包含非法根 kind: ${String(obj.kind)}`);
     }
     if (
-      'exportedAt' in obj &&
-      (typeof obj.exportedAt !== 'number' || !Number.isInteger(obj.exportedAt) || obj.exportedAt < 0)
+      !('exportedAt' in obj) ||
+      typeof obj.exportedAt !== 'number' ||
+      !Number.isInteger(obj.exportedAt) ||
+      obj.exportedAt < 0
     ) {
-      throw new Error('统一歌单 JSON 包含非法 exportedAt');
+      throw new Error('统一歌单 JSON 缺少或包含非法 exportedAt');
     }
     if (!Array.isArray(obj.playlists)) {
       throw new Error('统一歌单 JSON 缺少有效的 playlists 数组');

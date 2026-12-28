@@ -256,6 +256,41 @@ export function sanitizePortableData(raw: unknown, depth = 0): Record<string, JS
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+/** 在 JSON.parse 前拦截要求严格整数的字段使用浮点字面量（如 1.0、64.0、1e0），与原生五端保持一致。 */
+export function assertStrictIntegerJsonFields(raw: string): void {
+  const strictKeys = new Set(['schemaversion', 'version', 'exportedat', 'width', 'height', 'id']);
+  let i = 0;
+  const len = raw.length;
+  while (i < len) {
+    if (raw[i] !== '"') {
+      i += 1;
+      continue;
+    }
+    const start = i++;
+    let escaped = false;
+    while (i < len) {
+      const c = raw[i++]!;
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') break;
+    }
+    const key = raw.slice(start + 1, i - 1).toLowerCase();
+    if (!strictKeys.has(key)) continue;
+    let j = i;
+    while (j < len && /\s/.test(raw[j]!)) j += 1;
+    if (j >= len || raw[j] !== ':') continue;
+    j += 1;
+    while (j < len && /\s/.test(raw[j]!)) j += 1;
+    if (j >= len || (raw[j] !== '-' && (raw[j]! < '0' || raw[j]! > '9'))) continue;
+    if (raw[j] === '-') j += 1;
+    const digitStart = j;
+    while (j < len && raw[j]! >= '0' && raw[j]! <= '9') j += 1;
+    if (j > digitStart && j < len && (raw[j] === '.' || raw[j] === 'e' || raw[j] === 'E')) {
+      throw new Error(`字段 ${raw.slice(start + 1, i - 1)} 必须为严格整数，不允许浮点字面量`);
+    }
+  }
+}
+
 /** 在 JSON.parse 前将未加引号的整数型 id 字段转为精确字符串，避免超过 2^53 的大整数丢失精度。 */
 export function quoteLargeIntegerIdFields(raw: string): string {
   const idKeys = new Set(['id', 'albumid', 'artistid']);

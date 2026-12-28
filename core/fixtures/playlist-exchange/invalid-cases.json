@@ -91,6 +91,46 @@
     {
       "name": "cover-image-extra-local-path-field",
       "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"夹带路径封面\",\"coverImage\":{\"mimeType\":\"image/png\",\"width\":1,\"height\":1,\"dataBase64\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\",\"localPath\":\"C:/Users/alice/cover.png\"},\"songs\":[]}]}"
+    },
+    {
+      "name": "v1-missing-exported-at",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlists\",\"playlists\":[]}"
+    },
+    {
+      "name": "v1-float-schema-version",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1.0,\"kind\":\"playlists\",\"exportedAt\":1,\"playlists\":[]}"
+    },
+    {
+      "name": "legacy-snapshot-float-version",
+      "raw": "{\"version\":1.0,\"playlists\":[]}"
+    },
+    {
+      "name": "v1-float-exported-at",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlists\",\"exportedAt\":1.0,\"playlists\":[]}"
+    },
+    {
+      "name": "illegal-song-kind",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"非法kind\",\"songs\":[{\"id\":\"1\",\"sourceId\":\"source-alpha\",\"title\":\"歌\",\"kind\":\"podcast\"}]}]}"
+    },
+    {
+      "name": "non-string-song-kind",
+      "raw": "{\"schema\":\"coda-omni.playlist-exchange\",\"schemaVersion\":1,\"kind\":\"playlist\",\"exportedAt\":1,\"playlists\":[{\"id\":\"p1\",\"title\":\"非字符kind\",\"songs\":[{\"id\":\"1\",\"sourceId\":\"source-alpha\",\"title\":\"歌\",\"kind\":123}]}]}"
+    },
+    {
+      "name": "cover-image-truncated-png",
+      "raw": "{\"schema\": \"coda-omni.playlist-exchange\", \"schemaVersion\": 1, \"kind\": \"playlist\", \"exportedAt\": 1, \"playlists\": [{\"id\": \"p1\", \"title\": \"封面测试\", \"coverImage\": {\"mimeType\": \"image/png\", \"width\": 16, \"height\": 16, \"dataBase64\": \"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAABOUlEQVR42gXBIYu0QBgA4Ldd8sBwZdg0G4RtyxhsMjDYNGmaZhi0WWSaQRAMgsGkWGyrZduUYZPXzvR1/8L8Bb/nAQCw4AvBtwM/Ltwo3CN4cHhm4JXg1xD0EM4Qr8AVpDvkAPaXZX8j+8exb659p/Yjsp/c9jLbL+2gtsPejmebr3aq7Hy3CwD8beEfhG8Ovrv4QfEzwh7HfoaDEoc1jnvMZ5yuOFe42LEEID8WuSFyd8jDJU9KvIj4nAQZCUsS14T3JJ1JvpJCEbmTCoDdLHZH7OGwp8s8yvyIBZyFGYtLxmuW9iyfWbEyqVi1swYguVvJAyVPJ/HcxKdJECUhT+Is4WWS1kneJ8WcyDWpVNLsSQcgHpZ4IuE5wndFQEUYiZgLnom0FHktil7IWVSraJTodjEAyKclPSR9RwautGgltAAAAABJRU5ErkJggg==\"}, \"songs\": []}]}"
+    },
+    {
+      "name": "cover-image-truncated-jpeg",
+      "raw": "{\"schema\": \"coda-omni.playlist-exchange\", \"schemaVersion\": 1, \"kind\": \"playlist\", \"exportedAt\": 1, \"playlists\": [{\"id\": \"p1\", \"title\": \"封面测试\", \"coverImage\": {\"mimeType\": \"image/jpeg\", \"width\": 16, \"height\": 16, \"dataBase64\": \"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMB\"}, \"songs\": []}]}"
+    },
+    {
+      "name": "cover-image-png-with-text-metadata",
+      "raw": "{\"schema\": \"coda-omni.playlist-exchange\", \"schemaVersion\": 1, \"kind\": \"playlist\", \"exportedAt\": 1, \"playlists\": [{\"id\": \"p1\", \"title\": \"封面测试\", \"coverImage\": {\"mimeType\": \"image/png\", \"width\": 16, \"height\": 16, \"dataBase64\": \"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFnRFWHRDb21tZW50AEdQUz0zOS45LDExNi401IOWPQAAAnJJREFUeNoFwSGLtEAYAOC3XfLAcGXYNBuEbcsYbDIw2DRpmmYYtFlkmkEQDILBpFhsq2XblGGT1870df/C/AW/5wEAsOALwbcDPy7cKNwjeHB4ZuCV4NcQ9BDOEK/AFaQ75AD2l2V/I/vHsW+ufaf2I7Kf3PYy2y/toLbD3o5nm692qux8twsA/G3hH4RvDr67+EHxM8Iex36GgxKHNY57zGecrjhXuNixBCA/FrkhcnfIwyVPSryI+JwEGQlLEteE9ySdSb6SQhG5kwqA3Sx2R+zhsKfLPMr8iAWchRmLS8ZrlvYsn1mxMqlYtbMGILlbyQMlTyfx3MSnSRAlIU/iLOFlktZJ3ifFnMg1qVTS7EkHIB6WeCLhOcJ3RUBFGImYC56JtBR5LYpeyFlUq2iU6HYxAMinJT0kfUcGrgypjCPJuUwzmZeyqKXsZTXLZpWdksMuJ4DWs1oftYHThm4b05ZHbcrbPGuLspV1W/VtM7fd2g6qnfZ2ARh9awzQGDpj7I6cjmk05nwsslGWY1WPTT928zis46TGZR9fAFtgbSHaYmfj7pbSLY+2gm8y26pya+qt67dh3qZ1W9T22rc3gA4tHSPNHZ26Oqe6iLTkusp0U+qu1kOvp1kvq34p/d61Ajhi6+DoSJ0jd4+CHjI6Kn402dGVx1AfU38s8/Faj7c61H58AE5unSk6c+cs3FPSs4rOhp9ddg7lOdXn0p+v+Xyvp1LnZz9/AUxqmRyZwjHSNRU1TWQ6bobMTKVZavPqzXs2ajUfZX538wdw5dZVoEs6V+VeDb266Br4NWXXUl6v+nr3l5qvz3r9qutvv/79B8oeShAr4jwVAAAAAElFTkSuQmCC\"}, \"songs\": []}]}"
+    },
+    {
+      "name": "cover-image-jpeg-with-exif-metadata",
+      "raw": "{\"schema\": \"coda-omni.playlist-exchange\", \"schemaVersion\": 1, \"kind\": \"playlist\", \"exportedAt\": 1, \"playlists\": [{\"id\": \"p1\", \"title\": \"封面测试\", \"coverImage\": {\"mimeType\": \"image/jpeg\", \"width\": 16, \"height\": 16, \"dataBase64\": \"/9j/4QAeRXhpZgAATU0AKgAAAAhHUFM9MzkuOSwxMTYuNP/gABBKRklGAAEBAAABAAEAAP/bAEMABQMEBAQDBQQEBAUFBQYHDAgHBwcHDwsLCQwRDxISEQ8RERMWHBcTFBoVEREYIRgaHR0fHx8TFyIkIh4kHB4fHv/bAEMBBQUFBwYHDggIDh4UERQeHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHv/AABEIABAAEAMBIgACEQEDEQH/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/xAAfAQADAQEBAQEBAQEBAAAAAAAAAQIDBAUGBwgJCgv/xAC1EQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APPKKKK/VT4E/9k=\"}, \"songs\": []}]}"
     }
   ]
 }

@@ -175,17 +175,72 @@ test('自选封面 coverImage 随歌单迁移往返、兼容旧文件、限制�
   assert.deepEqual(adopted.playlists[0]!.coverImage, custom[0]!.coverImage);
   assert.equal(adopted.mergedPlaylists, 1);
 
-  // 超出单文件 4 MiB 总封面预算必须拒绝（绝不静默丢图）
-  const validPng1x1 =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  const rawPng = Buffer.from(validPng1x1, 'base64');
-  // 构造约 110 KiB 的合法 PNG（在 IEND 后或用合法大 IDAT 前构造合法尺寸 1x1 填充，保证每张 <= 128 KiB，40 张 > 4 MiB）
-  const padBytes = Buffer.concat([rawPng, Buffer.alloc(110 * 1024)]);
+  // 超出单文件 4 MiB 总封面预算必须拒绝（绝不静默丢图）— 使用真实可完整解码的 ~110 KiB 合法 PNG
+  const w = 192;
+  const h = 192;
+  const rawScanlines = Buffer.alloc((w * 3 + 1) * h);
+  let seed = 0x12345678;
+  for (let y = 0; y < h; y += 1) {
+    const rowOff = y * (w * 3 + 1);
+    rawScanlines[rowOff] = 0;
+    for (let x = 0; x < w * 3; x += 1) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      rawScanlines[rowOff + 1 + x] = (seed >>> 24) & 0xff;
+    }
+  }
+  const crc32Buf = (buf: Buffer): number => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i += 1) {
+      c ^= buf[i]!;
+      for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+    }
+    return (~c) >>> 0;
+  };
+  const makeChunk = (type: string, data: Buffer): Buffer => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 4, 'ascii');
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32Buf(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  // 无压缩 zlib 存储块确保体积 ~110 KiB 且完全合法可解码
+  const zlibParts: Buffer[] = [Buffer.from([0x78, 0x01])];
+  let off = 0;
+  while (off < rawScanlines.length) {
+    const take = Math.min(65535, rawScanlines.length - off);
+    const blkHead = Buffer.alloc(5);
+    blkHead[0] = off + take === rawScanlines.length ? 1 : 0;
+    blkHead.writeUInt16LE(take, 1);
+    blkHead.writeUInt16LE((~take) & 0xffff, 3);
+    zlibParts.push(blkHead, rawScanlines.subarray(off, off + take));
+    off += take;
+  }
+  let a = 1;
+  let b = 0;
+  for (let i = 0; i < rawScanlines.length; i += 1) {
+    a = (a + rawScanlines[i]!) % 65521;
+    b = (b + a) % 65521;
+  }
+  const adler = Buffer.alloc(4);
+  adler.writeUInt32BE(((b << 16) | a) >>> 0, 0);
+  zlibParts.push(adler);
+  const validBigPng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    makeChunk('IHDR', ihdr),
+    makeChunk('IDAT', Buffer.concat(zlibParts)),
+    makeChunk('IEND', Buffer.alloc(0)),
+  ]);
   const bigCover = {
     mimeType: 'image/png' as const,
-    width: 1,
-    height: 1,
-    dataBase64: padBytes.toString('base64'),
+    width: w,
+    height: h,
+    dataBase64: validBigPng.toString('base64'),
   };
   const many = Array.from({ length: 40 }, (_, i) => ({
     id: `pl-cov-${i}`,

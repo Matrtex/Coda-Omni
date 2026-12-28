@@ -13,6 +13,7 @@ mod output;
 mod playback;
 mod playlist_codec;
 pub mod playlist_cover;
+mod playlist_cover_png;
 mod playlist_json;
 #[cfg(test)]
 mod playlist_json_tests;
