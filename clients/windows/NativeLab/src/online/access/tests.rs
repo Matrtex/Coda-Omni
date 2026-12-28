@@ -112,12 +112,13 @@ fn public_profile_reset_on_logout_and_no_secret_fields_reflected() {
 #[test]
 fn disabled_methods_cannot_submit_and_sms_sender_excludes_code() {
     let mut p = plugin();
-    let input = Input {
+    let input = crate::signin::Input {
         method: Method::Sms,
         send_sms: true,
         account: "13800000000".into(),
         secret: "not-sent".into(),
         country: "86".into(),
+        pending_token: String::new(),
     };
     assert!(request(&p, &input).is_err());
     assert!(account(
@@ -198,4 +199,83 @@ fn web_login_opens_in_panel_before_launching_and_preserves_manual_fallback() {
     assert_eq!(view.origin().as_deref(), Some("https://auth.example.test"));
     assert_eq!(view.plugin.methods(), &[Method::Web, Method::Manual]);
     assert!(!o.preparing_qr());
+}
+
+#[test]
+fn password_request_and_reply_handle_email_and_two_factor_challenge() {
+    use crate::signin::{Input, SubmitOutcome};
+
+    let mut p = plugin();
+    assert!(account(
+        &mut p,
+        &summary(json!({"loggedIn": false, "supported": true, "password": true}))
+    ));
+    let step1 = Input {
+        method: Method::Password,
+        send_sms: false,
+        account: "user@example.test".into(),
+        secret: "pw-secret".into(),
+        country: "86".into(),
+        pending_token: String::new(),
+    };
+    let (route1, body1) = request(&p, &step1).unwrap();
+    assert_eq!(route1, "password");
+    let v1 = serde_json::to_value(body1).unwrap();
+    assert_eq!(v1["email"], "user@example.test");
+    assert_eq!(v1["account"], "user@example.test");
+    assert_eq!(v1["password"], "pw-secret");
+    assert_eq!(v1["preferTwoStep"], true);
+    assert!(v1.get("pendingToken").is_none());
+
+    let challenge = interpret_reply(
+        "password",
+        &json!({
+            "ok": false,
+            "loggedIn": false,
+            "needsTwoFactor": true,
+            "pendingToken": "tok-abc",
+            "message": "请输入 6 位验证码"
+        }),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        challenge,
+        SubmitOutcome::TwoFactorRequired {
+            pending_token: "tok-abc".into(),
+            message: "请输入 6 位验证码".into(),
+            is_retry_error: false,
+        }
+    );
+
+    let step2 = Input {
+        method: Method::Password,
+        send_sms: false,
+        account: "user@example.test".into(),
+        secret: "123456".into(),
+        country: "86".into(),
+        pending_token: "tok-abc".into(),
+    };
+    let (route2, body2) = request(&p, &step2).unwrap();
+    assert_eq!(route2, "password");
+    let v2 = serde_json::to_value(body2).unwrap();
+    assert_eq!(v2["pendingToken"], "tok-abc");
+    assert_eq!(v2["twoFactor"], "123456");
+    assert_eq!(v2["code"], "123456");
+    assert!(v2.get("password").is_none());
+
+    let expired = interpret_reply(
+        "password",
+        &json!({
+            "ok": false,
+            "loggedIn": false,
+            "needsTwoFactor": false,
+            "code": "login_required",
+            "message": "双重认证挑战已失效"
+        }),
+        true,
+    )
+    .unwrap_err();
+    assert!(expired.reset_two_factor);
+    assert_eq!(expired.message, "双重认证挑战已失效");
 }

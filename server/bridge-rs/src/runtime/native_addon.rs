@@ -16,6 +16,7 @@ const MAX_WORKER_STDOUT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_WORKER_STDERR_BYTES: u64 = 64 * 1024;
 const DEFAULT_INVOKE_TIMEOUT_MS: u64 = 30_000;
 const MIN_INVOKE_TIMEOUT_MS: u64 = 1_000;
+// 保持 60s 安全上限，防止外部原生进程长阻塞僵死 worker；登录交互统一走宿主非阻塞两步 2FA 流程。
 const MAX_INVOKE_TIMEOUT_MS: u64 = 60_000;
 const INFO_TIMEOUT_MS: u64 = 10_000;
 

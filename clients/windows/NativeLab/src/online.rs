@@ -72,6 +72,8 @@ pub struct Plugin {
     pub(crate) web_token_label: String,
     pub(crate) login_label: String,
     pub(crate) lx: bool,
+    pub has_native_addon: bool,
+    pub native_addon_approved: bool,
     has_library: bool,
     owner: String,
     epoch: String,
@@ -109,6 +111,8 @@ impl Default for Plugin {
             web_token_label: String::new(),
             login_label: String::new(),
             lx: false,
+            has_native_addon: false,
+            native_addon_approved: false,
             has_library: false,
             owner: String::new(),
             epoch: String::new(),
@@ -357,6 +361,8 @@ impl Online {
             p.logged_in.hash(h);
             p.update.hash(h);
             p.nickname.hash(h);
+            p.has_native_addon.hash(h);
+            p.native_addon_approved.hash(h);
         }
         self.catalog.len().hash(h);
         self.songs.len().hash(h);

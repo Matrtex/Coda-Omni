@@ -296,6 +296,7 @@ impl Scene {
                 scaled(base, 0.88 + 0.12 * slide, -10. * (1. - slide))
             }
             Add(i) => centered(364., add_panel_height(m, i, height)),
+            NativeAddon(_) => centered(448., 224.),
             Disclaimer => centered(495., 270.),
             AppUpdate => centered(456., 228.),
             Sleep => centered(294., 300.),
@@ -426,6 +427,13 @@ impl Scene {
                     Delete(_) => "删除歌单",
                     RemovePlugin(_) if m.shell.remove_target.as_ref().is_some_and(|(_, lx)| *lx) => "删除洛雪音源",
                     RemovePlugin(_) => "卸载插件",
+                    NativeAddon(_) => {
+                        if m.shell.native_addon_target.as_ref().is_some_and(|(_, _, next)| !*next) {
+                            "停用原生扩展模块"
+                        } else {
+                            "启用原生扩展模块"
+                        }
+                    }
                     Add(_) => "加入歌单",
                     Sleep => "定时关闭",
                     Disclaimer => "第三方插件使用说明",
@@ -557,6 +565,7 @@ impl Scene {
             Quit => render_quit_body(p, m, x, w, t, c, light)?,
             Disclaimer => render_disclaimer_body(p, m, x, w, &mut t, c)?,
             AppUpdate => app_update::render_app_update_body(p, m, x, w, t, c, light)?,
+            NativeAddon(i) => platform_menu::render_native_addon_body(p, m, i, x, w, t, c)?,
             Delete(_) | RemovePlugin(_) => render_confirm_body(p, m, panel, x, w, t, c)?,
             _ => render_menu_ops_body(p, m, panel, r, x, w, &mut t, start)?,
         }

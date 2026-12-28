@@ -155,9 +155,13 @@ async fn resolve_from_single_plugin(
     let mut tiers = if best_available {
         let vip = st.auth_store.get(source_id).and_then(|s| s.membership)
             .is_some_and(|membership| membership["isVip"] == true);
-        let candidates = super::media_quality::preferred_tiers(rt.profile.as_ref(), requested, vip);
+        let dyn_profile = super::media_quality::resolve_best_available_profile(
+            st, source_id, song, requested, rt.profile.as_ref(),
+        ).await;
+        let eff_profile = dyn_profile.as_ref().or(rt.profile.as_ref());
+        let candidates = super::media_quality::preferred_tiers(eff_profile, requested, vip);
         if !vip && candidates.as_ref().is_some_and(Vec::is_empty)
-            && super::media_quality::preferred_tiers(rt.profile.as_ref(), requested, true).is_some_and(|v| !v.is_empty()) {
+            && super::media_quality::preferred_tiers(eff_profile, requested, true).is_some_and(|v| !v.is_empty()) {
             return Err(("vip_required", "该曲目需平台 VIP 权限".to_string()));
         }
         candidates.unwrap_or_else(|| build_platform_quality_tiers(None, requested, true))

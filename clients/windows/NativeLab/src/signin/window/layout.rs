@@ -149,7 +149,7 @@ impl Layout {
                 );
                 add(
                     LABEL + 1,
-                    if sms { "手机号" } else { "账号" }.into(),
+                    if sms { "手机号" } else { "手机号 / 邮箱" }.into(),
                     [116, y, INNER - 92, 20],
                 );
                 add(ACCOUNT, String::new(), [116, y + 26, INNER - 92, 42]);

@@ -195,6 +195,64 @@ fn sync_installed_orders_from_feed(st: &BridgeState, feed: &Value) {
     }
 }
 
+/// 按目标平台候选列表优先匹配目录项中的 `variants[target]`，未命中时回退顶层通用包字段。
+pub(crate) fn select_catalog_package(
+    item: &Value,
+    targets: &[&str],
+    base_url: Option<&str>,
+) -> Option<(String, Option<String>, Option<u64>, bool)> {
+    let resolve_url = |raw: &str| -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            return Some(trimmed.to_string());
+        }
+        base_url
+            .and_then(|b| url::Url::parse(b).ok())
+            .and_then(|base| base.join(trimmed).ok())
+            .map(|u| u.to_string())
+            .or_else(|| Some(trimmed.to_string()))
+    };
+    let read_spec = |spec: &Value| -> Option<(String, Option<String>, Option<u64>)> {
+        let raw_url = spec
+            .get("url")
+            .or_else(|| spec.get("downloadUrl"))
+            .and_then(Value::as_str)?;
+        let url = resolve_url(raw_url)?;
+        let sha = spec
+            .get("sha256")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let size = spec.get("sizeBytes").and_then(Value::as_u64);
+        Some((url, sha, size))
+    };
+    if let Some(variants) = item.get("variants").and_then(Value::as_object) {
+        for &target in targets {
+            if let Some((_, spec)) = variants.iter().find(|(k, _)| k.eq_ignore_ascii_case(target)) {
+                if let Some((url, sha, size)) = read_spec(spec) {
+                    return Some((url, sha, size, true));
+                }
+            }
+        }
+        for &target in targets {
+            if let Some(spec) = variants.values().find(|v| {
+                v.get("targetTriple")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.eq_ignore_ascii_case(target))
+            }) {
+                if let Some((url, sha, size)) = read_spec(spec) {
+                    return Some((url, sha, size, true));
+                }
+            }
+        }
+    }
+    let (url, sha, size) = read_spec(item)?;
+    Some((url, sha, size, false))
+}
+
 fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Vec<Value> {
     if !stale {
         sync_installed_orders_from_feed(st, feed);
@@ -227,20 +285,19 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
         .cloned()
         .unwrap_or_default();
 
+    let feed_url = feed.get("url").and_then(Value::as_str);
+    let targets = crate::runtime::native_addon::current_target_candidates();
     let mut sorted: Vec<Value> = raw_list
         .into_iter()
         .filter_map(|mut item| {
+            let base_url = item
+                .get("catalogUrl")
+                .and_then(Value::as_str)
+                .or(feed_url);
+            let (dl_url, variant_sha, variant_size, matched_variant) =
+                select_catalog_package(&item, targets, base_url)?;
             let obj = item.as_object_mut()?;
             let id = obj.get("id").and_then(|v| v.as_str())?.to_string();
-            let dl_url = obj
-                .get("url")
-                .or_else(|| obj.get("downloadUrl"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if dl_url.is_empty() {
-                return None;
-            }
             let remote_ver = obj
                 .get("version")
                 .and_then(|v| v.as_str())
@@ -255,6 +312,16 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
                 .map(|iv| is_newer_semver(&remote_ver, iv))
                 .unwrap_or(false);
             obj.insert("url".to_string(), Value::String(dl_url));
+            if matched_variant {
+                if let Some(sha) = variant_sha {
+                    obj.insert("sha256".to_string(), Value::String(sha));
+                } else {
+                    obj.remove("sha256");
+                }
+                if let Some(sz) = variant_size {
+                    obj.insert("sizeBytes".to_string(), Value::from(sz));
+                }
+            }
             obj.insert("installed".to_string(), Value::Bool(installed));
             obj.insert("enabled".to_string(), Value::Bool(enabled));
             obj.insert("updateAvailable".to_string(), Value::Bool(update_available));

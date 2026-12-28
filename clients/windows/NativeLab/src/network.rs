@@ -157,6 +157,19 @@ impl Model {
                 }
                 self.hide_panel();
             }
+            SetNativeAddon(i, approved) => {
+                if self.shell.panel != Some(Panel::NativeAddon(i)) {
+                    return;
+                }
+                if let Some((id, _, target)) = self.shell.native_addon_target.take() {
+                    if target == approved {
+                        if let Some(index) = self.online.plugins.iter().position(|p| !p.lx && p.id == id && p.has_native_addon) {
+                            self.online.set_native_addon_approved(index, approved);
+                        }
+                    }
+                }
+                self.hide_panel();
+            }
             Enable(i) => {
                 if self.shell.panel == Some(Panel::PlatformActions) {
                     self.hide_panel();

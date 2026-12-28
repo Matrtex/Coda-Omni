@@ -33,6 +33,7 @@ pub struct SourceRuntimeEntry {
     pub order: i32,
     pub overseas: bool,
     pub allow_loopback_stream: bool,
+    pub has_native_addon: bool,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
     pub profile: Option<Value>,
@@ -533,6 +534,15 @@ impl PluginManager {
                     }
                     if let Some(raw_i) = obj.get("iconUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string) {
                         if let Ok(abs) = parsed.join(&raw_i) { obj.insert("iconUrl".to_string(), Value::String(abs.to_string())); }
+                    }
+                    if let Some(variants) = obj.get_mut("variants").and_then(Value::as_object_mut) {
+                        for spec in variants.values_mut() {
+                            if let Some(vobj) = spec.as_object_mut() {
+                                if let Some(vu) = vobj.get("url").or_else(|| vobj.get("downloadUrl")).and_then(Value::as_str).map(str::to_string) {
+                                    if let Ok(abs) = parsed.join(&vu) { vobj.insert("url".to_string(), Value::String(abs.to_string())); }
+                                }
+                            }
+                        }
                     }
                 }
                 item

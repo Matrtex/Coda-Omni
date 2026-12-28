@@ -134,7 +134,13 @@ impl Scene {
                 logo.clone_from(&entry.icon);
             }
         }
-        let (avatar, logged, enabled) = (p.avatar.clone(), p.logged_in, p.enabled);
+        let (avatar, logged, enabled, has_native_addon, native_approved) = (
+            p.avatar.clone(),
+            p.logged_in,
+            p.enabled,
+            p.has_native_addon,
+            p.native_addon_approved,
+        );
         let cy = row_y + INSTALLED_ROW_H * 0.5;
 
         let logo_x = if active_count > 0 { X + 70. } else { X + 16. };
@@ -272,6 +278,36 @@ impl Scene {
             )?;
             m.register(r, action);
             right = r.left - 10.;
+        }
+
+        if is_active && has_native_addon {
+            let (btn_text, btn_w) = if native_approved {
+                (if w < 640. { "原生已授权" } else { "原生扩展 · 已授权" }, if w < 640. { 76. } else { 112. })
+            } else {
+                (if w < 640. { "启用原生" } else { "启用原生扩展" }, if w < 640. { 68. } else { 94. })
+            };
+            let r = rect(right - btn_w, cy - 14., btn_w, 28.);
+            let action = Action::Do(Cmd::Pop(Panel::NativeAddon(i)));
+            let (face, h, d) = m.effect(crate::interactions::Kind::Glass, action, r);
+            let tint = if native_approved {
+                if m.light { 0x15803d } else { 0x4ade80 }
+            } else {
+                c
+            };
+            self.p.fill(
+                face,
+                14.,
+                tint,
+                if native_approved {
+                    if m.light { 0.11 + 0.05 * h } else { 0.14 + 0.05 * h }
+                } else {
+                    0.05 + 0.055 * h + 0.04 * d
+                },
+            );
+            self.p.edge(face, 14., tint, if native_approved { 0.28 + 0.12 * h } else { 0.12 + 0.08 * h });
+            self.p.text(btn_text, face, 11., CenterBold, tint, 0.94)?;
+            m.register(r, action);
+            right = r.left - 8.;
         }
 
         self.platform_logo(m, &logo, &name, rect(logo_x, cy - 18., 36., 36.))?;

@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 pub const CODA_BLOB_SCHEME: &str = "coda-blob://";
-const MAX_SINGLE_BLOB_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_TOTAL_BLOB_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_SINGLE_BLOB_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_TOTAL_BLOB_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_STAGING_PER_PLUGIN: usize = 16;
 const STAGING_TTL: Duration = Duration::from_secs(5 * 60);
 const READY_TTL: Duration = Duration::from_secs(30 * 60);
@@ -117,6 +117,19 @@ fn parse_blob_id(url: &str) -> Option<&str> {
     } else {
         None
     }
+}
+
+/// 校验单个音频 Blob 字节数是否在有效范围内（非空且不超过 512 MiB 上限）。
+pub fn validate_single_blob_size(size: u64) -> Result<(), String> {
+    if size == 0 {
+        return Err("原生扩展未写入有效音频数据".to_string());
+    }
+    if size > MAX_SINGLE_BLOB_BYTES {
+        return Err(format!(
+            "原生扩展输出音频超过上限 ({MAX_SINGLE_BLOB_BYTES} 字节)"
+        ));
+    }
+    Ok(())
 }
 
 impl MediaBlobStore {
@@ -276,7 +289,7 @@ impl MediaBlobStore {
         })
     }
 
-    /// 提交由外部隔离进程直接写入临时路径的音频 Blob，强制校验非空与 64 MiB 单文件上限。
+    /// 提交由外部隔离进程直接写入临时路径的音频 Blob，强制校验非空与 512 MiB 单文件上限。
     pub fn finish_external(
         &self,
         plugin_id: &str,
@@ -295,13 +308,9 @@ impl MediaBlobStore {
         }
         let staging = inner.staging.remove(handle).unwrap();
         let size = fs::metadata(&staging.path).map(|m| m.len()).unwrap_or(0);
-        if size == 0 {
+        if let Err(err) = validate_single_blob_size(size) {
             let _ = fs::remove_file(&staging.path);
-            return Err("原生扩展未写入有效音频数据".to_string());
-        }
-        if size > MAX_SINGLE_BLOB_BYTES {
-            let _ = fs::remove_file(&staging.path);
-            return Err(format!("原生扩展输出音频超过上限 ({MAX_SINGLE_BLOB_BYTES} 字节)"));
+            return Err(err);
         }
         let ext = staging
             .path
@@ -514,4 +523,20 @@ pub async fn serve_blob_response(
     *response.status_mut() = status;
     *response.headers_mut() = headers;
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lossless_blob_limits_support_512mib_single_and_1gib_total() {
+        assert_eq!(MAX_SINGLE_BLOB_BYTES, 512 * 1024 * 1024);
+        assert_eq!(MAX_TOTAL_BLOB_BYTES, 1024 * 1024 * 1024);
+        assert!(validate_single_blob_size(0).is_err());
+        assert!(validate_single_blob_size(68_724_270).is_ok());
+        assert!(validate_single_blob_size(250 * 1024 * 1024).is_ok());
+        assert!(validate_single_blob_size(MAX_SINGLE_BLOB_BYTES).is_ok());
+        assert!(validate_single_blob_size(MAX_SINGLE_BLOB_BYTES + 1).is_err());
+    }
 }
