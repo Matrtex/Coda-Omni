@@ -88,4 +88,49 @@ class LyricParserTest {
         assertEquals("暂无同步歌词", LyricStatus.EMPTY.message)
         assertEquals(5, LyricStatus.entries.map { it.message }.distinct().size)
     }
+
+    @Test
+    fun offsetMonotonicWordsTtmlDurQrcXmlKrcLanguageAndRedundantTranslation() {
+        // 1. [offset:±ms] 正负偏移与 Enhanced LRC 同步偏移
+        val lrcAhead = LyricParser.parseLrc("[offset:500]\n[00:00.30]开头\n[00:02.00]<00:02.00>星<00:02.60>光<00:03.00>")
+        assertEquals(listOf(0L, 1500L), lrcAhead.map { it.startMs })
+        assertEquals(1500L, lrcAhead[1].words[0].startMs)
+        assertEquals(2100L, lrcAhead[1].words[1].startMs)
+
+        // 2. 逐字时间戳倒挂/重叠单调修正
+        val inverted = LyricParser.parseYrc("[1000,2000](1000,600,-1)你(1500,500,0)好(1400,800,0)呀")
+        val words = inverted.single().words
+        assertEquals("你好呀", inverted.single().text)
+        assertEquals(listOf(1000L to 1500L, 1500L to 2000L, 2000L to 2200L), words.map { it.startMs to it.endMs })
+        assertEquals(2, LyricParser.findCursor(inverted, 2100L).wordIndex)
+
+        // 3. TTML 支持 dur、缺省 p@begin 与无前缀 agent="V2"
+        val ttml = """<tt><body><p dur="3s" agent="V2"><span begin="2s" dur="1s">缺省</span><span role="x-translation">缺省</span></p></body></tt>"""
+        val tl = LyricParser.parseTtml(ttml).single()
+        assertEquals(2000L, tl.startMs)
+        assertEquals(5000L, tl.endMs)
+        assertTrue(tl.isSecondaryAgent)
+        assertEquals(null, tl.translation)
+
+        // 4. QRC XML 解包与偏移
+        val qrcXml = """<QrcInfos><Lyric_1 LyricContent="[offset:-200]&#10;[1000,500](甲(1000,500))"/></QrcInfos>"""
+        val ql = LyricParser.parseLrc(qrcXml).single()
+        assertEquals(1200L, ql.startMs)
+        assertEquals("(甲)", ql.text)
+
+        // 5. KRC 内嵌 [language:] 翻译/音译提取与冗余翻译抑制
+        val langJson = """{"content":[{"type":1,"lyricContent":[["Hello"],["星河万里"]]},{"type":0,"lyricContent":[["he"],["xing","he"]]}]}"""
+        val langB64 = java.util.Base64.getEncoder().encodeToString(langJson.toByteArray(Charsets.UTF_8))
+        val krc = "[language:$langB64]\n[1000,800]<0,800,0>Hello\n[2000,1000]<0,500,0>星<500,500,0>河"
+        val kl = LyricParser.parseKrc(krc)
+        assertEquals(listOf(null, "星河万里"), kl.map { it.translation })
+        assertEquals(listOf("he", "xing he"), kl.map { it.romanization })
+
+        // 6. 外部双轨对齐抑制与原文一致的冗余译文
+        val aligned = LyricParser.parseLrc(
+            "[00:01.00]Hello World\n[00:05.00]Good Night",
+            "[00:01.00]  hello   world\n[00:05.00]晚安",
+        )
+        assertEquals(listOf(null, "晚安"), aligned.map { it.translation })
+    }
 }
