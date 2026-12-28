@@ -36,7 +36,7 @@
 | Linux / Web / 小程序 | 参考工程 | 仓库保留 [Linux](clients/linux/README.md)（`*-Linux-amd64.deb`）、Web / PWA（`*-Web.zip`）与[微信](miniapps/wechat/README.md)/支付宝/抖音小程序、[快应用](miniapps/quickapp/README.md)、[鸿蒙元服务](miniapps/harmonyos-atomic/README.md)（`*-Miniapps.zip`）及自动 CI 校验 | GTK4 / Libadwaita / GStreamer、React 19、原生小程序 / ArkTS |
 | iOS / iPadOS / macOS / watchOS | 暂缓下线预留 | Apple 客户端源码、截图与构建流水线已于 `v0.1.17` 从主分支下线，保留跨端协议与架构兼容预留；当前版本不提供安装包 | — |
 
-**Windows Rust 正式版与隔离试用版**　自 `v0.1.17`（当前最新 `v0.1.18`）起，正式发布的 Windows x64 离线安装包已切换为 Rust 原生桌面端 `CodaOmni.exe`；原有 WPF 源码（`clients/windows/CodaOmni.Windows`）仅作为构建资源与历史对照保留。开发者也可以按[本地开发](#本地开发)从 [NativeLab](clients/windows/NativeLab/README.md) 构建隔离试用版 `CodaNativeLab.exe`，其使用独立安装记录与曲库目录，不干扰正式版数据。
+**Windows Rust 正式版与隔离试用版**　自 `v0.1.17`（当前最新 `v0.1.19`）起，正式发布的 Windows x64 离线安装包已切换为 Rust 原生桌面端 `CodaOmni.exe`；原有 WPF 源码（`clients/windows/CodaOmni.Windows`）仅作为构建资源与历史对照保留。开发者也可以按[本地开发](#本地开发)从 [NativeLab](clients/windows/NativeLab/README.md) 构建隔离试用版 `CodaNativeLab.exe`，其使用独立安装记录与曲库目录，不干扰正式版数据。
 
 <h2 id="核心特性">核心特性</h2>
 

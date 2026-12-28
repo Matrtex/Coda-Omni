@@ -1,3 +1,29 @@
+## v0.1.19 (2026-12-28)
+
+### 简体中文
+
+- **Windows 全量自动更新与智能修复安装器（#60）** 取消 `.codadelta` 增量包，Windows 统一通过官方完整离线安装包（`Full-Setup.exe`）与清单 SHA-256 严格校验完成升级；正式通道在 Bridge 就绪后按周期异步限频自动检查新版本（独立于插件刷新、离线无打扰），发现精确匹配且摘要有效的官方完整包后主动弹出更新确认弹窗，并在侧栏顶部与设置入口展示「发现新版」提醒，经用户确认后方下载、校验并静默重启安装，点击「暂不更新」同版本不重复弹窗；离线安装器新增安装健康度检测，可自动识别残留注册表项、损坏清单或缺失卸载器并切换为修复/重装模式，严格守护第三方目录与符号链接边界并支持失败完整回滚。
+- **跨端离线自建歌单 JSON v1 与 1:1 自定义封面（#61）** 全端（Windows、Android、Linux、Web 与共享核心）统一版本化离线自建歌单 JSON v1 导入导出协议，加固字段清洗、云端与大整数 ID 兼容、原子落盘及异常恢复；支持为离线自建歌单设置 1:1 自定义图片封面，导入导出时强制全像素解码校验、剥离 EXIF/ICC 元数据并随 JSON 完整迁移，失败时自动回滚保护既有数据。
+- **Windows 左侧鱼眼透明桌面歌词与自动深浅色抗锯齿修复（#62）** 透明桌面歌词新增「左侧鱼眼弹性模式」，支持无底板全高贴左边缘停靠、按窗口高度动态调整可见行数、快捷键切换样式与字号调整，并补齐 CJK 扩展区（含 Extension I）字宽分段；统一经典与鱼眼双模式的背景亮度自适应深浅色选色逻辑，优化无描边平滑抗锯齿显示效果。
+- **Android 抽屉导航与返回栈修复（#63）** 从侧边抽屉进入个人子页与设置页时保持来源底部标签页激活状态，返回时准确还原原标签页与返回栈，重构个人子页宿主并补齐导航回归测试。
+- **全端歌词解析与对齐逻辑优化（#64）** 在 `@coda-omni/core`、Windows NativeLab 与 Android 三端统一校准歌词时间偏移、单调递增时序约束，以及 TTML / QRC / KRC 边界用例与双轨翻译/罗马音对齐表现。
+- **零内置平台代码通用插件原生契约（#65）** 保持主仓库零内置商业平台代码与接口域名，新增通用宿主契约 `coda.native`（隔离动态库 Worker 与二进制交接）与 `coda.media`（音频 Blob 通道、回环流播放与通用不可用音质档位提示），并完成 Windows Rust Bridge 与 Android 端契约及加解密能力对齐。
+- **Windows 实机新截图与全端对称 README 更新（#66、#67）** 刷新 Windows Rust 原生实机截图（含深浅主题主页、播放歌词舞台、鱼眼桌面歌词、自定义歌单封面与音乐平台页），按平台对称分区重构 README 展示结构并同步平台状态说明。
+- **安装与升级** Android 手机请下载 `Coda-Omni-0.1.19-Android.apk`（固定发布签名，支持原位覆盖升级），Wear OS 请下载 `Coda-Omni-0.1.19-WearOS.apk`；Windows 首次安装或手动升级请下载 `Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe`（支持原目录覆盖升级与智能异常修复；`v0.1.18` 及更早版本首次升级需在「设置 → 关于与更新」手动点击一次「检查更新」或直接运行完整安装包，升级至 `v0.1.19` 后自动启用后续版本主动更新提示）；Linux 请下载 `Coda-Omni-0.1.19-Linux-amd64.deb`。
+
+### English
+
+- **Windows full-package auto-updates and smart repair installer (#60)** Retired `.codadelta` delta packages and standardized Windows upgrades on verified official `Full-Setup.exe` installers with strict manifest and SHA-256 matching; the release channel now performs rate-limited background update checks once Bridge is ready (independent of plugin refreshes and silent offline), displays an opt-in confirmation prompt plus sidebar/settings badges when a verified full build is available, downloads and installs only after explicit user confirmation, and avoids re-prompting for dismissed versions; the offline installer adds health checks to auto-detect stale registry entries, broken manifests or missing uninstallers and switch into repair/reinstall mode with third-party directory/symlink guards and full rollback.
+- **Cross-platform offline playlist JSON v1 and 1:1 custom covers (#61)** Unified versioned offline playlist JSON v1 import/export across Windows, Android, Linux, Web and `@coda-omni/core` with hardened sanitization, cloud/BigInt ID handling, atomic writes and recovery; added 1:1 custom offline playlist covers with fail-closed full pixel decoding, EXIF/ICC metadata stripping, portable JSON migration and rollback protection.
+- **Windows left fisheye transparent desktop lyrics and unified auto-contrast AA (#62)** Added a left-edge elastic fisheye mode for transparent desktop lyrics featuring frameless flush-left docking, dynamic height-based row scaling, style/size shortcuts and CJK Extension I width handling; unified background-luminance auto-contrast selection and outline-free smooth anti-aliasing across both classic and fisheye modes.
+- **Android drawer navigation and back-stack fixes (#63)** Preserved the active source bottom tab when opening drawer pages and restored it cleanly on back navigation, refactoring the profile subpage host with dedicated navigation tests.
+- **Cross-platform lyric parsing and alignment polish (#64)** Aligned lyric offset handling, monotonic timing enforcement and TTML/QRC/KRC edge cases across `@coda-omni/core`, Windows NativeLab and Android.
+- **Zero-builtin generic plugin native contracts `coda.native` and `coda.media` (#65)** While preserving zero built-in commercial platform code, introduced generic host contracts `coda.native` (isolated native library worker and binary handoff) and `coda.media` (audio blob channel, loopback streaming and generic disabled-tier metadata) with contract and crypto parity across Windows Rust Bridge and Android.
+- **Refreshed Windows screenshots and balanced cross-platform README (#66, #67)** Updated README with fresh native Rust Windows screenshots (light/dark home, lyrics stage, fisheye desktop lyrics, custom playlist covers and music platforms) and a balanced multi-platform showcase layout.
+- **Install and upgrade** For Android phones download `Coda-Omni-0.1.19-Android.apk` (signed with the persistent release key for in-place upgrades) and for Wear OS download `Coda-Omni-0.1.19-WearOS.apk`; for Windows download `Coda-Omni-0.1.19-Windows-x64-Full-Setup.exe` (full offline installer with in-place upgrade and smart repair; upgrading from `v0.1.18` or earlier requires one manual check in Settings or running the full installer directly, after which automatic update prompts are enabled); for Linux download `Coda-Omni-0.1.19-Linux-amd64.deb`.
+
+---
+
 ## v0.1.18 (2026-12-28)
 
 ### 简体中文
