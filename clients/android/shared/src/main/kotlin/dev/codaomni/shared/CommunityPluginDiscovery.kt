@@ -14,9 +14,20 @@ internal object CommunityPluginDiscovery {
     const val COMMUNITY_TOPIC = "coda-omni-plugin"
     const val DEFAULT_DISCOVERY_API =
         "https://api.github.com/search/repositories?q=topic:coda-omni-plugin&sort=stars&order=desc&per_page=10"
+    private val JSDELIVR_MIRROR_HOSTS = listOf(
+        "cdn.jsdelivr.net",
+        "fastly.jsdelivr.net",
+        "gcore.jsdelivr.net",
+    )
     private const val CACHE_KEY = "coda_community_catalog_cache_v2"
+    private const val REPOS_KEY = "coda_community_repos_v1"
     private const val DISCLAIMER_KEY = "coda_community_disclaimer_v1"
     private const val CACHE_TTL_MS = 10L * 60L * 1000L
+
+    fun isValidSha256Hex(raw: String?): Boolean {
+        val s = raw?.trim().orEmpty()
+        return s.length == 64 && s.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
+    }
 
     fun isDisclaimerAccepted(storage: DirectStorage): Boolean =
         storage.getString(DISCLAIMER_KEY) == "1"
@@ -25,33 +36,59 @@ internal object CommunityPluginDiscovery {
         if (accepted) storage.putString(DISCLAIMER_KEY, "1") else storage.remove(DISCLAIMER_KEY)
     }
 
-    fun deriveFallbackDownloadUrl(rawUrl: String): String? {
+    private fun parseGithubCdnCoords(rawUrl: String): List<String>? {
         val trimmed = rawUrl.trim()
-        val jsdPrefix = "https://cdn.jsdelivr.net/gh/"
-        val rawPrefix = "https://raw.githubusercontent.com/"
-        if (trimmed.startsWith(jsdPrefix)) {
-            val rest = trimmed.removePrefix(jsdPrefix)
-            val slash1 = rest.indexOf('/')
-            if (slash1 <= 0) return null
-            val owner = rest.substring(0, slash1)
-            val afterOwner = rest.substring(slash1 + 1)
-            val slash2 = afterOwner.indexOf('/')
-            if (slash2 <= 0) return null
-            val repoAtBranch = afterOwner.substring(0, slash2)
-            val pathInRepo = afterOwner.substring(slash2 + 1)
-            val at = repoAtBranch.indexOf('@')
-            if (at <= 0 || pathInRepo.isEmpty()) return null
-            val repo = repoAtBranch.substring(0, at)
-            val branch = repoAtBranch.substring(at + 1)
-            return "$rawPrefix$owner/$repo/$branch/$pathInRepo"
-        }
-        if (trimmed.startsWith(rawPrefix)) {
-            val parts = trimmed.removePrefix(rawPrefix).split('/', limit = 4)
-            if (parts.size == 4 && parts.all { it.isNotEmpty() }) {
-                return "$jsdPrefix${parts[0]}/${parts[1]}@${parts[2]}/${parts[3]}"
+        for (host in JSDELIVR_MIRROR_HOSTS) {
+            val prefix = "https://$host/gh/"
+            if (trimmed.startsWith(prefix)) {
+                val rest = trimmed.removePrefix(prefix)
+                val slash1 = rest.indexOf('/')
+                if (slash1 <= 0) return null
+                val owner = rest.substring(0, slash1)
+                val afterOwner = rest.substring(slash1 + 1)
+                val slash2 = afterOwner.indexOf('/')
+                if (slash2 <= 0) return null
+                val repoAtRef = afterOwner.substring(0, slash2)
+                val pathInRepo = afterOwner.substring(slash2 + 1)
+                val at = repoAtRef.indexOf('@')
+                if (at <= 0 || pathInRepo.isEmpty()) return null
+                val repo = repoAtRef.substring(0, at)
+                val ref = repoAtRef.substring(at + 1)
+                if (repo.isEmpty() || ref.isEmpty()) return null
+                return listOf(owner, repo, ref, pathInRepo)
             }
         }
+        val rawPrefix = "https://raw.githubusercontent.com/"
+        if (trimmed.startsWith(rawPrefix)) {
+            val parts = trimmed.removePrefix(rawPrefix).split('/', limit = 4)
+            if (parts.size == 4 && parts.all { it.isNotEmpty() }) return parts
+        }
         return null
+    }
+
+    fun deriveFallbackDownloadUrls(rawUrl: String): List<String> {
+        val trimmed = rawUrl.trim()
+        val coords = parseGithubCdnCoords(trimmed) ?: return emptyList()
+        val (owner, repo, ref, pathInRepo) = coords
+        return buildList {
+            for (host in JSDELIVR_MIRROR_HOSTS) {
+                val candidate = "https://$host/gh/$owner/$repo@$ref/$pathInRepo"
+                if (candidate != trimmed) add(candidate)
+            }
+            val rawCandidate = "https://raw.githubusercontent.com/$owner/$repo/$ref/$pathInRepo"
+            if (rawCandidate != trimmed) add(rawCandidate)
+        }
+    }
+
+    fun deriveFallbackDownloadUrl(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        val coords = parseGithubCdnCoords(trimmed) ?: return null
+        val (owner, repo, ref, pathInRepo) = coords
+        return if (trimmed.startsWith("https://raw.githubusercontent.com/")) {
+            "https://cdn.jsdelivr.net/gh/$owner/$repo@$ref/$pathInRepo"
+        } else {
+            "https://raw.githubusercontent.com/$owner/$repo/$ref/$pathInRepo"
+        }
     }
 
     fun normalizeHubOrDeepLink(raw: String): String {
@@ -122,6 +159,30 @@ internal object CommunityPluginDiscovery {
     private fun cacheKey(url: String) =
         if (url.isEmpty()) CACHE_KEY else "coda_custom_catalog_" + DirectHttp.sha256Hex(url.toByteArray())
 
+    private fun loadPersistedRepos(storage: DirectStorage): List<Pair<String, String>> {
+        val raw = storage.getString(REPOS_KEY)?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val full = o.optString("fullName").trim()
+                    if (full.isNotEmpty() && full.contains('/')) {
+                        add(full to o.optString("branch", "main").trim().ifEmpty { "main" })
+                    }
+                }
+            }.take(6)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun savePersistedRepos(storage: DirectStorage, repos: List<Pair<String, String>>) {
+        if (repos.isEmpty()) return
+        val arr = JSONArray()
+        repos.forEach { (full, branch) -> arr.put(JSONObject().put("fullName", full).put("branch", branch)) }
+        storage.putString(REPOS_KEY, arr.toString())
+    }
+
     private fun fetchLiveDiscovery(
         storage: DirectStorage,
         disclaimer: Boolean,
@@ -137,26 +198,39 @@ internal object CommunityPluginDiscovery {
             ),
             connectTimeoutMs = 8_000,
             readTimeoutMs = 12_000,
-        ) ?: throw IllegalStateException("社区扩展发现网络不可达")
-        if (resp.code !in 200..299) throw IllegalStateException("社区扩展发现接口 HTTP ${resp.code}")
+        )
+        var githubApiOk = false
+        val repos: List<Pair<String, String>> = if (resp != null && resp.code in 200..299) {
+            val root = resp.jsonOrNull() ?: throw IllegalStateException("无效发现响应")
+            val itemsArr = root.optJSONArray("items") ?: error("发现响应缺少仓库列表")
+            val parsed = buildList {
+                for (i in 0 until itemsArr.length()) {
+                    if (size >= 6) break
+                    val repo = itemsArr.optJSONObject(i) ?: error("仓库信息无效")
+                    if (repo.optBoolean("archived", false) || repo.optBoolean("disabled", false)) continue
+                    val fullName = repo.optString("full_name").trim()
+                    if (fullName.isEmpty() || !fullName.contains('/')) error("仓库名称无效")
+                    val branch = repo.optString("default_branch").trim().ifEmpty { "main" }
+                    add(fullName to branch)
+                }
+            }
+            savePersistedRepos(storage, parsed)
+            githubApiOk = true
+            parsed
+        } else {
+            val fallbackRepos = loadPersistedRepos(storage)
+            if (fallbackRepos.isEmpty()) {
+                if (resp == null) throw IllegalStateException("社区扩展发现网络不可达")
+                throw IllegalStateException("社区扩展发现接口 HTTP ${resp.code}")
+            }
+            fallbackRepos
+        }
 
-        val root = resp.jsonOrNull() ?: throw IllegalStateException("无效发现响应")
-        val itemsArr = root.optJSONArray("items") ?: error("发现响应缺少仓库列表")
         val seenIds = LinkedHashSet<String>()
         val merged = mutableListOf<PluginRepoEntryModel>()
         var primaryName = "社区扩展目录"
-
         var successful = 0
-        var repoCount = 0
-        for (i in 0 until itemsArr.length()) {
-            if (repoCount >= 6) break
-            val repo = itemsArr.optJSONObject(i) ?: error("仓库信息无效")
-            if (repo.optBoolean("archived", false) || repo.optBoolean("disabled", false)) continue
-            val fullName = repo.optString("full_name").trim()
-            if (fullName.isEmpty() || !fullName.contains('/')) error("仓库名称无效")
-            val branch = repo.optString("default_branch").trim().ifEmpty { "main" }
-            repoCount++
-
+        for ((fullName, branch) in repos) {
             job?.ensureActive()
             val cat = repository(fullName, branch) ?: continue
             successful++
@@ -164,7 +238,7 @@ internal object CommunityPluginDiscovery {
             merged.addAll(cat.items.filter { seenIds.add(it.id) })
         }
 
-        if (repoCount > 0 && successful == 0) error("社区仓库目录不可达或响应无效")
+        if ((repos.isNotEmpty() || !githubApiOk) && successful == 0) error("社区仓库目录不可达或响应无效")
         merged.sortWith(compareBy({ it.order }, { it.id }))
         PluginZipInstaller.syncInstalledOrders(storage, merged)
         return BootstrapCatalogModel(
@@ -183,11 +257,12 @@ internal object CommunityPluginDiscovery {
         val headSha = resolveBranchHeadSha(fullName, branch)
         val candidates = buildList {
             if (headSha != null) {
-                add("https://cdn.jsdelivr.net/gh/$fullName@$headSha/dist/catalog.json")
+                JSDELIVR_MIRROR_HOSTS.forEach { add("https://$it/gh/$fullName@$headSha/dist/catalog.json") }
                 add("https://raw.githubusercontent.com/$fullName/$headSha/dist/catalog.json")
             }
-            add("https://cdn.jsdelivr.net/gh/$fullName@$branch/dist/catalog.json")
+            JSDELIVR_MIRROR_HOSTS.forEach { add("https://$it/gh/$fullName@$branch/dist/catalog.json") }
             add("https://cdn.jsdelivr.net/gh/$fullName@$branch/catalog.json")
+            add("https://fastly.jsdelivr.net/gh/$fullName@$branch/catalog.json")
             add("https://raw.githubusercontent.com/$fullName/$branch/dist/catalog.json")
             add("https://raw.githubusercontent.com/$fullName/$branch/catalog.json")
         }

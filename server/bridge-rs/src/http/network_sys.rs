@@ -47,7 +47,12 @@ pub fn is_overseas_host(raw_url: &str) -> bool {
     const DOMAINS: &[&str] = &[
         "github.com",
         "githubusercontent.com",
+        "github.io",
+        "githubassets.com",
+        "jsdelivr.net",
         "cloudflare.com",
+        "pages.dev",
+        "fastly.net",
         "mzstatic.com",
         "apple.com",
         "scdn.co",
@@ -279,6 +284,11 @@ mod tests {
         assert!(is_overseas_host("https://is1-ssl.mzstatic.com/image/thumb/a.jpg"));
         assert!(is_overseas_host("https://api.music.apple.com/v1/catalog/us/songs"));
         assert!(is_overseas_host("https://i.scdn.co/image/abc"));
+        assert!(is_overseas_host("https://cdn.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
+        assert!(is_overseas_host("https://fastly.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
+        assert!(is_overseas_host("https://gcore.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
+        assert!(is_overseas_host("https://demo.github.io/pack/catalog.json"));
+        assert!(is_overseas_host("https://demo.pages.dev/catalog.json"));
         assert!(!is_overseas_host("http://127.0.0.1:10808/api"));
         assert!(!is_overseas_host("https://p1.music.126.net/cover.jpg"));
     }

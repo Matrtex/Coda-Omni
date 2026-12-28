@@ -139,10 +139,14 @@ internal object PluginZipInstaller {
     ): InstalledLocalPlugin {
         val candidates = buildList {
             add(url.trim())
-            CommunityPluginDiscovery.deriveFallbackDownloadUrl(url)?.let { add(it) }
+            addAll(CommunityPluginDiscovery.deriveFallbackDownloadUrls(url))
         }
         var lastError: Throwable? = null
-        for (target in candidates) {
+        for ((idx, target) in candidates.withIndex()) {
+            if (idx > 0 && !CommunityPluginDiscovery.isValidSha256Hex(expectedSha256)) {
+                lastError = IllegalStateException("镜像回退要求有效的 64 位 SHA-256 摘要，已拒绝不安全下载")
+                break
+            }
             val resp = DirectHttp.send("GET", target, null, null, connectTimeoutMs = 12_000, readTimeoutMs = 25_000, progress = progress)
             if (resp != null && resp.code in 200..299 && resp.bytes.isNotEmpty()) {
                 return installFromZipBytes(storage, resp.bytes, expectedSha256, expectedId)
@@ -162,7 +166,7 @@ internal object PluginZipInstaller {
     ): InstalledLocalPlugin {
         val actualSha = DirectHttp.sha256Hex(zipBytes)
         val expected = expectedSha256?.trim()?.lowercase().orEmpty()
-        if (expected.isNotEmpty() && actualSha != expected) {
+        if (expected.isNotEmpty() && (!CommunityPluginDiscovery.isValidSha256Hex(expected) || actualSha != expected)) {
             throw IllegalStateException("插件包 SHA-256 校验失败，已拒绝安装")
         }
 
@@ -351,6 +355,10 @@ internal object PluginZipInstaller {
                         }
                     }
                 }
+                val rawSha = row.optString("sha256").trim()
+                if (rawSha.isNotEmpty() && !CommunityPluginDiscovery.isValidSha256Hex(rawSha)) {
+                    error("目录条目 SHA-256 格式无效")
+                }
                 add(
                     PluginRepoEntryModel(
                         id = id,
@@ -364,7 +372,7 @@ internal object PluginZipInstaller {
                         iconUrl = resolveRelativeUrl(normalized, row.optString("iconUrl")).ifBlank { null },
                         authBadges = badges,
                         url = dl,
-                        sha256 = row.optString("sha256").ifBlank { null },
+                        sha256 = rawSha.ifBlank { null },
                         order = row.optInt("order", 100),
                         installed = inst != null,
                         updateAvailable = inst != null && compareSemver(ver, inst.version) > 0,

@@ -228,9 +228,13 @@ def main() -> int:
             self.disclaimer_accepted = bool(boot.get('disclaimerAccepted'))
             items = list(boot.get('availablePlatforms', []))
             render_catalog_list(Gtk, self, items)
-            self.plugin_status_label.set_text(
-                f'已刷新「{boot.get("catalogName", "社区扩展目录")}」，发现 {len(items)} 个扩展'
-            )
+            err = str(boot.get('error') or '').strip()
+            if err and not boot.get('stale'):
+                self.plugin_status_label.set_text(f'检查更新失败：{err}')
+            else:
+                self.plugin_status_label.set_text(
+                    f'已刷新「{boot.get("catalogName", "社区扩展目录")}」，发现 {len(items)} 个扩展'
+                )
 
         def on_reset_discovery(self, _btn: object) -> None:
             try:

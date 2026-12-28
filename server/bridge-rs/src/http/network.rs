@@ -1,11 +1,12 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
 use super::network_sys::{
-    build_http_client, build_http_client_with_read_timeout, detect_system_proxy_fresh,
-    extract_proxy_host, is_loopback_url, local_loopback_override, redact_proxy_url,
+    build_http_client, build_http_client_with_read_timeout, extract_proxy_host, is_loopback_url,
+    local_loopback_override, redact_proxy_url,
 };
 pub use super::network_sys::{
-    detect_system_proxy, is_loopback_url as is_loopback_url_for_catalog, is_overseas_host,
+    detect_system_proxy, detect_system_proxy_fresh, is_loopback_url as is_loopback_url_for_catalog,
+    is_overseas_host,
 };
 use super::{err_resp, ok, BridgeState};
 use axum::extract::State;
@@ -120,7 +121,7 @@ pub struct NetworkProxyManager {
     config: RwLock<NetworkProxyConfig>,
     direct_client: reqwest::Client,
     loopback_stream_client: reqwest::Client,
-    proxied_client: RwLock<reqwest::Client>,
+    proxied_client: RwLock<(Option<String>, reqwest::Client)>,
     io_handle: RwLock<Option<tokio::runtime::Handle>>,
 }
 
@@ -146,7 +147,7 @@ impl NetworkProxyManager {
             config: RwLock::new(loaded),
             direct_client,
             loopback_stream_client,
-            proxied_client: RwLock::new(proxied_client),
+            proxied_client: RwLock::new((effective, proxied_client)),
             io_handle: RwLock::new(tokio::runtime::Handle::try_current().ok()),
         })
     }
@@ -182,7 +183,8 @@ impl NetworkProxyManager {
     pub fn loopback_stream_client(&self) -> reqwest::Client { self.loopback_stream_client.clone() }
     pub fn overseas_client(&self) -> reqwest::Client {
         if self.current_config().mode == "direct" { return self.direct_client.clone(); }
-        self.proxied_client.read().map(|g| g.clone()).unwrap_or_else(|_| self.direct_client.clone())
+        self.sync_system_proxy(false);
+        self.proxied_client.read().map(|g| g.1.clone()).unwrap_or_else(|_| self.direct_client.clone())
     }
     pub fn domestic_client(&self) -> reqwest::Client {
         let cfg = self.current_config();
@@ -275,7 +277,7 @@ impl NetworkProxyManager {
         let effective = resolve_effective_proxy_url(&cfg);
         let new_client = build_http_client(effective.as_deref())?;
         if let Ok(mut guard) = self.proxied_client.write() {
-            *guard = new_client;
+            *guard = (effective, new_client);
         }
         if let Ok(mut guard) = self.config.write() {
             *guard = cfg.clone();
@@ -286,16 +288,46 @@ impl NetworkProxyManager {
         Ok(cfg)
     }
 
-    pub fn refresh_system_proxy(&self) {
-        let cfg = self.current_config();
-        if cfg.mode == "system" {
-            let _ = detect_system_proxy_fresh();
-            let effective = resolve_effective_proxy_url(&cfg);
-            if let Ok(client) = build_http_client(effective.as_deref()) {
-                if let Ok(mut guard) = self.proxied_client.write() {
-                    *guard = client;
-                }
+    fn apply_detected_system_proxy(&self, effective: Option<String>) -> bool {
+        if self.proxied_client.read().map(|g| g.0 == effective).unwrap_or(false) { return false; }
+        if let Ok(client) = build_http_client(effective.as_deref()) {
+            if let Ok(mut guard) = self.proxied_client.write() {
+                *guard = (effective, client);
+                return true;
             }
+        }
+        false
+    }
+
+    /// 跟随系统代理模式下按 TTL（或强制）同步系统代理，仅在代理变更时重建客户端以保留连接池。
+    pub fn sync_system_proxy(&self, force: bool) -> bool {
+        if self.current_config().mode != "system" { return false; }
+        let effective = if force { detect_system_proxy_fresh() } else { detect_system_proxy() };
+        self.apply_detected_system_proxy(effective)
+    }
+
+    pub fn refresh_system_proxy(&self) { let _ = self.sync_system_proxy(true); }
+
+    /// 发起 GET 并在系统代理开关切换导致连接失败/超时时立即重探系统代理并自动重试一次。
+    pub async fn get_with_proxy_retry(
+        &self,
+        raw_url: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        let send_once = |client: reqwest::Client| {
+            let mut req = client.get(raw_url).timeout(timeout);
+            for (k, v) in headers { req = req.header(*k, *v); }
+            req.send()
+        };
+        match send_once(self.client_for_url(raw_url)).await {
+            Ok(resp) => Ok(resp),
+            Err(err) if (err.is_connect() || err.is_timeout()) && self.current_config().mode == "system" => {
+                let fresh = tokio::task::spawn_blocking(detect_system_proxy_fresh).await.unwrap_or(None);
+                if !self.apply_detected_system_proxy(fresh) { return Err(err); }
+                send_once(self.client_for_url(raw_url)).await
+            }
+            Err(err) => Err(err),
         }
     }
 }
@@ -505,57 +537,6 @@ pub(crate) async fn test_proxy_connectivity(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    #[tokio::test]
-    async fn insecure_local_tls_client_blocks_3xx_redirects() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 512];
-            let _ = socket.read(&mut buf).await;
-            let resp = "HTTP/1.1 302 Found\r\nLocation: https://example.invalid/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            let _ = socket.write_all(resp.as_bytes()).await;
-        });
-
-        let dir = std::env::temp_dir().join(format!(
-            "coda-net-redirect-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let mgr = NetworkProxyManager::new(&dir).unwrap();
-        let url = format!("http://127.0.0.1:{}/start", addr.port());
-        // 即使调用方传入 follow_redirects=true，insecure_local_tls=true 也必须阻断 3xx 重定向。
-        let client = mgr.build_specialized_client(false, &url, true, true).unwrap();
-        let res = client.get(&url).send().await.unwrap();
-        assert_eq!(res.status().as_u16(), 302);
-        let _ = server.await;
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn specialized_client_blocks_ssrf_redirects_when_following_redirects() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 512];
-            let _ = socket.read(&mut buf).await;
-            let resp = "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            let _ = socket.write_all(resp.as_bytes()).await;
-        });
-
-        let dir = std::env::temp_dir().join(format!("coda-net-ssrf-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let mgr = NetworkProxyManager::new(&dir).unwrap();
-        let url = format!("http://127.0.0.1:{}/jump", addr.port());
-        let client = mgr.build_specialized_client(false, &url, true, false).unwrap();
-        let err = client.get(&url).send().await.unwrap_err();
-        assert!(err.to_string().contains("SSRF") || err.is_redirect(), "意外错误: {err}");
-        let _ = server.await;
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     #[test]
     fn merge_saved_password_preserves_password_on_masked_or_empty_input() {
