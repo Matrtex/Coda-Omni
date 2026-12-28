@@ -18,32 +18,16 @@ const DEMO_SHA: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61
 
 fn candidate(suffix: &str) -> Value {
     let name = format!("Coda-Omni-1.2.4-Windows-x64-{suffix}");
-    json!({
-        "ok": true,
-        "hasUpdate": true,
-        "currentVersion": "1.2.3",
-        "latestVersion": "1.2.4",
-        "assetName": name,
-        "assetSize": 3,
-        "assetUrl": format!("{ORIGIN}/v1.2.4/{name}"),
-        "assetSha256": DEMO_SHA
-    })
+    json!({"ok":true,"hasUpdate":true,"currentVersion":"1.2.3","latestVersion":"1.2.4",
+        "assetName":name,"assetSize":3,"assetUrl":format!("{ORIGIN}/v1.2.4/{name}"),"assetSha256":DEMO_SHA})
 }
 
 fn official_check_response(current: &str, latest: &str, size: u64, sha: &str) -> Value {
     let name = format!("Coda-Omni-{latest}-Windows-x64-Full-Setup.exe");
-    json!({
-        "ok": true,
-        "status": "update_available",
-        "hasUpdate": true,
-        "currentVersion": current,
-        "latestVersion": latest,
-        "assetName": name,
-        "assetSize": size,
-        "assetUrl": format!("{ORIGIN}/v{latest}/{name}"),
-        "assetSha256": sha,
-        "releaseNotes": format!("## v{latest}\n- 修复并统一 Windows 完整包自动更新")
-    })
+    json!({"ok":true,"status":"update_available","hasUpdate":true,"currentVersion":current,
+        "latestVersion":latest,"assetName":name,"assetSize":size,
+        "assetUrl":format!("{ORIGIN}/v{latest}/{name}"),"assetSha256":sha,
+        "releaseNotes":format!("## v{latest}\n- 修复并统一 Windows 完整包自动更新")})
 }
 
 struct MockBridgeState {
@@ -84,20 +68,13 @@ impl MockBridgeServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(MockBridgeState {
-            check_resp: Mutex::new(initial_check),
-            check_delay_ms: AtomicUsize::new(0),
-            check_calls: AtomicUsize::new(0),
-            download_calls: AtomicUsize::new(0),
-            bootstrap_calls: AtomicUsize::new(0),
-            hot_refresh_calls: AtomicUsize::new(0),
-            last_check_path: Mutex::new(String::new()),
-            updates_dir,
-            download_state: Mutex::new("ready".into()),
-            download_bytes: b"abc".to_vec(),
-            download_sha: DEMO_SHA.into(),
-            download_version: Mutex::new(String::new()),
-            download_name: Mutex::new(String::new()),
-            stop: AtomicBool::new(false),
+            check_resp: Mutex::new(initial_check), check_delay_ms: AtomicUsize::new(0),
+            check_calls: AtomicUsize::new(0), download_calls: AtomicUsize::new(0),
+            bootstrap_calls: AtomicUsize::new(0), hot_refresh_calls: AtomicUsize::new(0),
+            last_check_path: Mutex::new(String::new()), updates_dir,
+            download_state: Mutex::new("ready".into()), download_bytes: b"abc".to_vec(),
+            download_sha: DEMO_SHA.into(), download_version: Mutex::new(String::new()),
+            download_name: Mutex::new(String::new()), stop: AtomicBool::new(false),
         });
         let st = state.clone();
         let handle = thread::spawn(move || {
@@ -157,17 +134,9 @@ impl MockBridgeServer {
                     let ver = st.download_version.lock().unwrap().clone();
                     let state_name = st.download_state.lock().unwrap().clone();
                     let file_path = st.updates_dir.join(&name);
-                    json!({
-                        "state": state_name,
-                        "version": ver,
-                        "assetName": name,
-                        "downloadedBytes": st.download_bytes.len(),
-                        "totalBytes": st.download_bytes.len(),
-                        "percent": 100.0,
-                        "filePath": file_path,
-                        "sha256": st.download_sha,
-                        "message": "done"
-                    })
+                    json!({"state":state_name,"version":ver,"assetName":name,
+                        "downloadedBytes":st.download_bytes.len(),"totalBytes":st.download_bytes.len(),
+                        "percent":100.0,"filePath":file_path,"sha256":st.download_sha,"message":"done"})
                 } else if method == "POST" && path == "/api/update/hot-refresh" {
                     st.hot_refresh_calls.fetch_add(1, Ordering::AcqRel);
                     json!({"ok": true, "version": VERSION, "activePlatforms": 0})
@@ -511,17 +480,10 @@ fn offline_and_bad_asset_auto_check_stay_silent_while_manual_reports_and_dedups(
     }
     let root = temp_root("offline-bad");
     let updates_dir = root.join(BRIDGE_DATA).join("updates");
-    let offline = json!({
-        "ok": true,
-        "status": "offline",
-        "currentVersion": VERSION,
-        "latestVersion": VERSION,
-        "hasUpdate": false
-    });
+    let offline = json!({"ok":true,"status":"offline","currentVersion":VERSION,"latestVersion":VERSION,"hasUpdate":false});
     let srv = MockBridgeServer::start(updates_dir, offline);
     let mut m = Model::new();
-    m.online
-        .attach_mock_client(srv.port, root.clone(), "e".repeat(64));
+    m.online.attach_mock_client(srv.port, root.clone(), "e".repeat(64));
     let due = Instant::now() + APP_STARTUP_CHECK_DELAY + Duration::from_secs(1);
 
     // 1. 离线自动检查完全静默，不弹窗、不弹 Toast、不污染文案，并进入重试冷却。
@@ -535,22 +497,12 @@ fn offline_and_bad_asset_auto_check_stay_silent_while_manual_reports_and_dedups(
     // 2. 手动检查离线时给出明确反馈。
     m.command(Cmd::DesktopUpdate(false));
     drain_model(&mut m);
-    assert_eq!(
-        m.online.release.message,
-        "暂时无法连接更新服务，请检查网络后重试"
-    );
+    assert_eq!(m.online.release.message, "暂时无法连接更新服务，请检查网络后重试");
 
     // 3. 错包/缺摘要响应：自动检查静默忽略，手动检查报清单不一致且不下载。
     *srv.state.check_resp.lock().unwrap() = json!({
-        "ok": true,
-        "status": "update_available",
-        "hasUpdate": true,
-        "currentVersion": VERSION,
-        "latestVersion": "0.1.19",
-        "assetName": "",
-        "assetUrl": "",
-        "assetSize": 0,
-        "assetSha256": null
+        "ok":true,"status":"update_available","hasUpdate":true,"currentVersion":VERSION,
+        "latestVersion":"0.1.19","assetName":"","assetUrl":"","assetSize":0,"assetSha256":null
     });
     m.online.release.message.clear();
     let due_retry = Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1);
@@ -569,8 +521,7 @@ fn offline_and_bad_asset_auto_check_stay_silent_while_manual_reports_and_dedups(
     // 4. 自动检查在途时用户点击手动检查：合并为同一次请求，不并发重复请求。
     let before = srv.state.check_calls.load(Ordering::Acquire);
     srv.state.check_delay_ms.store(120, Ordering::Release);
-    *srv.state.check_resp.lock().unwrap() =
-        official_check_response(VERSION, "0.1.19", 3, DEMO_SHA);
+    *srv.state.check_resp.lock().unwrap() = official_check_response(VERSION, "0.1.19", 3, DEMO_SHA);
     let due_merge = Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1);
     assert!(m.online.check_app_update_if_due_at(true, due_merge, false));
     m.command(Cmd::DesktopUpdate(false));
@@ -579,6 +530,63 @@ fn offline_and_bad_asset_auto_check_stay_silent_while_manual_reports_and_dedups(
     assert_eq!(srv.state.check_calls.load(Ordering::Acquire), before + 1);
     assert!(m.online.release.has_offer());
     assert_eq!(m.shell.panel, None);
+    let _ = fs::remove_dir_all(root);
+}
 
+#[test]
+fn open_panel_receiving_newer_version_does_not_reprompt_and_retract_clears_badge() {
+    if LAB {
+        return;
+    }
+    let root = temp_root("open-panel-b");
+    let srv = MockBridgeServer::start(
+        root.join(BRIDGE_DATA).join("updates"),
+        official_check_response(VERSION, "0.1.19", 3, DEMO_SHA),
+    );
+    let mut m = Model::new();
+    m.online.attach_mock_client(srv.port, root.clone(), "e".repeat(64));
+    let due = Instant::now() + APP_STARTUP_CHECK_DELAY + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, due, false));
+    drain_model(&mut m);
+    assert_eq!(m.shell.panel, Some(Panel::AppUpdate));
+    assert!(m.online.release.prompt_summary().contains("v0.1.19"));
+
+    // 旧面板开着展示 0.1.19 时到期收到更高版本 0.1.20：原地更新并同步消费 0.1.20 待提示。
+    *srv.state.check_resp.lock().unwrap() = official_check_response(VERSION, "0.1.20", 3, DEMO_SHA);
+    let after_6h = Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1);
+    assert!(m.online.check_app_update_if_due_at(true, after_6h, false));
+    drain_model(&mut m);
+    assert_eq!(m.shell.panel, Some(Panel::AppUpdate));
+    assert!(m.online.release.prompt_summary().contains("v0.1.20"));
+    assert!(!m.online.release.pending_prompt);
+    assert_eq!(m.online.release.prompted_version.as_deref(), Some("0.1.20"));
+
+    // 关闭弹窗后再 tick 不得重弹 0.1.20。
+    m.command(Cmd::Dismiss);
+    m.shell.panel = None;
+    m.shell.leaving = false;
+    m.update_online();
+    m.update_online();
+    assert_eq!(m.shell.panel, None);
+    assert!(m.online.release.has_offer());
+
+    // 暂时离线保留旧角标；远端撤包（标签仍在但无有效 Full）清除过期角标且静默。
+    *srv.state.check_resp.lock().unwrap() =
+        json!({"ok":true,"status":"offline","currentVersion":VERSION,"latestVersion":VERSION,"hasUpdate":false});
+    assert!(m.online.check_app_update_if_due_at(true, Instant::now() + APP_CHECK_INTERVAL + Duration::from_secs(1), false));
+    drain_model(&mut m);
+    assert!(m.online.release.has_offer());
+    assert_eq!(m.shell.panel, None);
+
+    *srv.state.check_resp.lock().unwrap() = json!({
+        "ok":true,"status":"update_available","hasUpdate":true,"currentVersion":VERSION,
+        "latestVersion":"0.1.20","assetName":"","assetUrl":"","assetSize":0,"assetSha256":null
+    });
+    assert!(m.online.check_app_update_if_due_at(true, Instant::now() + APP_RETRY_INTERVAL + Duration::from_secs(1), false));
+    drain_model(&mut m);
+    assert!(!m.online.release.has_offer());
+    assert_eq!(m.online.release.action(), "检查更新");
+    assert!(m.online.release.message.is_empty());
+    assert_eq!(m.shell.panel, None);
     let _ = fs::remove_dir_all(root);
 }

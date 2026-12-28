@@ -318,6 +318,15 @@ impl Release {
             }
             Err(msg) => {
                 self.next_check = Some(Instant::now() + APP_RETRY_INTERVAL);
+                if msg == BAD {
+                    // 远端标签仍在但有效官方 Full 已撤包/缺摘要时清除过期角标，区别于暂时离线。
+                    let had_offer = self.offer.take().is_some();
+                    self.notes.clear();
+                    self.pending_prompt = false;
+                    if !was_manual && had_offer {
+                        self.message.clear();
+                    }
+                }
                 if was_manual {
                     self.message = msg.into();
                 }

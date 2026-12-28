@@ -540,11 +540,15 @@ impl Model {
             self.shell.notice(msg);
             dirty = true;
         }
-        if self.shell.panel == Some(Panel::AppUpdate) && !self.online.release.has_offer() {
-            self.hide_panel();
-            dirty = true;
-        }
-        if self.shell.panel.is_none()
+        if self.shell.panel == Some(Panel::AppUpdate) {
+            if !self.online.release.has_offer() {
+                self.hide_panel();
+                dirty = true;
+            } else if !self.shell.leaving && self.online.take_app_update_prompt() {
+                // 弹窗已处于展示态时已直接呈现最新 offer，同步消费待提示并记为已提示，避免关闭后重弹。
+                dirty = true;
+            }
+        } else if self.shell.panel.is_none()
             && self.shell.edit.is_none()
             && self.online.take_app_update_prompt()
         {
