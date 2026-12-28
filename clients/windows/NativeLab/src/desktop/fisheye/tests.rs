@@ -481,9 +481,14 @@ fn fisheye_directwrite_narrow_column_resplits_wide_text_without_ellipsis() -> wi
     m.media.lyric_end = vec![4.0];
     m.media.lyrics_revision = 1;
     let mut state = FisheyeState::default();
-    let snap = state.sync_measured(&m, Instant::now(), MAX_DISPLAY_UNITS, max_fit_w, |s| {
-        canvas.measure_min_font_width(s)
-    });
+    let snap = state.sync_measured(
+        &m,
+        Instant::now(),
+        MAX_DISPLAY_UNITS,
+        max_fit_w,
+        canvas.metrics.visible_half_rows,
+        |s| canvas.measure_min_font_width(s),
+    );
     assert!(
         snap.rows.len() >= 2,
         "DirectWrite 实测超宽时应二次断行: rows={:?}, max_fit_w={max_fit_w}",

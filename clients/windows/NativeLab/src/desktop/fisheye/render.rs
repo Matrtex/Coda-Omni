@@ -2,7 +2,7 @@
 
 use super::{
     geometry::{
-        resolve_fisheye_dimensions, row_matrix, row_transform_with_radius, FisheyeMetrics,
+        resolve_fisheye_dimensions, row_matrix, row_transform_for_metrics, FisheyeMetrics,
         TOOLBAR_HEIGHT,
     },
     FisheyeSnapshot,
@@ -31,7 +31,7 @@ use windows::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-const LAYOUT_CACHE_LIMIT: usize = 24;
+const LAYOUT_CACHE_LIMIT: usize = 40;
 
 struct LeftLabel {
     glyphs: IDWriteTextLayout,
@@ -206,7 +206,8 @@ impl FisheyeCanvas {
             || (self.metrics.min_font - next.min_font).abs() > 0.05
             || (self.metrics.max_text_width - next.max_text_width).abs() > 0.5
             || (self.metrics.center_y - next.center_y).abs() > 0.5
-            || (self.metrics.radius_y - next.radius_y).abs() > 0.5;
+            || (self.metrics.radius_y - next.radius_y).abs() > 0.5
+            || self.metrics.visible_half_rows != next.visible_half_rows;
         if !size_changed && !metrics_changed {
             return Ok(false);
         }
@@ -374,7 +375,7 @@ impl FisheyeCanvas {
         pop_scale: f32,
         progress: f32,
     ) -> Result<()> {
-        let xf = row_transform_with_radius(distance, is_active, pop_scale, self.metrics.radius_y);
+        let xf = row_transform_for_metrics(distance, is_active, pop_scale, &self.metrics);
         if !xf.visible {
             return Ok(());
         }
@@ -501,7 +502,7 @@ impl FisheyeCanvas {
                                 .active_index
                                 .map_or(0.0, |i| i as f32 - snap.scroll_pos);
                             let xf =
-                                row_transform_with_radius(active_d, true, snap.pop_scale, m.radius_y);
+                                row_transform_for_metrics(active_d, true, snap.pop_scale, &m);
                             if xf.visible {
                                 let sub_y = m.center_y + xf.dy + m.base_font * 0.90;
                                 let sub_x = m.left_margin + xf.dx;

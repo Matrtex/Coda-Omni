@@ -8,6 +8,8 @@ pub mod segment;
 pub mod timeline;
 
 #[cfg(test)]
+mod row_count_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::{
@@ -26,6 +28,7 @@ use crate::{
 use geometry::{
     clamp_fisheye, clamp_fisheye_anchor, default_fisheye_anchor, immersive_left_dimensions,
     quantize_pop, quantize_scroll, resolve_fisheye_dimensions, Spring, ACTIVE_REST_SCALE,
+    MAX_VISIBLE_HALF_ROWS, MIN_VISIBLE_HALF_ROWS,
 };
 use render::FisheyeCanvas;
 use timeline::{active_segment_index, build_segments, refine_segments_by_width, Segment};
@@ -174,12 +177,15 @@ impl Overlay {
             let canvas = self.fisheye.canvas.as_mut().ok_or_else(Error::empty)?;
             let max_fit_w = (canvas.metrics.max_text_width - 2.0).max(1.0);
             let max_units = canvas.metrics.max_display_units;
-            let snap =
-                self.fisheye
-                    .state
-                    .sync_measured(m, Instant::now(), max_units, max_fit_w, |s| {
-                        canvas.measure_min_font_width(s)
-                    });
+            let visible_half = canvas.metrics.visible_half_rows;
+            let snap = self.fisheye.state.sync_measured(
+                m,
+                Instant::now(),
+                max_units,
+                max_fit_w,
+                visible_half,
+                |s| canvas.measure_min_font_width(s),
+            );
             let target = match (snap.active_index, snap.active_span) {
                 (Some(idx), Some(span)) => {
                     canvas.pixel_progress_for_span(snap.revision, idx, &snap.active_text, span)?
@@ -414,16 +420,34 @@ impl FisheyeState {
     /// 同步播放时间轴、推进弹性切行弹簧并生成可见窗口快照；静息后自动收敛 `animating == false`。
     #[cfg(test)]
     pub(super) fn sync(&mut self, m: &Model, now: Instant) -> FisheyeSnapshot {
-        self.sync_measured(m, now, segment::MAX_DISPLAY_UNITS, f32::INFINITY, |_| 0.0)
+        self.sync_with_half(m, now, MIN_VISIBLE_HALF_ROWS)
     }
 
-    /// 带真实最低字号测宽回调的同步入口，确保实测超宽片段提前二次断行且缓存复用。
+    #[cfg(test)]
+    pub(super) fn sync_with_half(
+        &mut self,
+        m: &Model,
+        now: Instant,
+        visible_half: usize,
+    ) -> FisheyeSnapshot {
+        self.sync_measured(
+            m,
+            now,
+            segment::MAX_DISPLAY_UNITS,
+            f32::INFINITY,
+            visible_half,
+            |_| 0.0,
+        )
+    }
+
+    /// 带真实最低字号测宽回调与动态可见半窗的同步入口，确保实测超宽片段提前二次断行且缓存复用。
     pub(super) fn sync_measured(
         &mut self,
         m: &Model,
         now: Instant,
         max_units: f32,
         max_fit_width: f32,
+        visible_half: usize,
         measure: impl FnMut(&str) -> f32,
     ) -> FisheyeSnapshot {
         self.ensure_segments(m, max_units, max_fit_width, measure);
@@ -484,9 +508,15 @@ impl FisheyeState {
         let pop_moving = self.pop.step(dt);
         let animating = scroll_moving || pop_moving;
 
+        let visible_half = visible_half.clamp(MIN_VISIBLE_HALF_ROWS, MAX_VISIBLE_HALF_ROWS);
+        let fetch_half = if animating {
+            visible_half + 1
+        } else {
+            visible_half
+        };
         let center = self.scroll.value.round().clamp(0.0, (self.segments.len() - 1) as f32) as usize;
-        let start = center.saturating_sub(3);
-        let end = (center + 3).min(self.segments.len() - 1);
+        let start = center.saturating_sub(fetch_half);
+        let end = (center + fetch_half).min(self.segments.len() - 1);
         let rows = (start..=end)
             .map(|idx| VisibleRow {
                 index: idx,

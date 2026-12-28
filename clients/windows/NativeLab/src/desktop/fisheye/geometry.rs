@@ -16,13 +16,31 @@ pub const TOOLBAR_HEIGHT: f32 = 40.0;
 
 /// 当前行稳态略放大（参考大屏突出当前行的视觉层次），切行瞬时弹性过冲后回落至此。
 pub const ACTIVE_REST_SCALE: f32 = 1.06;
-pub const VISIBLE_DISTANCE: f32 = 3.15;
+pub const MIN_VISIBLE_HALF_ROWS: usize = 2;
+pub const MAX_VISIBLE_HALF_ROWS: usize = 5;
+const EDGE_FADE_MARGIN: f32 = 0.65;
+const MAX_EDGE_ARC: f32 = 1.04;
+#[cfg(test)]
+pub const VISIBLE_DISTANCE: f32 = MIN_VISIBLE_HALF_ROWS as f32 + EDGE_FADE_MARGIN;
 
-const CYLINDER_ANGLE_STEP: f32 = 0.40;
+#[cfg(test)]
 const CYLINDER_RADIUS_Y: f32 = 122.0;
 const MAX_TILT_DEG: f32 = 14.5;
 const SPRING_POS_EPS: f32 = 0.0005;
 const SPRING_VEL_EPS: f32 = 0.002;
+
+/// 根据窗口高度计算单侧可见行数（2~5，对应 5~11 行）：全高/大窗（>=700 DIP）展示 9~11 行，小窗自动缩回 5~7 行。
+pub fn visible_half_rows_for_height(height: f32) -> usize {
+    if height >= 900.0 {
+        5
+    } else if height >= 700.0 {
+        4
+    } else if height >= 430.0 {
+        3
+    } else {
+        2
+    }
+}
 
 /// 随窗口尺寸与用户字号档位自适应计算的左侧鱼眼布局度量。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +51,8 @@ pub struct FisheyeMetrics {
     pub max_text_width: f32,
     pub center_y: f32,
     pub radius_y: f32,
+    pub visible_half_rows: usize,
+    pub visible_distance: f32,
     pub base_font: f32,
     pub min_font: f32,
     pub sub_font: f32,
@@ -41,24 +61,50 @@ pub struct FisheyeMetrics {
 }
 
 impl FisheyeMetrics {
+    #[cfg(test)]
+    pub fn visible_row_count(&self) -> usize {
+        self.visible_half_rows * 2 + 1
+    }
+
     pub fn compute(width: f32, height: f32, font_scale: f32) -> Self {
         let font_scale = normalize_desktop_font_scale(font_scale);
+        let visible_half_rows =
+            visible_half_rows_for_height(height).clamp(MIN_VISIBLE_HALF_ROWS, MAX_VISIBLE_HALF_ROWS);
+        let half_f = visible_half_rows as f32;
+        let visible_distance = half_f + EDGE_FADE_MARGIN;
+        let usable_h = (height - TOOLBAR_HEIGHT - 12.0).max(120.0);
+        let center_y = TOOLBAR_HEIGHT + 4.0 + usable_h * 0.5;
+        let max_extent = (usable_h * 0.44).max(56.0);
+        let sin_edge = MAX_EDGE_ARC.sin();
+        let outer_ratio = (sin_edge - (MAX_EDGE_ARC * (half_f - 1.0) / half_f).sin()) / sin_edge;
+        let center_ratio = (MAX_EDGE_ARC / half_f).sin() / sin_edge;
+        // 按最窄行距与中心行距反推纵向字号上限，确保任意宽高比与字号档位下相邻行绝不重叠。
+        let max_font_by_height = ((max_extent * outer_ratio) / 0.88)
+            .min((max_extent * center_ratio) / 1.28)
+            .max(12.0);
+
         // 字号主要由列宽主导并结合屏幕高度微调，全高窄列时保持饱满清晰且绝不超宽裁切。
         let width_scale = (width / FISHEYE_WIDTH).clamp(0.74, 1.80);
         let height_boost = (height / 640.0).clamp(0.82, 1.22);
         let box_scale = (width_scale * 0.78 + height_boost * 0.22).clamp(0.74, 1.78);
-        let base_font = (27.5 * box_scale * font_scale).clamp(16.0, 56.0);
-        let min_font = (19.0 * box_scale * font_scale).clamp(12.0, 38.0);
-        let sub_font = (13.0 * box_scale * font_scale).clamp(10.0, 26.0);
+        let base_font = (27.5 * box_scale * font_scale)
+            .clamp(16.0, 56.0)
+            .min(max_font_by_height);
+        let min_font = (19.0 * box_scale * font_scale)
+            .clamp(12.0, 38.0)
+            .min(base_font * 0.85);
+        let sub_font = (13.0 * box_scale * font_scale)
+            .clamp(10.0, 26.0)
+            .min(base_font * 0.58);
         let left_margin = (LEFT_MARGIN * width_scale.clamp(0.85, 1.45)).round();
         let right_pad = (36.0 * box_scale.clamp(0.80, 1.30)).round();
         let max_text_width = (width - left_margin - right_pad).max(140.0);
-        let usable_h = (height - TOOLBAR_HEIGHT - 12.0).max(120.0);
-        let center_y = TOOLBAR_HEIGHT + usable_h * 0.48;
-        // 纵向圆柱半径贴合字号比例并受可用高度约束，占满屏幕高度时疏密自然不拉散。
-        let ideal_radius = (base_font * 5.8).clamp(96.0, 260.0);
-        let max_radius = (usable_h * 0.44).max(74.0);
-        let radius_y = ideal_radius.min(max_radius);
+
+        // 纵向滚动带半径随行数与字号自然延展，大窗撑开 9~11 行节奏感，小窗收紧至 5~7 行不拥挤。
+        let min_extent = (base_font * 0.88 / outer_ratio).max(base_font * 1.28 / center_ratio);
+        let ideal_extent = (base_font * half_f * 2.85).max(min_extent);
+        let extent = ideal_extent.min(max_extent);
+        let radius_y = (extent / sin_edge).max(60.0);
         let max_display_units = (max_text_width / (base_font * 0.67)).clamp(12.0, 22.0);
         Self {
             width,
@@ -67,6 +113,8 @@ impl FisheyeMetrics {
             max_text_width,
             center_y,
             radius_y,
+            visible_half_rows,
+            visible_distance,
             base_font,
             min_font,
             sub_font,
@@ -89,51 +137,81 @@ pub struct RowTransform {
     pub visible: bool,
 }
 
-/// 使用默认圆柱半径计算距离视觉中心 `distance` 行的鱼眼变换。
+/// 使用默认 5 行圆柱半径计算距离视觉中心 `distance` 行的鱼眼变换。
 #[cfg(test)]
 pub fn row_transform(distance: f32, is_active: bool, pop_scale: f32) -> RowTransform {
-    row_transform_with_radius(distance, is_active, pop_scale, CYLINDER_RADIUS_Y)
+    row_transform_with_params(
+        distance,
+        is_active,
+        pop_scale,
+        CYLINDER_RADIUS_Y,
+        MIN_VISIBLE_HALF_ROWS,
+        27.5,
+    )
 }
 
-/// 按当前窗口自适应半径计算距离视觉中心 `distance` 行的圆柱鱼眼变换（零额外 GPU pass，单矩阵直绘）。
-pub fn row_transform_with_radius(
+/// 按当前窗口自适应度量计算距离视觉中心 `distance` 行的圆柱鱼眼变换（零额外 GPU pass，单矩阵直绘）。
+pub fn row_transform_for_metrics(
+    distance: f32,
+    is_active: bool,
+    pop_scale: f32,
+    metrics: &FisheyeMetrics,
+) -> RowTransform {
+    row_transform_with_params(
+        distance,
+        is_active,
+        pop_scale,
+        metrics.radius_y,
+        metrics.visible_half_rows,
+        metrics.base_font,
+    )
+}
+
+fn row_transform_with_params(
     distance: f32,
     is_active: bool,
     pop_scale: f32,
     radius_y: f32,
+    visible_half_rows: usize,
+    base_font: f32,
 ) -> RowTransform {
+    let half_f = visible_half_rows.clamp(MIN_VISIBLE_HALF_ROWS, MAX_VISIBLE_HALF_ROWS) as f32;
+    let visible_distance = half_f + EDGE_FADE_MARGIN;
     let dist = distance.abs();
-    if !distance.is_finite() || dist >= VISIBLE_DISTANCE {
+    if !distance.is_finite() || dist >= visible_distance {
         return RowTransform {
             dx: 0.0,
             dy: 0.0,
-            scale_x: 0.6,
-            scale_y: 0.6,
+            scale_x: 0.56,
+            scale_y: 0.56,
             tilt_rad: 0.0,
             opacity: 0.0,
             visible: false,
         };
     }
 
-    let theta = (distance * CYLINDER_ANGLE_STEP).clamp(-1.35, 1.35);
+    // 按当前动态单侧行数归一化距离 u，保证 5~11 行窗口两端均平滑过渡、绝不堆积重叠。
+    let u = dist / half_f;
+    let theta = (distance / half_f * MAX_EDGE_ARC).clamp(-1.32, 1.32);
     let cos_t = theta.cos();
     let dy = radius_y.max(40.0) * theta.sin();
 
-    // 凸面鱼眼弧度：中心行略微向前凸出，上下远行随圆柱弧面微收。
-    let arc_scale = (radius_y / CYLINDER_RADIUS_Y).clamp(0.75, 1.9);
+    // 凸面鱼眼弧度：中心行略向前凸出，上下远行随圆柱弧面微收且绝不越出左侧边距。
+    let arc_amp = (base_font * 0.42).clamp(9.0, 16.0);
     let pop_boost = if is_active {
-        ((pop_scale - 1.0).max(0.0) * 32.0 * arc_scale.min(1.4)).min(7.0)
+        ((pop_scale - 1.0).max(0.0) * arc_amp * 2.4).min(7.0)
     } else {
         0.0
     };
-    let dx = 10.0 * arc_scale * (cos_t - 0.70) + pop_boost;
+    let dx = arc_amp * (cos_t - 0.56) + pop_boost;
 
-    // 随距离递增的柔和透视倾角，中心行严格水平。
-    let tilt_deg = (distance.signum() * dist.powf(1.12) * 5.6).clamp(-MAX_TILT_DEG, MAX_TILT_DEG);
+    // 随归一化距离递增的柔和透视倾角，中心行严格水平。
+    let tilt_deg =
+        (distance.signum() * u.powf(1.12) * MAX_TILT_DEG).clamp(-MAX_TILT_DEG, MAX_TILT_DEG);
     let tilt_rad = tilt_deg.to_radians();
 
-    // 当前行由弹性缩放主导；邻近行随距离平缓缩小并伴随轻微圆柱纵向透视压缩。
-    let base_scale = (1.0 / (1.0 + 0.16 * dist.powf(1.15))).clamp(0.62, 1.0);
+    // 当前行由弹性缩放主导；邻近行随距离平滑缩小并伴随轻微圆柱纵向透视压缩。
+    let base_scale = (1.0 / (1.0 + 0.62 * u.powf(1.10))).clamp(0.56, 1.0);
     let active_weight = (1.0 - dist).clamp(0.0, 1.0);
     let pop_factor = if is_active {
         pop_scale.clamp(0.85, 1.25)
@@ -143,9 +221,9 @@ pub fn row_transform_with_radius(
     let scale_x = base_scale * pop_factor;
     let scale_y = scale_x * (0.86 + 0.14 * cos_t);
 
-    // 中心行完全清晰，上下行指数淡出并在视口边缘平滑归零。
-    let base_alpha = (-0.54 * dist * dist.max(0.0001).powf(0.25)).exp();
-    let edge = ((VISIBLE_DISTANCE - dist) / 0.75).clamp(0.0, 1.0);
+    // 中心行完全清晰，上下行沿滚动带柔和淡出并在视口外缘平滑归零。
+    let base_alpha = (-1.65 * u.powf(1.22)).exp();
+    let edge = ((visible_distance - dist) / 0.85).clamp(0.0, 1.0);
     let smooth_edge = edge * edge * (3.0 - 2.0 * edge);
     let opacity = if dist < 0.001 {
         1.0
