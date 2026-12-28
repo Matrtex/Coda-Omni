@@ -1,5 +1,6 @@
 // 控制安装、旧版迁移和按清单卸载，系统注册始终在文件事务的最后一步提交。
 use crate::{
+    health::{allows_relocation, diagnose, inspect, location_prompt, resolve_target, InstallHealth},
     manifest::{hash, version, Manifest},
     paths::{local, same, APP, MANIFEST, UNINSTALL},
     payload::{Payload, Progress},
@@ -7,7 +8,7 @@ use crate::{
     shell::{self, Apartment, Exclusive, Links},
     transaction::{self, is_locked, wait_for_exit_until, Batch, LOCK_WAIT},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::{
     collections::{BTreeMap, HashMap},
     env, fs,
@@ -17,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Files = BTreeMap<String, String>;
+pub(crate) type Files = BTreeMap<String, String>;
 
 #[derive(Clone)]
 pub struct Request {
@@ -28,19 +29,33 @@ pub struct Request {
     pub links: Links,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SwapMode {
+    Strict,
+    Legacy,
+    Repair,
+}
+
+pub(crate) struct StagedInstall {
+    pub health: InstallHealth,
+    pub version: String,
+    pub size: u64,
+    pub digest: String,
+    pub stub: String,
+}
+
 pub(crate) fn owned(batch: &mut Batch, entry: &Entry) -> Result<Files> {
     let dir = &entry.path;
     let (manifest, stub) = entry
-        .digests
-        .as_ref()
-        .context("旧版没有可信文件清单，请先使用 Full 版升级后再卸载。")?;
+        .verified_digests()
+        .context("旧版或残缺记录没有可信文件清单，请先使用 Full 版修复/升级后再卸载。")?;
     let file = batch.dirs.required(&dir.join(MANIFEST))?;
     let (old, actual) = Manifest::installed(file, manifest, stub)?;
     ensure!(old.version == entry.version, "原安装版本与卸载项不一致。");
     let mut files = old.files;
     // 交换前仍需用磁盘原文摘要复核，不能用还原后的登记摘要替代。
     files.insert(MANIFEST.into(), actual);
-    files.insert(UNINSTALL.into(), stub.clone());
+    files.insert(UNINSTALL.into(), stub.to_owned());
     Ok(files)
 }
 
@@ -68,7 +83,11 @@ fn preserve_unrecognized_legacy_files() {
     assert!(!legacy_setup(UNINSTALL, &"0".repeat(64)));
 }
 
-fn existing_waiting(batch: &mut Batch, path: &Path, until: Instant) -> Result<Option<fs::File>> {
+pub(crate) fn existing_waiting(
+    batch: &mut Batch,
+    path: &Path,
+    until: Instant,
+) -> Result<Option<fs::File>> {
     loop {
         match batch.dirs.existing(path) {
             Ok(file) => return Ok(file),
@@ -97,7 +116,11 @@ pub(crate) fn swap(
         dir,
         old,
         new,
-        legacy,
+        if legacy {
+            SwapMode::Legacy
+        } else {
+            SwapMode::Strict
+        },
         None,
         false,
         Instant::now() + LOCK_WAIT,
@@ -109,7 +132,7 @@ pub(crate) fn swap_with(
     dir: &Path,
     old: &Files,
     new: Option<(&Path, &Files)>,
-    legacy: bool,
+    mode: SwapMode,
     self_exe: Option<&Path>,
     interactive: bool,
     until: Instant,
@@ -143,43 +166,62 @@ pub(crate) fn swap_with(
         let next = new_ci.get(&key).copied();
         if let Some(current) = existing_waiting(batch, &path, until)? {
             let actual = hash(&current)?;
-            if legacy {
-                ensure!(
-                    !name.eq_ignore_ascii_case(MANIFEST),
-                    "旧版目录中存在未登记的清单"
-                );
-            } else if prev.map(|(_, digest)| digest.as_str()) != Some(actual.as_str()) {
-                ensure!(
-                    next.is_none(),
-                    "无法覆盖来源不明或已修改的文件：{}",
-                    path.display()
-                );
-                continue;
-            }
+            let matched_prev = prev.map(|(_, digest)| digest.as_str()) == Some(actual.as_str());
+            let preserve = match mode {
+                SwapMode::Legacy => {
+                    ensure!(
+                        !name.eq_ignore_ascii_case(MANIFEST),
+                        "旧版目录中存在未登记的清单"
+                    );
+                    !legacy_setup(name, &actual)
+                }
+                SwapMode::Strict => {
+                    if !matched_prev {
+                        ensure!(
+                            next.is_none(),
+                            "无法覆盖来源不明或已修改的文件：{}",
+                            path.display()
+                        );
+                        continue;
+                    }
+                    false
+                }
+                SwapMode::Repair => {
+                    if next.is_none() {
+                        // 修复模式绝不删除任何未登记或已被用户修改的文件。
+                        if !matched_prev {
+                            continue;
+                        }
+                        false
+                    } else {
+                        !matched_prev
+                    }
+                }
+            };
             if next
                 .is_some_and(|(next_name, next_digest)| next_name == name && next_digest == &actual)
             {
                 continue;
             }
-            changed.push((name, actual, next.is_none()));
+            changed.push((name, actual, next.is_none(), preserve));
         }
     }
     // 仅修复快捷方式、清单或卸载器时，不要求已校验且无需替换的播放器和桥退出。
-    let replacing = changed.iter().any(|(name, _, _)| {
+    let replacing = changed.iter().any(|(name, _, _, _)| {
         name.eq_ignore_ascii_case(APP) || name.eq_ignore_ascii_case("coda-bridge.exe")
     });
     let mut app_guard = None;
     if replacing {
         let expected = old
             .get(APP)
-            .filter(|_| interactive && !legacy)
+            .filter(|_| interactive && mode != SwapMode::Legacy)
             .map(String::as_str);
         app_guard = transaction::reserve(&dir.join(APP), until, true, expected)?;
         wait_for_exit_until(&dir.join("coda-bridge.exe"), until)?;
     }
     // 在移走任何文件前先统一等待全部待替换或待删除文件解除占用，
     // 避免先移走主程序后再因旧 DLL 等文件仍被占用而中断回滚。
-    for (name, _, _) in &changed {
+    for (name, _, _, _) in &changed {
         let path = dir.join(name);
         if name.eq_ignore_ascii_case(APP) || self_exe.is_some_and(|exe| same(&path, exe)) {
             continue;
@@ -189,21 +231,23 @@ pub(crate) fn swap_with(
     if !changed.is_empty() {
         let backup = batch.workspace(
             dir,
-            if legacy {
-                ".coda-legacy-"
-            } else {
-                ".coda-undo-"
+            match mode {
+                SwapMode::Legacy => ".coda-legacy-",
+                SwapMode::Repair if changed.iter().any(|(_, _, _, preserve)| *preserve) => {
+                    ".coda-repair-"
+                }
+                SwapMode::Strict | SwapMode::Repair => ".coda-undo-",
             },
         )?;
-        for (name, expected, removed) in changed {
+        for (name, expected, removed, preserve) in changed {
             let path = dir.join(name);
-            let saved = if legacy && name == UNINSTALL {
+            let saved = if mode != SwapMode::Strict && name == UNINSTALL {
                 backup.join("Uninstall.exe.bak")
             } else {
                 backup.join(name)
             };
             // 无法确定归属的旧文件保留备份，已知安装包也要等事务成功后才移除。
-            batch.backup(&path, &saved, legacy && !legacy_setup(name, &expected))?;
+            batch.backup(&path, &saved, preserve)?;
             if name.eq_ignore_ascii_case(APP) {
                 drop(app_guard.take());
             }
@@ -236,43 +280,52 @@ pub(crate) fn swap_with(
     Ok(())
 }
 
-fn install(
+pub(crate) fn install_files(
     batch: &mut Batch,
     package: &Path,
     request: &Request,
     current: Option<&Entry>,
     progress: Progress,
-) -> Result<()> {
+) -> Result<StagedInstall> {
     let dir = &request.target;
     let mut payload = Payload::open(package)?;
-    if current.is_none() && batch.dirs.pin(dir, false)? {
-        ensure!(
-            fs::read_dir(dir)?.next().is_none(),
-            "首次安装请选择空目录或新建目录。"
-        );
+    let deadline = Instant::now() + LOCK_WAIT;
+    let inspection = inspect(batch, current, Some(deadline))?;
+    if let InstallHealth::RelocateRequired(issue) = inspection.health {
+        if current.is_some_and(|e| !e.path.as_os_str().is_empty() && same(&e.path, dir)) {
+            bail!("{}", location_prompt(issue));
+        }
     }
-    let stage = payload.extract(
-        batch,
-        dir,
-        current.map(|entry| entry.path.as_path()),
-        progress,
-    )?;
-    let legacy = current.is_some_and(|entry| entry.digests.is_none());
-    let old = match current {
-        Some(entry) => {
-            ensure!(
-                version(&entry.version)? <= version(&stage.manifest.version)?,
-                "已安装的版本较新，已取消降级。"
-            );
-            if legacy {
-                batch.dirs.required(&dir.join(APP))?;
-                batch.dirs.required(&dir.join(UNINSTALL))?;
-                Files::new()
-            } else {
-                owned(batch, entry)?
+    let fresh_like = allows_relocation(inspection.health);
+    if fresh_like && batch.dirs.pin(dir, false)? {
+        let prompt = if inspection.health == InstallHealth::Fresh {
+            "首次安装请选择空目录或新建目录。"
+        } else {
+            "目标目录包含非本产品文件，请选择空目录或新建目录。"
+        };
+        ensure!(fs::read_dir(dir)?.next().is_none(), "{prompt}");
+    }
+    let base = (inspection.health == InstallHealth::Healthy)
+        .then(|| current.map(|entry| entry.path.as_path()))
+        .flatten();
+    let stage = payload.extract(batch, dir, base, progress)?;
+    if let Some(entry) = current {
+        if !fresh_like {
+            if let Ok(old_ver) = version(&entry.version) {
+                ensure!(
+                    old_ver <= version(&stage.manifest.version)?,
+                    "已安装的版本较新，已取消降级。"
+                );
             }
         }
-        None => Files::new(),
+    }
+    let (mode, old) = match inspection.health {
+        InstallHealth::Fresh
+        | InstallHealth::StaleRegistration
+        | InstallHealth::RelocateRequired(_) => (SwapMode::Strict, Files::new()),
+        InstallHealth::Legacy => (SwapMode::Legacy, Files::new()),
+        InstallHealth::Healthy => (SwapMode::Strict, inspection.owned),
+        InstallHealth::NeedsRepair(_) => (SwapMode::Repair, inspection.owned),
     };
     let stub = payload.stub(batch, &stage.path)?;
     let size = stage.size
@@ -286,10 +339,9 @@ fn install(
     files.insert(UNINSTALL.into(), stub.clone());
     files.insert(MANIFEST.into(), digest.clone());
     let self_exe = env::current_exe().ok();
-    let deadline = Instant::now() + LOCK_WAIT;
     progress(78, "正在检查占用。请勿重开播放器，必要时从托盘退出。");
     // 应用内更新在拉起静默安装器后自行退出。即便只换卸载器，也要等旧实例完成存盘再重启。
-    if !request.interactive && request.restart && current.is_some() {
+    if !request.interactive && request.restart && !fresh_like {
         wait_for_exit_until(&dir.join(APP), deadline)?;
         wait_for_exit_until(&dir.join("coda-bridge.exe"), deadline)?;
     }
@@ -298,14 +350,42 @@ fn install(
         dir,
         &old,
         Some((&stage.path, &files)),
-        legacy,
+        mode,
         self_exe.as_deref(),
         request.interactive,
         deadline,
     )?;
+    Ok(StagedInstall {
+        health: inspection.health,
+        version: stage.manifest.version,
+        size,
+        digest,
+        stub,
+    })
+}
+
+fn install(
+    batch: &mut Batch,
+    package: &Path,
+    request: &Request,
+    current: Option<&Entry>,
+    progress: Progress,
+) -> Result<()> {
+    let dir = &request.target;
+    let staged = install_files(batch, package, request, current, progress)?;
     progress(94, "正在设置快捷方式和卸载信息…");
+    if let Some(entry) = current {
+        if matches!(
+            staged.health,
+            InstallHealth::StaleRegistration | InstallHealth::RelocateRequired(_)
+        ) && !entry.path.as_os_str().is_empty()
+            && !same(&entry.path, dir)
+        {
+            shell::update(batch, &entry.path, None)?;
+        }
+    }
     shell::update(batch, dir, Some(request.links))?;
-    registration::register(dir, &stage.manifest.version, size, &digest, &stub)
+    registration::register(dir, &staged.version, staged.size, &staged.digest, &staged.stub)
 }
 
 fn uninstall(
@@ -325,7 +405,7 @@ fn uninstall(
         dir,
         &files,
         None,
-        false,
+        SwapMode::Strict,
         self_exe.as_deref(),
         request.interactive,
         deadline,
@@ -339,18 +419,30 @@ fn uninstall(
 pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
     let _exclusive = Exclusive::acquire()?;
     let _com = Apartment::init()?;
-    request.target = local(&request.target)?;
-    let current = registration::installed()?;
-    if let Some(entry) = &current {
+    let current = if request.uninstall {
+        registration::installed_strict()?
+    } else {
+        registration::installed_for_install()?
+    };
+    let health = diagnose(current.as_ref())?;
+    request.target = if request.uninstall {
+        let entry = current.as_ref().context("没有找到当前用户的安装记录。")?;
         ensure!(
-            same(&entry.path, &request.target),
+            same(&entry.path, &local(&request.target)?),
             "已安装在 {}，请使用原安装位置。",
             entry.path.display()
         );
-        request.target.clone_from(&entry.path);
-    }
+        entry.path.clone()
+    } else {
+        resolve_target(
+            Some(request.target),
+            current.as_ref(),
+            health,
+            shell::default_dir,
+        )?
+    };
     let dir = &request.target;
-    transaction::run(|batch| {
+    let warnings = transaction::run_with_warnings(|batch| {
         if request.uninstall {
             let entry = current.as_ref().context("没有找到当前用户的安装记录。")?;
             uninstall(batch, &request, entry, progress)
@@ -364,11 +456,14 @@ pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
             )
         }
     })?;
+    for warning in &warnings {
+        eprintln!("{}: {warning}", crate::PRODUCT);
+    }
     if request.restart && !request.uninstall {
         let app = dir.join(APP);
         {
             let mut batch = Batch::default();
-            let entry = registration::installed()?.context("找不到新版本的安装记录")?;
+            let entry = registration::installed_strict()?.context("找不到新版本的安装记录")?;
             let files = owned(&mut batch, &entry)?;
             let handle = batch.dirs.required(&app)?;
             ensure!(hash(&handle)? == files[APP], "主程序校验失败，已取消启动");
@@ -380,6 +475,10 @@ pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
                 .context("安装已完成，但无法启动应用")?;
         }
     }
-    progress(100, "操作已完成。");
+    if warnings.is_empty() {
+        progress(100, "操作已完成。");
+    } else {
+        progress(100, "操作已完成（部分临时文件将在后续自动清理）。");
+    }
     Ok(())
 }

@@ -34,8 +34,19 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 验证 Windows 原生引擎、离线安装和增量重建
-        run: python tools/build_windows.py --test --out-dir "$env:RUNNER_TEMP/coda-full"
+      - name: 验证 Windows 原生引擎与离线完整安装包
+        shell: pwsh
+        run: |
+          python tools/build_windows.py --test --out-dir "$env:RUNNER_TEMP/coda-full"
+          if (Get-ChildItem "$env:RUNNER_TEMP/coda-full" -Filter '*.codadelta' -ErrorAction SilentlyContinue) {
+            throw '不应生成 .codadelta 增量产物'
+          }
+          if (!(Get-Item "$env:RUNNER_TEMP/coda-full/*-Windows-x64-Full-Setup.exe" -ErrorAction SilentlyContinue)) {
+            throw '缺少 Windows Full-Setup.exe'
+          }
+          if (!(Get-Item "$env:RUNNER_TEMP/coda-full/*-Windows-x64-manifest.json" -ErrorAction SilentlyContinue)) {
+            throw '缺少 Windows manifest.json'
+          }
 
       - name: 在临时 Windows 运行器验证安装、覆盖升级和卸载
         if: runner.environment == 'github-hosted'

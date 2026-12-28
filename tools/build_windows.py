@@ -1,4 +1,4 @@
-"""构建 Windows x64 离线完整版、可校验的文件清单和可选的增量更新数据。"""
+"""构建 Windows x64 离线完整版与可校验的文件清单。"""
 
 from __future__ import annotations
 
@@ -70,9 +70,8 @@ def hashes(folder: Path) -> dict[str, str]:
     }
 
 
-def make_payload(folder: Path, archive: Path, files: dict[str, str], previous: dict[str, str]) -> None:
-    selected = [name for name, value in files.items() if previous.get(name) != value]
-    selected.sort(key=lambda name: (Path(name).suffix, Path(name).name, name))
+def make_payload(folder: Path, archive: Path, files: dict[str, str]) -> None:
+    selected = sorted(files, key=lambda name: (Path(name).suffix, Path(name).name, name))
     with tarfile.open(archive, 'w:xz', format=tarfile.GNU_FORMAT, preset=6) as tar:
         for name in [MANIFEST, *selected]:
             path = folder / name
@@ -92,24 +91,21 @@ def assemble(stub: Path, payload: Path, output: Path) -> None:
         dest.write(MAGIC)
 
 
-def verify(exe: Path, target: Path, expected: dict[str, str], base: Path | None = None) -> None:
+def verify(exe: Path, target: Path, expected: dict[str, str]) -> None:
     target.mkdir()
-    cmd = [str(exe), f'/VERIFY={target}']
-    if base:
-        cmd.append(f'/BASE={base}')
-    subprocess.run(cmd, check=True, timeout=180)
+    subprocess.run([str(exe), f'/VERIFY={target}'], check=True, timeout=180)
     if hashes(target) != expected:
         raise ValueError('安装器校验输出与输入包不一致')
 
 
 def package(
-    folder: Path, stub: Path, out: Path, version: str, previous: Path | None = None, *, native_lab: bool = False,
+    folder: Path, stub: Path, out: Path, version: str, *, native_lab: bool = False,
 ) -> list[Path]:
     # 卸载器由安装时单独生成，禁止把已安装目录当作打包源并改写其清单。
     if any(path.name.lower() == 'uninstall.exe' for path in folder.iterdir()):
         raise ValueError('打包源包含保留路径 Uninstall.exe，请使用干净的构建目录')
     out.mkdir(exist_ok=True, parents=True)
-    product, exe = ('CodaNativeLab', 'CodaNativeLab.exe') if native_lab else ('Coda-Omni', 'CodaOmni.exe')
+    product = 'CodaNativeLab' if native_lab else 'Coda-Omni'
     prefix = f'{product}-{version}-Windows-x64'
     full = out / f'{prefix}-Full-Setup.exe'
     manifest = out / f'{prefix}-manifest.json'
@@ -120,27 +116,12 @@ def package(
     with tempfile.TemporaryDirectory(prefix='coda-offline-') as work:
         temp = Path(work)
         payload = temp / 'payload.tar.xz'
-        make_payload(folder, payload, files, {})
+        make_payload(folder, payload, files)
         assemble(stub, payload, full)
         unpacked = temp / '完整安装验证'
         verify(full, unpacked, files)
         if digest(unpacked / MANIFEST) != digest(manifest):
             raise ValueError('安装清单不一致')
-        # 以真实安装器验证缺少未变化文件时的重建路径，无需访问用户安装目录。
-        test_base = dict(files)
-        test_base.pop(exe)
-        make_payload(folder, payload, files, test_base)
-        test_patch = temp / 'test-update.exe'
-        assemble(stub, payload, test_patch)
-        verify(test_patch, temp / '增量验证', files, unpacked)
-        if previous and previous.is_file():
-            old = json.loads(previous.read_bytes())
-            if old['version'] != version and isinstance(old.get('files'), dict):
-                make_payload(folder, payload, files, old['files'])
-                if payload.stat().st_size + stub.stat().st_size + 48 < full.stat().st_size:
-                    patch = out / f'{prefix}-from-{digest(previous)}.codadelta'
-                    assemble(stub, payload, patch)
-                    outputs.append(patch)
     for output in outputs:
         safe_print(f'{output.name}  {output.stat().st_size / 1_000_000:.2f} MB')
     return outputs
@@ -170,7 +151,7 @@ def bundle_notices(app: Path, crates: tuple[str, ...] = tuple(CRATES)) -> None:
 
 
 def build_windows(
-    out: Path, previous: Path | None = None, run_tests: bool = False, build_env: dict[str, str] | None = None,
+    out: Path, run_tests: bool = False, build_env: dict[str, str] | None = None,
 ) -> list[Path]:
     version = json.loads((ROOT / 'package.json').read_bytes())['version']
     with tempfile.TemporaryDirectory(prefix='coda-win-full-') as work:
@@ -179,13 +160,15 @@ def build_windows(
         env = (os.environ if build_env is None else build_env).copy()
         # 仅为目标平台静态链接 VC 运行库，宿主过程宏须保留动态链接。
         env['CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS'] = '-C target-feature=+crt-static'
+        shared_target = Path(env['CARGO_TARGET_DIR']) if env.get('CARGO_TARGET_DIR') else None
         app.mkdir()
         for location, name in CRATES.items():
             args = ['--target', TARGET, '--locked', '--manifest-path', f'{location}/Cargo.toml']
             if run_tests:
                 subprocess.run(['cargo', 'test', *args, '--', '--test-threads=1'], cwd=ROOT, check=True, env=env)
             subprocess.run(['cargo', 'build', '--release', *args], cwd=ROOT, check=True, env=env)
-            binaries[name] = ROOT / location / 'target' / TARGET / 'release' / name
+            target_root = shared_target if shared_target is not None else ROOT / location / 'target'
+            binaries[name] = target_root / TARGET / 'release' / name
         if run_tests:
             # 用实际发布的子进程测试离线插件、会话隔离、分页和异常退出，不依赖 GPU 或扬声器。
             bridge_env = {**env, 'TEST_LAB_BRIDGE': str(binaries['coda-bridge.exe'])}
@@ -215,14 +198,13 @@ def build_windows(
         for doc in ('LICENSE', 'THIRD_PARTY_LICENSES.md', 'PRIVACY.md'):
             shutil.copyfile(ROOT / doc, app / doc)
         bundle_notices(app)
-        return package(app, stub, out.resolve(), version, previous)
+        return package(app, stub, out.resolve(), version)
 
 
 if __name__ == '__main__':
     configure_stdio()
     parser = argparse.ArgumentParser(description='打包并验证 Windows x64 Full 离线安装程序')
     parser.add_argument('--out-dir', type=Path, required=True)
-    parser.add_argument('--previous-manifest', type=Path)
     parser.add_argument('--test', action='store_true')
     options = parser.parse_args()
-    build_windows(options.out_dir, options.previous_manifest, options.test)
+    build_windows(options.out_dir, options.test)

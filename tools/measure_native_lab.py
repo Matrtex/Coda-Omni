@@ -96,7 +96,7 @@ def measure(client: Path, bridge: Path | None, stub: Path | None) -> dict:
     if stub:
         images['stub'] = stub.read_bytes()
         if images['stub'].endswith(MAGIC):
-            raise ValueError('--stub 需要无载荷向导，不能使用已组装的 Full 或增量包')
+            raise ValueError('--stub 需要无载荷向导，不能使用已组装的 Full 安装包')
     info = {key: inspect_pe(data) for key, data in images.items()}
     blocked = [
         key for key, pe in info.items()
@@ -113,7 +113,7 @@ def measure(client: Path, bridge: Path | None, stub: Path | None) -> dict:
             files[name] = info[key]['sha256']
             manifest = {'version': version, 'files': files}
             (root / MANIFEST).write_bytes(json.dumps(manifest, sort_keys=True).encode())
-            make_payload(root, archive, files, {})
+            make_payload(root, archive, files)
             return archive.stat().st_size
 
         single_size = payload_bytes('client', 'CodaOmni.exe')

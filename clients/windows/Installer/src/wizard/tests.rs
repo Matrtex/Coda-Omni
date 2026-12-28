@@ -15,13 +15,26 @@ impl Drop for HiddenDialog {
     }
 }
 
-fn fixture(uninstall: bool, old: Option<&str>, legacy: bool) -> Wizard {
+use crate::{
+    health::{allows_relocation, InstallHealth, LocationIssue, RepairReason},
+    registration::Digests,
+};
+
+fn fixture(uninstall: bool, old: Option<&str>, health: InstallHealth) -> Wizard {
     let target = PathBuf::from(r"C:\Users\ExampleTester\AppData\Local\Programs").join(PRODUCT);
     let entry = old.map(|version| Entry {
         path: target.clone(),
         version: version.to_owned(),
-        digests: (!legacy).then(Default::default),
+        digests: match health {
+            InstallHealth::Legacy => Digests::Legacy,
+            InstallHealth::NeedsRepair(RepairReason::IncompleteRegistration) => Digests::Incomplete,
+            _ => Digests::Verified {
+                manifest: String::new(),
+                stub: String::new(),
+            },
+        },
     });
+    let fresh_like = allows_relocation(health);
     Wizard::new(
         Request {
             target,
@@ -30,10 +43,11 @@ fn fixture(uninstall: bool, old: Option<&str>, legacy: bool) -> Wizard {
             restart: !uninstall,
             links: shell::Links {
                 menu: true,
-                desktop: old.is_none(),
+                desktop: fresh_like,
             },
         },
         entry.as_ref(),
+        health,
     )
 }
 
@@ -66,14 +80,46 @@ unsafe fn rect(win: HWND, id: i32) -> Result<RECT> {
 
 #[test]
 fn native_dialog_states() -> Result<()> {
-    for (uninstall, old, legacy) in [
-        (false, None, false),
-        (false, Some("0.0.1"), false),
-        (false, Some("0.0.1"), true),
-        (false, Some(env!("SETUP_VERSION")), false),
-        (true, Some("0.0.1"), false),
+    for (uninstall, old, health) in [
+        (false, None, InstallHealth::Fresh),
+        (false, Some("0.1.17"), InstallHealth::StaleRegistration),
+        (false, Some("0.0.1"), InstallHealth::Healthy),
+        (false, Some("0.0.1"), InstallHealth::Legacy),
+        (false, Some(env!("SETUP_VERSION")), InstallHealth::Healthy),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::NeedsRepair(RepairReason::MissingManifest),
+        ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::NeedsRepair(RepairReason::ManifestMismatch),
+        ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::RelocateRequired(LocationIssue::ReparsePoint),
+        ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::RelocateRequired(LocationIssue::NotDirectory),
+        ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::RelocateRequired(LocationIssue::SameNameDirectory),
+        ),
+        (
+            false,
+            Some("0.1.17"),
+            InstallHealth::RelocateRequired(LocationIssue::PermissionDenied),
+        ),
+        (true, Some("0.0.1"), InstallHealth::Healthy),
     ] {
-        let wizard = fixture(uninstall, old, legacy);
+        let wizard = fixture(uninstall, old, health);
+        let editable = !uninstall && allows_relocation(health);
         unsafe {
             let window = create(&wizard)?;
             let win = window.0;
@@ -83,25 +129,28 @@ fn native_dialog_states() -> Result<()> {
                 SendMessageW(win, DM_GETDEFID, None, None).0 as i32 & 0xffff,
                 default
             );
-            assert_eq!(shown(win, BROWSE), old.is_none());
-            assert_eq!(shown(win, REMOVE), !uninstall && !legacy && old.is_some());
+            assert_eq!(shown(win, BROWSE), editable);
+            assert_eq!(
+                shown(win, REMOVE),
+                !uninstall && health == InstallHealth::Healthy
+            );
             assert_eq!(shown(win, STATUS), uninstall);
             assert_eq!(shown(win, START), !uninstall);
             assert!(!shown(win, PROGRESS));
             let location = GetDlgItem(Some(win), LOCATION)?;
             let style = GetWindowLongW(location, GWL_STYLE);
-            assert_eq!(style & ES_READONLY != 0, old.is_some());
+            assert_eq!(style & ES_READONLY != 0, !editable);
             assert_eq!(IsDlgButtonChecked(win, MENU), BST_CHECKED.0);
             assert_eq!(
                 IsDlgButtonChecked(win, DESKTOP) == BST_CHECKED.0,
-                old.is_none()
+                allows_relocation(health)
             );
             assert_eq!(IsDlgButtonChecked(win, START) == BST_CHECKED.0, !uninstall);
             assert!(rect(win, LOGO)?.right < rect(win, HEADING)?.left);
             assert!(rect(win, HEADING)?.bottom <= rect(win, SUBTITLE)?.top);
             let path = rect(win, LOCATION)?;
             let browse = rect(win, BROWSE)?;
-            if old.is_none() {
+            if editable {
                 assert_eq!(
                     GetNextDlgTabItem(win, Some(location), false)?,
                     GetDlgItem(Some(win), BROWSE)?
@@ -137,7 +186,7 @@ fn native_dialog_states() -> Result<()> {
 
 #[test]
 fn location_field_round_trips_default_path() -> Result<()> {
-    let wizard = fixture(false, None, false);
+    let wizard = fixture(false, None, InstallHealth::Fresh);
     unsafe {
         let window = create(&wizard)?;
         let win = window.0;
