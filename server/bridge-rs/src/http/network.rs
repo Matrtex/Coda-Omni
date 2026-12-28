@@ -353,6 +353,7 @@ impl NetworkProxyManager {
                 .unwrap_or(None);
                 let _ = self.apply_detected_system_proxy(fresh.clone());
                 if fresh == used_proxy { return Err(err.to_string()); }
+                self.preflight_proxy_target_dns(false, raw_url).await?;
                 send_once(self.client_for_url(raw_url)).await.map_err(|e| e.to_string())
             }
             Err(err) => Err(err.to_string()),

@@ -141,7 +141,9 @@ pub fn build_loopback_direct_client(
         .map_err(|e| format!("初始化本机回环 HTTP 客户端失败: {e}"))
 }
 
-/// 代理路径 DNS 预检（可注入解析器便于单测）：解析出任意私网/回环/受限 IP 立即 fail-closed 拒绝。
+/// 代理路径 DNS 预检（可注入解析器便于单测）。
+/// 策略边界：本地 DNS 成功返回时，空解析结果或任一私网/回环/保留 IP 一律 fail-closed 拒绝；
+/// 仅在代理模式且本地 DNS 不可达或超时（如国内直连 DNS 无法解析海外域名）时交由上游代理处理，不宣称全场景 DNS fail-closed。
 pub async fn preflight_proxy_dns_with<F, Fut>(raw_url: &str, lookup: F) -> Result<(), String>
 where
     F: FnOnce(String, u16) -> Fut,
@@ -157,6 +159,9 @@ where
     let host = domain.trim_end_matches('.').to_string();
     let port = parsed.port_or_known_default().unwrap_or(80);
     if let Ok(Ok(addrs)) = tokio::time::timeout(Duration::from_secs(2), lookup(host, port)).await {
+        if addrs.is_empty() {
+            return Err("目标域名 DNS 解析结果为空，已拒绝通过代理转发（SSRF 防护）".to_string());
+        }
         crate::runtime::cookie_jar::filter_safe_resolved_addrs(addrs)
             .map_err(|_| "目标域名解析到内网或受限地址（SSRF 防护）".to_string())?;
     }

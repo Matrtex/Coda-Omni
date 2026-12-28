@@ -54,6 +54,14 @@ class CatalogAlignmentTest {
                             output.write("HTTP/1.1 302 Found\r\nLocation: /redir-loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                             return@use
                         }
+                        "/redir-mapped" -> {
+                            output.write("HTTP/1.1 302 Found\r\nLocation: https://[::ffff:192.168.1.1]/evil.codaplugin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            return@use
+                        }
+                        "/redir-mapped-hex" -> {
+                            output.write("HTTP/1.1 302 Found\r\nLocation: https://[::ffff:7f00:1]/evil.codaplugin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            return@use
+                        }
                     }
                     output.write("HTTP/1.1 200 OK\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                     output.write(bytes)
@@ -212,8 +220,21 @@ class CatalogAlignmentTest {
             if (old == null) System.clearProperty(key) else System.setProperty(key, old)
         }
 
-        // 4. 30x 重定向跳往私网、file://、含凭据地址或超限循环时，目录拉取与包下载均必须 fail-closed 阻断。
-        for (path in listOf("/redir-private", "/redir-file", "/redir-userinfo", "/redir-loop")) {
+        // 4. 点分与十六进制 IPv4-mapped IPv6（含 30x 跳转）均必须 fail-closed 拦截。
+        for (mapped in listOf(
+            "https://[::ffff:127.0.0.1]/a.codaplugin",
+            "https://[::ffff:192.168.1.1]/a.codaplugin",
+            "https://[::ffff:7f00:1]/a.codaplugin",
+            "https://[::ffff:c0a8:101]/a.codaplugin",
+            "https://[::ffff:10.0.0.1]/a.codaplugin",
+            "https://[::ffff:169.254.169.254]/latest",
+        )) {
+            assertFalse("应拦截 mapped IPv6: $mapped", CommunityPluginDiscovery.isSafeCatalogUrl(mapped, allowLoopback = true))
+        }
+        assertTrue(CommunityPluginDiscovery.isSafeCatalogUrl("https://cdn.jsdelivr.net/gh/demo/pack@main/dist/catalog.json", allowLoopback = false))
+
+        // 5. 30x 重定向跳往私网、mapped IPv6、file://、含凭据地址或超限循环时，目录拉取与包下载均必须 fail-closed 阻断。
+        for (path in listOf("/redir-private", "/redir-mapped", "/redir-mapped-hex", "/redir-file", "/redir-userinfo", "/redir-loop")) {
             val catErr = runCatching { PluginZipInstaller.fetchHubCatalog(storage, "$base$path") }.exceptionOrNull()
             assertNotNull("fetchHubCatalog 应阻断 $path", catErr)
             val dlErr = runCatching { PluginZipInstaller.installFromUrl(storage, "$base$path", duoSha) }.exceptionOrNull()

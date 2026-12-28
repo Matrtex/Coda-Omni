@@ -253,7 +253,7 @@ async fn system_proxy_auto_refreshes_when_proxy_toggles_mid_session() {
         let _ = socket.write_all(resp.as_bytes()).await;
     });
 
-    // 3. 中途切换系统代理（不打开代理设置页），get_with_proxy_retry 遇到死代理连接失败后应立即刷新并重试成功。
+    // 3. 中途切换系统代理（不打开代理设置页），get_with_proxy_retry 遇到死代理连接失败后应立即刷新、执行预检并重试成功。
     std::env::set_var("HTTPS_PROXY", format!("http://127.0.0.1:{live_port}"));
     let res = mgr
         .get_with_proxy_retry(
@@ -265,6 +265,14 @@ async fn system_proxy_auto_refreshes_when_proxy_toggles_mid_session() {
         .expect("系统代理切换后应自动刷新缓存并重试成功");
     assert_eq!(res.status().as_u16(), 200);
     assert_eq!(res.text().await.unwrap(), "ok");
+    assert!(mgr.will_use_proxy(false, "https://cdn.jsdelivr.net/gh/demo/pack@main/dist/catalog.json"));
+
+    // 4. 代理刷新重试路径对非法本地/私网目标同样执行安全预检并拒绝。
+    let blocked_retry = mgr
+        .get_with_proxy_retry("http://192.168.1.9/secret", &[], Duration::from_secs(2))
+        .await
+        .unwrap_err();
+    assert!(blocked_retry.contains("SSRF"));
 
     let _ = proxy_task.await;
     match prev_https {
@@ -398,7 +406,14 @@ module.exports.activate = function (coda) {
     );
     assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "私网请求绝不可触达上游代理");
 
-    // 3. 代理路径 DNS 预检：公网域名若解析到私网/回环/IPv4-mapped IPv6，必须 fail-closed 拒绝；公网 IP 放行。
+    // 3. 代理路径 DNS 预检：公网域名若解析为空或解析到私网/回环/IPv4-mapped IPv6，必须 fail-closed 拒绝；公网 IP 放行。
+    let empty_err = preflight_proxy_dns_with("https://empty.example.test/api", |_, _| async {
+        Ok(Vec::new())
+    })
+    .await
+    .unwrap_err();
+    assert!(empty_err.contains("SSRF"), "空解析结果必须 fail-closed: {empty_err}");
+
     for bad_addr in ["192.168.1.10:80", "127.0.0.1:443", "[::ffff:10.0.0.1]:443"] {
         let addr: std::net::SocketAddr = bad_addr.parse().unwrap();
         let err = preflight_proxy_dns_with("https://rebind.example.test/api", move |_, _| async move {
@@ -465,6 +480,29 @@ module.exports.activate = function (coda) {{
     assert_eq!(lb_res["items"][0]["title"], "loop-pong");
     assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "受控回环直连绝不可触达上游代理");
     let _ = local_task.await;
+
+    // 5. 受控 loopback 直连客户端遇到 30x 跳转至内网/元数据地址时，仍由 safe_external_redirect_policy 阻断。
+    let redir_lb = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redir_port = redir_lb.local_addr().unwrap().port();
+    let redir_task = tokio::spawn(async move {
+        let (mut sock, _) = redir_lb.accept().await.unwrap();
+        let mut buf = [0u8; 512];
+        let _ = sock.read(&mut buf).await;
+        let _ = sock
+            .write_all(b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+    });
+    let lb_client = state.network.controlled_loopback_client(true).unwrap();
+    let redir_err = lb_client
+        .get(format!("http://127.0.0.1:{redir_port}/jump"))
+        .send()
+        .await
+        .unwrap_err();
+    assert!(
+        redir_err.to_string().contains("SSRF") || redir_err.is_redirect(),
+        "受控回环客户端必须阻断 30x 私网跳转: {redir_err}"
+    );
+    let _ = redir_task.await;
 
     proxy_task.abort();
     let _ = std::fs::remove_dir_all(&dir);

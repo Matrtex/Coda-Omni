@@ -42,23 +42,52 @@ internal object CommunityPluginDiscovery {
         host == "127.0.0.1" || host == "localhost" || host == "::1" || host.startsWith("127.")
     }.getOrDefault(false)
 
-    /** 校验扩展目录与下载/图标地址：禁止 file://、凭据、私网及公网明文 HTTP（仅本机回环测试显式放行）。 */
+    private fun extractMappedIpv4(host: String): String? {
+        val dotted = Regex("^(?:::ffff:|(?:0+:){5}ffff:)(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})$", RegexOption.IGNORE_CASE)
+            .matchEntire(host)
+        if (dotted != null) return dotted.groupValues[1]
+        val hex = Regex("^(?:::ffff:|(?:0+:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$", RegexOption.IGNORE_CASE)
+            .matchEntire(host) ?: return null
+        val hi = hex.groupValues[1].toInt(16)
+        val lo = hex.groupValues[2].toInt(16)
+        return "${(hi shr 8) and 0xff}.${hi and 0xff}.${(lo shr 8) and 0xff}.${lo and 0xff}"
+    }
+
+    private fun isUnsafeIpv4(ip: String): Boolean {
+        val m = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(ip) ?: return false
+        val a = m.groupValues[1].toInt()
+        val b = m.groupValues[2].toInt()
+        val c = m.groupValues[3].toInt()
+        val d = m.groupValues[4].toInt()
+        if (a > 255 || b > 255 || c > 255 || d > 255) return true
+        return a == 0 || a == 10 || a == 127 ||
+            (a == 100 && b in 64..127) ||
+            (a == 169 && b == 254) ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) ||
+            (a == 198 && (b == 18 || b == 19)) ||
+            a >= 224
+    }
+
+    /** 校验扩展目录与下载/图标地址：禁止 file://、凭据、私网、IPv4-mapped IPv6 及公网明文 HTTP（仅本机回环测试显式放行）。 */
     fun isSafeCatalogUrl(rawUrl: String, allowLoopback: Boolean = false): Boolean = runCatching {
         val uri = URI(rawUrl.trim())
         val scheme = uri.scheme?.lowercase() ?: return false
         if (uri.rawUserInfo != null) return false
         val host = uri.host?.trim('[', ']')?.trimEnd('.')?.lowercase().orEmpty()
         if (host.isEmpty()) return false
+        val mapped = extractMappedIpv4(host)
+        if (mapped != null) {
+            return scheme == "https" && !isUnsafeIpv4(mapped)
+        }
         val loopback = host == "localhost" || host.endsWith(".localhost") || host.startsWith("localhost.") ||
             host == "::1" || host == "0.0.0.0" || host.startsWith("127.")
         if (loopback) {
             return allowLoopback && (scheme == "http" || scheme == "https")
         }
         if (scheme != "https") return false
-        if (host.endsWith(".local") || host.endsWith(".internal") ||
-            host.startsWith("10.") || host.startsWith("169.254.") || host.startsWith("192.168.") ||
-            Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host) ||
-            Regex("^100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.").containsMatchIn(host) ||
+        if (isUnsafeIpv4(host)) return false
+        if (host == "::" || host.endsWith(".local") || host.endsWith(".internal") ||
             Regex("^(fc|fd|fe[89ab])[0-9a-f]{0,2}:", RegexOption.IGNORE_CASE).containsMatchIn(host)
         ) {
             return false
