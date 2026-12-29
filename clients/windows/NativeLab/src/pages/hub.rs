@@ -49,8 +49,8 @@ impl Scene {
             let a = Action::Do(Cmd::ToggleDisabled);
             m.register(hit, a);
             let (_, h, d) = m.effect(crate::interactions::Kind::Row, a, hit);
-            self.p.fill(hit, 16., index::paper(m), 1.);
-            self.p.fill(hit, 16., ink(m), 0.04 * h + 0.04 * d);
+            self.p.fill(hit, index::GROUP_RADIUS, index::paper(m), 1.);
+            index::row_feedback(&self.p, hit, hit, ink(m), 0.04 * h + 0.04 * d);
             let mut x = X + 20.;
             for (url, name) in disabled.iter().take(4) {
                 self.p

@@ -29,7 +29,6 @@ fn cards(y: f32, width: f32) -> [Rect; DesktopLyricsPreset::ALL.len()] {
 impl Scene {
     pub(super) fn settings_lyric_themes(&self, m: &mut Model, top: f32) -> Result<f32> {
         let pair = m.shell.prefs.lyric_pair();
-        let mixed = pair[0] != pair[1];
         let label = if pair[0] == DesktopLyricsPreset::AlbumDynamic {
             "跟随封面".to_owned()
         } else {
@@ -68,16 +67,11 @@ impl Scene {
             let action = Action::Do(Cmd::DesktopColorPreset(preset));
             let (_, hover, press) = m.effect(Kind::Button, action, bounds);
             let face = scaled(bounds, 1. - press * 0.012, 0.);
-            let selected = !mixed && pair[0] == preset;
             let fg = ink(m);
             let ring = index::red(m);
             let p = &self.p;
             p.fill(face, 15., index::paper(m), 1.);
             p.fill(face, 15., fg, hover * 0.04 + press * 0.04);
-            if selected {
-                p.fill(face, 15., ring, 0.045);
-                p.edge(face, 15., ring, 0.58);
-            }
             m.register(bounds, action);
             let album = preset == DesktopLyricsPreset::AlbumDynamic;
             let center = if album {
@@ -85,7 +79,16 @@ impl Scene {
             } else {
                 (face.left + face.right) * 0.5
             };
-            let cy = face.top + if album { ALBUM_HEIGHT * 0.5 } else { 42. };
+            // 窄卡让日月和标题错行，避免左球下方图标压住名称。
+            let narrow = bounds.right - bounds.left < 240.;
+            let cy = face.top
+                + if album {
+                    ALBUM_HEIGHT * 0.5
+                } else if narrow {
+                    36.
+                } else {
+                    42.
+                };
             let radius = if album { 18. } else { 25. };
             if album {
                 let id = m.display_index();
@@ -116,22 +119,23 @@ impl Scene {
                         h * 0.10 + d * 0.08,
                     );
                     if pair[j] == preset {
-                        p.fill(rect(cx - 29., cy - 29., 58., 58.), 29., ring, 1.);
+                        p.fill(rect(cx - 28.5, cy - 28.5, 57., 57.), 28.5, ring, 1.);
                         p.fill(rect(cx - 27., cy - 27., 54., 54.), 27., index::paper(m), 1.);
                     }
                 }
                 orb(p, cx, cy, radius, colors, j == 0)?;
                 if !album && pair[j] == preset {
-                    p.fill(rect(cx + 12., cy + 12., 15., 15.), 7.5, ring, 1.);
-                    crate::glyphs::draw_checkmark(
-                        &p.dc,
-                        rect(cx + 15.5, cy + 16., 8., 7.),
-                        rgba(0xffffff, 1.),
-                    )?;
+                    p.lyric_marker(cx, cy + 38., j == 1, fg)?;
                 }
             }
             let x = face.left + if album { 126. } else { 15. };
-            let y = if album { cy - 11. } else { face.bottom - 32. };
+            let y = if album {
+                cy - 11.
+            } else if narrow {
+                face.bottom - 27.
+            } else {
+                face.bottom - 32.
+            };
             p.text(preset.label(), rect(x, y, 86., 22.), 14., Bold, fg, 0.94)?;
             if album && width >= 500. {
                 p.text(
@@ -143,14 +147,13 @@ impl Scene {
                     0.58,
                 )?;
             }
-            if selected && album {
+            if album && pair[0] == preset {
                 let x = face.right - 24.;
                 let y = y + 11.;
-                p.fill(rect(x - 8., y - 8., 16., 16.), 8., ring, 1.);
                 crate::glyphs::draw_checkmark(
                     &p.dc,
-                    rect(x - 4.5, y - 4., 9., 8.),
-                    rgba(0xffffff, 1.),
+                    rect(x - 6., y - 5.5, 12., 11.),
+                    rgba(ring, 1.),
                 )?;
             }
         }

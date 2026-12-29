@@ -1,7 +1,7 @@
 // 设置页扩展分组：音频缓存（开关、容量上限、实时占用与一键清空）与离线诊断日志导出。
 use super::settings::{
     stacked_card_height, stacked_divider_y, stacked_row_y, visible_in_viewport, CARD_RADIUS, PAD_X,
-    ROW_H, SECTION_GAP, SECTION_HEAD_H,
+    ROW_H, ROW_STEP, SECTION_GAP, SECTION_HEAD_H,
 };
 use super::*;
 use crate::media::audio_cache::{format_cache_bytes, normalize_cap_mb, CACHE_CAPS_MB};
@@ -27,12 +27,8 @@ impl Scene {
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + SECTION_GAP);
         }
-        self.p.fill(
-            rect(X, card_top, w, card_h),
-            CARD_RADIUS,
-            index::paper(m),
-            1.,
-        );
+        let card = rect(X, card_top, w, card_h);
+        self.p.fill(card, CARD_RADIUS, index::paper(m), 1.);
 
         let enabled = m.shell.prefs.audio_cache_enabled;
         let cap_mb = normalize_cap_mb(m.shell.prefs.audio_cache_max_mb);
@@ -43,6 +39,13 @@ impl Scene {
             .map_or((0, 0), crate::media::AudioCache::stats);
 
         self.group_title(m, top, 3, "音频缓存", &format!("{count} TRACKS"))?;
+        self.index_toggle(
+            m,
+            card,
+            rect(X, card_top, w, ROW_STEP),
+            enabled,
+            Cmd::AudioCacheToggle,
+        )?;
         for (i, label) in ["缓存已播音轨", "容量上限", "已用空间"]
             .into_iter()
             .enumerate()
@@ -54,12 +57,6 @@ impl Scene {
             self.p
                 .text(label, rect(ix, y, 115., ROW_H), 15., Text, ink(m), 1.)?;
         }
-        self.index_toggle(
-            m,
-            rect(ix, card_top + 2., iw, 44.),
-            enabled,
-            Cmd::AudioCacheToggle,
-        )?;
         let sw = (iw - 94.).min(328.);
         let opts = std::array::from_fn::<_, 4, _>(|i| {
             let v = CACHE_CAPS_MB[i];

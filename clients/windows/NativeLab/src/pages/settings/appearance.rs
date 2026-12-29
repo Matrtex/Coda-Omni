@@ -10,7 +10,7 @@ impl Scene {
         let y = top + SECTION_HEAD_H;
         let h = stacked_card_height(4);
         if visible_in_viewport(y, y + h, self.h) {
-            self.p.fill(rect(X, y, w, h), 16., index::paper(m), 1.);
+            self.p.fill(rect(X, y, w, h), CARD_RADIUS, index::paper(m), 1.);
             for (i, label) in ["外观主题", "界面缩放", "优先播放音质", "关闭主窗口时"]
                 .iter()
                 .enumerate()
@@ -98,15 +98,19 @@ impl Scene {
         let narrow = w < 510.;
         let h = if narrow { 96. } else { 48. };
         if visible_in_viewport(y, y + h, self.h) {
-            self.p.fill(rect(X, y, w, h), 16., index::paper(m), 1.);
-            self.p
-                .text("显示桌面歌词", rect(x, y, 110., 48.), 15., Text, ink(m), 1.)?;
+            let card = rect(X, y, w, h);
+            self.p.fill(card, CARD_RADIUS, index::paper(m), 1.);
+            // 横向并列时只响应开关所在的半行，保留外侧同心圆角。
+            let row = rect(X, y, if narrow { w } else { 166. + 2. * PAD_X }, ROW_STEP);
             self.index_toggle(
                 m,
-                rect(x, y + 2., if narrow { end - x } else { 166. }, 44.),
+                if narrow { card } else { row },
+                row,
                 m.shell.prefs.desktop,
                 Cmd::Desktop,
             )?;
+            self.p
+                .text("显示桌面歌词", rect(x, y, 110., 48.), 15., Text, ink(m), 1.)?;
             let sy = if narrow {
                 self.draw_card_divider(m, x, end - x, y + 48.);
                 y + 48.

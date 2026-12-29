@@ -4,6 +4,51 @@ use crate::interactions::Kind;
 use crate::poster::color_math::lerp_rgb;
 use std::collections::HashMap;
 
+pub(super) const GROUP_RADIUS: f32 = 16.;
+pub(super) const PAD_X: f32 = 20.;
+const TRACK_RADIUS: f32 = 10.;
+const INSET: f32 = 2.5;
+const TILE_RADIUS: f32 = TRACK_RADIUS - INSET;
+
+// 沿用整组底面的连续曲率，仅把着色限制到当前行。无需为每行再建一层几何遮罩。
+pub(super) fn row_feedback(p: &Paint, group: Rect, row: Rect, color: u32, opacity: f32) {
+    if opacity <= 0. {
+        return;
+    }
+    // 只裁相邻行之间的分界。外沿留给连续圆角抗锯齿，避免非整数 DPI 下剪掉半个像素。
+    let partial = row.top > group.top || row.bottom < group.bottom;
+    if partial {
+        p.clip(Rect {
+            left: group.left - 2.,
+            right: group.right + 2.,
+            top: if row.top > group.top {
+                row.top
+            } else {
+                group.top - 2.
+            },
+            bottom: if row.bottom < group.bottom {
+                row.bottom
+            } else {
+                group.bottom + 2.
+            },
+        });
+    }
+    p.fill(group, GROUP_RADIUS, color, opacity);
+    if partial {
+        p.unclip();
+    }
+}
+
+// 滑块和悬停共用同一个内轮廓，命中区仍覆盖槽的全高。
+fn segment_tile(track: Rect, width: f32, position: f32) -> Rect {
+    rect(
+        track.left + INSET + position * width,
+        track.top + INSET,
+        width,
+        track.bottom - track.top - INSET * 2.,
+    )
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub expanded: bool,
@@ -210,12 +255,19 @@ impl Scene {
             if disabled { 0.52 } else { 1. },
         )
     }
-    pub(crate) fn index_toggle(&self, m: &mut Model, hit: Rect, on: bool, cmd: Cmd) -> Result<()> {
+    pub(crate) fn index_toggle(
+        &self,
+        m: &mut Model,
+        group: Rect,
+        hit: Rect,
+        on: bool,
+        cmd: Cmd,
+    ) -> Result<()> {
         let a = Action::Do(cmd);
         m.register(hit, a);
         let (_, h, d) = m.effect(Kind::Row, a, hit);
-        self.p.fill(hit, 10., ink(m), 0.04 * h + 0.04 * d);
-        let x = hit.right - 37.;
+        row_feedback(&self.p, group, hit, ink(m), 0.04 * h + 0.04 * d);
+        let x = hit.right - PAD_X - 37.;
         let y = (hit.top + hit.bottom) * 0.5;
         let r = rect(x, y - 11., 37., 22.);
         let t = m.shell.index.position(cmd, on as u8 as f32, r, 0.16);
@@ -238,12 +290,17 @@ impl Scene {
         let numeric = matches!(items[0].1, Cmd::AudioCacheCap(_));
         let i = items.iter().position(|v| v.2).unwrap_or(0);
         let pos = m.shell.index.position(items[0].1, i as f32, r, 0.18);
-        let step = (r.right - r.left - 5.) / items.len() as f32;
+        let step = (r.right - r.left - INSET * 2.) / items.len() as f32;
+        let tile = segment_tile(r, step, pos);
         let y = r.top;
-        let x = r.left + 2.5;
+        let x = r.left + INSET;
         let c = ink(m);
-        self.p
-            .fill(r, 10., if m.light { 0xe0e1e6 } else { 0x28292f }, 1.);
+        self.p.fill(
+            r,
+            TRACK_RADIUS,
+            if m.light { 0xe0e1e6 } else { 0x28292f },
+            1.,
+        );
         for j in 1..items.len() {
             let at = x + step * j as f32;
             if numeric {
@@ -253,15 +310,23 @@ impl Scene {
             }
             self.p.fill(rect(at, y + 10., 0.6, 12.), 0., c, 0.12);
         }
-        let tile = rect(x + step * pos, y + 2.5, step, 27.);
         self.p.fill(
-            rect(tile.left - 0.5, tile.top + 1., step + 1., 28.),
-            8.,
+            rect(
+                tile.left - 0.5,
+                tile.top + 1.,
+                step + 1.,
+                tile.bottom - tile.top + 1.,
+            ),
+            TILE_RADIUS + 0.5,
             0,
             0.12,
         );
-        self.p
-            .fill(tile, 8., if m.light { 0xfcfcfe } else { 0x4a4b54 }, 1.);
+        self.p.fill(
+            tile,
+            TILE_RADIUS,
+            if m.light { 0xfcfcfe } else { 0x4a4b54 },
+            1.,
+        );
         self.p.fill(
             rect(tile.left + 6., tile.top, step - 12., 0.8),
             0.,
@@ -269,12 +334,17 @@ impl Scene {
             0.34,
         );
         for (j, &(text, cmd, selected)) in items.iter().enumerate() {
-            let hit = rect(x + step * j as f32, y, step, 32.);
+            let face = segment_tile(r, step, j as f32);
+            let hit = Rect {
+                top: r.top,
+                bottom: r.bottom,
+                ..face
+            };
             if !busy {
                 let a = Action::Do(cmd);
                 m.register(hit, a);
                 let (_, h, d) = m.effect(Kind::Button, a, hit);
-                self.p.fill(hit, 9., c, h * 0.04 + d * 0.04);
+                self.p.fill(face, TILE_RADIUS, c, h * 0.04 + d * 0.04);
             }
             let mut label = hit;
             if numeric && selected {
@@ -407,4 +477,28 @@ pub(crate) fn keyboard(
         }
     }
     true
+}
+
+#[test]
+fn all_segment_counts_share_concentric_hover_and_selection_bounds() {
+    assert_eq!(TILE_RADIUS, 7.5);
+    for count in 2..=4 {
+        for width in [164., 206., 315., 328., 336.] {
+            let track = rect(310.5, 44.25, width, 32.);
+            let step = (width - INSET * 2.) / count as f32;
+            for j in 0..count {
+                let face = segment_tile(track, step, j as f32);
+                assert_eq!(face.top - track.top, 2.5);
+                assert_eq!(track.bottom - face.bottom, 2.5);
+                if j == 0 {
+                    assert_eq!(face.left + TILE_RADIUS, track.left + TRACK_RADIUS);
+                }
+                if j == count - 1 {
+                    assert!(
+                        (face.right - TILE_RADIUS - (track.right - TRACK_RADIUS)).abs() < 0.001
+                    );
+                }
+            }
+        }
+    }
 }

@@ -10,7 +10,7 @@ use crate::{
 use std::time::{Duration, Instant};
 use windows::core::Result;
 
-fn sources() -> Model {
+pub(super) fn sources() -> Model {
     let mut m = Model::new();
     m.navigate(Page::Sources);
     for (i, name) in [

@@ -6,11 +6,10 @@ mod appearance;
 mod themes;
 use crate::proxy::{pill_width, right_pills};
 
-pub(super) const CARD_RADIUS: f32 = 16.;
-pub(super) const PAD_X: f32 = 20.;
+pub(super) use super::index::{GROUP_RADIUS as CARD_RADIUS, PAD_X};
 
 pub(super) const ROW_H: f32 = 37.;
-const ROW_STEP: f32 = 48.;
+pub(super) const ROW_STEP: f32 = 48.;
 pub(super) const SECTION_HEAD_H: f32 = 31.;
 pub(super) const SECTION_GAP: f32 = 24.;
 const ABOUT_PAD_X: f32 = 24.;
@@ -285,12 +284,8 @@ impl Scene {
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + SECTION_GAP);
         }
-        self.p.fill(
-            rect(X, card_top, w, card_h),
-            CARD_RADIUS,
-            index::paper(m),
-            1.,
-        );
+        let card = rect(X, card_top, w, card_h);
+        self.p.fill(card, CARD_RADIUS, index::paper(m), 1.);
 
         let rows = [
             (
@@ -328,12 +323,12 @@ impl Scene {
             if i > 0 {
                 self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, i - 1));
             }
-            let (ry, rh) = (stacked_row_y(card_top, i), if i == 0 { 38. } else { ROW_H });
-            if !visible_in_viewport(ry, ry + rh, self.h) {
+            let row = rect(X, card_top + i as f32 * ROW_STEP, w, ROW_STEP);
+            if !visible_in_viewport(row.top, row.bottom, self.h) {
                 continue;
             }
-            self.draw_row_copy(m, ix, ry, iw - 62., title, desc)?;
-            self.index_toggle(m, rect(ix, ry - 4., iw, 45.), value, cmd)?;
+            self.index_toggle(m, card, row, value, cmd)?;
+            self.draw_row_copy(m, ix, stacked_row_y(card_top, i), iw - 62., title, desc)?;
         }
 
         self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 4));

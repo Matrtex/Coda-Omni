@@ -254,6 +254,9 @@ impl Paint {
     pub fn clear(&self, col: u32, a: f32) {
         unsafe { self.dc.Clear(Some(&rgba(col, a))) }
     }
+    pub(crate) fn lyric_marker(&self, x: f32, y: f32, moon: bool, color: u32) -> Result<()> {
+        self.icons.lyric_marker(&self.dc, x, y, moon, rgba(color, 0.9))
+    }
     pub fn poster_grain(&self, r: Rect, light: bool, opacity: f32) {
         self.icons.poster(&self.dc, r, light, opacity)
     }
