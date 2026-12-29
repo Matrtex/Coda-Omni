@@ -119,10 +119,13 @@ const auth = {
 
 > 状态：**桌面端 `bridge-rs` 已落地 v1（Windows `.dll` / Unix `.so`/`.dylib` 隔离子进程加载）；Android 端保持同一 JS 契约对齐（未开放动态库执行时 `info()` 返回 `null`、`invoke*()` 返回标准错误码）。** 宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
 
-### 5.1 清单声明与用户显式授权（`plugin.json`）
+### 5.1 清单声明与原生扩展授权（`plugin.json`）
 插件如需声明原生扩展模块，须同时满足：
 1. 在 `permissions` 中显式声明 `"native-addon"`（默认关闭，未授权时 `coda.native.info()` 返回 `null`，调用抛出 `native-not-approved`）。
-2. 桌面端由用户通过 `PATCH /api/plugins/{id}/native-addon`（请求体 `{"approved": true}`）显式开启或撤销授权；插件列表接口对声明了 `nativeAddons` 的插件返回 `hasNativeAddon: true` 与 `nativeAddonApproved: boolean`。当插件包重新安装且 SHA-256 发生变化时，授权自动重置为 `false`。
+2. 桌面端 Rust Bridge 按插件 ID、插件包 SHA-256 和原生库 SHA-256 绑定授权。插件列表通过 `hasNativeAddon` 与 `nativeAddonApproved` 返回扩展和授权状态。调用 `PATCH /api/plugins/{id}/native-addon` 时，`{"approved": true}` 表示授权，`{"approved": false}` 表示撤销。
+   - 用户主动从受控目录安装或重装时，通过来源与完整性校验的原生扩展会自动获得新授权。主动重装可清除旧撤销标记。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。
+   - 后台强制更新只在提交时原授权仍有效且未撤销的情况下重新绑定摘要，并保留用户的停用状态。检测到篡改会阻止加载并撤销授权。
+   - 首次升级时，未记录安装来源、没有既有授权记录且未撤权的历史插件，只有在插件包和当前平台原生库均通过校验且不属于开发目录时，才能执行一次性迁移并标记为 `LegacyMigrated`。
 3. 在 `nativeAddons` 字段中按目标架构键（如 `x86_64-pc-windows-msvc` / `x86_64-pc-windows-gnu` / `windows-x86_64` / `x86_64-unknown-linux-gnu` / `aarch64-linux-android`）声明相对路径与强制 64 位小写十六进制 SHA-256 摘要：
 
 ```json

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="850" viewBox="0 0 1400 850">
+  <title>Coda-Omni 桌面端展示框</title>
+  <desc>窄黑边显示屏、银色底座与透明背景。屏幕开口位于 (124, 38)，尺寸为 1152 × 743。</desc>
+  <!-- 原尺寸 home-light.png 或 home-dark.png 放在 (80, 9)，裁到屏幕开口，再叠加本图导出透明 PNG。 -->
+  <defs>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#c6cbd2"/>
+      <stop offset=".17" stop-color="#777d87"/>
+      <stop offset=".95" stop-color="#545861"/>
+      <stop offset="1" stop-color="#15171b"/>
+    </linearGradient>
+    <linearGradient id="silver" x2="0" y2="1">
+      <stop stop-color="#f8fafc"/>
+      <stop offset=".32" stop-color="#ebeff5"/>
+      <stop offset=".7" stop-color="#c7ced8"/>
+      <stop offset=".93" stop-color="#aab2bf"/>
+      <stop offset="1" stop-color="#8c96a4"/>
+    </linearGradient>
+    <linearGradient id="corners">
+      <stop stop-color="#525b6d" stop-opacity=".53"/>
+      <stop offset=".009" stop-color="#fff" stop-opacity=".36"/>
+      <stop offset=".025" stop-color="#596378" stop-opacity=".17"/>
+      <stop offset=".09" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".91" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".975" stop-color="#596378" stop-opacity=".17"/>
+      <stop offset=".991" stop-color="#fff" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#525b6d" stop-opacity=".53"/>
+    </linearGradient>
+    <linearGradient id="lip" x2="0" y2="1">
+      <stop stop-color="#9ca5b2"/>
+      <stop offset="1" stop-color="#dce1e9"/>
+    </linearGradient>
+    <filter id="blur" x="-20%" y="-200%" width="140%" height="500%">
+      <feGaussianBlur stdDeviation="14 10"/>
+    </filter>
+    <filter id="contact" x="-20%" y="-300%" width="140%" height="700%">
+      <feGaussianBlur stdDeviation="8 4"/>
+    </filter>
+    <path id="base" d="M30 792H1370V799Q1370 815 1331 816H69Q30 815 30 799Z"/>
+  </defs>
+  <g fill="#070c16">
+    <rect x="58" y="806" width="1284" height="16" opacity=".28" rx="8" filter="url(#blur)"/>
+    <rect x="71" y="811" width="1258" height="6" opacity=".27" rx="3" filter="url(#contact)"/>
+  </g>
+  <path fill="#0b0c10" fill-rule="evenodd" stroke="url(#edge)" stroke-width="2"
+    d="M140 28H1260Q1286 28 1286 54V783Q1286 796 1273 796H127Q114 796 114 783V54Q114 28 140 28Z
+       M140 38H1260Q1276 38 1276 54V765Q1276 781 1260 781H140Q124 781 124 765V54Q124 38 140 38Z"/>
+  <circle cx="700" cy="33.5" r="2.6" fill="#222630"/>
+  <circle cx="700" cy="33.5" r="1.3" fill="#414f63"/>
+  <use href="#base" fill="url(#silver)"/>
+  <use href="#base" fill="url(#corners)"/>
+  <path d="M31 792H1369" stroke="#dce1e9" stroke-width="1.5"/>
+  <path d="M605 792H795Q794 802 784 802H616Q606 802 605 792Z" fill="url(#lip)"/>
+</svg>

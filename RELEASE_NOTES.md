@@ -3,44 +3,46 @@
 ### 简体中文
 
 - **全端通用 / 核心与 Bridge**
-  - 自动绑定原生扩展三元组授权（#171）：从受控插件目录（严格校验有效 64 位 SHA-256 摘要与受信任来源）安装或升级含 `native-addon` 的插件时，自动绑定 `(plugin_id, package_sha256, native_binary_sha256)` 三元组授权并经临时文件 `sync_all + rename` 原子落盘；本地 ZIP、普通 URL、本地目录安装及已被篡改撤销的条目严禁自动授权或继承既有授权，任何篡改或摘要失配立即持久化撤销并 fail-closed 拦截，撤销与卸载落盘失败会向上传播并保持内存与磁盘一致。旧版兼容边界：对升级前已安装且尚未标记安装来源（`install_provenance`）的完整历史插件，首次启动执行一次一次性迁移绑定并标记 `LegacyMigrated`，不再放宽后续安装通道。
-  - 播放解析提速、防中途停播与安全 IPC 加固（#173）：引入常驻原生扩展子进程池（支持已授权插件后台预热、取消即刻强杀、卸载/停用/撤销/热升级排空立即回收）与本地音频直写通道，消除播放解析冷启动卡顿；通过受控临时副本隔离加载消除动态库加载 TOCTOU，统一响应文件重解析点防护，限定音频探测时间预算并在耗尽时 fail-closed；修复无头像账号刷新资料摘要时误触发会话中断与中途停播的问题，缓存空 profile 探测并对齐解析超时上限。
-  - 全端插件强制自动更新机制与 WAL 崩溃恢复（#178）：在 `@coda-omni/core`、Rust Bridge 与 Node Bridge 统一落地目录强制更新契约（支持可选 `minVersion` / `forceUpdate` / `required` / `updateMessage`，对目录中存在更高版本或低于 `minVersion` 的已安装插件在启动、周期巡检与刷新时自动并发去重触发）；强制要求 64 位 SHA-256 与严格双向版本一致，目录替换前排空全部 JS Actor 与原生扩展子进程句柄并先写入两阶段 WAL 待恢复记录，激活或写表失败时自动回滚旧版或在异常中断后进入故障隔离保护态（启动只读守卫 + 重启精确归属恢复）；热升级保留在播 `coda.media` 音频 Blob，仅在原授权有效且未被撤销前提下顺延新三元组授权；新增 `/api/plugins/update-status`、`/api/plugins/update-events`（SSE）与 `POST /api/plugins/force-update` 端点。
-  - 全端音质实际档位与标签收敛（#172）：在 `@coda-omni/core` 与桥接协议中保留 `actualQuality` 与试听态最高优先级，统一无损、高质量与试听等跨端显示名称。
+  - 从受控目录主动安装或重装插件时，Rust Bridge 校验来源、插件包和原生库后，会按插件 ID、包摘要和原生库摘要自动授权。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。首次启动只为符合条件的旧插件迁移一次授权，要求安装来源未记录、未撤权且完整性校验通过。检测到篡改会阻止加载并撤销授权。（`#171`）
+  - 已安装的插件有新版或低于目录要求的最低版本时，宿主会自动强制更新。更新前会核对 SHA-256 摘要和版本。Rust Bridge 先停止相关运行实例，再切换目录，失败时回滚，中断后根据预写日志恢复。后台更新保留停用和撤权状态，不会重新授权。（`#178`）
+  - Rust Bridge 可预热和复用已授权的原生扩展进程，减少播放等待。取消请求或停用插件时回收进程，并加强动态库加载、进程通信和音频探测检查。修复无头像账号刷新资料时可能中断播放的问题。（`#173`）
+  - 各端优先显示试听状态，再按音源实际返回的音质档位（`actualQuality`）显示音质。（`#172`）
 - **Windows 桌面端**
-  - 移除音乐平台页永久常驻的手动「授权原生扩展」行按钮（#171），受控目录安装自动绑定三元组授权，仅在检测到插件篡改或非受控来源未授权时展示明确拦截引导。
-  - 播放舞台解析态与音频缓存自愈（#172）：切歌解析期间稳定展示「解析中」状态，统一舞台与平台中心音质显示，保留 `actualQuality` 与试听优先级并收口失败态展示；磁盘音频缓存改用原子提交与可信 `cache_meta` 校验，自动丢弃无元数据的孤儿缓存文件并原子替换；同步更新 WPF 参考工程音质与播放解析模型。
-  - 会话刷新稳定性与解析超时对齐（#173）：修复无头像账号在会话纪元稳定时刷新资料摘要导致当前播放被误中断的问题，将客户端解析请求超时提升至 65 秒（覆盖 Bridge 60 秒上限并保留 5 秒裕量），避免客户端先于桥接切断结构化错误响应。
-  - 插件强制更新强提示与重试（#178）：NativeLab 与 WPF 参考工程接入 `/api/plugins/update-status` 与强制更新触发，在侧栏顶部与音乐平台页展示「正在更新必要插件…」与失败一键重试提示。
+  - 切歌时显示「解析中」，舞台和音乐平台页使用一致的音质名称。播放解析超时调整为 65 秒，避免在 Bridge 返回错误之前断开。音频缓存改为原子写入，自动清理缺少有效元数据的缓存文件。
+  - 移除常驻的手动原生扩展授权按钮，遇到未授权或被篡改的扩展时显示拦截原因。侧栏和音乐平台页显示插件更新进度，失败后可重试。
 - **Android 移动端（含 Wear OS）**
-  - 同步保留音频解析响应中的 `actualQuality` 与试听态优先级（#172），统一共享模块 `MusicFormatters` 与 `PlaybackCoordinator` 的音质显示名称。
-  - 接入设备内插件强制更新安全链路（#178）：强化 `PluginZipInstaller` / `PackageDownloads` 64 位 SHA-256 强制校验、ZIP 条目与解压体积限额及原子目录回滚，前台巡检自动触发更新并新增 `PluginForceUpdateBanner` 强提示与失败重试横幅；Android 新版 UI 重构仍按计划安排在 `v0.1.22`（本版不含 `#174` UI 改动）。
+  - 手机和平板在前台检查插件更新，校验下载摘要、限制 ZIP 解压规模，失败时回滚并显示重试入口。播放页优先标明试听和实际音质。
+  - Wear OS 随共享模块和版本更新构建，没有单独的界面改动。本版不含 `#174` 的 Android 界面重构。
 - **Linux 桌面端**
-  - 同步桥接客户端与音质模型的 `actualQuality`、试听优先级与统一音质名称映射（#172），并接入插件强制更新状态轮询与平台页更新/重试提示（#178）；其余界面与功能暂未专项优化 / 仅随版本构建。
+  - 同步试听和实际音质显示，音乐平台页可查看插件更新状态并重试。其余功能随版本构建。
 - **Web / 小程序**
-  - Web 端同步播放上下文、音质解析与正在播放浮层的 `actualQuality`、试听优先级与失败态收敛（#172），并在 Web 与微信、支付宝、抖音、快应用、鸿蒙元服务全部小程序端同步接入插件强制更新状态横幅与失败一键重试（#178）；其余界面与功能暂未专项优化 / 仅随版本构建。
-- **安装与升级** Android 手机请下载 `Coda-Omni-0.1.21-Android.apk`（固定发布签名，支持原位覆盖升级），Wear OS 请下载 `Coda-Omni-0.1.21-WearOS.apk`；Windows 首次安装或手动升级请下载 `Coda-Omni-0.1.21-Windows-x64-Full-Setup.exe`（`v0.1.19` 及以上已支持自动更新提示与原目录覆盖升级，也可直接运行完整安装包）；Linux 请下载 `Coda-Omni-0.1.21-Linux-amd64.deb`。
+  - Web 正在播放页保留实际音质、试听和失败状态。Web、微信、支付宝、抖音、快应用和鸿蒙元服务均可查看插件更新提示并重试。其余功能随版本构建。
+- **安装与升级**
+  - Windows x64 请运行 `Coda-Omni-0.1.21-Windows-x64-Full-Setup.exe`。v0.1.19 及以上也可确认应用内更新提示后覆盖升级。
+  - 手机和平板请用 `Coda-Omni-0.1.21-Android.apk`，手表请用 `Coda-Omni-0.1.21-WearOS.apk`。两者均沿用正式签名，可覆盖同签名旧版。
+  - Linux 参考包为 `Coda-Omni-0.1.21-Linux-amd64.deb`。下载后可用 `SHA256SUMS.txt` 核对文件摘要。
 
 ### English
 
 - **Cross-platform / Core & Bridge**
-  - Automatic triple-hash native-addon approval (#171): installing or upgrading a `native-addon` plugin from a controlled catalog with a valid 64-hex SHA-256 digest now automatically binds `(plugin_id, package_sha256, native_binary_sha256)` approval via atomic `sync_all + rename` registry persistence; local ZIPs, plain URLs, directory installs, and tampered/revoked entries never auto-approve or inherit prior approval, tamper mismatches persist revocation fail-closed, and registry write failures propagate cleanly. Legacy compatibility boundary: intact pre-upgrade plugins without `install_provenance` perform a one-time startup migration marked `LegacyMigrated` without relaxing future install channels.
-  - Faster playback resolution, mid-playback stall prevention, and IPC hardening (#173): introduced a resident native-addon worker pool (with background prewarm for approved plugins, immediate kill on cancel, and checked reap on uninstall/disable/revoke/drain) plus direct local audio staging; closed dynamic library load TOCTOU via staged copies, unified response-file reparse-point checks, and bounded audio probe budgets fail-closed; stopped avatarless profile refreshes from suspending active playback, cached empty profile probes, and aligned resolve timeouts.
-  - Cross-platform plugin force-update mechanism with WAL crash recovery (#178): unified catalog force-update contracts across `@coda-omni/core`, Rust Bridge, and Node Bridge (optional `minVersion` / `forceUpdate` / `required` / `updateMessage`, auto-deduplicated updates on startup, periodic checks, and refresh); requires valid 64-hex SHA-256 and strict version equality, drains JS actors and native addon workers before swap, persists two-stage WAL recovery records with automatic rollback and fault quarantine (plus cold-start read-only registry guard), preserves active `coda.media` blobs across hot upgrades, only carries forward native-addon approval when previously approved and unrevoked, and exposes `/api/plugins/update-status`, `/api/plugins/update-events` (SSE), and `POST /api/plugins/force-update`.
-  - Cross-client `actualQuality` retention and label convergence (#172): preserved `actualQuality` and trial priority in `@coda-omni/core` and unified quality display names across clients.
+  - When you install or reinstall from a controlled catalog, Rust Bridge verifies the source, package and native library. It binds approval to the plugin ID and both digests. Local ZIPs, direct URLs and development folders receive no automatic or inherited approval. A one-time migration covers eligible intact legacy installations with no recorded source or revocation. Tampering blocks loading and revokes approval. (`#171`)
+  - Updates are mandatory and automatic when a newer catalog version is available or an installed plugin falls below the minimum version. The host checks the SHA-256 digest and version. Rust Bridge drains the plugin runtime before switching directories, rolls back failures and recovers interrupted updates from a write-ahead log. Background updates preserve disabled and revoked states. (`#178`)
+  - Rust Bridge can prewarm and reuse approved native workers to reduce playback delays. It stops workers on cancellation or disablement and adds checks for library loading, IPC and audio probing. Refreshing a profile without an avatar no longer interrupts playback. (`#173`)
+  - Players show preview status first, then the actual quality returned by the source (`actualQuality`). (`#172`)
 - **Windows Desktop**
-  - Removed the permanent manual native-addon approval button from platform rows (#171) now that controlled catalog installs auto-bind approval, keeping explicit error notices for tampered or unapproved non-catalog plugins.
-  - Stage resolving state and orphan audio cache self-healing (#172): displays an explicit resolving label while resolving tracks, unifies stage and hub quality labels, preserves `actualQuality` and trial priority across handoffs and failures, and commits disk audio caches atomically with trusted `cache_meta` validation so orphan cache files without metadata are discarded and replaced atomically; synced quality models in the WPF reference client.
-  - Session stability and resolve timeout alignment (#173): prevented avatarless profile refreshes with unchanged session epochs from suspending active playback and aligned client resolve timeout to 65s (covering the 60s Bridge cap plus 5s headroom).
-  - Plugin force-update status banner and retry (#178): wired NativeLab and WPF to `/api/plugins/update-status` and force-update triggers, surfacing updating and failure-retry banners in the sidebar and platforms hub.
+  - The player shows a resolving label during track changes and uses consistent quality labels. The 65-second timeout gives Bridge time to return errors. Cache writes are atomic and files without valid metadata are discarded.
+  - The platforms page explains blocked extensions in place of the permanent approval button. The sidebar and platforms page show update progress and offer a retry on failure.
 - **Android Mobile & Wear OS**
-  - Preserved `actualQuality` and trial priority in `AudioResolution`, `MusicModels`, and `PlaybackCoordinator` with unified quality display names (#172).
-  - Integrated on-device plugin force-update security pipeline (#178): enforced 64-hex SHA-256 verification, ZIP entry/size quotas, and atomic rollback in `PluginZipInstaller`/`PackageDownloads`, with foreground checks and `PluginForceUpdateBanner` retry UI; Android UI refresh remains scheduled for `v0.1.22` (`#174` excluded from this release).
+  - Phones and tablets check plugins in the foreground, verify digests, limit ZIP extraction, roll back failures and offer a retry. Playback shows preview status and actual quality.
+  - Wear OS ships with the updated shared module and no separate UI changes. This release excludes the Android redesign tracked as `#174`.
 - **Linux Desktop**
-  - Synced `actualQuality`, trial priority, and converged quality labels in the Linux bridge client and models (#172), plus plugin force-update status and retry banners in the platforms page (#178); no other dedicated feature work in this release (built with release).
+  - Updated preview and quality labels. The platforms page shows plugin update status and offers a retry. Other features are unchanged.
 - **Web / Miniapps**
-  - Synced `actualQuality`, trial priority, failure states, and converged quality labels across Web playback state and `NowPlayingOverlay` (#172), and added plugin force-update status banners and retry controls across Web and all Miniapps (WeChat, Alipay, Douyin, QuickApp, HarmonyOS Atomic) (#178); no other dedicated feature work in this release (built with release).
-- **Install and upgrade** For Android phones download `Coda-Omni-0.1.21-Android.apk` (persistent release signature for in-place upgrades) and for Wear OS download `Coda-Omni-0.1.21-WearOS.apk`; for Windows download `Coda-Omni-0.1.21-Windows-x64-Full-Setup.exe` (`v0.1.19` and later receive in-app update prompts, or run the full installer directly); for Linux download `Coda-Omni-0.1.21-Linux-amd64.deb`.
+  - Web playback retains actual quality, preview and error states. Web, WeChat, Alipay, Douyin, Quick App and HarmonyOS Atomic Service display update notices and offer retries. Other features are unchanged.
+- **Install and upgrade**
+  - Run `Coda-Omni-0.1.21-Windows-x64-Full-Setup.exe` on Windows x64. Version 0.1.19 and later also support confirmed in-app updates.
+  - Use `Coda-Omni-0.1.21-Android.apk` for phones and tablets or `Coda-Omni-0.1.21-WearOS.apk` for watches. Both support in-place upgrades from builds signed with the same release key.
+  - The Linux reference package is `Coda-Omni-0.1.21-Linux-amd64.deb`. Check downloaded files against `SHA256SUMS.txt`.
 
 ---
 
