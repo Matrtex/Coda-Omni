@@ -241,7 +241,7 @@ async fn distinct_sources_survive_concurrent_session_replacement() {
         jobs.push(tokio::task::spawn_blocking(move || {
             for _ in 0..10 {
                 st.auth_store.save(id, HashMap::new(), None, None);
-                st.auth_store.remove(id);
+                st.auth_store.remove(id).unwrap();
             }
             st.auth_store.save(id, HashMap::new(), None, None);
         }));

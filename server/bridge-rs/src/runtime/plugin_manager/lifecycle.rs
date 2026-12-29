@@ -37,7 +37,7 @@ struct Running {
 
 pub(super) struct PluginSlot {
     parsed: ParsedManifest,
-    entry: PluginMetadataEntry,
+    pub(super) entry: PluginMetadataEntry,
     running: Mutex<Running>,
 }
 

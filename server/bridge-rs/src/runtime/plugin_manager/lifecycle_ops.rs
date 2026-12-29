@@ -91,11 +91,12 @@ impl PluginManager {
         let Some(entry) = entry else { return Ok(()) };
         let name = format!(".uninstall-{plugin_id}-{}", uuid::Uuid::new_v4());
         let trash = self.plugins_dir.join(&name);
-        let cleanup = self.uninstall_plan(&entry)?;
         // 先落盘意图；插件记录是否仍存在是唯一提交标记。
-        self.mutate_meta_atomic(|m| {
+        self.try_mutate_meta_atomic(|m| {
+            let cleanup = self.uninstall_plan(m, &entry)?;
             m.uninstall_cleanup.insert(plugin_id.to_string(), cleanup);
             m.pending_uninstalls.insert(plugin_id.to_string(), name.clone());
+            Ok(())
         })?;
         let drain = match self.stop_and_wait_plugin_runtime(plugin_id, false).await {
             Ok(drain) => drain,

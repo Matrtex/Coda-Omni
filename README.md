@@ -114,7 +114,7 @@ Windows 在你确认后校验完整安装包并[覆盖升级](docs/WINDOWS_MIGRA
 <details>
 <summary>插件格式、授权与更新机制</summary>
 
-支持 `.codaplugin`、`.qplug` 和洛雪脚本。Windows 通过 [Rust Bridge](server/bridge-rs) 运行插件，Android 可在设备内运行通用插件包，本地宿主不加载原生扩展，无法保证依赖原生扩展的整曲播放。受控目录提供新版时，宿主校验包摘要后切换版本，失败可重试。重启后继续恢复需要完整日志和可用存储。社区镜像回退仅处理支持的下载地址，不覆盖 GitHub Releases。
+支持 `.codaplugin`、`.qplug` 和洛雪脚本。Windows 通过 [Rust Bridge](server/bridge-rs) 运行插件，Android 可在设备内运行通用插件包，本地宿主不加载原生扩展，无法保证依赖原生扩展的整曲播放。受控目录提供新版时，宿主校验包摘要后切换版本，失败可重试。重启后继续恢复需要完整日志、可读且有效的注册表和可用存储。社区镜像回退仅处理支持的下载地址，不覆盖 GitHub Releases。
 
 只有 Rust Bridge 支持原生扩展。授权绑定目录来源、插件 ID、包摘要和原生库摘要。换源、来源不明或已撤权时，在 Windows「音乐平台」的「更多」菜单中选择「启用原生扩展」重新授权。完整性校验失败时请先重装插件。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。[插件协议](docs/PLUGIN_PROTOCOL.md) · [Bridge 接口](docs/bridge-api-contract.md)
 

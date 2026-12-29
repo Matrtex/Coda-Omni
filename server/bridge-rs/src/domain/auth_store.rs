@@ -1,6 +1,7 @@
 // 平台账号凭据持久化存储与轻量无外部图像库 QR 二维码 PNG/SVG 生成器。
 
 use super::session_scope::{Scope, SessionScopes};
+use super::{SessionOwner, UninstallCleanup};
 use crate::domain::models::now_ms;
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
 use flate2::write::ZlibEncoder;
@@ -8,7 +9,7 @@ use flate2::Compression;
 use qrcode::{Color, QrCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,9 @@ use std::sync::RwLock;
 #[serde(rename_all = "camelCase")]
 pub struct SavedAuthSession {
     pub credentials: HashMap<String, String>,
+    // 卸载后保留的共享会话只可交给原安装实例，不能随来源 ID 转移。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) owners: Option<Vec<SessionOwner>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,25 +69,51 @@ impl AuthSessionStore {
         self.scopes.revoke(source_id);
     }
 
-    fn read_sessions(path: &Path) -> Result<HashMap<String, SavedAuthSession>, String> {
-        match fs::read(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
-            Err(e) => Err(format!("读取会话失败: {e}")),
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("解析会话失败: {e}")),
+    fn read_logouts(path: &Path) -> Result<BTreeSet<String>, String> {
+        match fs::read(path.with_file_name("auth-pending-logouts.json")) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+            Err(e) => Err(format!("读取退出记录失败: {e}")),
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|e| format!("解析退出记录失败: {e}"))
+            }
         }
     }
 
-    fn write_sessions(&self, map: &HashMap<String, SavedAuthSession>) -> std::io::Result<()> {
-        let tmp = self.file_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    fn read_sessions(path: &Path) -> Result<HashMap<String, SavedAuthSession>, String> {
+        let pending = Self::read_logouts(path)?;
+        let mut map: HashMap<String, SavedAuthSession> = match fs::read(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) => return Err(format!("读取会话失败: {e}")),
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|e| format!("解析会话失败: {e}"))?
+            }
+        };
+        map.retain(|id, _| !pending.contains(id));
+        Ok(map)
+    }
+
+    fn write_atomic(path: &Path, data: &impl Serialize) -> std::io::Result<()> {
+        let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
         let result = (|| {
             let mut file = fs::File::create_new(&tmp)?;
-            serde_json::to_writer_pretty(&mut file, map)?;
+            serde_json::to_writer_pretty(&mut file, data)?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&tmp, &self.file_path)
+            fs::rename(&tmp, path)
         })();
-        if result.is_err() { let _ = fs::remove_file(&tmp); }
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
         result
+    }
+
+    // 仅在完整会话表已原子落盘后，才可回收退出记录。残留记录只会阻止恢复。
+    fn write_sessions(&self, map: &HashMap<String, SavedAuthSession>) -> std::io::Result<()> {
+        Self::write_atomic(&self.file_path, map)?;
+        match fs::remove_file(self.file_path.with_file_name("auth-pending-logouts.json")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     fn persist(&self) {
@@ -95,22 +125,35 @@ impl AuthSessionStore {
         }
     }
 
-    // 会话文件不可读时保留卸载意图。重试合并冷启动未能读入的其他账号。
-    pub(crate) fn remove_uninstalled(&self, ids: &std::collections::BTreeSet<String>) -> Result<(), String> {
-        if ids.is_empty() { return Ok(()); }
+    pub(crate) fn remove_uninstalled(&self, plan: &UninstallCleanup) -> Result<(), String> {
         let mut unreadable = self.persist_lock.lock().map_err(|_| "会话存储锁失败")?;
         let mut map = self.sessions.write().map_err(|_| "会话锁失败")?;
-        for id in ids {
-            self.invalidate(id);
-            map.remove(id);
-        }
-        let disk = Self::read_sessions(&self.file_path).inspect_err(|_| *unreadable = true)?;
-        if *unreadable {
-            for (id, session) in disk {
-                if !ids.contains(&id) { map.entry(id).or_insert(session); }
+        let disk = Self::read_sessions(&self.file_path);
+        if let Ok(previous) = &disk {
+            if *unreadable {
+                for (id, session) in previous {
+                    map.entry(id.clone()).or_insert_with(|| session.clone());
+                }
             }
         }
-        self.write_sessions(&map).map_err(|e| format!("卸载会话删除未落盘: {e}"))?;
+        // 即便落盘失败也先隔离内存中的旧凭据。多次卸载只能取共享者交集。
+        for id in &plan.sources {
+            self.invalidate(id);
+            if let Some(session) = map.get_mut(id) {
+                let mut owners = plan.shared_owners.get(id).cloned().unwrap_or_default();
+                if let Some(bound) = &session.owners {
+                    owners.retain(|owner| bound.contains(owner));
+                }
+                if owners.is_empty() {
+                    map.remove(id);
+                } else {
+                    session.owners = Some(owners);
+                }
+            }
+        }
+        disk.inspect_err(|_| *unreadable = true)?;
+        self.write_sessions(&map)
+            .map_err(|e| format!("卸载会话删除未落盘: {e}"))?;
         *unreadable = false;
         Ok(())
     }
@@ -169,6 +212,7 @@ impl AuthSessionStore {
                 source_id.to_string(),
                 SavedAuthSession {
                     credentials,
+                    owners: None,
                     profile,
                     membership,
                     updated_at: now_ms(),
@@ -191,7 +235,14 @@ impl AuthSessionStore {
         profile: Option<Value>,
         membership: Option<Value>,
     ) {
-        self.update_current_profile(source_id, &self.scope(source_id), profile, membership, true, true);
+        self.update_current_profile(
+            source_id,
+            &self.scope(source_id),
+            profile,
+            membership,
+            true,
+            true,
+        );
     }
 
     pub(crate) fn update_current_profile(
@@ -235,18 +286,26 @@ impl AuthSessionStore {
         }
     }
 
-    pub fn remove(&self, source_id: &str) {
-        self.remove_many([source_id.to_owned()]);
-    }
-
-    pub(crate) fn remove_many(&self, ids: impl IntoIterator<Item = String>) {
-        if let Ok(mut map) = self.sessions.write() {
-            for id in ids {
-                self.invalidate(&id);
-                map.remove(&id);
-            }
+    pub fn remove(&self, source_id: &str) -> Result<(), String> {
+        let mut unreadable = self.persist_lock.lock().map_err(|_| "会话存储锁失败")?;
+        let mut map = self.sessions.write().map_err(|_| "会话锁失败")?;
+        self.invalidate(source_id);
+        map.remove(source_id);
+        if !*unreadable
+            && Self::read_sessions(&self.file_path).is_ok()
+            && self.write_sessions(&map).is_ok()
+        {
+            return Ok(());
         }
-        self.persist();
+        // 主表不可用时独立持久化退出意图。冷启动和卸载重试均先过滤这些账号。
+        *unreadable = true;
+        let mut pending = Self::read_logouts(&self.file_path)?;
+        pending.insert(source_id.to_owned());
+        Self::write_atomic(
+            &self.file_path.with_file_name("auth-pending-logouts.json"),
+            &pending,
+        )
+        .map_err(|e| format!("退出账号未能持久化，请修复存储后重试: {e}"))
     }
 }
 

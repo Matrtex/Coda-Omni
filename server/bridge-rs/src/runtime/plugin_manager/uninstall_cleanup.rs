@@ -1,6 +1,8 @@
 // 卸载意图同时保存会话来源与旧包清单，正常提交和重启恢复共用同一条幂等清理路径。
 use super::{parse_and_validate_manifest, PluginManager, PluginMetadataEntry, PluginMetadataFile};
-use crate::domain::UninstallCleanup;
+use crate::domain::{
+    auth_store::SavedAuthSession, session_scope::Scope, SessionOwner, UninstallCleanup,
+};
 use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -16,6 +18,81 @@ fn manifest_sources(path: &Path, id: &str, sources: &mut BTreeSet<String>) {
 }
 
 impl PluginManager {
+    fn permits_session(
+        &self,
+        source: &str,
+        entry: &PluginMetadataEntry,
+        saved: &SavedAuthSession,
+    ) -> bool {
+        let Ok(meta) = self.meta.read() else {
+            return false;
+        };
+        if saved
+            .web_binding
+            .as_ref()
+            .is_some_and(|(plugin, _)| plugin != &entry.id)
+        {
+            return false;
+        }
+        let owner = SessionOwner::from(entry);
+        if saved
+            .owners
+            .as_ref()
+            .is_some_and(|owners| !owners.contains(&owner))
+        {
+            return false;
+        }
+        // 卸载意图可能早于会话表落盘。只接受预写时已存在且身份未变化的共享者。
+        let mut restricted = saved.owners.is_some();
+        for id in meta.pending_uninstalls.keys() {
+            let Some(plan) = meta.uninstall_cleanup.get(id) else {
+                return false;
+            };
+            if plan.sources.contains(source) {
+                restricted = true;
+                if !plan
+                    .shared_owners
+                    .get(source)
+                    .is_some_and(|owners| owners.contains(&owner))
+                {
+                    return false;
+                }
+            }
+        }
+        drop(meta);
+        !restricted
+            || crate::runtime::native_addon::compute_disk_package_sha256(Path::new(
+                &entry.directory,
+            ))
+            .is_ok_and(|digest| digest.eq_ignore_ascii_case(&entry.sha256))
+    }
+
+    pub(crate) fn saved_session_allowed(&self, source: &str, saved: &SavedAuthSession) -> bool {
+        self.get_source_runtime(source)
+            .and_then(|rt| self.slot(&rt.plugin_id).ok())
+            .is_some_and(|slot| self.permits_session(source, &slot.entry, saved))
+    }
+
+    // 取得宿主后再核对身份和会话代次。校验与调用使用同一个 actor，避免等待中来源被接管。
+    pub(crate) async fn invoke_saved_auth(
+        &self,
+        source: &str,
+        method: &str,
+        scope: &Scope,
+    ) -> Result<Value, String> {
+        let rt = self.get_source_runtime(source).ok_or("音源未启用")?;
+        let slot = self.slot(&rt.plugin_id)?;
+        let actor = slot.acquire(self, source, "auth@1", method).await?;
+        let saved = self.auth_store.for_restore(source).ok_or("会话已退出")?;
+        if !self.permits_session(source, &slot.entry, &saved) || !scope.current() {
+            return Err("插件归属或账号已变更，禁止传递旧会话".into());
+        }
+        let creds = serde_json::to_value(saved.credentials).map_err(|e| e.to_string())?;
+        actor
+            .invoke_capability(source, "auth@1", method, &[creds])
+            .await
+    }
+
     pub(crate) fn has_uninstall_target(&self, id: &str) -> bool {
         self.meta.read().is_ok_and(|m| {
             m.pending_uninstalls.contains_key(id) || m.plugins.iter().any(|p| p.id == id)
@@ -73,10 +150,10 @@ impl PluginManager {
 
     pub(super) fn uninstall_plan(
         &self,
+        meta: &PluginMetadataFile,
         entry: &PluginMetadataEntry,
     ) -> Result<UninstallCleanup, String> {
-        let meta = self.meta.read().map_err(|_| "注册表锁失败")?;
-        let mut sources = self.source_ids(&meta, entry)?;
+        let mut sources = self.source_ids(meta, entry)?;
         sources.insert(entry.id.clone());
         let backups = meta
             .pending_recoveries
@@ -84,7 +161,21 @@ impl PluginManager {
             .filter(|r| r.plugin_id == entry.id)
             .map(|r| r.backup_dir.clone())
             .collect();
-        Ok(UninstallCleanup { sources, backups })
+        let mut plan = UninstallCleanup {
+            sources,
+            backups,
+            shared_owners: Default::default(),
+        };
+        for other in meta.plugins.iter().filter(|p| p.id != entry.id) {
+            let registered = self.source_ids(meta, other)?;
+            for source in plan.sources.intersection(&registered) {
+                plan.shared_owners
+                    .entry(source.clone())
+                    .or_default()
+                    .push(SessionOwner::from(other));
+            }
+        }
+        Ok(plan)
     }
 
     pub(super) fn cleanup_uninstalled(&self, id: &str, trash: &Path) -> Result<(), String> {
@@ -95,14 +186,24 @@ impl PluginManager {
             UninstallCleanup {
                 sources,
                 backups: vec![],
+                shared_owners: Default::default(),
             }
         });
-        for other in &meta.plugins {
-            for source in self.source_ids(&meta, other)? {
-                plan.sources.remove(&source);
+        // 重试只能收窄卸载前的共享者集合。晚到的同名来源不能继承会话。
+        for (source, owners) in &mut plan.shared_owners {
+            let mut surviving = Vec::new();
+            for owner in owners.iter() {
+                if let Some(entry) = meta.plugins.iter().find(|p| p.id == owner.plugin_id) {
+                    if *owner == SessionOwner::from(entry)
+                        && self.source_ids(&meta, entry)?.contains(source)
+                    {
+                        surviving.push(owner.clone());
+                    }
+                }
             }
+            *owners = surviving;
         }
-        self.auth_store.remove_uninstalled(&plan.sources)?;
+        self.auth_store.remove_uninstalled(&plan)?;
         drop(meta);
         for path in &plan.backups {
             let path = Path::new(path);

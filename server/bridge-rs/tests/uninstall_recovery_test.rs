@@ -208,6 +208,188 @@ async fn committed_uninstall_retries_session_and_backup_cleanup() {
     st.plugin_manager.uninstall_plugin("sibling").await.unwrap();
     let after = BridgeState::new(root.clone()).unwrap();
     assert!(after.auth_store.get("sibling").is_none());
-    assert!(after.auth_store.get("shared").is_some());
+    // 原共享者 sibling 也卸载后，不得把旧会话交给重装的新实例。
+    assert!(after.auth_store.get("shared").is_none());
+    let _ = fs::remove_dir_all(root);
+}
+
+fn probe_zip(plugin: &str, source: &str, version: &str) -> Vec<u8> {
+    let manifest = json!({"coda":1,"id":plugin,"name":plugin,"version":version,"main":"main.js",
+        "sources":[{"id":source,"name":source}]});
+    let script = r#"
+        module.exports.activate = c => {
+            const received = [];
+            c.sources.register({id:'SOURCE', capabilities:{'auth@1':{
+                restoreSession(creds) { received.push(creds.cookie); return true; },
+                getProfile(creds) { return {received, profileCookie: creds && creds.cookie}; },
+                logout() {}
+            }}});
+        };
+    "#
+    .replace("SOURCE", source);
+    build_zip(&[
+        ("plugin.json", manifest.to_string().as_bytes()),
+        ("main.js", script.as_bytes()),
+    ])
+}
+
+async fn install_probe(st: &BridgeState, plugin: &str, source: &str, version: &str) {
+    st.plugin_manager
+        .install_from_zip(&probe_zip(plugin, source, version), None)
+        .await
+        .unwrap();
+}
+
+async fn received(st: &BridgeState, source: &str) -> Value {
+    st.plugin_manager
+        .invoke_capability(source, "auth@1", "getProfile", &[json!({})])
+        .await
+        .unwrap()["received"]
+        .clone()
+}
+
+fn save_cookie(st: &BridgeState, source: &str, cookie: &str) {
+    st.auth_store.save(
+        source,
+        [("cookie".into(), cookie.into())].into(),
+        None,
+        None,
+    );
+}
+
+fn block_sessions(root: &std::path::Path) {
+    let path = root.join("auth-sessions.json");
+    fs::rename(&path, root.join("sessions-backup")).unwrap();
+    fs::create_dir(path).unwrap();
+}
+
+fn unblock_sessions(root: &std::path::Path) {
+    let path = root.join("auth-sessions.json");
+    fs::remove_dir(&path).unwrap();
+    fs::rename(root.join("sessions-backup"), path).unwrap();
+}
+
+#[tokio::test]
+async fn new_owner_never_receives_uninstalled_session_on_restart() {
+    use coda_bridge::routes::auth::restore_saved_sessions;
+    let root = std::env::temp_dir().join(format!("coda-takeover-{}", uuid::Uuid::new_v4()));
+    let st = BridgeState::new(root.clone()).unwrap();
+    install_probe(&st, "old-provider", "handoff", "1.0.0").await;
+    save_cookie(&st, "handoff", "secret-before-uninstall");
+    block_sessions(&root);
+    assert!(st
+        .plugin_manager
+        .uninstall_plugin("old-provider")
+        .await
+        .is_err());
+    install_probe(&st, "late-provider", "handoff", "1.0.0").await;
+    unblock_sessions(&root);
+    let restarted = BridgeState::new(root.clone()).unwrap();
+    restarted.plugin_manager.initialize().await;
+    restore_saved_sessions(&restarted).await;
+    assert_eq!(received(&restarted, "handoff").await, json!([]));
+    assert!(restarted.auth_store.get("handoff").is_none());
+    // 正向验证探针实际收到新登录的凭据。
+    save_cookie(&restarted, "handoff", "fresh");
+    restore_saved_sessions(&restarted).await;
+    assert_eq!(received(&restarted, "handoff").await, json!(["fresh"]));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn only_original_shared_installation_can_restore_during_and_after_cleanup() {
+    use coda_bridge::routes::auth::restore_saved_sessions;
+    for changed in [false, true] {
+        let root = std::env::temp_dir().join(format!("coda-shared-{}", uuid::Uuid::new_v4()));
+        let st = BridgeState::new(root.clone()).unwrap();
+        install_probe(&st, "previous", "common", "1.0.0").await;
+        install_probe(&st, "survivor", "common", "1.0.0").await;
+        save_cookie(&st, "common", "original");
+        block_sessions(&root);
+        assert!(st
+            .plugin_manager
+            .uninstall_plugin("previous")
+            .await
+            .is_err());
+        if changed {
+            install_probe(&st, "survivor", "common", "2.0.0").await;
+        }
+        unblock_sessions(&root);
+        // 冷启动读入旧表后再次发生写入故障，保持卸载意图到下一次重试。
+        let recovering = BridgeState::new(root.clone()).unwrap();
+        block_sessions(&root);
+        recovering.plugin_manager.initialize().await;
+        restore_saved_sessions(&recovering).await;
+        let expected = if changed {
+            json!([])
+        } else {
+            json!(["original"])
+        };
+        assert_eq!(received(&recovering, "common").await, expected);
+        unblock_sessions(&root);
+        recovering
+            .plugin_manager
+            .uninstall_plugin("previous")
+            .await
+            .unwrap();
+        let clean = BridgeState::new(root.clone()).unwrap();
+        clean.plugin_manager.initialize().await;
+        restore_saved_sessions(&clean).await;
+        assert_eq!(received(&clean, "common").await, expected);
+        if !changed {
+            install_probe(&clean, "after-cleanup", "common", "1.0.0").await;
+            restore_saved_sessions(&clean).await;
+            assert_eq!(received(&clean, "common").await, json!([]));
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[tokio::test]
+async fn logout_while_session_file_is_unreadable_survives_merge_and_restart() {
+    use coda_bridge::routes::{auth::restore_saved_sessions, create_router};
+    let root = std::env::temp_dir().join(format!("coda-logout-{}", uuid::Uuid::new_v4()));
+    let st = BridgeState::new(root.clone()).unwrap();
+    for id in ["removed", "signed-out", "untouched"] {
+        install_probe(&st, id, id, "1.0.0").await;
+        save_cookie(&st, id, id);
+    }
+    block_sessions(&root);
+    assert!(st.plugin_manager.uninstall_plugin("removed").await.is_err());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/api/sources/signed-out/auth/logout",
+        listener.local_addr().unwrap()
+    );
+    let app = create_router(st.clone());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let logouts = root.join("auth-pending-logouts.json");
+    fs::create_dir(&logouts).unwrap();
+    let failed = client.post(&url).send().await.unwrap();
+    assert_eq!(failed.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+    fs::remove_dir(&logouts).unwrap();
+    let response = client.post(&url).send().await.unwrap();
+    assert!(response.status().is_success());
+    assert!(root.join("auth-pending-logouts.json").is_file());
+    assert!(st.auth_store.get("signed-out").is_none());
+    server.abort();
+    unblock_sessions(&root);
+    assert!(BridgeState::new(root.clone())
+        .unwrap()
+        .auth_store
+        .get("signed-out")
+        .is_none());
+    st.plugin_manager.uninstall_plugin("removed").await.unwrap();
+    assert!(st.auth_store.get("signed-out").is_none());
+    let clean = BridgeState::new(root.clone()).unwrap();
+    clean.plugin_manager.initialize().await;
+    restore_saved_sessions(&clean).await;
+    assert!(clean.auth_store.get("signed-out").is_none());
+    assert_eq!(received(&clean, "signed-out").await, json!([]));
+    assert_eq!(received(&clean, "untouched").await, json!(["untouched"]));
+    assert!(!root.join("auth-pending-logouts.json").exists());
     let _ = fs::remove_dir_all(root);
 }

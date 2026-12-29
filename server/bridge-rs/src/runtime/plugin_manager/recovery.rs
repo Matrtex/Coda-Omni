@@ -87,10 +87,16 @@ impl PluginManager {
     where
         F: FnOnce(&mut PluginMetadataFile),
     {
+        self.try_mutate_meta_atomic(|meta| { mutate(meta); Ok(()) })
+    }
+
+    pub(super) fn try_mutate_meta_atomic(
+        &self, mutate: impl FnOnce(&mut PluginMetadataFile) -> Result<(), String>,
+    ) -> Result<(), String> {
         self.ensure_registry_writable()?;
         let mut meta = self.meta.write().map_err(|_| "插件注册表锁失败".to_string())?;
         let mut next = meta.clone();
-        mutate(&mut next);
+        mutate(&mut next)?;
         self.write_registry_atomic(&next)?;
         *meta = next;
         Ok(())

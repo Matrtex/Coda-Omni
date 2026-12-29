@@ -9,7 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createZipBuffer } from '../src/installer/zip.js';
 import { PluginHostManager } from '../src/runtime/pluginHost.js';
-import { PluginInstallJournal, readRegistry } from '../src/runtime/pluginInstallJournal.js';
+import { createBridgeServer } from '../src/server.js';
+import { PluginInstallJournal, readRegistry, writeRegistry } from '../src/runtime/pluginInstallJournal.js';
 
 function zip(version: string, fail = false, id = 'resume'): Buffer {
   const manifest = {
@@ -19,7 +20,7 @@ function zip(version: string, fail = false, id = 'resume'): Buffer {
   return createZipBuffer([
     { name: 'plugin.json', data: Buffer.from(JSON.stringify(manifest)) },
     { name: 'main.js', data: Buffer.from(`module.exports.activate = coda => {
-      coda.sources.register({ id: '${id}', capabilities: { 'recommendations@1': {} } });
+      coda.sources.register({ id: '${id}', capabilities: { 'recommendations@1': { ping() { return '${id}'; } } } });
       ${fail ? "throw new Error('bad activation')" : ''}
     };`) },
   ]);
@@ -141,5 +142,39 @@ test('提交和回滚均写盘失败时不重试镜像，隔离后可重启恢�
     checkRestored(restarted, root);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('非法模式在停机前被拒绝，写表与读表同样校验，重启后两插件仍能调用', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-mode-'));
+  const bridge = await createBridgeServer({ port: 0, host: '127.0.0.1', dataDir });
+  try {
+    const { port } = await bridge.start();
+    const host = bridge.pluginManager;
+    const file = path.join(dataDir, 'plugins-registry.json');
+    const ids = ['resume', 'sibling'];
+    for (const id of ids) await host.installFromZip(zip('1.0.0', false, id));
+    const before = fs.readFileSync(file);
+    const runtime = host.getSourceRuntime('resume');
+    for (const body of [null, {}, { mode: 'invalid' }, { mode: ['disabled'] }, { mode: false }, { mode: ' enabled' }]) {
+      const response = await fetch(`http://127.0.0.1:${port}/api/plugins/resume/mode`, {
+        method: 'PATCH', body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400);
+    }
+    await assert.rejects(host.setPluginMode('resume', 'invalid' as never), /模式无效/);
+    assert.equal(host.getSourceRuntime('resume'), runtime);
+    const invalid = readRegistry(file);
+    invalid.plugins[1]!.mode = 'broken' as never;
+    assert.throws(() => writeRegistry(file, invalid), /字段无效/);
+    assert.deepEqual(fs.readFileSync(file), before);
+    const restarted = new PluginHostManager(dataDir);
+    await restarted.initialize();
+    for (const id of ids) {
+      assert.equal(await restarted.invokeCapability(id, 'recommendations@1', 'ping'), id);
+    }
+  } finally {
+    await bridge.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

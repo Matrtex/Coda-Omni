@@ -20,7 +20,7 @@ import {
   parsePluginRepoFeed,
 } from '../installer/pluginCatalog.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
-import { PluginInstallJournal, readRegistry, writeAtomic, type PluginMetadataFile } from './pluginInstallJournal.js';
+import { PluginInstallJournal, isPluginMode, readRegistry, writeRegistry, type PluginMetadataFile } from './pluginInstallJournal.js';
 import { PluginShutdownCoordinator } from './pluginShutdown.js';
 
 export { deriveFallbackDownloadUrls, isValidSha256Hex };
@@ -103,7 +103,7 @@ export class PluginHostManager {
       const snapshot = readRegistry(this.metaPath);
       for (const journal of PluginInstallJournal.pending(this.pluginsDir)) {
         journal.restore(snapshot);
-        writeAtomic(this.metaPath, snapshot);
+        writeRegistry(this.metaPath, snapshot);
         journal.finish();
       }
       this.meta = snapshot;
@@ -120,7 +120,7 @@ export class PluginHostManager {
 
   private saveRegistry(): void {
     this.ensureRegistryReady();
-    writeAtomic(this.metaPath, this.meta);
+    writeRegistry(this.metaPath, this.meta);
   }
 
   /** 启动时加载已安装插件及环境变量指定的本机开发插件目录 */
@@ -436,6 +436,7 @@ export class PluginHostManager {
   }
 
   public async setPluginMode(pluginId: string, mode: PluginEnableMode): Promise<InstalledPluginRecord> {
+    if (!isPluginMode(mode)) throw new Error('插件启用模式无效');
     return this.withPluginLock(pluginId, async () => {
       const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
       if (!metaItem) throw new Error(`插件不存在: ${pluginId}`);

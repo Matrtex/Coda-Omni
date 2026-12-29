@@ -5,7 +5,7 @@
 - **插件宿主与 Bridge**
   - 仅 Rust Bridge 支持原生扩展。首次从本机配置的 HTTPS 目录安装时，校验目录与包的发布来源、插件 ID、包和原生库摘要后可自动授权。重装或更新只续授同源且仍有效的旧授权。换源、来源不明或已撤权时需重新确认。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。
   - 刷新目录时，已安装插件有新版或低于最低版本会触发检查。只有摘要有效、版本严格更高的包才会自动安装。Rust Bridge 逐段比较数字，缺位补零，忽略 v/V 前缀和预发布、构建后缀。
-  - Rust Bridge 在更新和卸载之前记录恢复信息，确认旧进程退出后才切换目录。Node Bridge 和 Android 本地宿主在写表和激活成功后才删除备份，失败时尝试恢复旧版。重启后继续恢复需要完整日志和可用存储。原有社区镜像回退只处理支持的下载地址，不覆盖 GitHub Releases。
+  - Rust Bridge 在更新和卸载之前记录恢复信息，确认旧进程退出后才切换目录。Node Bridge 和 Android 本地宿主在写表和激活成功后才删除备份，失败时尝试恢复旧版。重启后继续恢复需要完整日志、可读且有效的注册表和可用存储。原有社区镜像回退只处理支持的下载地址，不覆盖 GitHub Releases。
   - Rust Bridge 可预热和复用已授权的原生扩展进程，减少播放等待。取消请求或停用插件时回收进程，并加强动态库加载、进程通信和音频探测检查。修复无头像账号刷新资料时可能中断播放的问题。
   - Windows、Android 手机与平板、Linux 和 Web 优先标明试听，再显示音源返回的实际音质（`actualQuality`）。
 - **Windows 桌面端**
@@ -28,7 +28,7 @@
 - **Plugin hosts and Bridge**
   - Only Rust Bridge runs native extensions. For a first install from a configured HTTPS catalog, it verifies the publisher, plugin ID, package and native library digests before granting approval. Reinstalls and upgrades retain only valid approvals from the same source. A changed or unknown source or revoked permission requires confirmation. Local ZIPs, direct URLs and development folders receive no automatic or inherited approval.
   - A catalog refresh checks installed plugins for new releases and minimum versions. Automatic installation requires a verified digest and a strictly higher version. Rust Bridge compares numeric segments, pads missing segments with zeros and ignores a leading v/V, prerelease suffixes and build metadata.
-  - Rust Bridge records recovery information before updates and removal and waits for worker exit before switching directories. Node Bridge and the Android local host keep backups until registry writes and activation succeed. Recovery after restart requires an intact journal and working storage. Existing community mirror fallback excludes GitHub Releases.
+  - Rust Bridge records recovery information before updates and removal and waits for worker exit before switching directories. Node Bridge and the Android local host keep backups until registry writes and activation succeed. Recovery after restart requires an intact journal, a valid and readable registry, and working storage. Existing community mirror fallback excludes GitHub Releases.
   - Rust Bridge can prewarm and reuse approved native workers to reduce playback delays. It stops workers on cancellation or disablement and adds checks for library loading, IPC and audio probing. Refreshing a profile without an avatar no longer interrupts playback.
   - Windows, Android phones and tablets, Linux and Web show preview status first, then actual quality (`actualQuality`).
 - **Windows Desktop**

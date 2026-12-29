@@ -17,11 +17,15 @@ export interface PluginMetadataFile {
   repos: string[];
 }
 
+export function isPluginMode(mode: unknown): mode is PluginEnableMode {
+  return mode === 'enabled' || mode === 'match-only' || mode === 'disabled';
+}
+
 function validEntry(value: unknown): value is PluginMetadataFile['plugins'][number] {
   if (!value || typeof value !== 'object') return false;
   const p = value as Record<string, unknown>;
   return typeof p.id === 'string' && /^[a-z0-9-]+$/.test(p.id)
-    && (p.mode === 'enabled' || p.mode === 'match-only' || p.mode === 'disabled')
+    && isPluginMode(p.mode)
     && typeof p.installedAt === 'number' && Number.isSafeInteger(p.installedAt) && p.installedAt >= 0
     && typeof p.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(p.sha256)
     && typeof p.directory === 'string' && !!p.directory.trim() && !p.directory.includes('\0')
@@ -36,7 +40,14 @@ export function readRegistry(file: string): PluginMetadataFile {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { plugins: [], repos: [] };
     throw err;
   }
-  const data = JSON.parse(text) as PluginMetadataFile;
+  return validateRegistry(JSON.parse(text));
+}
+
+export function writeRegistry(file: string, data: PluginMetadataFile): void {
+  writeAtomic(file, validateRegistry(data));
+}
+
+function validateRegistry(data: PluginMetadataFile): PluginMetadataFile {
   if (!Array.isArray(data?.plugins) || !data.plugins.every(validEntry)
       || new Set(data.plugins.map(p => p.id)).size !== data.plugins.length
       || !Array.isArray(data.repos) || !data.repos.every(url => typeof url === 'string'
@@ -46,7 +57,7 @@ export function readRegistry(file: string): PluginMetadataFile {
   return data;
 }
 
-export function writeAtomic(file: string, value: unknown): void {
+function writeAtomic(file: string, value: unknown): void {
   const temp = file + '.' + crypto.randomUUID() + '.tmp';
   try {
     fs.writeFileSync(temp, JSON.stringify(value, null, 2), { flag: 'wx', flush: true });

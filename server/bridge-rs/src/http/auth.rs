@@ -46,24 +46,20 @@ async fn fetch_profile_and_membership_selective(
     st: &BridgeState,
     source_id: &str,
     creds: &HashMap<String, String>,
+    saved_scope: Option<&crate::domain::session_scope::Scope>,
     query_profile: bool,
     query_membership: bool,
 ) -> (Option<Value>, Option<Value>, bool, bool) {
-    let creds_val = serde_json::to_value(creds).unwrap_or_else(|_| json!({}));
-    let profile_res = if query_profile {
-        st.plugin_manager
-            .invoke_capability(source_id, "auth@1", "getProfile", std::slice::from_ref(&creds_val))
-            .await
-    } else {
-        Ok(Value::Null)
+    // 已保存的凭据必须在最终宿主上复核归属，新登录仍使用本次提交的凭据。
+    let query = |method: &'static str| async move {
+        if let Some(scope) = saved_scope {
+            st.plugin_manager.invoke_saved_auth(source_id, method, scope).await
+        } else {
+            st.plugin_manager.invoke_capability(source_id, "auth@1", method, &[json!(creds)]).await
+        }
     };
-    let membership_res = if query_membership {
-        st.plugin_manager
-            .invoke_capability(source_id, "auth@1", "getMembership", &[creds_val])
-            .await
-    } else {
-        Ok(Value::Null)
-    };
+    let profile_res = if query_profile { query("getProfile").await } else { Ok(Value::Null) };
+    let membership_res = if query_membership { query("getMembership").await } else { Ok(Value::Null) };
     let profile_ok = query_profile && profile_res.is_ok();
     let membership_ok = query_membership && membership_res.is_ok();
     let profile = profile_res.ok().filter(|v| !v.is_null());
@@ -76,7 +72,7 @@ async fn fetch_profile_and_membership(
     source_id: &str,
     creds: &HashMap<String, String>,
 ) -> (Option<Value>, Option<Value>) {
-    let (p, m, _, _) = fetch_profile_and_membership_selective(st, source_id, creds, true, true).await;
+    let (p, m, _, _) = fetch_profile_and_membership_selective(st, source_id, creds, None, true, true).await;
     (p, m)
 }
 
@@ -132,7 +128,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         json!({ "supported": false })
     };
     let scope = st.auth_store.scope(source_id);
-    let saved = st.auth_store.get(source_id);
+    let saved = st.auth_store.get(source_id).filter(|s| st.plugin_manager.saved_session_allowed(source_id, s));
     let mut logged_in = saved.is_some();
     let mut profile = saved.as_ref().and_then(|s| s.profile.clone());
     let mut membership = saved.as_ref().and_then(|s| s.membership.clone());
@@ -150,7 +146,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
             let need_membership = has_membership && !sess.membership_checked && membership.is_none();
             if need_profile || need_membership {
                 let (p, m, profile_ok, membership_ok) = fetch_profile_and_membership_selective(
-                    st, source_id, &sess.credentials, need_profile, need_membership,
+                    st, source_id, &sess.credentials, Some(&scope), need_profile, need_membership,
                 ).await;
                 if p.is_some() || m.is_some() || profile_ok || membership_ok {
                     // 按接口粒度分别记录完成态：单侧成功即不再重复查该项，报错侧保持未探测以便下次仅重试失败项。
@@ -570,17 +566,16 @@ pub(crate) async fn logout_auth(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
-    if let Some(saved) = st.auth_store.get(&id) {
-        let creds_val = serde_json::to_value(&saved.credentials).unwrap_or_else(|_| json!({}));
-        let _ = st
-            .plugin_manager
-            .invoke_capability(&id, "auth@1", "revoke", &[creds_val])
-            .await;
+    let scope = st.auth_store.scope(&id);
+    if st.auth_store.get(&id).is_some() {
+        let _ = st.plugin_manager.invoke_saved_auth(&id, "revoke", &scope).await;
     }
     let _ = st
         .plugin_manager
         .invoke_capability(&id, "auth@1", "logout", &[])
         .await;
-    st.auth_store.remove(&id);
+    if let Err(e) = st.auth_store.remove(&id) {
+        return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
     ok(json!({ "ok": true, "loggedIn": false }))
 }
