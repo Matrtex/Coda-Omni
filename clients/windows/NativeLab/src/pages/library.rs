@@ -132,7 +132,7 @@ impl Scene {
                 &title,
                 DetailEntityKind::Playlist,
                 m.light,
-                "",
+                None,
             );
             let pal = Palette::from_detail_tone(&tone);
             detail_pal = Some(pal);

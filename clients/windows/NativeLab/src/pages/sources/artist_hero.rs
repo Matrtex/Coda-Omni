@@ -117,7 +117,7 @@ impl Scene {
             title,
             DetailEntityKind::Artist,
             m.light,
-            &item.bio,
+            (!item.cover.is_empty() && !m.shell.ranking).then_some(&item.evidence),
         );
         (portrait_key, tone)
     }

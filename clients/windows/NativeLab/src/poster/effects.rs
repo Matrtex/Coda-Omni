@@ -1,4 +1,4 @@
-// 海报级艺术字 16 种雕刻材质管线：精雕哥特熔金 3D 棱面、液态银铬、巴洛克烫金、干笔扫墨、黑曜石阴刻与打凹压印。
+// 歌手艺术字的衬线、霓虹、金属、胶片和特殊表面绘制。
 use super::{
     catalog::{ArtisticWordmarkId, WordmarkSurface, WordmarkTemplateSpec},
     geometry::{
@@ -7,10 +7,7 @@ use super::{
     },
     mood::{fnv1a64, lerp_rgb},
     render::{translate_matrix, RenderCtx, WordmarkRenderPalette},
-    special::{
-        draw_cyber_glitch_text, draw_cyber_hud_text, draw_cyber_wireframe_slice_text,
-        draw_distressed_grunge_text, draw_neon_tube_text, draw_scratch_hand_text,
-    },
+    special::{draw_cyber_glitch_text, draw_cyber_hud_text, draw_neon_tube_text},
 };
 use std::mem::ManuallyDrop;
 use windows::{
@@ -47,20 +44,11 @@ pub fn draw_styled_line(
         WordmarkSurface::CyberGlitchRgb => {
             draw_cyber_glitch_text(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
         }
-        WordmarkSurface::CyberWireframeSlice => {
-            draw_cyber_wireframe_slice_text(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
-        }
         WordmarkSurface::NeonTubeGlow => {
             draw_neon_tube_text(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
         }
         WordmarkSurface::CyberHudScan => {
             draw_cyber_hud_text(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
-        }
-        WordmarkSurface::ScratchDark => {
-            draw_scratch_hand_text(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
-        }
-        WordmarkSurface::DistressedGrunge => {
-            draw_distressed_grunge_text(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
         }
         WordmarkSurface::InkBrushSlash => {
             draw_ink_brush_slash(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
@@ -68,18 +56,13 @@ pub fn draw_styled_line(
         WordmarkSurface::VintageHalation => {
             draw_vintage_silver_film(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
         }
-        WordmarkSurface::LetterpressObi => {
-            draw_letterpress_deboss(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
-        }
-        WordmarkSurface::ObsidianCarved => {
-            draw_obsidian_carved(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
-        }
         WordmarkSurface::VerticalSheen => {
             draw_vertical_sheen(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
         }
-        WordmarkSurface::CleanMatte | WordmarkSurface::CassetteIndex => {
+        WordmarkSurface::CleanMatte => {
             draw_clean_matte(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash)
         }
+        _ => super::finishes::draw_finish(ctx, text, cx, baseline_y, size_px, spec, palette, seed_hash),
     }
 }
 
@@ -410,46 +393,6 @@ fn draw_gold_leaf_emboss(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_letterpress_deboss(
-    ctx: &RenderCtx<'_>,
-    text: &str,
-    cx: f32,
-    baseline_y: f32,
-    size_px: f32,
-    spec: &WordmarkTemplateSpec,
-    palette: WordmarkRenderPalette,
-    seed_hash: u64,
-) -> Result<()> {
-    let sculpted = build_sculpted_line(ctx.fonts, text, cx, baseline_y, spec, size_px, seed_hash);
-    if sculpted.contours.is_empty() {
-        return Ok(());
-    }
-    let geo = contours_to_d2d_geometry(ctx.d2d_factory, &sculpted.contours)?;
-    let sh = ctx.solid(0x000000, if palette.is_bright_backdrop { 0.26 } else { 0.72 })?;
-    ctx.with_transform(translate_matrix(-0.8, -1.0), || {
-        unsafe { ctx.dc.FillGeometry(&geo, &sh, None) };
-        Ok(())
-    })?;
-    let rim = ctx.solid(0xFFFFFF, if palette.is_bright_backdrop { 0.55 } else { 0.25 })?;
-    ctx.with_transform(translate_matrix(0.7, 1.0), || {
-        unsafe { ctx.dc.FillGeometry(&geo, &rim, None) };
-        Ok(())
-    })?;
-    let (t_col, b_col) = if palette.is_bright_backdrop {
-        (0x1F1B18, 0x3D352E)
-    } else {
-        (0xF4EFE6, 0xD6CEC0)
-    };
-    let face = ctx.linear_grad(
-        Vector2 { X: cx, Y: sculpted.bounds.top },
-        Vector2 { X: cx, Y: sculpted.bounds.bottom },
-        &[(0.0, t_col, 1.0), (1.0, b_col, 1.0)],
-    )?;
-    unsafe { ctx.dc.FillGeometry(&geo, &face, None) };
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
 fn draw_ink_brush_slash(
     ctx: &RenderCtx<'_>,
     text: &str,
@@ -527,46 +470,15 @@ fn draw_vintage_silver_film(
         unsafe { ctx.dc.FillGeometry(&geo, &sh, None) };
         Ok(())
     })?;
+    for (dx, tint) in [(-2.8, 0xe57b54), (2.8, 0x58bac0)] {
+        let ghost = ctx.solid(tint, 0.48)?;
+        ctx.with_transform(translate_matrix(dx, 0.), || {
+            unsafe { ctx.dc.FillGeometry(&geo, &ghost, None) };
+            Ok(())
+        })?;
+    }
     let ivory = if palette.is_bright_backdrop { 0x261E17 } else { 0xFFF6E4 };
     let fill = ctx.solid(ivory, 0.98)?;
     unsafe { ctx.dc.FillGeometry(&geo, &fill, None) };
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_obsidian_carved(
-    ctx: &RenderCtx<'_>,
-    text: &str,
-    cx: f32,
-    baseline_y: f32,
-    size_px: f32,
-    spec: &WordmarkTemplateSpec,
-    palette: WordmarkRenderPalette,
-    seed_hash: u64,
-) -> Result<()> {
-    let sculpted = build_sculpted_line(ctx.fonts, text, cx, baseline_y, spec, size_px, seed_hash);
-    if sculpted.contours.is_empty() {
-        return Ok(());
-    }
-    let geo = contours_to_d2d_geometry(ctx.d2d_factory, &sculpted.contours)?;
-    let deep = ctx.solid(0x000000, 0.78)?;
-    ctx.with_transform(translate_matrix(-1.4, -1.4), || {
-        unsafe { ctx.dc.FillGeometry(&geo, &deep, None) };
-        Ok(())
-    })?;
-    let rim = ctx.solid(0xFFFFFF, 0.58)?;
-    ctx.with_transform(translate_matrix(1.1, 1.1), || {
-        unsafe { ctx.dc.FillGeometry(&geo, &rim, None) };
-        Ok(())
-    })?;
-    let face = ctx.linear_grad(
-        Vector2 { X: cx, Y: sculpted.bounds.top },
-        Vector2 { X: cx, Y: sculpted.bounds.bottom },
-        &[
-            (0.0, lerp_rgb(palette.primary_ink, 0xC4CDDB, 0.30), 1.0),
-            (1.0, lerp_rgb(palette.primary_ink, 0x5D6678, 0.54), 1.0),
-        ],
-    )?;
-    unsafe { ctx.dc.FillGeometry(&geo, &face, None) };
     Ok(())
 }

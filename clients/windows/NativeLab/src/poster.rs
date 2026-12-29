@@ -5,6 +5,7 @@ pub mod color_math;
 pub mod ctx;
 pub mod effects;
 pub mod fonts;
+pub mod finishes;
 pub mod geometry;
 pub mod mood;
 pub mod render;
@@ -20,7 +21,7 @@ pub use mood::{
     analyze_cover_grid, CoverGrid, CoverMoodAnalysis, CoverVisualMood,
     DetailEntityKind,
 };
-pub use resolver::{resolve_artistic_wordmark, ResolvedWordmarkPlan};
+pub use resolver::{ArtistEvidence, resolve_artistic_wordmark, ResolvedWordmarkPlan};
 
 use color_math::{hsl_to_rgb, lerp_rgb, tune_accent_for_backdrop};
 
@@ -68,11 +69,11 @@ pub fn build_detail_tone_palette(
     title: &str,
     kind: DetailEntityKind,
     is_light: bool,
-    artist_bio: &str,
+    evidence: Option<&ArtistEvidence>,
 ) -> DetailTonePalette {
     let seed = format!("{}:{entity_key}", kind.as_str());
     let analysis = analyze_cover_grid(grid, &seed, is_light);
-    build_tone_palette_from_analysis(&analysis, entity_key, title, kind, is_light, artist_bio)
+    build_tone_palette_from_analysis(&analysis, entity_key, title, kind, is_light, evidence)
 }
 
 pub fn build_tone_palette_from_analysis(
@@ -81,7 +82,7 @@ pub fn build_tone_palette_from_analysis(
     title: &str,
     kind: DetailEntityKind,
     is_light: bool,
-    artist_bio: &str,
+    evidence: Option<&ArtistEvidence>,
 ) -> DetailTonePalette {
     let base_h = analysis.dominant_hue;
     let base_s = analysis.dominant_sat;
@@ -116,7 +117,7 @@ pub fn build_tone_palette_from_analysis(
     );
     let is_bright = canvas_lum >= BRIGHT_BACKDROP_THRESHOLD;
 
-    let plan = resolve_artistic_wordmark(title, entity_key, kind, analysis, artist_bio);
+    let plan = resolve_artistic_wordmark(title, entity_key, kind, analysis, evidence);
     let tuned_accent = tune_accent_for_backdrop(analysis.accent_color, canvas_top, 3.6);
     let accent_linked = plan.as_ref().is_some_and(|p| p.accent_linked);
 

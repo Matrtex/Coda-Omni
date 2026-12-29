@@ -14,6 +14,8 @@ pub const GRID_PIXELS: usize = GRID_SIDE * GRID_SIDE;
 pub struct CoverGrid {
     pub rgb: [[u8; 3]; GRID_PIXELS],
     pub hash: u64,
+    pub short_edge: usize,
+    pub opaque: usize,
 }
 
 impl CoverGrid {
@@ -27,6 +29,7 @@ impl CoverGrid {
         let mut rgb = [[0u8; 3]; GRID_PIXELS];
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         let mut idx = 0usize;
+        let mut opaque = 0;
         for gy in 0..GRID_SIDE {
             let py = (((gy as f32 + 0.5) / GRID_SIDE as f32) * h as f32) as usize;
             let py = py.min(h - 1);
@@ -38,6 +41,7 @@ impl CoverGrid {
                 let g = p.bgra[off + 1];
                 let r = p.bgra[off + 2];
                 let a = p.bgra[off + 3];
+                opaque += usize::from(a >= 224);
                 let (r, g, b) = if a > 0 && a < 255 {
                     let scale = 255.0 / a as f32;
                     (
@@ -55,7 +59,7 @@ impl CoverGrid {
                 idx += 1;
             }
         }
-        Some(Self { rgb, hash })
+        Some(Self { rgb, hash, short_edge: w.min(h), opaque })
     }
 }
 
@@ -120,10 +124,6 @@ pub struct TitleTextProfile {
     pub visual_length: f32,
     pub word_count: usize,
     pub words: Vec<String>,
-    pub has_slash_or_symbol: bool,
-    pub badge_friendly: bool,
-    pub dual_line_friendly: bool,
-    pub vertical_cjk_friendly: bool,
 }
 
 #[allow(dead_code)]
@@ -147,6 +147,9 @@ pub struct CoverMoodAnalysis {
     pub cool_ratio: f32,
     pub mood: CoverVisualMood,
     pub from_artwork: bool,
+    pub short_edge: usize,
+    pub quality: f32,
+    largest: f32,
 }
 
 /// 黑白高反差与赛博场景下精选的克制编辑点睛色库（涵盖 Nirvana 琥珀金、电光青、品红霓虹、朱砂红、酸柠绿、钴蓝）。
@@ -191,21 +194,14 @@ pub fn analyze_title_text(title: &str) -> TitleTextProfile {
             visual_length: 0.0,
             word_count: 0,
             words: Vec::new(),
-            has_slash_or_symbol: false,
-            badge_friendly: false,
-            dual_line_friendly: false,
-            vertical_cjk_friendly: false,
         };
     }
 
     let mut latin_count = 0usize;
     let mut cjk_count = 0usize;
     let mut visual_length = 0.0f32;
-    let mut has_symbol = false;
-    let char_count = normalized.chars().count();
-
     for ch in normalized.chars() {
-        if ch.is_ascii_alphabetic() {
+        if ch.is_ascii_alphabetic() || (ch.is_alphabetic() && (0xc0..=0x24f).contains(&(ch as u32))) {
             latin_count += 1;
             visual_length += 1.0;
         } else if is_cjk_glyph(ch) {
@@ -214,7 +210,6 @@ pub fn analyze_title_text(title: &str) -> TitleTextProfile {
         } else if ch.is_ascii_digit() {
             visual_length += 1.0;
         } else if matches!(ch, '/' | '&' | '+' | '!' | '-') {
-            has_symbol = true;
             visual_length += 0.85;
         } else if ch.is_whitespace() {
             visual_length += 0.5;
@@ -240,31 +235,12 @@ pub fn analyze_title_text(title: &str) -> TitleTextProfile {
         .collect();
     let word_count = words.len();
 
-    let badge_friendly = match script {
-        TitleScript::Latin => (7..=26).contains(&char_count) && (2..=4).contains(&word_count),
-        TitleScript::Cjk => (4..=10).contains(&cjk_count),
-        TitleScript::Mixed => (8.0..=24.0).contains(&visual_length),
-        TitleScript::Other => false,
-    };
-    let dual_line_friendly = match script {
-        TitleScript::Latin => (2..=4).contains(&word_count) && char_count <= 28,
-        TitleScript::Cjk => (4..=10).contains(&cjk_count),
-        TitleScript::Mixed => word_count >= 2 && visual_length <= 26.0,
-        TitleScript::Other => word_count >= 2,
-    };
-    let vertical_cjk_friendly =
-        script == TitleScript::Cjk && (2..=6).contains(&cjk_count) && char_count <= 7;
-
     TitleTextProfile {
         normalized,
         script,
         visual_length,
         word_count,
         words,
-        has_slash_or_symbol: has_symbol,
-        badge_friendly,
-        dual_line_friendly,
-        vertical_cjk_friendly,
     }
 }
 
@@ -275,7 +251,18 @@ pub fn analyze_cover_grid(
     is_light: bool,
 ) -> CoverMoodAnalysis {
     match grid {
-        Some(g) => analyze_cover_pixels(&g.rgb, GRID_SIDE, GRID_SIDE, seed_key, is_light),
+        Some(g) => {
+            let mut art = analyze_cover_pixels(&g.rgb, GRID_SIDE, GRID_SIDE, seed_key, is_light);
+            art.short_edge = g.short_edge;
+            let coverage = g.opaque as f32 / GRID_PIXELS as f32;
+            if coverage >= 0.90 && art.largest < 0.96 && (art.contrast_spread >= 0.10
+                || (art.p85_saturation >= 0.25 && art.largest <= 0.80)) {
+                art.quality = 0.35 * (g.short_edge as f32 / 320.).min(1.) + 0.25 * coverage
+                    + 0.25 * (art.contrast_spread / 0.35).min(1.)
+                    + 0.15 * ((1. - art.largest) / 0.5).min(1.);
+            }
+            art
+        },
         None => seeded_cover_mood(seed_key, is_light),
     }
 }
@@ -350,6 +337,7 @@ pub fn analyze_cover_pixels(
         slot[4] += 1.0;
     }
 
+    let largest = buckets.values().map(|b| b[4] as usize).max().unwrap_or(0) as f32 / total as f32;
     luma_values.sort_by(|a, b| a.total_cmp(b));
     sat_values.sort_by(|a, b| a.total_cmp(b));
     let p10_lum = luma_values[((total as f32 * 0.10) as usize).min(total - 1)];
@@ -480,6 +468,9 @@ pub fn analyze_cover_pixels(
         cool_ratio,
         mood,
         from_artwork: true,
+        largest,
+        short_edge: width.min(height),
+        quality: 0.,
     }
 }
 
@@ -579,5 +570,8 @@ pub fn seeded_cover_mood(seed_key: &str, is_light: bool) -> CoverMoodAnalysis {
         },
         mood,
         from_artwork: false,
+        largest: 1.,
+        short_edge: 0,
+        quality: 0.,
     }
 }

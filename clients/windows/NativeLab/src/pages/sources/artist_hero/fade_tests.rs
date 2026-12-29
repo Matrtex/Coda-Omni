@@ -56,7 +56,7 @@ fn artist_fade_matches_backdrop_at_fractional_scroll_offsets() -> Result<()> {
                     "测试",
                     DetailEntityKind::Artist,
                     light,
-                    "",
+                    None,
                 );
                 tone.is_bright_backdrop = light;
                 tone.canvas_top = if light { 0xf8f8fa } else { 0x121317 };

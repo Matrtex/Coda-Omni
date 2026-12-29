@@ -456,6 +456,7 @@ impl Model {
                     detail.cover.clone_from(&meta.cover);
                     updated = true;
                 }
+                updated |= detail.evidence.merge(&meta.evidence);
                 if detail.bio.is_empty() && !meta.bio.is_empty() {
                     detail.bio.clone_from(&meta.bio);
                     updated = true;

@@ -544,7 +544,7 @@ impl Scene {
         let tone = self
             .p
             .poster
-            .resolve_palette(grid.as_ref(), &format!("local:{title}"), &title, kind, m.light, "");
+            .resolve_palette(grid.as_ref(), &format!("local:{title}"), &title, kind, m.light, None);
         let pal = Palette::from_detail_tone(&tone);
         self.paint_detail_backdrop(&tone)?;
 

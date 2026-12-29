@@ -10,7 +10,7 @@ use windows::core::Result;
 
 #[test]
 #[ignore = "需要 Windows 图形设备和隐藏窗口"]
-fn only_eligible_artist_pages_bake_a_wordmark() -> Result<()> {
+fn pages_without_portrait_and_genre_do_not_bake_a_wordmark() -> Result<()> {
     let window = create_window()?;
     let mut scene = Scene::new(window.0, 900, 680, 96)?;
     let mut m = Model::new();
@@ -30,8 +30,8 @@ fn only_eligible_artist_pages_bake_a_wordmark() -> Result<()> {
         (Page::Remote, "album", long, 0),
         (Page::Remote, "playlist", "星河", 0),
         (Page::Remote, "artist", "星河 Echo", 0),
-        (Page::Remote, "artist", "Echo", 1),
-        (Page::Artist(0), "local-artist", "", 2),
+        (Page::Remote, "artist", "Echo", 0),
+        (Page::Artist(0), "local-artist", "", 0),
     ] {
         m.page = page;
         m.shell.detail = (page == Page::Remote).then(|| {

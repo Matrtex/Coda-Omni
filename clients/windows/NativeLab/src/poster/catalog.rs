@@ -1,12 +1,10 @@
-// 30 套海报级艺术字模板模块化目录：强性格展示字体 × 字形级轮廓变形 × 9 种海报构图 × 16 种雕刻材质 × 克制点缀色联动。
+// 歌手海报目录保留双端设计稿原编号，语种、字数、风格和封面共同决定准入。
 use super::mood::CoverVisualMood;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum WordmarkGlyphStyle {
     TallSerif,
-    HairlineSerif,
     GeometricSans,
-    UltraThinSans,
     HeavyPoster,
     ScratchHand,
     GothicChisel,
@@ -19,7 +17,6 @@ pub enum WordmarkGlyphStyle {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum GlyphDeform {
     None,
-    TornScratch,
     DistressedGrunge,
     DiagonalSlice,
     WaveLiquid,
@@ -31,12 +28,8 @@ pub enum GlyphDeform {
 pub enum WordmarkLayout {
     SingleLine,
     DualLineStack,
-    StaggeredDropCap,
-    CircularEmblem,
     ArchCrest,
-    VerticalCjkSeal,
     FramedCinema,
-    AsymmetricGrid,
     CutoutBlocks,
 }
 
@@ -46,18 +39,22 @@ pub enum WordmarkSurface {
     VerticalSheen,
     Bevel3dWarm,
     LiquidChrome,
-    DistressedGrunge,
-    ScratchDark,
     NeonTubeGlow,
     CyberGlitchRgb,
-    CyberWireframeSlice,
     CyberHudScan,
     VintageHalation,
     InkBrushSlash,
-    LetterpressObi,
-    CassetteIndex,
     GoldLeafEmboss,
-    ObsidianCarved,
+    FoldedPaper,
+    Graffiti,
+    Receipt,
+    Dissolve,
+    Molten,
+    Frost,
+    Ember,
+    Arcade,
+    Prism,
+    Stipple,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -70,52 +67,50 @@ pub enum AccentLinkagePolicy {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[repr(u8)]
 pub enum ArtisticWordmarkId {
-    CyberGlitchSplit = 0,
-    CyberNeonTube = 1,
-    CyberHudTerminal = 2,
-    SynthwaveChrome = 3,
-    NirvanaTallSerif = 4,
-    VogueHairlineSerif = 5,
-    EditorialDropCap = 6,
-    BaroqueGoldLeaf = 7,
-    RegalWideSerif = 8,
-    BowieGeometricStack = 9,
-    UltraThinModern = 10,
-    SwissAsymmetricGrid = 11,
-    KineticSlantGrotesk = 12,
-    MinimalMonolithCaps = 13,
-    KornScratchDark = 14,
-    GreenDayGrungePoster = 15,
-    PunkCutoutRansom = 16,
-    InkBrushSlash = 17,
-    AcDcWarmBevel3d = 18,
-    ChromeLiquidMetal = 19,
-    ObsidianCarvedEmboss = 20,
-    RhcpCircularEmblem = 21,
-    VinylArcCrest = 22,
-    VintageFilm35mm = 23,
-    RetroCassetteLabel = 24,
-    CjkVerticalSeal = 25,
-    CjkCalligraphySong = 26,
-    CjkStaggeredPoetic = 27,
-    CjkNeonTokyoPop = 28,
-    CjkRetroWoodblock = 29,
+    CyberGlitchSplit = 1,
+    CyberNeonTube = 2,
+    CyberHudTerminal = 3,
+    SynthwaveChrome = 4,
+    NirvanaTallSerif = 5,
+    VogueHairlineSerif = 6,
+    EditorialDropCap = 7,
+    BowieGeometricStack = 10,
+    UltraThinModern = 11,
+    PunkCutoutRansom = 17,
+    InkBrushSlash = 18,
+    AcDcWarmBevel3d = 19,
+    ChromeLiquidMetal = 20,
+    ObsidianCarvedEmboss = 21,
+    VinylArcCrest = 23,
+    VintageFilm35mm = 24,
+    TechParticleDissolve = 32,
+    MoltenLiquidBlob = 33,
+    FrostIceCrystal = 36,
+    InfernoEmberFlame = 37,
+    Retro8bitArcade = 38,
+    HolographicPrismFoil = 40,
+    TechStippleNoise = 41,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tier { A, B, C }
 
 #[derive(Clone, Copy, Debug)]
 pub struct WordmarkTemplateSpec {
     pub id: ArtisticWordmarkId,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub display_name: &'static str,
+    pub tier: Tier,
+    pub length: (usize, usize),
+    pub anchors: &'static [&'static str],
+    pub context: &'static [&'static str],
     pub glyph: WordmarkGlyphStyle,
     pub deform: GlyphDeform,
     pub layout: WordmarkLayout,
     pub surface: WordmarkSurface,
     pub linkage: AccentLinkagePolicy,
     pub preferred_moods: u8,
-    pub cjk_focused: bool,
-    pub latin_focused: bool,
     pub uppercase: bool,
-    pub lowercase: bool,
     pub scale_x: f32,
     pub scale_y: f32,
     pub letter_spacing_em: f32,
@@ -130,102 +125,126 @@ const M_COOL: u8 = CoverVisualMood::CoolSerene.bit();
 const M_POP: u8 = CoverVisualMood::VibrantPop.bit();
 const M_DARK: u8 = CoverVisualMood::DarkDramatic.bit();
 
-const CJK: u8 = 1;
-const LAT: u8 = 2;
-const UP: u8 = 4;
-
-#[allow(clippy::too_many_arguments)]
-const fn tmpl(
-    id: ArtisticWordmarkId,
-    display_name: &'static str,
-    glyph: WordmarkGlyphStyle,
-    deform: GlyphDeform,
-    layout: WordmarkLayout,
-    surface: WordmarkSurface,
-    linkage: AccentLinkagePolicy,
-    preferred_moods: u8,
-    flags: u8,
-    scale_x: f32,
-    scale_y: f32,
-    letter_spacing_em: f32,
-    skew_x: f32,
-) -> WordmarkTemplateSpec {
-    WordmarkTemplateSpec {
-        id,
-        display_name,
-        glyph,
-        deform,
-        layout,
-        surface,
-        linkage,
-        preferred_moods,
-        cjk_focused: (flags & CJK) != 0,
-        latin_focused: (flags & LAT) != 0,
-        uppercase: (flags & UP) != 0,
-        lowercase: false,
-        scale_x,
-        scale_y,
-        letter_spacing_em,
-        skew_x,
-    }
+macro_rules! style {
+    ($id:ident, $name:literal, $tier:ident, $length:expr, $glyph:ident, $deform:ident,
+     $layout:ident, $surface:ident, $link:ident, $moods:expr, $shape:expr, $anchors:expr, $context:expr) => {{
+        let (scale_x, scale_y, letter_spacing_em, skew_x) = $shape;
+        WordmarkTemplateSpec {
+            id: ArtisticWordmarkId::$id, display_name: $name, tier: Tier::$tier, length: $length,
+            glyph: WordmarkGlyphStyle::$glyph, deform: GlyphDeform::$deform, layout: WordmarkLayout::$layout,
+            surface: WordmarkSurface::$surface, linkage: AccentLinkagePolicy::$link, preferred_moods: $moods,
+            uppercase: !matches!(ArtisticWordmarkId::$id, ArtisticWordmarkId::VogueHairlineSerif | ArtisticWordmarkId::VintageFilm35mm),
+            scale_x, scale_y, letter_spacing_em, skew_x, anchors: $anchors, context: $context,
+        }
+    }};
 }
 
-use AccentLinkagePolicy as P;
-use ArtisticWordmarkId as Id;
-use GlyphDeform as D;
-use WordmarkGlyphStyle as G;
-use WordmarkLayout as L;
-use WordmarkSurface as S;
-
-/// 30 套精选海报级艺术字模板全集：每套均配备强性格展示字体与字形级轮廓变形，彻底告别规整系统字。
-pub const ARTISTIC_WORDMARK_CATALOG: [WordmarkTemplateSpec; 30] = [
-    tmpl(Id::CyberGlitchSplit, "赛博故障切片", G::MonoTech, D::DiagonalSlice, L::SingleLine, S::CyberGlitchRgb, P::CyberOrDarkLink, M_CYBER | M_DARK, UP, 1.04, 1.02, 0.08, -0.16),
-    tmpl(Id::CyberNeonTube, "冷阴极玻璃霓虹管", G::InlineRetro, D::None, L::SingleLine, S::NeonTubeGlow, P::CyberOrDarkLink, M_CYBER | M_DARK | M_MONO_HI, UP, 1.02, 1.06, 0.14, 0.0),
-    tmpl(Id::CyberHudTerminal, "机能模板雷达终端", G::MonoTech, D::DiagonalSlice, L::FramedCinema, S::CyberHudScan, P::CyberOrDarkLink, M_CYBER | M_COOL | M_DARK, UP, 1.0, 1.0, 0.16, 0.0),
-    tmpl(Id::SynthwaveChrome, "合成波液态地平线铬", G::MonoTech, D::WaveLiquid, L::SingleLine, S::LiquidChrome, P::RestrainedNeutral, M_CYBER | M_POP, UP, 1.06, 1.08, 0.05, -0.20),
-    tmpl(Id::NirvanaTallSerif, "修长高定古典衬线", G::TallSerif, D::None, L::SingleLine, S::CleanMatte, P::MonochromeLink, M_MONO_HI | M_MONO_SOFT, LAT | UP, 0.66, 1.46, 0.03, 0.0),
-    tmpl(Id::VogueHairlineSerif, "高定装饰刀锋衬线", G::HairlineSerif, D::None, L::SingleLine, S::VerticalSheen, P::RestrainedNeutral, M_MONO_SOFT | M_COOL | M_POP, UP, 0.84, 1.24, 0.24, 0.0),
-    tmpl(Id::EditorialDropCap, "高定杂志叠景首字", G::CalligraphySerif, D::None, L::StaggeredDropCap, S::VerticalSheen, P::RestrainedNeutral, M_WARM | M_COOL | M_MONO_SOFT, 0, 1.0, 1.04, 0.10, 0.0),
-    tmpl(Id::BaroqueGoldLeaf, "巴洛克雕花烫金压印", G::CalligraphySerif, D::PerspectiveWedge, L::FramedCinema, S::GoldLeafEmboss, P::MonochromeLink, M_DARK | M_WARM | M_MONO_HI, UP, 1.0, 1.06, 0.16, 0.0),
-    tmpl(Id::RegalWideSerif, "帝国铭碑雕花宽衬线", G::CalligraphySerif, D::None, L::SingleLine, S::VerticalSheen, P::RestrainedNeutral, M_DARK | M_COOL | M_MONO_SOFT, UP, 1.06, 1.0, 0.22, 0.0),
-    tmpl(Id::BowieGeometricStack, "极简装饰双行叠排", G::GeometricSans, D::None, L::DualLineStack, S::CleanMatte, P::RestrainedNeutral, M_POP | M_COOL | M_WARM, UP, 0.88, 1.08, 0.06, 0.0),
-    tmpl(Id::UltraThinModern, "装饰艺术纤细美术馆体", G::UltraThinSans, D::None, L::SingleLine, S::CleanMatte, P::RestrainedNeutral, M_COOL | M_MONO_SOFT | M_POP, UP, 0.94, 1.14, 0.30, 0.0),
-    tmpl(Id::SwissAsymmetricGrid, "瑞士粗细对比错落网格", G::HeavyPoster, D::None, L::AsymmetricGrid, S::CleanMatte, P::RestrainedNeutral, M_POP | M_COOL | M_MONO_SOFT, UP, 1.0, 1.0, 0.05, 0.0),
-    tmpl(Id::KineticSlantGrotesk, "动感斜切残影叠层", G::MonoTech, D::PerspectiveWedge, L::SingleLine, S::VerticalSheen, P::RestrainedNeutral, M_POP | M_CYBER | M_COOL, LAT | UP, 1.02, 1.04, 0.02, -0.22),
-    tmpl(Id::MinimalMonolithCaps, "巨石镂空双影雕塑", G::HeavyPoster, D::PerspectiveWedge, L::SingleLine, S::CleanMatte, P::RestrainedNeutral, M_MONO_SOFT | M_DARK | M_COOL, UP, 0.90, 1.18, 0.12, 0.0),
-    tmpl(Id::KornScratchDark, "狂草暗黑撕裂刻痕", G::ScratchHand, D::TornScratch, L::SingleLine, S::ScratchDark, P::RestrainedNeutral, M_MONO_HI | M_DARK, LAT, 0.90, 1.26, 0.07, 0.0),
-    tmpl(Id::GreenDayGrungePoster, "粗犷做旧撕裂海报", G::HeavyPoster, D::DistressedGrunge, L::SingleLine, S::DistressedGrunge, P::RestrainedNeutral, M_WARM | M_POP | M_DARK, UP, 1.02, 1.10, 0.03, 0.0),
-    tmpl(Id::PunkCutoutRansom, "地下摇滚撕纸拼贴", G::HeavyPoster, D::DistressedGrunge, L::CutoutBlocks, S::CleanMatte, P::RestrainedNeutral, M_WARM | M_MONO_HI | M_POP, UP, 1.0, 1.0, 0.04, 0.0),
-    tmpl(Id::InkBrushSlash, "狂野干笔飞白扫墨", G::ScratchHand, D::OrganicBrush, L::SingleLine, S::InkBrushSlash, P::RestrainedNeutral, M_DARK | M_WARM | M_MONO_HI, 0, 1.02, 1.12, 0.05, -0.10),
-    tmpl(Id::AcDcWarmBevel3d, "哥特棱面熔金浮雕", G::GothicChisel, D::PerspectiveWedge, L::SingleLine, S::Bevel3dWarm, P::RestrainedNeutral, M_POP | M_WARM | M_MONO_SOFT, UP, 0.92, 1.24, 0.04, 0.0),
-    tmpl(Id::ChromeLiquidMetal, "液态水银雕塑铬", G::HeavyPoster, D::WaveLiquid, L::SingleLine, S::LiquidChrome, P::RestrainedNeutral, M_COOL | M_DARK | M_CYBER, UP, 0.96, 1.16, 0.06, 0.0),
-    tmpl(Id::ObsidianCarvedEmboss, "黑曜石哥特阴刻浮雕", G::GothicChisel, D::None, L::SingleLine, S::ObsidianCarved, P::RestrainedNeutral, M_DARK | M_MONO_HI, 0, 1.0, 1.16, 0.12, 0.0),
-    tmpl(Id::RhcpCircularEmblem, "环形徽章星芒图腾", G::HeavyPoster, D::None, L::CircularEmblem, S::CleanMatte, P::RestrainedNeutral, M_CYBER | M_DARK | M_POP, UP, 1.0, 1.0, 0.08, 0.0),
-    tmpl(Id::VinylArcCrest, "黑胶唱片半弧铭标", G::CalligraphySerif, D::None, L::ArchCrest, S::VerticalSheen, P::RestrainedNeutral, M_WARM | M_DARK | M_MONO_SOFT, UP, 1.0, 1.0, 0.14, 0.0),
-    tmpl(Id::VintageFilm35mm, "35mm 银盐雕花字幕", G::TallSerif, D::None, L::FramedCinema, S::VintageHalation, P::RestrainedNeutral, M_WARM | M_MONO_SOFT | M_COOL, 0, 0.92, 1.06, 0.12, 0.0),
-    tmpl(Id::RetroCassetteLabel, "复古波普磁带侧标", G::InlineRetro, D::None, L::FramedCinema, S::CassetteIndex, P::RestrainedNeutral, M_WARM | M_POP, UP, 1.0, 1.04, 0.12, 0.0),
-    tmpl(Id::CjkVerticalSeal, "中文竖排行楷朱砂印章", G::ScratchHand, D::OrganicBrush, L::VerticalCjkSeal, S::VerticalSheen, P::RestrainedNeutral, M_WARM | M_MONO_HI | M_COOL | M_DARK, CJK, 1.0, 1.0, 0.14, 0.0),
-    tmpl(Id::CjkCalligraphySong, "高定碑刻飞白魏书", G::CalligraphySerif, D::OrganicBrush, L::SingleLine, S::VerticalSheen, P::RestrainedNeutral, M_COOL | M_WARM | M_MONO_SOFT | M_POP, CJK, 0.88, 1.16, 0.26, 0.0),
-    tmpl(Id::CjkStaggeredPoetic, "东方狂草叠景错落", G::ScratchHand, D::OrganicBrush, L::StaggeredDropCap, S::VerticalSheen, P::RestrainedNeutral, M_WARM | M_COOL | M_MONO_SOFT | M_POP, CJK, 0.92, 1.06, 0.18, 0.0),
-    tmpl(Id::CjkNeonTokyoPop, "新东京赛博斜切镂空", G::HeavyPoster, D::DiagonalSlice, L::SingleLine, S::CyberWireframeSlice, P::CyberOrDarkLink, M_CYBER | M_DARK | M_MONO_HI, CJK, 0.92, 1.06, 0.10, -0.10),
-    tmpl(Id::CjkRetroWoodblock, "东方木刻做旧黑胶侧标", G::CalligraphySerif, D::DistressedGrunge, L::FramedCinema, S::LetterpressObi, P::RestrainedNeutral, M_WARM | M_DARK | M_MONO_HI, CJK, 0.84, 1.20, 0.24, 0.0),
+pub const ARTISTIC_WORDMARK_CATALOG: [WordmarkTemplateSpec; 23] = [
+    style!(CyberGlitchSplit, "赛博故障切片", C, (3, 10), MonoTech, DiagonalSlice,
+        SingleLine, CyberGlitchRgb, CyberOrDarkLink, M_CYBER | M_DARK,
+        (1.04, 1.02, 0.08, -0.16),
+        &["glitch", "glitch electronic", "cyberpunk", "故障电子", "赛博朋克"], &["electronic", "electronica", "电子", "电子音乐", "故障电子", "实验电子"]),
+    style!(CyberNeonTube, "冷阴极多层霓虹管", C, (3, 10), InlineRetro, None,
+        SingleLine, NeonTubeGlow, CyberOrDarkLink, M_CYBER | M_DARK | M_MONO_HI,
+        (1.02, 1.06, 0.14, 0.),
+        &["neon synth", "霓虹电子"], &[]),
+    style!(CyberHudTerminal, "机能模板镂空终端", C, (4, 12), MonoTech, DiagonalSlice,
+        FramedCinema, CyberHudScan, CyberOrDarkLink, M_CYBER | M_COOL | M_DARK,
+        (1., 1.04, 0.06, 0.),
+        &["科幻机能", "赛博工业", "cyber industrial"], &["electronic", "electronica", "电子", "电子音乐", "故障电子", "实验电子"]),
+    style!(SynthwaveChrome, "合成波液态铬金属", B, (4, 12), MonoTech, WaveLiquid,
+        SingleLine, LiquidChrome, RestrainedNeutral, M_CYBER | M_POP,
+        (1.06, 1.08, 0.05, -0.20),
+        &["合成波", "synthwave", "retrowave"], &[]),
+    style!(NirvanaTallSerif, "修长高定古典衬线", A, (3, 12), TallSerif, None,
+        SingleLine, CleanMatte, MonochromeLink, M_MONO_HI | M_MONO_SOFT,
+        (0.76, 1.38, 0.04, 0.),
+        &["古典", "古典音乐", "classical", "folk", "民谣", "民謠", "singer-songwriter", "jazz", "爵士", "爵士乐", "indie", "独立", "独立音乐", "rock", "摇滚", "摇滚乐"], &[]),
+    style!(VogueHairlineSerif, "波浪律动丝带字", B, (3, 12), TallSerif, WaveLiquid,
+        SingleLine, VerticalSheen, RestrainedNeutral, M_MONO_SOFT | M_COOL | M_POP,
+        (0.9, 1.15, 0.06, 0.),
+        &["ambient", "氛围", "dream pop", "梦幻流行", "folk", "民谣", "民謠", "singer-songwriter"], &[]),
+    style!(EditorialDropCap, "装饰艺术鎏金缎带", B, (4, 14), TallSerif, None,
+        SingleLine, GoldLeafEmboss, RestrainedNeutral, M_WARM | M_COOL | M_MONO_SOFT,
+        (1., 1.04, 0.06, 0.),
+        &["art deco", "装饰艺术", "jazz", "爵士", "爵士乐", "古典", "古典音乐", "classical"], &[]),
+    style!(BowieGeometricStack, "先锋几何双行叠排", A, (4, 18), GeometricSans, None,
+        DualLineStack, CleanMatte, RestrainedNeutral, M_POP | M_COOL | M_WARM,
+        (0.88, 1.08, 0.06, 0.),
+        &["indie", "独立", "独立音乐", "pop", "流行", "流行音乐", "folk", "民谣", "民謠", "singer-songwriter", "rock", "摇滚", "摇滚乐"], &[]),
+    style!(UltraThinModern, "折纸锐角光影切割", B, (3, 11), HeavyPoster, PerspectiveWedge,
+        SingleLine, FoldedPaper, RestrainedNeutral, M_COOL | M_MONO_SOFT | M_POP,
+        (1., 1.04, 0.06, 0.),
+        &["origami", "折纸", "几何实验", "experimental geometry"], &[]),
+    style!(PunkCutoutRansom, "独立志撕纸拼贴", C, (4, 14), HeavyPoster, DistressedGrunge,
+        CutoutBlocks, CleanMatte, RestrainedNeutral, M_WARM | M_MONO_HI | M_POP,
+        (1., 1.04, 0.06, 0.),
+        &["punk collage", "朋克拼贴", "diy zine"], &["punk", "朋克", "硬核朋克"]),
+    style!(InkBrushSlash, "黑红版画反白笔刷", C, (3, 11), ScratchHand, OrganicBrush,
+        SingleLine, InkBrushSlash, RestrainedNeutral, M_DARK | M_WARM | M_MONO_HI,
+        (1.02, 1.12, 0.05, -0.10),
+        &["hardcore punk", "硬核朋克", "反叛版画", "rebel print"], &[]),
+    style!(AcDcWarmBevel3d, "哥特棱面熔金浮雕", C, (3, 11), GothicChisel, PerspectiveWedge,
+        SingleLine, Bevel3dWarm, RestrainedNeutral, M_POP | M_WARM | M_MONO_SOFT | M_DARK,
+        (0.92, 1.24, 0.04, 0.),
+        &["heavy metal", "重金属", "重金属音乐", "hard rock", "硬摇滚"], &[]),
+    style!(ChromeLiquidMetal, "街头喷漆滴墨涂鸦", C, (3, 10), ScratchHand, OrganicBrush,
+        SingleLine, Graffiti, RestrainedNeutral, M_COOL | M_DARK | M_CYBER,
+        (1., 1.12, 0.04, -0.12),
+        &["street graffiti", "街头涂鸦"], &["hip hop", "hip-hop", "嘻哈", "punk", "朋克", "硬核朋克"]),
+    style!(ObsidianCarvedEmboss, "热敏小票复古机打", B, (4, 15), MonoTech, None,
+        SingleLine, Receipt, RestrainedNeutral, M_DARK | M_MONO_HI | M_MONO_SOFT,
+        (0.84, 1., 0.1, 0.),
+        &["模拟复古", "analog retro", "lo-fi tape", "lo-fi 磁带"], &[]),
+    style!(VinylArcCrest, "古典黑胶半弧铭标", B, (4, 14), CalligraphySerif, None,
+        ArchCrest, VerticalSheen, RestrainedNeutral, M_WARM | M_DARK | M_MONO_SOFT,
+        (1., 1.04, 0.06, 0.),
+        &["vinyl", "黑胶", "jazz", "爵士", "爵士乐", "古典", "古典音乐", "classical"], &[]),
+    style!(VintageFilm35mm, "35mm 暗房双曝光", B, (3, 14), TallSerif, None,
+        FramedCinema, VintageHalation, RestrainedNeutral, M_WARM | M_MONO_SOFT | M_COOL,
+        (1., 1.04, 0.06, 0.),
+        &["电影", "胶片", "film", "cinema", "原声带", "soundtrack"], &[]),
+    style!(TechParticleDissolve, "科技粒子消散体", C, (3, 10), MonoTech, None,
+        SingleLine, Dissolve, RestrainedNeutral, M_CYBER | M_COOL | M_DARK,
+        (1., 1.04, 0.06, 0.),
+        &["粒子消散", "particle dissolution", "数字解构", "digital deconstruction"], &["实验电子", "experimental electronic", "experimental electronica"]),
+    style!(MoltenLiquidBlob, "液态熔融流体体", C, (3, 10), HeavyPoster, WaveLiquid,
+        SingleLine, Molten, RestrainedNeutral, M_COOL | M_CYBER | M_DARK,
+        (1., 1.04, 0.06, 0.),
+        &["液态迷幻", "acid psychedelia"], &[]),
+    style!(FrostIceCrystal, "冰晶霜裂寒霜体", C, (3, 11), CalligraphySerif, None,
+        SingleLine, Frost, RestrainedNeutral, M_COOL | M_MONO_HI | M_DARK,
+        (1., 1.04, 0.06, 0.),
+        &["冰雪", "极地氛围", "polar ambient", "ice crystal"], &[]),
+    style!(InfernoEmberFlame, "烈焰余烬灼烧体", C, (3, 9), GothicChisel, PerspectiveWedge,
+        SingleLine, Ember, RestrainedNeutral, M_WARM | M_DARK | M_POP,
+        (1., 1.04, 0.06, 0.),
+        &["火焰主题", "烈焰主题", "火焰", "fire theme", "flame theme"], &["heavy metal", "重金属", "重金属音乐", "hard rock", "硬摇滚"]),
+    style!(Retro8bitArcade, "复古 8-Bit 像素街机", C, (2, 8), HeavyPoster, None,
+        SingleLine, Arcade, RestrainedNeutral, M_CYBER | M_POP | M_DARK,
+        (1., 1.04, 0.06, 0.),
+        &["chiptune", "8-bit", "8-bit music", "8位音乐", "芯片音乐"], &[]),
+    style!(HolographicPrismFoil, "全息镭射棱镜箔", B, (3, 11), GeometricSans, None,
+        SingleLine, Prism, RestrainedNeutral, M_CYBER | M_COOL | M_POP | M_MONO_SOFT,
+        (1., 1.04, 0.06, 0.),
+        &["未来流行", "future pop", "幻彩电子", "prism electronic"], &[]),
+    style!(TechStippleNoise, "科技噪点粒子体", C, (3, 11), HeavyPoster, None,
+        SingleLine, Stipple, RestrainedNeutral, M_CYBER | M_DARK | M_COOL,
+        (1., 1.04, 0.06, 0.),
+        &["颗粒噪声艺术", "granular noise art"], &["实验电子", "experimental electronic", "experimental electronica"]),
 ];
 
-pub const fn wordmark_spec(id: ArtisticWordmarkId) -> &'static WordmarkTemplateSpec {
-    &ARTISTIC_WORDMARK_CATALOG[id as usize]
+#[cfg(test)]
+pub fn wordmark_spec(id: ArtisticWordmarkId) -> &'static WordmarkTemplateSpec {
+    ARTISTIC_WORDMARK_CATALOG.iter().find(|spec| spec.id == id).unwrap()
 }
 
-/// 按构图类型返回桌面端艺术字画布最优高度（DIP），兼顾高挑衬线、双行叠排、环形徽章与中文竖排舒展比例。
 pub const fn preferred_wordmark_height(layout: WordmarkLayout) -> f32 {
     match layout {
-        WordmarkLayout::CircularEmblem => 122.0,
-        WordmarkLayout::VerticalCjkSeal => 116.0,
-        WordmarkLayout::DualLineStack => 106.0,
-        WordmarkLayout::AsymmetricGrid => 98.0,
-        WordmarkLayout::ArchCrest => 96.0,
-        WordmarkLayout::StaggeredDropCap => 98.0,
-        WordmarkLayout::FramedCinema => 92.0,
-        WordmarkLayout::CutoutBlocks => 86.0,
-        WordmarkLayout::SingleLine => 88.0,
+        WordmarkLayout::DualLineStack => 106.,
+        WordmarkLayout::ArchCrest => 96.,
+        WordmarkLayout::FramedCinema => 92.,
+        WordmarkLayout::CutoutBlocks => 86.,
+        WordmarkLayout::SingleLine => 88.,
     }
 }

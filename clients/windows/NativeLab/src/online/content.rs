@@ -260,7 +260,9 @@ pub(super) fn legacy_detail(
     let results = shelves(detail, &shelf.source, false);
     let cover = detail_image(detail);
     let bio = biography(detail);
-    let meta = (!cover.is_empty() || !bio.is_empty()).then(|| DetailMeta {
+    let evidence = crate::poster::ArtistEvidence::for_shelf(&shelf.kind, detail);
+    let meta = (!cover.is_empty() || !bio.is_empty() || !evidence.genres.is_empty()).then(|| DetailMeta {
+        evidence,
         source: shelf.source.clone(),
         id: shelf.id.clone(),
         cover,
@@ -510,6 +512,7 @@ pub(super) fn shelves(row: &Value, source: &str, account: bool) -> Vec<Shelf> {
                 track_count,
                 group: string(&item["groupName"]),
                 bio: biography(item),
+                evidence: crate::poster::ArtistEvidence::for_shelf(kind, item),
                 personalized: item["isPersonalized"].as_bool().unwrap_or(false),
                 play_count: item["playCount"]
                     .as_u64()

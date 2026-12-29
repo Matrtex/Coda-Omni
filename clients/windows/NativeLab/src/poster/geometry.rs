@@ -138,7 +138,7 @@ pub fn extract_char_glyph(
             contours: Vec::new(),
         };
     }
-    let Some((face, gid)) = fonts.resolve_glyph(ch, spec.glyph, spec.cjk_focused) else {
+    let Some((face, gid)) = fonts.resolve_glyph(ch, spec.glyph) else {
         return MeasuredGlyph {
             ch,
             advance: size_px * 0.55 * spec.scale_x,
@@ -216,7 +216,7 @@ pub fn measure_line_width(
     for ch in text.chars() {
         if ch.is_whitespace() {
             total += size_px * 0.34 * spec.scale_x;
-        } else if let Some((face, gid)) = fonts.resolve_glyph(ch, spec.glyph, spec.cjk_focused) {
+        } else if let Some((face, gid)) = fonts.resolve_glyph(ch, spec.glyph) {
             let mut fm = DWRITE_FONT_METRICS::default();
             let mut gm = DWRITE_GLYPH_METRICS::default();
             let adv = unsafe {
@@ -382,12 +382,6 @@ fn per_glyph_rhythm(
     let f1 = (((h >> 8) & 0xFF) as f32 / 255.0) - 0.5;
     let f2 = ((h >> 16) & 0xFF) as f32 / 255.0;
     match deform {
-        GlyphDeform::TornScratch => {
-            let dy = f0 * size_px * 0.16;
-            let deg = f1 * 13.5;
-            let sy = 1.02 + f2 * 0.22;
-            (dy, deg.to_radians(), sy)
-        }
         GlyphDeform::DistressedGrunge => {
             let dy = f0 * size_px * 0.085;
             let deg = f1 * 5.6;
@@ -419,16 +413,8 @@ pub fn apply_contour_deformation(
 
     match deform {
         GlyphDeform::None => {}
-        GlyphDeform::TornScratch => {
-            // 细密重采样 + 法向锯齿尖刺扰动：还原 Korn 狂草手写撕裂笔锋同时保持字形辨识度。
-            let step = (size_px * 0.055).clamp(1.8, 3.2);
-            let amp = (size_px * 0.028).clamp(0.85, 1.85);
-            for (ci, c) in contours.iter_mut().enumerate() {
-                resample_and_roughen(c, step, amp, 0.52, seed_hash ^ (ci as u64 * 0x9E37_79B9));
-            }
-        }
         GlyphDeform::DistressedGrunge => {
-            // 有机粗糙海报边沿 + 低频咬墨抖动：还原 GREEN DAY 粗犷丝网摇滚海报字！
+            // 有机粗糙海报边沿 + 低频咬墨抖动：用于拼贴的纸张边缘。
             let step = (size_px * 0.068).clamp(2.2, 4.0);
             let amp = (size_px * 0.036).clamp(1.0, 2.2);
             for (ci, c) in contours.iter_mut().enumerate() {

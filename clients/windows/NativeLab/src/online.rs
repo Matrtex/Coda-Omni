@@ -174,6 +174,7 @@ pub struct DetailMeta {
     pub id: String,
     pub cover: String,
     pub bio: String,
+    pub evidence: crate::poster::ArtistEvidence,
 }
 
 #[derive(Clone, Default)]
@@ -207,6 +208,7 @@ pub struct Shelf {
     pub play_count: Option<u64>,
     pub personalized: bool,
     pub bio: String,
+    pub evidence: crate::poster::ArtistEvidence,
 }
 impl Shelf {
     pub fn artist_shelf(&self) -> Option<Self> {

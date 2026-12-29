@@ -60,7 +60,7 @@ impl Scene {
             album_title,
             DetailEntityKind::Album,
             m.light,
-            "",
+            None,
         );
         let pal = Palette::from_detail_tone(&tone);
         self.paint_detail_backdrop(&tone)?;

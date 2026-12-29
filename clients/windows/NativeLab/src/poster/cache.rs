@@ -67,23 +67,21 @@ impl WordmarkCache {
         title: &str,
         kind: DetailEntityKind,
         is_light: bool,
-        artist_bio: &str,
+        evidence: Option<&super::ArtistEvidence>,
     ) -> DetailTonePalette {
         let mut h = DefaultHasher::new();
         kind.hash(&mut h);
         entity_key.hash(&mut h);
         title.hash(&mut h);
-        // 语义只参考开头 240 字，避免每帧散列整篇简介。
-        let artist_bio = &artist_bio[..artist_bio.floor_char_boundary(960)];
-        artist_bio.hash(&mut h);
+        evidence.hash(&mut h);
         is_light.hash(&mut h);
-        grid.map(|g| g.hash).hash(&mut h);
+        grid.map(|g| (g.hash, g.short_edge, g.opaque)).hash(&mut h);
         let key = h.finish();
 
         if let Some(hit) = self.palettes.borrow().get(&key) {
             return hit.clone();
         }
-        let computed = build_detail_tone_palette(grid, entity_key, title, kind, is_light, artist_bio);
+        let computed = build_detail_tone_palette(grid, entity_key, title, kind, is_light, evidence);
         let mut map = self.palettes.borrow_mut();
         let mut order = self.palette_order.borrow_mut();
         if order.len() >= MAX_PALETTE_CACHE {
@@ -112,7 +110,7 @@ impl WordmarkCache {
         let h_q = height_dip.round().clamp(40.0, 260.0) as u32;
         let (mut dpi_x, mut dpi_y) = (96.0f32, 96.0f32);
         unsafe { dc.GetDpi(&mut dpi_x, &mut dpi_y) };
-        let scale = (dpi_x / 96.0).clamp(1.0, 3.0);
+        let scale = dpi_x / 96.0;
 
         let mut h = DefaultHasher::new();
         title.hash(&mut h);
@@ -140,7 +138,22 @@ impl WordmarkCache {
         let spec = plan.template;
         let display = super::render::format_wordmark_text(title, spec);
         if display.chars().any(|ch| {
-            !ch.is_whitespace() && fonts.resolve_glyph(ch, spec.glyph, spec.cjk_focused).is_none()
+            !ch.is_whitespace() && fonts.resolve_glyph(ch, spec.glyph).is_none()
+        }) {
+            return Ok(None);
+        }
+
+        // 以最小可读字号实测，超宽时使用系统标题，避免字形在离屏边界被截断。
+        use super::catalog::WordmarkLayout::*;
+        let room = match spec.layout {
+            SingleLine | ArchCrest => 0.90,
+            _ => 0.73,
+        } * width_dip;
+        let fits = |line: &str| super::geometry::measure_line_width(fonts, line, spec, 20.) <= room;
+        if !(if matches!(spec.layout, DualLineStack | CutoutBlocks) {
+            display.split_whitespace().all(fits)
+        } else {
+            fits(&display)
         }) {
             return Ok(None);
         }
