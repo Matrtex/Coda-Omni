@@ -102,7 +102,7 @@ impl PluginManager {
         }
     }
 
-    /// 原子清除指定插件的持久化注册表授权字段并同步清理内存映射；若落盘失败则向上返回错误且不篡改内存状态，确保重启前后一致。
+    /// 原子清除指定插件的持久化注册表授权字段、常驻子进程并同步清理内存映射；若落盘失败则向上返回错误且不篡改内存状态，确保重启前后一致。
     pub(super) fn revoke_native_approval(
         &self,
         plugin_id: &str,
@@ -110,6 +110,7 @@ impl PluginManager {
         mark_revoked: bool,
         integrity_error: Option<&str>,
     ) -> Result<(), String> {
+        crate::runtime::native_addon::shutdown_plugin_worker(plugin_id);
         if persist {
             let set_revoked = mark_revoked || integrity_error.is_some();
             self.update_registry(|meta| {
@@ -318,6 +319,9 @@ impl PluginManager {
             Ok((true, ()))
         })?;
         self.sync_memory_native_approval(&plugin_id, approval_record);
+        if !approved {
+            crate::runtime::native_addon::shutdown_plugin_worker(&plugin_id);
+        }
         let mut recs = self.records.write().map_err(|_| "插件注册表写入失败".to_string())?;
         let rec = recs
             .get_mut(&plugin_id)

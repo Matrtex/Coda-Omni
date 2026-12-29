@@ -29,6 +29,11 @@ pub struct SavedAuthSession {
     // 插件更新后可能拒绝旧会话，只暂停本进程的授权，不覆盖磁盘记录。
     #[serde(skip)]
     restore_failed: bool,
+    // 分别标记本进程周期内资料与会员接口已完成一次成功探测，避免单侧失败误封重试或空资料反复联网。
+    #[serde(skip)]
+    pub(crate) profile_checked: bool,
+    #[serde(skip)]
+    pub(crate) membership_checked: bool,
 }
 
 pub struct AuthSessionStore {
@@ -129,6 +134,8 @@ impl AuthSessionStore {
                     updated_at: now_ms(),
                     web_binding: grant.map(|(_, binding)| binding),
                     restore_failed: false,
+                    profile_checked: false,
+                    membership_checked: false,
                 },
             );
         } else {
@@ -144,7 +151,7 @@ impl AuthSessionStore {
         profile: Option<Value>,
         membership: Option<Value>,
     ) {
-        self.update_current_profile(source_id, &self.scope(source_id), profile, membership);
+        self.update_current_profile(source_id, &self.scope(source_id), profile, membership, true, true);
     }
 
     pub(crate) fn update_current_profile(
@@ -153,22 +160,39 @@ impl AuthSessionStore {
         scope: &Scope,
         profile: Option<Value>,
         membership: Option<Value>,
+        profile_ok: bool,
+        membership_ok: bool,
     ) {
+        let mut changed = false;
         if let Ok(mut map) = self.sessions.write() {
             if !scope.current() {
                 return;
             }
             if let Some(entry) = map.get_mut(source_id) {
-                if profile.is_some() {
-                    entry.profile = profile;
+                if profile_ok {
+                    entry.profile_checked = true;
                 }
-                if membership.is_some() {
-                    entry.membership = membership;
+                if membership_ok {
+                    entry.membership_checked = true;
                 }
-                entry.updated_at = now_ms();
+                if let Some(next_profile) = profile {
+                    if entry.profile.as_ref() != Some(&next_profile) {
+                        entry.profile = Some(next_profile);
+                        changed = true;
+                    }
+                }
+                if let Some(next_membership) = membership {
+                    if entry.membership.as_ref() != Some(&next_membership) {
+                        entry.membership = Some(next_membership);
+                        changed = true;
+                    }
+                }
+                // 资料/会员补全属于同一会话纪元，严禁覆写 updated_at 误触客户端强停当前播放流。
             }
         }
-        self.persist();
+        if changed {
+            self.persist();
+        }
     }
 
     pub fn remove(&self, source_id: &str) {

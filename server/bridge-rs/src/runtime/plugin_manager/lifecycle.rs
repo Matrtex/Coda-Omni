@@ -177,6 +177,7 @@ impl PluginSlot {
         running.actor = Some(Arc::new(actor));
         running.last_used = Some(Instant::now());
         self.schedule_release(IDLE_TIME);
+        crate::runtime::native_addon::spawn_prewarm_if_approved(state);
         manager.push_log(
             &self.entry.id,
             "info",

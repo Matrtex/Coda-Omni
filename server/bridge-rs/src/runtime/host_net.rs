@@ -122,43 +122,6 @@ pub fn build_plugin_sandbox_state(
     })
 }
 
-fn ok_json(v: Value) -> String {
-    json!({ "ok": v }).to_string()
-}
-
-fn err_json(code: &str, msg: impl Into<String>) -> String {
-    json!({ "__err": true, "code": code, "message": msg.into() }).to_string()
-}
-
-/// 异步宿主 RPC 调度：QPlayer 与洛雪网络请求及定时休眠。
-pub async fn handle_async_op(state: Arc<SandboxState>, op: String, args_json: String) -> String {
-    let args: Value = serde_json::from_str(&args_json).unwrap_or(Value::Null);
-    match dispatch_async(state, &op, args).await {
-        Ok(val) => ok_json(val),
-        Err((code, msg)) => err_json(code, msg),
-    }
-}
-
-async fn dispatch_async(
-    state: Arc<SandboxState>,
-    op: &str,
-    args: Value,
-) -> Result<Value, (&'static str, String)> {
-    match op {
-        "sleep" => {
-            let ms = args.get("ms").and_then(|v| v.as_u64()).unwrap_or(0).min(30_000);
-            tokio::time::sleep(Duration::from_millis(ms)).await;
-            Ok(Value::Null)
-        }
-        "qplug_http" => run_qplug_http(state, args).await,
-        "lx_http" => run_lx_http(state, args).await,
-        "native_info" => crate::runtime::native_addon::handle_native_info(state).await,
-        "native_invoke" => crate::runtime::native_addon::handle_native_invoke(state, args, false).await,
-        "native_invoke_blob" => crate::runtime::native_addon::handle_native_invoke(state, args, true).await,
-        other => Err(("unsupported", format!("未知宿主异步调用: {other}"))),
-    }
-}
-
 /// 通过闭包绑定单个响应，按需向 QuickJS 交付字符串或独立的可写二进制副本。
 pub(super) fn coda_fetch<'js>(
     ctx: rquickjs::Ctx<'js>,
@@ -407,7 +370,7 @@ async fn run_coda_fetch(
     }), body))
 }
 
-async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
+pub(super) async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
     if !state.permissions.contains("network") {
         return Err(("permission-denied", "QPlayer 插件未声明 network 权限".to_string()));
     }
@@ -491,7 +454,7 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
     Ok(payload)
 }
 
-async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
+pub(super) async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
     let raw_url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
     if !super::lx_manager::valid_url(raw_url) {
         return Err(("permission", "LX 只允许公网 HTTP(S) 请求".into()));

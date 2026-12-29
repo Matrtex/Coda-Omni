@@ -42,15 +42,42 @@ fn strip_data_url_prefix(raw: &str) -> String {
     raw.find("base64,").map_or_else(|| raw.trim().to_string(), |idx| raw[idx + 7..].trim().to_string())
 }
 
+async fn fetch_profile_and_membership_selective(
+    st: &BridgeState,
+    source_id: &str,
+    creds: &HashMap<String, String>,
+    query_profile: bool,
+    query_membership: bool,
+) -> (Option<Value>, Option<Value>, bool, bool) {
+    let creds_val = serde_json::to_value(creds).unwrap_or_else(|_| json!({}));
+    let profile_res = if query_profile {
+        st.plugin_manager
+            .invoke_capability(source_id, "auth@1", "getProfile", std::slice::from_ref(&creds_val))
+            .await
+    } else {
+        Ok(Value::Null)
+    };
+    let membership_res = if query_membership {
+        st.plugin_manager
+            .invoke_capability(source_id, "auth@1", "getMembership", &[creds_val])
+            .await
+    } else {
+        Ok(Value::Null)
+    };
+    let profile_ok = query_profile && profile_res.is_ok();
+    let membership_ok = query_membership && membership_res.is_ok();
+    let profile = profile_res.ok().filter(|v| !v.is_null());
+    let membership = membership_res.ok().filter(|v| !v.is_null());
+    (profile, membership, profile_ok, membership_ok)
+}
+
 async fn fetch_profile_and_membership(
     st: &BridgeState,
     source_id: &str,
     creds: &HashMap<String, String>,
 ) -> (Option<Value>, Option<Value>) {
-    let creds_val = serde_json::to_value(creds).unwrap_or_else(|_| json!({}));
-    let profile = st.plugin_manager.invoke_capability(source_id, "auth@1", "getProfile", std::slice::from_ref(&creds_val)).await.ok().filter(|v| !v.is_null());
-    let membership = st.plugin_manager.invoke_capability(source_id, "auth@1", "getMembership", &[creds_val]).await.ok().filter(|v| !v.is_null());
-    (profile, membership)
+    let (p, m, _, _) = fetch_profile_and_membership_selective(st, source_id, creds, true, true).await;
+    (p, m)
 }
 
 async fn finalize_login_session(
@@ -112,18 +139,24 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
 
     if enabled {
         if let Some(ref sess) = saved {
+            let has_profile = inspect.get("hasProfile").and_then(Value::as_bool).unwrap_or(false);
+            let has_membership = inspect.get("hasMembership").and_then(Value::as_bool).unwrap_or(false);
             let missing_avatar = profile
                 .as_ref()
                 .and_then(|p| p.get("avatarUrl"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim().is_empty())
-                .unwrap_or(true);
-            if (profile.is_none() || missing_avatar)
-                && inspect.get("hasProfile").and_then(|v| v.as_bool()).unwrap_or(false)
-            {
-                let (p, m) = fetch_profile_and_membership(st, source_id, &sess.credentials).await;
-                if p.is_some() || m.is_some() {
-                    st.auth_store.update_current_profile(source_id, &scope, p.clone(), m.clone());
+                .and_then(Value::as_str)
+                .map_or(true, |s| s.trim().is_empty());
+            let need_profile = has_profile && !sess.profile_checked && (profile.is_none() || missing_avatar);
+            let need_membership = has_membership && !sess.membership_checked && membership.is_none();
+            if need_profile || need_membership {
+                let (p, m, profile_ok, membership_ok) = fetch_profile_and_membership_selective(
+                    st, source_id, &sess.credentials, need_profile, need_membership,
+                ).await;
+                if p.is_some() || m.is_some() || profile_ok || membership_ok {
+                    // 按接口粒度分别记录完成态：单侧成功即不再重复查该项，报错侧保持未探测以便下次仅重试失败项。
+                    st.auth_store.update_current_profile(
+                        source_id, &scope, p.clone(), m.clone(), profile_ok, membership_ok,
+                    );
                     profile = p.or(profile);
                     membership = m.or(membership);
                 }

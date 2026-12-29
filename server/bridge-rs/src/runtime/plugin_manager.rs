@@ -366,6 +366,7 @@ impl PluginManager {
             }
         }
         let target_dir = self.plugins_dir.join(&parsed.id);
+        crate::runtime::native_addon::shutdown_plugin_worker(&parsed.id);
         write_entries_to_dir(&entries, prefix, &target_dir)?;
 
         let pkg_sha = crate::runtime::native_addon::compute_disk_package_sha256(&target_dir)?;
@@ -544,6 +545,7 @@ impl PluginManager {
     fn unload_plugin(&self, plugin_id: &str) {
         if let Ok(mut actors) = self.actors.write() { actors.remove(plugin_id); }
         if let Ok(mut sources) = self.sources.write() { sources.retain(|_, s| s.plugin_id != plugin_id); }
+        crate::runtime::native_addon::shutdown_plugin_worker(plugin_id);
         self.media_blobs.purge_plugin(plugin_id);
     }
 
