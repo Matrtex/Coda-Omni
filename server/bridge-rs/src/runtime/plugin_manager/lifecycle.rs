@@ -190,6 +190,13 @@ impl PluginSlot {
         code: String,
     ) -> Result<(), String> {
         let dir = PathBuf::from(&self.entry.directory);
+        let pending_cookies = manager.auth_store.pending_cookies_for_plugin(&self.entry.id);
+        let on_cookies_flushed = {
+            let auth = manager.auth_store.clone();
+            let pid = self.entry.id.clone();
+            Some(Arc::new(move |seq| auth.clear_pending_cookies_up_to(&pid, seq))
+                as Arc<dyn Fn(u64) + Send + Sync>)
+        };
         let state = build_plugin_sandbox_state(
             &self.parsed,
             &dir,
@@ -197,6 +204,8 @@ impl PluginSlot {
             &manager.secrets_dir,
             &manager.cookies_dir,
             manager.next_cookie_authority(&self.entry.id),
+            pending_cookies,
+            on_cookies_flushed,
             manager.logs.clone(),
             manager.network.clone(),
             manager.media_blobs.clone(),

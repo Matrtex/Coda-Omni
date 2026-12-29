@@ -3,6 +3,7 @@
 use super::session_scope::{Scope, SessionScopes};
 use super::{SessionOwner, UninstallCleanup};
 use crate::domain::models::now_ms;
+use crate::runtime::cookie_jar::{CookieDelta, PendingCookieCommit};
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
@@ -13,6 +14,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +35,9 @@ pub struct SavedAuthSession {
     // 仅为显式网页授权记录所属插件和授权原点，不保存带参数的页面地址。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) web_binding: Option<(String, String)>,
+    // 与主会话同次原子落盘的待重放宿主 Cookie 差异，确保 Cookie 文件更新失败后重启仍一致。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_cookies: Option<PendingCookieCommit>,
     // 插件更新后可能拒绝旧会话，只暂停本进程的授权，不覆盖磁盘记录。
     #[serde(skip)]
     restore_failed: bool,
@@ -48,6 +53,7 @@ pub struct AuthSessionStore {
     sessions: RwLock<HashMap<String, SavedAuthSession>>,
     scopes: SessionScopes,
     persist_lock: std::sync::Mutex<bool>,
+    next_cookie_seq: AtomicU64,
 }
 
 impl AuthSessionStore {
@@ -56,11 +62,59 @@ impl AuthSessionStore {
         let loaded = Self::read_sessions(&file_path);
         let failed = loaded.is_err();
         let sessions = loaded.unwrap_or_default();
+        let max_seq = sessions
+            .values()
+            .filter_map(|s| s.pending_cookies.as_ref().map(|p| p.seq))
+            .max()
+            .unwrap_or(0);
         Self {
             file_path,
             sessions: RwLock::new(sessions),
             scopes: SessionScopes::default(),
             persist_lock: std::sync::Mutex::new(failed),
+            next_cookie_seq: AtomicU64::new(max_seq + 1),
+        }
+    }
+
+    pub(crate) fn pending_cookies_for_plugin(&self, plugin_id: &str) -> Vec<PendingCookieCommit> {
+        let mut out: Vec<PendingCookieCommit> = self
+            .sessions
+            .read()
+            .map(|map| {
+                map.values()
+                    .filter_map(|s| s.pending_cookies.as_ref())
+                    .filter(|p| p.plugin_id == plugin_id && !p.delta.is_empty())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort_by_key(|p| p.seq);
+        out
+    }
+
+    pub(crate) fn clear_pending_cookies_up_to(&self, plugin_id: &str, max_seq: u64) {
+        if max_seq == 0 {
+            return;
+        }
+        let Ok(unreadable) = self.persist_lock.lock() else { return };
+        if *unreadable {
+            return;
+        }
+        let Ok(mut map) = self.sessions.write() else { return };
+        let mut next = map.clone();
+        let mut changed = false;
+        for session in next.values_mut() {
+            if session
+                .pending_cookies
+                .as_ref()
+                .is_some_and(|p| p.plugin_id == plugin_id && p.seq <= max_seq)
+            {
+                session.pending_cookies = None;
+                changed = true;
+            }
+        }
+        if changed && Self::write_atomic(&self.file_path, &next).is_ok() {
+            *map = next;
         }
     }
 
@@ -204,7 +258,7 @@ impl AuthSessionStore {
         profile: Option<Value>,
         membership: Option<Value>,
     ) -> bool {
-        self.save_checked(source_id, credentials, profile, membership, None, || true, || {})
+        self.save_checked(source_id, credentials, profile, membership, None, None, || true, |_| true)
             .is_ok()
     }
 
@@ -216,8 +270,9 @@ impl AuthSessionStore {
         profile: Option<Value>,
         membership: Option<Value>,
         binding: Option<(&str, Option<String>)>,
+        cookie_delta: Option<CookieDelta>,
         current: impl FnOnce() -> bool,
-        on_commit: impl FnOnce(),
+        on_commit: impl FnOnce(u64) -> bool,
     ) -> Result<(), &'static str> {
         const RETRY: &str = "会话保存失败，请检查存储后重试登录";
         let mut unreadable = self.persist_lock.lock().map_err(|_| RETRY)?;
@@ -236,6 +291,7 @@ impl AuthSessionStore {
                     && live.plugin_id == session.plugin_id
                     && live.owners == session.owners
                     && live.web_binding == session.web_binding
+                    && live.pending_cookies == session.pending_cookies
             }) {
                 *session = live.clone();
             }
@@ -244,17 +300,49 @@ impl AuthSessionStore {
         if !pending.is_empty() {
             self.write_sessions(&next).map_err(|_| RETRY)?;
         }
+        let disk_max = next
+            .values()
+            .filter_map(|s| s.pending_cookies.as_ref().map(|p| p.seq))
+            .max()
+            .unwrap_or(0);
+        let plugin_id = binding.as_ref().map(|(id, _)| (*id).to_string());
+        let prev_pending = next
+            .get(source_id)
+            .and_then(|s| s.pending_cookies.as_ref())
+            .filter(|p| plugin_id.as_deref() == Some(p.plugin_id.as_str()))
+            .map(|p| p.delta.clone());
+        let merged_delta = match (prev_pending, cookie_delta.filter(|d| !d.is_empty())) {
+            (Some(prev), Some(curr)) => Some(prev.compose(&curr)),
+            (Some(prev), None) => Some(prev),
+            (None, Some(curr)) => Some(curr),
+            (None, None) => None,
+        };
+        let commit_seq = if merged_delta.is_some() {
+            let seq = self.next_cookie_seq.load(Ordering::Acquire).max(disk_max + 1);
+            self.next_cookie_seq.store(seq + 1, Ordering::Release);
+            seq
+        } else {
+            0
+        };
+        let pending_cookies = merged_delta.and_then(|delta| {
+            plugin_id.clone().map(|pid| PendingCookieCommit {
+                plugin_id: pid,
+                seq: commit_seq,
+                delta,
+            })
+        });
         next.insert(
             source_id.to_string(),
             SavedAuthSession {
                 credentials,
-                plugin_id: binding.as_ref().map(|(id, _)| id.to_string()),
+                plugin_id: plugin_id.clone(),
                 owners: None,
                 profile,
                 membership,
                 updated_at: now_ms(),
                 web_binding: binding
                     .and_then(|(id, site)| site.map(|origin| (id.to_owned(), origin))),
+                pending_cookies,
                 restore_failed: false,
                 profile_checked: false,
                 membership_checked: false,
@@ -262,9 +350,28 @@ impl AuthSessionStore {
         );
         Self::write_atomic(&self.file_path, &next).map_err(|_| RETRY)?;
         self.invalidate(source_id);
+        let flushed = on_commit(commit_seq);
+        if flushed && commit_seq > 0 {
+            if let Some(ref pid) = plugin_id {
+                let mut cleaned = next.clone();
+                let mut cleared = false;
+                for session in cleaned.values_mut() {
+                    if session
+                        .pending_cookies
+                        .as_ref()
+                        .is_some_and(|p| p.plugin_id == *pid && p.seq <= commit_seq)
+                    {
+                        session.pending_cookies = None;
+                        cleared = true;
+                    }
+                }
+                if cleared && Self::write_atomic(&self.file_path, &cleaned).is_ok() {
+                    next = cleaned;
+                }
+            }
+        }
         *map = next;
         *unreadable = false;
-        on_commit();
         Ok(())
     }
 

@@ -261,8 +261,10 @@ pub(crate) async fn create_qr_login(
         Err(LoginFailure::Retry(e)) => return login_error(e),
         Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
-    login.keep_challenge();
     let key = raw.get("key").or_else(|| raw.get("sessionId")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if let Err(e) = login.register_qr_challenge(key.clone()) {
+        return login_error(e);
+    }
     let qr_url = raw.get("url").or_else(|| raw.get("qrUrl")).or_else(|| raw.get("qrcode")).and_then(|v| v.as_str()).map(str::to_string);
     let prompt = raw.get("prompt").or_else(|| raw.get("message")).and_then(|v| v.as_str()).map(str::to_string);
     let mut image_base64 = raw.get("imageBase64").or_else(|| raw.get("qrImageBase64")).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(strip_data_url_prefix);
@@ -299,7 +301,10 @@ pub(crate) async fn poll_qr_login(
     Path(id): Path<String>,
     Json(body): Json<QrKeyBody>,
 ) -> Response {
-    let login = match st.plugin_manager.resume_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
+    let login = match st.plugin_manager.resume_qr_login(&id, body.key.clone()) {
+        Ok(login) => login,
+        Err(e) => return login_error(e),
+    };
     let raw = match login.invoke("checkLogin", &[Value::String(body.key)])
         .await
     {
@@ -334,7 +339,9 @@ pub(crate) async fn poll_qr_login(
         }));
     }
 
-    login.keep_challenge();
+    if let Err(e) = login.keep_qr_challenge() {
+        return login_error(e);
+    }
     ok(json!({ "status": status, "nickname": nickname, "message": message }))
 }
 
@@ -343,11 +350,7 @@ pub(crate) async fn cancel_qr_login(
     Path(id): Path<String>,
     Json(body): Json<QrKeyBody>,
 ) -> Response {
-    st.plugin_manager.discard_pending_login_cookies(&id).await;
-    let _ = st
-        .plugin_manager
-        .invoke_capability(&id, "auth@1", "cancelQr", &[Value::String(body.key)])
-        .await;
+    st.plugin_manager.cancel_qr_login(&id, &body.key).await;
     ok(json!({ "ok": true }))
 }
 

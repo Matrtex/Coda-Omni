@@ -4,7 +4,8 @@ use crate::domain::models::{NativeAddonApproval, ParsedManifest, PluginLogEntry}
 use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
 use crate::runtime::cookie_jar::{
-    is_host_allowed, CookieCallScope, CookieDiskAuthority, PluginCookie, PluginCookieStore,
+    is_host_allowed, CookieCallScope, CookieDiskAuthority, PendingCookieCommit, PluginCookie,
+    PluginCookieStore,
 };
 use crate::runtime::crypto_host::decode_b64_flexible;
 use crate::runtime::host_ops::SandboxState;
@@ -33,11 +34,15 @@ fn load_string_map(path: &Path) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-fn load_cookies(path: &Path) -> Vec<PluginCookie> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn load_cookies_checked(path: &Path) -> (Vec<PluginCookie>, bool) {
+    match fs::read_to_string(path) {
+        Ok(s) => match serde_json::from_str::<Vec<PluginCookie>>(&s) {
+            Ok(list) => (list, true),
+            Err(_) => (Vec::new(), false),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), true),
+        Err(_) => (Vec::new(), false),
+    }
 }
 
 /// 根据已解析插件清单构造独立隔离的沙盒持久化状态。
@@ -49,6 +54,8 @@ pub fn build_plugin_sandbox_state(
     secrets_dir: &Path,
     cookies_dir: &Path,
     cookie_authority: CookieDiskAuthority,
+    pending_cookies: Vec<PendingCookieCommit>,
+    on_cookies_flushed: Option<Arc<dyn Fn(u64) + Send + Sync>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     network: Arc<NetworkProxyManager>,
     media_blobs: Arc<MediaBlobStore>,
@@ -89,6 +96,8 @@ pub fn build_plugin_sandbox_state(
         }
     }
 
+    let (initial_cookies, cookies_readable) = load_cookies_checked(&cookies_file);
+
     Arc::new(SandboxState {
         plugin_id: parsed.id.clone(),
         format: parsed.format,
@@ -110,10 +119,13 @@ pub fn build_plugin_sandbox_state(
         secrets_file: secrets_file.clone(),
         storage: Mutex::new(storage_map),
         secrets: Mutex::new(load_string_map(&secrets_file)),
-        cookies: Arc::new(PluginCookieStore::new(
-            cookies_file.clone(),
-            load_cookies(&cookies_file),
+        cookies: Arc::new(PluginCookieStore::new_with_pending(
+            cookies_file,
+            initial_cookies,
+            cookies_readable,
+            pending_cookies,
             cookie_authority,
+            on_cookies_flushed,
         )),
         registered_sources: Mutex::new(Vec::new()),
         lx_platforms: Default::default(),

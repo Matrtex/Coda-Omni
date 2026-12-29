@@ -1,12 +1,12 @@
-// 插件实例级 Cookie 隔离暂存与原子落盘仓库：未提交登录变更仅留在隔离上下文，按实例与会话代次拒绝迟到写入。
+// 插件实例级 Cookie 隔离暂存与原子落盘仓库：未提交登录变更仅留在隔离上下文，按实例、会话代次与取消标记拒绝迟到写入。
 
-use super::cookie_jar::{PluginCookie, PluginCookieJar};
+use super::cookie_jar::{CookieDelta, PendingCookieCommit, PluginCookie, PluginCookieJar};
 use crate::domain::session_scope::Scope;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// 绑定单次插件实例代次的磁盘写入授权，阻止已停机或被替换的旧实例迟到覆写 Cookie 文件。
@@ -23,11 +23,7 @@ impl CookieDiskAuthority {
     }
 
     pub(crate) fn new(gate: Arc<Mutex<u64>>, generation: u64) -> Self {
-        Self {
-            gate,
-            generation,
-            retired: Arc::new(AtomicBool::new(false)),
-        }
+        Self { gate, generation, retired: Arc::new(AtomicBool::new(false)) }
     }
 
     pub(crate) fn retire(&self) {
@@ -44,25 +40,23 @@ impl CookieDiskAuthority {
         path: &Path,
         cookies: &[PluginCookie],
         still_valid: impl Fn() -> bool,
-    ) -> Result<(), String> {
-        let gen = self
-            .gate
-            .lock()
-            .map_err(|_| "Cookie 落盘锁异常".to_string())?;
+    ) -> Result<bool, String> {
+        let gen = self.gate.lock().map_err(|_| "Cookie 落盘锁异常".to_string())?;
         if self.retired.load(Ordering::Acquire) || *gen != self.generation || !still_valid() {
-            return Ok(());
+            return Ok(false);
         }
         let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let write_res = (|| -> io::Result<()> {
+        let write_res = (|| -> io::Result<bool> {
             let mut file = fs::File::create_new(&tmp)?;
             serde_json::to_writer_pretty(&mut file, cookies)?;
             file.sync_all()?;
             drop(file);
             if self.retired.load(Ordering::Acquire) || *gen != self.generation || !still_valid() {
                 let _ = fs::remove_file(&tmp);
-                return Ok(());
+                return Ok(false);
             }
-            fs::rename(&tmp, path)
+            fs::rename(&tmp, path)?;
+            Ok(true)
         })();
         if write_res.is_err() {
             let _ = fs::remove_file(&tmp);
@@ -102,6 +96,15 @@ impl CookieStage {
     pub(crate) fn is_closed(&self) -> bool {
         self.inner.lock().map_or(true, |inner| inner.closed)
     }
+
+    pub(crate) fn diff_if_open(&self) -> Option<CookieDelta> {
+        let inner = self.inner.lock().ok()?;
+        if inner.closed {
+            return None;
+        }
+        let delta = CookieDelta::diff(&inner.base, &inner.staged);
+        (!delta.is_empty()).then_some(delta)
+    }
 }
 
 /// 绑定单次宿主调用的 Cookie 作用域：登录态隔离暂存，普通态受实例与会话代次双重保护。
@@ -111,6 +114,7 @@ pub(crate) enum CookieCallScope {
     Staged {
         stage: Arc<CookieStage>,
         scope: Scope,
+        cancelled: Option<Arc<AtomicBool>>,
     },
 }
 
@@ -125,17 +129,40 @@ impl CookieCallScope {
         Self::Live(scope)
     }
 
-    pub(crate) fn staged(stage: Arc<CookieStage>, scope: Scope) -> Self {
-        Self::Staged { stage, scope }
+    pub(crate) fn staged(
+        stage: Arc<CookieStage>,
+        scope: Scope,
+        cancelled: Option<Arc<AtomicBool>>,
+    ) -> Self {
+        Self::Staged { stage, scope, cancelled }
     }
 }
 
-/// 插件实例级 Cookie 仓库：隔离未提交登录变更，并按实例代次与会话代次拒绝迟到写入。
+struct ParkedChallenge {
+    scope: Scope,
+    qr_key: Option<String>,
+    cancelled: Option<Arc<AtomicBool>>,
+    stage: Arc<CookieStage>,
+}
+
+impl ParkedChallenge {
+    fn is_valid(&self, expected_key: Option<&str>) -> bool {
+        self.scope.current()
+            && !self.stage.is_closed()
+            && self.qr_key.as_deref() == expected_key
+            && !self.cancelled.as_ref().is_some_and(|c| c.load(Ordering::Acquire))
+    }
+}
+
+/// 插件实例级 Cookie 仓库：隔离未提交登录变更，支持待提交变更重放并按实例与会话代次拒绝迟到写入。
 pub struct PluginCookieStore {
     cookies_file: PathBuf,
     jar: Mutex<PluginCookieJar>,
-    pending: Mutex<HashMap<String, (Scope, Arc<CookieStage>)>>,
+    pending: Mutex<HashMap<String, ParkedChallenge>>,
     authority: CookieDiskAuthority,
+    disk_readable: AtomicBool,
+    unflushed_seq: AtomicU64,
+    on_flushed: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 }
 
 impl PluginCookieStore {
@@ -144,21 +171,56 @@ impl PluginCookieStore {
         initial: Vec<PluginCookie>,
         authority: CookieDiskAuthority,
     ) -> Self {
+        Self::new_with_pending(cookies_file, initial, true, Vec::new(), authority, None)
+    }
+
+    pub fn new_with_pending(
+        cookies_file: PathBuf,
+        initial: Vec<PluginCookie>,
+        disk_readable: bool,
+        pending_commits: Vec<PendingCookieCommit>,
+        authority: CookieDiskAuthority,
+        on_flushed: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+    ) -> Self {
+        let mut jar = PluginCookieJar::new(initial);
+        let mut max_seq = 0u64;
+        for commit in pending_commits {
+            jar.apply_delta(&commit.delta);
+            max_seq = max_seq.max(commit.seq);
+        }
+        let mut unflushed = max_seq;
+        if max_seq > 0 && disk_readable {
+            let dump = jar.dump();
+            if matches!(authority.persist_atomic(&cookies_file, &dump, || true), Ok(true)) {
+                unflushed = 0;
+                if let Some(ref cb) = on_flushed {
+                    cb(max_seq);
+                }
+            }
+        }
         Self {
             cookies_file,
-            jar: Mutex::new(PluginCookieJar::new(initial)),
+            jar: Mutex::new(jar),
             pending: Mutex::new(HashMap::new()),
             authority,
+            disk_readable: AtomicBool::new(disk_readable),
+            unflushed_seq: AtomicU64::new(unflushed),
+            on_flushed,
         }
     }
 
     pub(crate) fn retire(&self) {
         self.authority.retire();
         if let Ok(mut pending) = self.pending.lock() {
-            for (_, (_, stage)) in pending.drain() {
-                stage.close();
+            for (_, entry) in pending.drain() {
+                entry.stage.close();
             }
         }
+    }
+
+    pub(crate) fn new_throwaway_stage(&self) -> Arc<CookieStage> {
+        let snapshot = self.jar.lock().map(|g| g.clone()).unwrap_or_default();
+        Arc::new(CookieStage::new(snapshot))
     }
 
     pub(crate) fn begin_stage(
@@ -166,13 +228,14 @@ impl PluginCookieStore {
         source: &str,
         scope: &Scope,
         reuse_pending: bool,
+        qr_key: Option<&str>,
     ) -> Arc<CookieStage> {
         if let Ok(mut pending) = self.pending.lock() {
-            if let Some((prev_scope, prev_stage)) = pending.remove(source) {
-                if reuse_pending && prev_scope.current() && !prev_stage.is_closed() {
-                    return prev_stage;
+            if let Some(prev) = pending.remove(source) {
+                if reuse_pending && prev.is_valid(qr_key) {
+                    return prev.stage;
                 }
-                prev_stage.close();
+                prev.stage.close();
             }
         }
         let snapshot = self.jar.lock().map(|g| g.clone()).unwrap_or_default();
@@ -183,14 +246,23 @@ impl PluginCookieStore {
         stage
     }
 
-    pub(crate) fn park_challenge(&self, source: &str, scope: Scope, stage: Arc<CookieStage>) {
-        if !self.authority.is_live() || !scope.current() || stage.is_closed() {
+    pub(crate) fn park_challenge(
+        &self,
+        source: &str,
+        scope: Scope,
+        qr_key: Option<String>,
+        cancelled: Option<Arc<AtomicBool>>,
+        stage: Arc<CookieStage>,
+    ) {
+        let is_cancelled = cancelled.as_ref().is_some_and(|c| c.load(Ordering::Acquire));
+        if !self.authority.is_live() || !scope.current() || stage.is_closed() || is_cancelled {
             stage.close();
             return;
         }
         if let Ok(mut pending) = self.pending.lock() {
-            if let Some((_, old)) = pending.insert(source.to_string(), (scope, stage)) {
-                old.close();
+            let next = ParkedChallenge { scope, qr_key, cancelled, stage };
+            if let Some(old) = pending.insert(source.to_string(), next) {
+                old.stage.close();
             }
         } else {
             stage.close();
@@ -199,25 +271,41 @@ impl PluginCookieStore {
 
     pub(crate) fn discard_pending(&self, source: &str) {
         if let Ok(mut pending) = self.pending.lock() {
-            if let Some((_, stage)) = pending.remove(source) {
-                stage.close();
+            if let Some(entry) = pending.remove(source) {
+                entry.stage.close();
             }
         }
     }
 
-    pub(crate) fn commit_stage(&self, source: &str, stage: &CookieStage) -> Result<bool, String> {
+    pub(crate) fn discard_pending_qr(&self, source: &str, qr_key: &str) {
         if let Ok(mut pending) = self.pending.lock() {
-            if let Some((_, old)) = pending.remove(source) {
-                if !std::ptr::eq(old.as_ref(), stage) {
-                    old.close();
+            let matched = pending
+                .get(source)
+                .is_some_and(|entry| entry.qr_key.as_deref() == Some(qr_key));
+            if matched {
+                if let Some(entry) = pending.remove(source) {
+                    entry.stage.close();
+                }
+            }
+        }
+    }
+
+    /// 合入已确认登录的 Cookie 暂存变更并尝试原子落盘；返回是否已确认写入磁盘 Cookie 文件。
+    pub(crate) fn commit_stage(
+        &self,
+        source: &str,
+        stage: &CookieStage,
+        pending_seq: u64,
+    ) -> Result<bool, String> {
+        if let Ok(mut pending) = self.pending.lock() {
+            if let Some(old) = pending.remove(source) {
+                if !std::ptr::eq(old.stage.as_ref(), stage) {
+                    old.stage.close();
                 }
             }
         }
         let mut jar = self.jar.lock().map_err(|_| "Cookie 锁异常".to_string())?;
-        let mut inner = stage
-            .inner
-            .lock()
-            .map_err(|_| "Cookie 暂存锁异常".to_string())?;
+        let mut inner = stage.inner.lock().map_err(|_| "Cookie 暂存锁异常".to_string())?;
         if inner.closed || !self.authority.is_live() {
             inner.closed = true;
             return Ok(false);
@@ -225,12 +313,26 @@ impl PluginCookieStore {
         inner.closed = true;
         let changed = jar.merge_changes(&inner.base, &inner.staged);
         drop(inner);
-        if changed {
-            let dump = jar.dump();
-            self.authority
-                .persist_atomic(&self.cookies_file, &dump, || true)?;
+        let prev_unflushed = self.unflushed_seq.load(Ordering::Acquire);
+        let target_seq = prev_unflushed.max(pending_seq);
+        if !changed && target_seq == 0 {
+            return Ok(true);
         }
-        Ok(changed)
+        if target_seq > 0 {
+            self.unflushed_seq.store(target_seq, Ordering::Release);
+        }
+        if !self.disk_readable.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let dump = jar.dump();
+        match self.authority.persist_atomic(&self.cookies_file, &dump, || true) {
+            Ok(true) => {
+                self.unflushed_seq.store(0, Ordering::Release);
+                Ok(true)
+            }
+            Ok(false) => Ok(false),
+            Err(err) => Err(err),
+        }
     }
 
     fn read_with<T>(
@@ -255,14 +357,16 @@ impl PluginCookieStore {
             return false;
         }
         match ctx {
-            CookieCallScope::Staged { stage, scope } => {
-                if !scope.current() {
+            CookieCallScope::Staged { stage, scope, cancelled } => {
+                if !scope.current() || cancelled.as_ref().is_some_and(|c| c.load(Ordering::Acquire)) {
                     return false;
                 }
-                let Ok(mut inner) = stage.inner.lock() else {
-                    return false;
-                };
-                if inner.closed || !self.authority.is_live() || !scope.current() {
+                let Ok(mut inner) = stage.inner.lock() else { return false };
+                if inner.closed
+                    || !self.authority.is_live()
+                    || !scope.current()
+                    || cancelled.as_ref().is_some_and(|c| c.load(Ordering::Acquire))
+                {
                     return false;
                 }
                 f(&mut inner.staged);
@@ -272,47 +376,48 @@ impl PluginCookieStore {
                 if scope.as_ref().is_some_and(|s| !s.current()) {
                     return false;
                 }
-                let Ok(mut jar) = self.jar.lock() else {
-                    return false;
-                };
-                if !self.authority.is_live() || scope.as_ref().is_some_and(|s| !s.current()) {
-                    return false;
+                let mut flushed_seq = 0u64;
+                {
+                    let Ok(mut jar) = self.jar.lock() else { return false };
+                    if !self.authority.is_live() || scope.as_ref().is_some_and(|s| !s.current()) {
+                        return false;
+                    }
+                    f(&mut jar);
+                    if self.disk_readable.load(Ordering::Acquire) {
+                        let dump = jar.dump();
+                        if matches!(
+                            self.authority.persist_atomic(&self.cookies_file, &dump, || {
+                                scope.as_ref().is_none_or(Scope::current)
+                            }),
+                            Ok(true)
+                        ) {
+                            flushed_seq = self.unflushed_seq.swap(0, Ordering::AcqRel);
+                        }
+                    }
                 }
-                f(&mut jar);
-                let dump = jar.dump();
-                let _ = self.authority.persist_atomic(&self.cookies_file, &dump, || {
-                    scope.as_ref().is_none_or(Scope::current)
-                });
+                if flushed_seq > 0 {
+                    if let Some(ref cb) = self.on_flushed {
+                        cb(flushed_seq);
+                    }
+                }
                 true
             }
         }
     }
 
     pub(crate) fn header_for_url(&self, ctx: &CookieCallScope, url: &str) -> String {
-        self.read_with(ctx, |jar| jar.header_for_url(url))
-            .unwrap_or_default()
+        self.read_with(ctx, |jar| jar.header_for_url(url)).unwrap_or_default()
     }
 
     pub(crate) fn list(&self, ctx: &CookieCallScope, domain: Option<&str>) -> Vec<PluginCookie> {
-        self.read_with(ctx, |jar| jar.list(domain))
-            .unwrap_or_default()
+        self.read_with(ctx, |jar| jar.list(domain)).unwrap_or_default()
     }
 
-    pub(crate) fn get(
-        &self,
-        ctx: &CookieCallScope,
-        name: &str,
-        domain: Option<&str>,
-    ) -> Option<PluginCookie> {
+    pub(crate) fn get(&self, ctx: &CookieCallScope, name: &str, domain: Option<&str>) -> Option<PluginCookie> {
         self.read_with(ctx, |jar| jar.get(name, domain)).flatten()
     }
 
-    pub(crate) fn ingest_set_cookie_headers(
-        &self,
-        ctx: &CookieCallScope,
-        url: &str,
-        headers: &[String],
-    ) -> bool {
+    pub(crate) fn ingest_set_cookie_headers(&self, ctx: &CookieCallScope, url: &str, headers: &[String]) -> bool {
         self.mutate_with(ctx, |jar| jar.ingest_set_cookie_headers(url, headers))
     }
 
@@ -320,12 +425,7 @@ impl PluginCookieStore {
         self.mutate_with(ctx, |jar| jar.set(cookie))
     }
 
-    pub(crate) fn remove(
-        &self,
-        ctx: &CookieCallScope,
-        name: Option<&str>,
-        domain: Option<&str>,
-    ) -> bool {
+    pub(crate) fn remove(&self, ctx: &CookieCallScope, name: Option<&str>, domain: Option<&str>) -> bool {
         self.mutate_with(ctx, |jar| jar.remove(name, domain))
     }
 
@@ -340,19 +440,13 @@ mod tests {
     use crate::domain::session_scope::SessionScopes;
 
     fn read_disk(path: &Path) -> Vec<PluginCookie> {
-        fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
 
     fn cookie(name: &str, value: &str) -> PluginCookie {
         PluginCookie {
-            name: name.into(),
-            value: value.into(),
-            domain: "127.0.0.1".into(),
-            path: Some("/".into()),
-            expires: None,
+            name: name.into(), value: value.into(), domain: "127.0.0.1".into(),
+            path: Some("/".into()), expires: None,
         }
     }
 
@@ -370,35 +464,25 @@ mod tests {
         );
 
         let first_scope = scopes.snapshot("first");
-        let stage = store.begin_stage("first", &first_scope, false);
-        let staged_ctx = CookieCallScope::staged(stage.clone(), first_scope.clone());
+        let stage = store.begin_stage("first", &first_scope, false, None);
+        let staged_ctx = CookieCallScope::staged(stage.clone(), first_scope.clone(), None);
         assert!(store.ingest_set_cookie_headers(
-            &staged_ctx,
-            "http://127.0.0.1:8080/set",
+            &staged_ctx, "http://127.0.0.1:8080/set",
             &["sid=B; Path=/".into(), "step1=ok; Path=/".into()],
         ));
-        assert_eq!(
-            store.get(&staged_ctx, "sid", Some("127.0.0.1")).unwrap().value,
-            "B"
-        );
-        // 未提交前实时罐与磁盘均看不到暂存变更。
-        assert_eq!(
-            store.get(&CookieCallScope::default(), "sid", Some("127.0.0.1")).unwrap().value,
-            "A"
-        );
+        assert_eq!(store.get(&staged_ctx, "sid", Some("127.0.0.1")).unwrap().value, "B");
+        assert_eq!(store.get(&CookieCallScope::default(), "sid", Some("127.0.0.1")).unwrap().value, "A");
         assert!(!file.exists());
 
-        // 暂停等待二次验证期间，同包其他来源更新自己的 Cookie。
-        store.park_challenge("first", first_scope.clone(), stage.clone());
+        store.park_challenge("first", first_scope.clone(), None, None, stage.clone());
         let second_scope = scopes.snapshot("second");
         let second_ctx = CookieCallScope::live(Some(second_scope));
         assert!(store.set(&second_ctx, cookie("sibling", "S2")));
         assert!(store.set(&second_ctx, cookie("keep", "2")));
 
-        // 恢复挑战并最终提交，保留同包其他来源的更新并合入本次登录变更。
-        let resumed = store.begin_stage("first", &first_scope, true);
+        let resumed = store.begin_stage("first", &first_scope, true, None);
         assert!(Arc::ptr_eq(&resumed, &stage));
-        assert!(store.commit_stage("first", &resumed).unwrap());
+        assert!(store.commit_stage("first", &resumed, 1).unwrap());
 
         let live = CookieCallScope::default();
         assert_eq!(store.get(&live, "sid", Some("127.0.0.1")).unwrap().value, "B");
@@ -409,7 +493,6 @@ mod tests {
         assert!(on_disk.iter().any(|c| c.name == "sid" && c.value == "B"));
         assert!(on_disk.iter().any(|c| c.name == "sibling" && c.value == "S2"));
 
-        // 提交后的迟到写入必须被拒绝，不能篡改实时罐或磁盘。
         assert!(!store.set(&staged_ctx, cookie("sid", "LATE")));
         assert_eq!(store.get(&live, "sid", Some("127.0.0.1")).unwrap().value, "B");
         let _ = fs::remove_dir_all(&dir);
@@ -424,33 +507,26 @@ mod tests {
         let gate = Arc::new(Mutex::new(1));
 
         let old_store = PluginCookieStore::new(
-            file.clone(),
-            vec![cookie("sid", "A")],
-            CookieDiskAuthority::new(gate.clone(), 1),
+            file.clone(), vec![cookie("sid", "A")], CookieDiskAuthority::new(gate.clone(), 1),
         );
         let old_scope = scopes.snapshot("first");
         let old_live_ctx = CookieCallScope::live(Some(old_scope.clone()));
         assert!(old_store.set(&old_live_ctx, cookie("sid", "A1")));
         assert!(read_disk(&file).iter().any(|c| c.name == "sid" && c.value == "A1"));
 
-        // 会话代次失效后，旧调用的迟到写入被拒绝。
         scopes.revoke("first");
         assert!(!old_store.set(&old_live_ctx, cookie("sid", "STALE_SCOPE")));
         assert!(read_disk(&file).iter().any(|c| c.name == "sid" && c.value == "A1"));
 
-        // 实例代次递增并重建新实例后，旧实例无法覆写新实例已落盘的 Cookie。
         *gate.lock().unwrap() = 2;
         let new_store = PluginCookieStore::new(
-            file.clone(),
-            read_disk(&file),
-            CookieDiskAuthority::new(gate.clone(), 2),
+            file.clone(), read_disk(&file), CookieDiskAuthority::new(gate.clone(), 2),
         );
         let new_scope = scopes.snapshot("first");
         assert!(new_store.set(&CookieCallScope::live(Some(new_scope)), cookie("sid", "C")));
         assert!(!old_store.set(&CookieCallScope::default(), cookie("sid", "OLD_INSTANCE")));
         assert!(read_disk(&file).iter().any(|c| c.name == "sid" && c.value == "C"));
 
-        // 主动退场的实例同样拒绝一切后续写入。
         new_store.retire();
         assert!(!new_store.set(&CookieCallScope::default(), cookie("sid", "AFTER_RETIRE")));
         assert!(read_disk(&file).iter().any(|c| c.name == "sid" && c.value == "C"));
