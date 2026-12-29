@@ -1,6 +1,7 @@
-// 音源页共用的玻璃材质、实面按钮、输入框和分屏安全弹层。
+// 音源页共用的玻璃材质、触控胶囊、输入框和分屏安全弹层。
 package dev.codaomni.android.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -9,12 +10,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -28,41 +26,40 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal val LiquidGlassSpec.platformAccent: Color
+    get() = if (isLight) Color(0xFFE52240) else IOS27_ACCENT_RED
+
 internal fun Modifier.platformGlass(spec: LiquidGlassSpec, radius: Dp = 22.dp, elevation: Dp = 4.dp) =
     if (radius >= 48.dp) compactGlass(spec.isLight) else iosLiquidGlass(
         cornerRadius = radius,
         isLight = spec.isLight,
-        tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(spec.isLight),
-        blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(spec.isLight),
+        tintAlpha = 0.72f,
         elevation = elevation,
     )
 
 @Composable
-internal fun PlatformButton(
+internal fun PlatformPill(
     label: String,
     spec: LiquidGlassSpec,
     enabled: Boolean = true,
     accent: Boolean = true,
     trailingGlyph: CodaSfGlyph? = null,
-    glyph: FolioGlyph? = null,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val ink = if (accent && enabled) spec.primaryCtaFg else spec.foregroundInk
+    val ink = if (accent) spec.platformAccent else spec.foregroundInk
     Box(
-        modifier.iosTactileClickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.iosTactileClickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
         contentAlignment = Alignment.Center,
     ) {
         val tint = if (enabled) ink else spec.mutedInk.copy(alpha = 0.55f)
         Row(
-            Modifier.folioFace(if (accent && enabled) spec.primaryCtaBg else spec.secondaryCtaBg)
-                .heightIn(min = 36.dp)
+            Modifier.platformGlass(spec, 99.dp, 1.dp)
+                .background(ink.copy(alpha = if (accent && enabled) 0.075f else 0.045f))
                 .padding(horizontal = 15.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (glyph != null) FolioIcon(glyph, if (accent && enabled) spec.spark else tint, 16.dp)
             Text(label, color = tint, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
             if (trailingGlyph != null) CodaSfIcon(trailingGlyph, tint, 12.dp)
         }
@@ -85,10 +82,10 @@ internal fun PlatformField(
     BasicTextField(
         value = value,
         onValueChange = onChange,
-        modifier = modifier.fillMaxWidth().folioFace(spec.inputBg, 14.dp)
+        modifier = modifier.fillMaxWidth().platformGlass(spec, if (lines == 1) 99.dp else 16.dp, 2.dp)
             .semantics { contentDescription = hint },
         textStyle = TextStyle(color = spec.foregroundInk, fontSize = 15.sp, lineHeight = 21.sp),
-        cursorBrush = SolidColor(spec.foregroundInk),
+        cursorBrush = SolidColor(spec.platformAccent),
         enabled = enabled,
         singleLine = lines == 1,
         maxLines = lines,
@@ -139,18 +136,13 @@ internal fun PlatformConfirm(
     confirmLabel: String,
     spec: LiquidGlassSpec,
     dismiss: () -> Unit,
-    destructive: Boolean = false,
     confirm: () -> Unit,
 ) {
     PlatformDialog(title, spec, dismiss) {
         Text(message, fontSize = 15.sp, lineHeight = 22.sp, color = spec.secondaryInk)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            val cancel = remember { FocusRequester() }
-            PlatformButton("取消", spec, accent = false, modifier = Modifier.focusRequester(cancel), onClick = dismiss)
-            if (destructive) LaunchedEffect(Unit) { cancel.requestFocus() }
-            if (destructive) {
-                androidx.compose.material3.TextButton(onClick = confirm) { Text(confirmLabel, color = spec.danger) }
-            } else PlatformButton(confirmLabel, spec, onClick = confirm)
+            PlatformPill("取消", spec, accent = false, onClick = dismiss)
+            PlatformPill(confirmLabel, spec, onClick = confirm)
         }
     }
 }

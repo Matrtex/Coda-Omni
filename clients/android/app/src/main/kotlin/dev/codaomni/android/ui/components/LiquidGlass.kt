@@ -4,6 +4,7 @@ package dev.codaomni.android.ui.components
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -84,7 +85,7 @@ data class LiquidGlassSpec(
         /** 深色模式唯一参数：黑曜石画布 #0B0B0D、通透液态黑曜水晶、360° 零生硬白边。 */
         val Dark = LiquidGlassSpec(
             isLight = false,
-            pageCanvas = Color(0xFF121411),
+            pageCanvas = Color(0xFF0B0B0D),
             fallbackFillTop = Color(0xCC191B22),
             fallbackFillBottom = Color(0xC4111319),
             sheenTop = Color(0x0BFFFFFF),
@@ -95,20 +96,20 @@ data class LiquidGlassSpec(
             borderBottom = Color.Transparent,
             borderWidth = 0.dp,
             shadowColor = Color.Black.copy(alpha = 0.46f),
-            foregroundInk = Color(0xFFF4F5EB),
-            secondaryInk = Color(0xFFE1E4DA),
-            mutedInk = Color(0xFFCCCEC4),
-            activeAccent = Color(0xFFF4F5EB),
+            foregroundInk = Color(0xFFF5F7FA),
+            secondaryInk = Color(0xFFE5E7EB),
+            mutedInk = Color(0xFFCDD0D8),
+            activeAccent = Color(0xFFF5F7FA),
             activePillBg = Color(0x1EFFFFFF),
             activePillBorder = Color.Transparent,
-            surfaceCardBg = Color(0xFF2B2E29),
+            surfaceCardBg = Color(0x12FFFFFF),
             surfaceBorder = Color(0x0BFFFFFF),
             dividerColor = Color(0x12FFFFFF),
-            primaryCtaBg = Color(0xFF41453F),
-            primaryCtaFg = Color(0xFFFAFBF5),
+            primaryCtaBg = Color(0xFFF2F3F6),
+            primaryCtaFg = Color(0xFF0E0F12),
             secondaryCtaBg = Color(0x18FFFFFF),
             secondaryCtaFg = Color(0xFFF2F3F6),
-            inputBg = Color(0xFF282B26),
+            inputBg = Color(0x12FFFFFF),
             inputBorder = Color(0x12FFFFFF),
             inputFocusBorder = Color(0x32FFFFFF),
             trackBg = Color(0x2EFFFFFF),
@@ -118,7 +119,7 @@ data class LiquidGlassSpec(
         /** 浅色模式唯一参数（1:1 同步 Windows LightSpec：瓷白画布 #FAFAFB、中性银白霜雾 #F5F6F9/#ECEDF2、零顶面白带与零黑边）。 */
         val Light = LiquidGlassSpec(
             isLight = true,
-            pageCanvas = Color(0xFFF7F6EF),
+            pageCanvas = Color(0xFFFAFAFB),
             fallbackFillTop = Color(0xF5F5F6F9),
             fallbackFillBottom = Color(0xF0ECEDF2),
             sheenTop = Color.Transparent,
@@ -129,20 +130,20 @@ data class LiquidGlassSpec(
             borderBottom = Color.Transparent,
             borderWidth = 0.dp,
             shadowColor = Color.Black.copy(alpha = 0.17f),
-            foregroundInk = Color(0xFF1C211D),
-            secondaryInk = Color(0xFF383F38),
-            mutedInk = Color(0xFF454A43),
-            activeAccent = Color(0xFF1C211D),
+            foregroundInk = Color(0xE8141518),
+            secondaryInk = Color(0xFF30323A),
+            mutedInk = Color(0xFF454852),
+            activeAccent = Color(0xFF141518),
             activePillBg = Color(0x14141518),
             activePillBorder = Color.Transparent,
-            surfaceCardBg = Color(0xFFE8E9E2),
+            surfaceCardBg = Color(0xFFF2F3F6),
             surfaceBorder = Color.Transparent,
             dividerColor = Color(0x12141518),
-            primaryCtaBg = Color(0xFF383B37),
+            primaryCtaBg = Color(0xFF141518),
             primaryCtaFg = Color(0xFFFFFFFF),
             secondaryCtaBg = Color(0x10141518),
             secondaryCtaFg = Color(0xFF141518),
-            inputBg = Color(0xFFEAEAE3),
+            inputBg = Color(0xFFEFF0F4),
             inputBorder = Color.Transparent,
             inputFocusBorder = Color(0x24141518),
             trackBg = Color(0x22141518),
@@ -160,7 +161,7 @@ internal fun CodaTheme(isLight: Boolean, content: @Composable () -> Unit) {
     val colors = remember(spec) {
         val scheme = if (isLight) lightColorScheme() else darkColorScheme()
         scheme.copy(
-            primary = spec.foregroundInk, onPrimary = spec.pageCanvas,
+            primary = spec.primaryCtaBg, onPrimary = spec.primaryCtaFg,
             surface = spec.pageCanvas, onSurface = spec.foregroundInk,
             surfaceContainerHigh = if (isLight) spec.surfaceCardBg else Color(0xFF202126),
             onSurfaceVariant = spec.secondaryInk, outline = spec.mutedInk,
@@ -327,10 +328,9 @@ fun LiquidGlassOrbButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val motion = LocalMotion.current
     val scaleState = animateFloatAsState(
-        targetValue = if (pressed && motion) .97f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(if (pressed) 70 else 140),
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         visibilityThreshold = 0.001f,
         label = "orbScale",
     )

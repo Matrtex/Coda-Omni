@@ -5,7 +5,7 @@ package dev.codaomni.android.ui.screens
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import dev.codaomni.android.ui.components.GlassAction
-import dev.codaomni.android.ui.components.spark
+import dev.codaomni.android.ui.components.platformAccent
 import dev.codaomni.android.ui.components.GlassCoverBox
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -152,7 +152,7 @@ fun HomeCollectionScreen(
                         spec = spec,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     ) {
-                        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.spark, size = 13.dp)
+                        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.platformAccent, size = 13.dp)
                         Spacer(modifier = Modifier.size(4.dp))
                         Text("播放全部", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -208,6 +208,7 @@ fun HomeCollectionScreen(
                     isLight = isLight,
                     onPlay = { onPlayTrackIndex(idx) },
                     onEnqueueNext = { onEnqueueNext(song) },
+                    showDivider = idx + 1 < tracks.size,
                 )
             }
         }

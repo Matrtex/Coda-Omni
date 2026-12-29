@@ -90,6 +90,7 @@ private val DockNavBaseHeight = 60.dp
 private val DockRowGap = 7.dp
 private val DockOrbMergedSize = 52.dp
 private val DockOrbGap = 10.dp
+internal val DockLightAccentRed = Color(0xFFE52240)
 
 /** 绘制干净、柔和的胶囊底部环境投影（解决浅色模式下外胶囊与瓷白底面融在一起缺少悬浮体量感的问题，零生硬黑边）。 */
 internal fun DrawScope.drawSoftCapsuleAmbientShadow(
@@ -332,7 +333,7 @@ internal fun CollapsedNavPopoverOverlay(
         (safeInsets.getBottom(this) - pane.margins.getBottom(this)).coerceAtLeast(0).toDp()
     }
     val bottomOffset = bottomInset + 10.dp + DockOrbMergedSize + 10.dp
-    val selectedInk = spec.signalInk
+    val accentRed = if (spec.isLight) DockLightAccentRed else IOS27_ACCENT_RED
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val horizontalEdge = if (maxWidth < 360.dp) 10.dp else 16.dp
@@ -397,8 +398,8 @@ internal fun CollapsedNavPopoverOverlay(
                         visibilityThreshold = 0.001f,
                         label = "popoverItemScale_${item.id}",
                     )
-                    val iconTint = if (selected) selectedInk else if (spec.isLight) spec.foregroundInk.copy(alpha = 0.84f) else Color(0xF0F4F6FA)
-                    val textTint = if (selected) spec.foregroundInk else if (spec.isLight) spec.foregroundInk.copy(alpha = 0.88f) else Color(0xF0F2F5FA)
+                    val iconTint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk.copy(alpha = 0.84f) else Color(0xF0F4F6FA)
+                    val textTint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk.copy(alpha = 0.88f) else Color(0xF0F2F5FA)
 
                     Row(
                         modifier = Modifier
@@ -467,7 +468,7 @@ private fun MergedSearchOrbButton(
         visibilityThreshold = 0.001f,
         label = "mergedSearchOrbScale",
     )
-    val selectedInk = spec.signalInk
+    val accentRed = if (spec.isLight) DockLightAccentRed else IOS27_ACCENT_RED
 
     Box(
         modifier = modifier
@@ -501,15 +502,15 @@ private fun MergedSearchOrbButton(
                     val innerR = this.size.minDimension * 0.40f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            0f to spec.foregroundInk.copy(alpha = if (spec.isLight) 0.22f else 0.30f),
-                            0.72f to spec.foregroundInk.copy(alpha = if (spec.isLight) 0.13f else 0.18f),
+                            0f to accentRed.copy(alpha = if (spec.isLight) 0.22f else 0.30f),
+                            0.72f to accentRed.copy(alpha = if (spec.isLight) 0.13f else 0.18f),
                             1f to Color.Transparent,
                             radius = innerR * 1.15f,
                         ),
                         radius = innerR * 1.15f,
                     )
                     drawCircle(
-                        color = spec.foregroundInk.copy(alpha = if (spec.isLight) 0.12f else 0.16f),
+                        color = accentRed.copy(alpha = if (spec.isLight) 0.12f else 0.16f),
                         radius = innerR,
                     )
                 }
@@ -528,7 +529,7 @@ private fun MergedSearchOrbButton(
     ) {
         CodaIcon(
             kind = CodaIconKind.Search,
-            tint = if (selected) selectedInk else if (spec.isLight) spec.foregroundInk else Color(0xF5F6F8FC),
+            tint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk else Color(0xF5F6F8FC),
             size = 21.dp,
         )
     }
@@ -544,11 +545,11 @@ private fun CompactShortDockActions(
     val pane = LocalPane.current
     val tabWidth = (pane.width - 49.dp) / allDockItems.size
     val labelSize = with(LocalDensity.current) { minOf(11f, (tabWidth.coerceAtLeast(48.dp) / 3.2f).toSp().value).sp }
-    val selectedInk = spec.signalInk
+    val accentRed = if (spec.isLight) DockLightAccentRed else IOS27_ACCENT_RED
     Row(modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
         allDockItems.forEach { item ->
             val selected = activeTab == item.id
-            val ink = if (selected) selectedInk else spec.mutedInk.copy(alpha = 0.72f)
+            val ink = if (selected) accentRed else spec.mutedInk.copy(alpha = 0.72f)
             val interaction = remember { MutableInteractionSource() }
             Column(
                 modifier = Modifier.weight(1f)

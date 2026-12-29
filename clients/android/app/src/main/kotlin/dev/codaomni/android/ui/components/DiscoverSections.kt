@@ -1,4 +1,4 @@
-// Android 新发现与聚合搜索共享组件：热门词横滑带、动态平台筛选与圆形歌手肖像横向精选带。
+// Android 新发现与聚合搜索共享组件：热门词横滑带、动态平台筛选胶囊与圆形歌手肖像横向精选带。
 
 package dev.codaomni.android.ui.components
 
@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,21 +53,44 @@ fun DiscoverHeaderMetaRow(
     ) {
         Text(
             text = when {
-                loading && topic.isBlank() -> "正在加载…"
-                topic.isNotBlank() -> topic
-                else -> "热门推荐"
+                loading && topic.isBlank() -> "正在拉取各平台随机热门音乐…"
+                topic.isNotBlank() -> "随机探索 · 热门主题「$topic」"
+                else -> "跨全平台随机探索单曲、歌手与专辑"
             },
             color = spec.secondaryInk,
-            fontSize = 14.sp,
+            fontSize = 12.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Spacer(modifier = Modifier.width(10.dp))
-        PlatformButton("换一批", spec, !loading, glyph = FolioGlyph.Shuffle, onClick = onShuffle)
+        Row(
+            modifier = Modifier
+                .iosTactileClickable(enabled = !loading, onClick = onShuffle)
+                .compactGlass(spec.isLight)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Refresh,
+                contentDescription = "换一批",
+                tint = spec.foregroundInk,
+                size = 13.dp,
+            )
+            Text(
+                text = "换一批",
+                color = spec.foregroundInk,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
+/** 热门搜索词横向渐隐滑动胶囊带（1:1 对齐 PC Windows 新发现页热词条）。 */
 @Composable
 fun HotKeywordStrip(
     keywords: List<String>,
@@ -77,7 +99,6 @@ fun HotKeywordStrip(
     onSelectKeyword: (String) -> Unit,
     modifier: Modifier = Modifier,
     persistKey: String? = null,
-    overArtwork: Boolean = false,
 ) {
     if (keywords.isEmpty()) return
     val rowState = rememberPersistentLazyListState(persistKey)
@@ -85,7 +106,6 @@ fun HotKeywordStrip(
         state = rowState,
         modifier = modifier
             .fillMaxWidth()
-            .then(if (overArtwork) Modifier.menuGlass(spec, 14.dp) else Modifier)
             .trailingEdgeFade(0.10f),
         contentPadding = PaddingValues(end = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -95,15 +115,14 @@ fun HotKeywordStrip(
             Box(
                 modifier = Modifier
                     .iosTactileClickable { onSelectKeyword(kw) }
-                    .padding(vertical = 5.dp).clip(IosSquircleShape(11.dp))
-                    .background(if (selected) spec.activePillBg else Color.Transparent)
-                    .heightIn(min = 38.dp).padding(horizontal = 11.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center,
+                    .compactGlass(spec.isLight)
+                    .background(if (selected) spec.platformAccent.copy(alpha = 0.13f) else Color.Transparent)
+                    .padding(horizontal = 13.dp, vertical = 6.5.dp),
             ) {
                 Text(
                     text = kw,
                     color = if (selected) spec.foregroundInk else spec.secondaryInk,
-                    fontSize = 14.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -113,7 +132,7 @@ fun HotKeywordStrip(
     }
 }
 
-/** 动态已启用平台筛选行（综合 + 各已下载平台官方 Logo）。 */
+/** 动态已启用平台筛选胶囊行（综合 + 各已下载平台官方 Logo）。 */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun PlatformFilterChipRow(
@@ -127,6 +146,8 @@ fun PlatformFilterChipRow(
     onSetPrimary: ((String) -> Unit)? = null,
     overArtwork: Boolean = false,
 ) {
+    // 亮色封面可能与文字同色，先为玻璃衬一层半透明画布。
+    val surface = if (overArtwork) Modifier.background(spec.surfaceCardBg, CircleShape) else Modifier
     val enabledPlatforms = remember(authPlatforms) { authPlatforms.filter { it.enabled } }
     if (enabledPlatforms.isEmpty() && onSetPrimary == null) return
     val rowState = rememberPersistentLazyListState(persistKey)
@@ -134,27 +155,26 @@ fun PlatformFilterChipRow(
         state = rowState,
         modifier = modifier
             .fillMaxWidth()
-            .then(if (overArtwork) Modifier.menuGlass(spec, 14.dp) else Modifier)
             .trailingEdgeFade(0.08f),
         contentPadding = PaddingValues(end = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val scopes = if (onSetPrimary == null) listOf("aggregate" to "综合")
-        else listOf("aggregate" to "全部", "library" to "资料库")
+        else listOf("aggregate" to "全部声源", "library" to "你的资料库")
         items(scopes, key = { "filter-${it.first}" }) { (id, title) ->
             val active = selectedSourceId == id
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .iosTactileClickable { onSelectSource(id) }
-                    .padding(vertical = 5.dp).clip(IosSquircleShape(11.dp))
-                    .background(if (active) spec.activePillBg else Color.Transparent)
-                    .heightIn(min = 38.dp).padding(horizontal = 11.dp, vertical = 7.dp),
+                    .then(surface).compactGlass(spec.isLight)
+                    .background(if (active) spec.platformAccent.copy(alpha = 0.13f) else Color.Transparent)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
                 Text(
                     text = title,
-                    color = if (active) spec.foregroundInk else spec.secondaryInk,
-                    fontSize = 13.sp,
+                    color = if (active) spec.platformAccent else spec.foregroundInk,
+                    fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -173,9 +193,9 @@ fun PlatformFilterChipRow(
                         onLongClickLabel = "设为或取消搜索主源",
                         onLongClick = onSetPrimary?.let { change -> { change(pf.sourceId) } },
                     )
-                    .padding(vertical = 5.dp).clip(IosSquircleShape(11.dp))
-                    .background(if (active) spec.activePillBg else Color.Transparent)
-                    .heightIn(min = 38.dp).padding(horizontal = 11.dp, vertical = 7.dp),
+                    .then(surface).compactGlass(spec.isLight)
+                    .background(if (active) spec.platformAccent.copy(alpha = 0.13f) else Color.Transparent)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
                 PlatformLogoIcon(
                     sourceId = pf.sourceId,
@@ -188,8 +208,8 @@ fun PlatformFilterChipRow(
                 )
                 Text(
                     text = if (primarySource == pf.sourceId) "$label · 主源" else label,
-                    color = if (active) spec.foregroundInk else spec.secondaryInk,
-                    fontSize = 13.sp,
+                    color = if (active) spec.platformAccent else spec.foregroundInk,
+                    fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -284,7 +304,7 @@ fun HorizontalArtistShelf(
                 Text(
                     text = artist.name,
                     color = spec.foregroundInk,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     maxLines = 1,

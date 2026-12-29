@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,11 +23,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -138,7 +139,7 @@ fun ProfileIdentityStrip(
 
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = loggedInAccount?.nickname?.ifBlank { "已登录听友" } ?: "登录账号",
+                text = loggedInAccount?.nickname?.ifBlank { "已登录听友" } ?: "点击登录账号",
                 color = spec.foregroundInk,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
@@ -164,16 +165,16 @@ fun ProfileIdentityStrip(
                     Text(
                         text = if (playlistCount > 0) "已同步 $playlistCount 个歌单" else "${loggedInPlatforms.size} 个账号已连接",
                         color = spec.secondaryInk,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             } else {
                 Text(
-                    text = if (installedPlatformCount > 0) "同步云端歌单" else "添加音源",
+                    text = if (installedPlatformCount > 0) "登录账号同步云端歌单" else "添加音乐平台，连接你的曲库",
                     color = spec.secondaryInk,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -195,6 +196,7 @@ fun ProfileQuickAssetStrip(
     likedCount: String,
     recentCount: Int,
     localCount: Int,
+    isLight: Boolean,
     spec: LiquidGlassSpec,
     onOpenLiked: () -> Unit,
     onOpenRecent: () -> Unit,
@@ -208,6 +210,7 @@ fun ProfileQuickAssetStrip(
             title = "我喜欢的",
             countText = likedCount,
             icon = CodaIconKind.Liked,
+            tint = if (isLight) Color(0xFFE11D48) else Color(0xFFFB7185),
             spec = spec,
             modifier = Modifier.weight(1f),
             onClick = onOpenLiked,
@@ -216,6 +219,7 @@ fun ProfileQuickAssetStrip(
             title = "最近播放",
             countText = "$recentCount 首",
             icon = CodaIconKind.Report,
+            tint = if (isLight) Color(0xFF2563EB) else Color(0xFF60A5FA),
             spec = spec,
             modifier = Modifier.weight(1f),
             onClick = onOpenRecent,
@@ -224,6 +228,7 @@ fun ProfileQuickAssetStrip(
             title = "本地音乐",
             countText = "$localCount 首",
             icon = CodaIconKind.LocalMusic,
+            tint = if (isLight) Color(0xFF059669) else Color(0xFF34D399),
             spec = spec,
             modifier = Modifier.weight(1f),
             onClick = onOpenLocal,
@@ -236,19 +241,31 @@ private fun ProfileAssetTile(
     title: String,
     countText: String,
     icon: CodaIconKind,
+    tint: Color,
     spec: LiquidGlassSpec,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val shape = IosSquircleShape(16.dp)
     Column(
         modifier = modifier
+            .clip(shape)
+            .background(spec.surfaceCardBg)
+            .then(if (!spec.isLight) Modifier.border(0.7.dp, spec.surfaceBorder, shape) else Modifier)
             .iosTactileClickable(pressedScale = 0.96f, onClick = onClick)
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CodaIcon(kind = icon, tint = spec.foregroundInk, size = 24.dp)
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(IosSquircleShape(9.dp))
+                .background(tint.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            CodaIcon(kind = icon, tint = tint, size = 16.dp, active = true)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = title,
                 color = spec.foregroundInk,
@@ -261,7 +278,7 @@ private fun ProfileAssetTile(
             Text(
                 text = countText,
                 color = spec.mutedInk,
-                fontSize = 13.sp,
+                fontSize = 11.5.sp,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -299,11 +316,42 @@ fun ProfileTrackCollectionSubpage(
             onBack = onBack,
             trailingAction = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (onImportLocal != null) PlatformButton("导入音频", spec, accent = false, onClick = onImportLocal)
-                    if (tracks.isNotEmpty()) GlassAction(spec, { onPlayTrack(0) }, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                        CodaSfIcon(CodaSfGlyph.Play, spec.spark, 13.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text("播放", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    if (onImportLocal != null) {
+                        Box(
+                            modifier = Modifier
+                                .iosTactileClickable(onClick = onImportLocal)
+                                .compactGlass(spec.isLight)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "导入音频",
+                                color = spec.secondaryCtaFg,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    if (tracks.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .iosTactileClickable { onPlayTrack(0) }
+                                .compactGlass(spec.isLight)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.platformAccent, size = 11.dp)
+                            Text(
+                                text = "播放",
+                                color = spec.platformAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             },
@@ -325,7 +373,19 @@ fun ProfileTrackCollectionSubpage(
                 Text(emptyHint, textAlign = TextAlign.Center, color = spec.secondaryInk, fontSize = 13.sp, lineHeight = 19.sp)
                 if (onImportLocal != null) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    PlatformButton("选择本机音频文件", spec, onClick = onImportLocal)
+                    Box(
+                        modifier = Modifier
+                            .iosTactileClickable(onClick = onImportLocal)
+                            .compactGlass(spec.isLight)
+                            .padding(horizontal = 18.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = "选择本机音频文件",
+                            color = spec.platformAccent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         } else {
@@ -342,6 +402,7 @@ fun ProfileTrackCollectionSubpage(
                         isLight = isLight,
                         onPlay = { onPlayTrack(idx) },
                         onEnqueueNext = { onEnqueueNext(song) },
+                        showDivider = idx + 1 < tracks.size,
                     )
                 }
                 if (onMore != null) item(key = "more") {
@@ -361,6 +422,7 @@ fun ProfilePlaylistListRow(
     spec: LiquidGlassSpec,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
+    showDivider: Boolean = true,
 ) {
     val coverBmp = rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey)
     val coverShape = IosSquircleShape(12.dp)
@@ -412,15 +474,24 @@ fun ProfilePlaylistListRow(
                 Text(
                     text = meta,
                     color = spec.secondaryInk,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Box(Modifier.size(48.dp).iosTactileClickable(onClick = onPlay), contentAlignment = Alignment.Center) {
-                if (isActive && isPlaying) AnimatedEqualizerWave(spec.signalInk)
-                else CodaSfIcon(CodaSfGlyph.Play, spec.secondaryInk, 16.dp, contentDescription = "播放")
-            }
+            CardPlayOrbButton(
+                isPlayingActive = isActive && isPlaying,
+                isLight = isLight,
+                onClick = onPlay,
+                size = 34.dp,
+            )
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                color = spec.dividerColor,
+                thickness = 0.6.dp,
+                modifier = Modifier.padding(start = 68.dp),
+            )
         }
     }
 }

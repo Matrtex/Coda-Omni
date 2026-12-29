@@ -2,7 +2,6 @@
 package dev.codaomni.android.ui.screens
 
 import android.content.Context
-import dev.codaomni.android.ui.components.FolioSwitchRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -53,15 +52,18 @@ internal fun MediaSettings(spec: LiquidGlassSpec, status: (String) -> Unit) {
         refresh()
     }
     SettingsSectionGroup("已播放音乐缓存", spec) {
-        FolioSwitchRow("缓存完整音频", enabled, spec) {
-            enabled = it
+        SettingsActionRow("缓存完整音频", if (enabled) "已开启" else "已关闭", spec) {
+            enabled = !enabled
             cache.setEnabled(enabled)
         }
+        SettingsGroupDivider(spec)
         SettingsActionRow("缓存上限", "$limit MB", spec) {
             limit = cache.levels[(cache.levels.indexOf(limit) + 1) % cache.levels.size]
         }
+        SettingsGroupDivider(spec)
         SettingsActionRow("已占空间", usage, spec) { scope.launch { refresh() } }
-        dev.codaomni.android.ui.components.FolioOption("清空播放缓存", spec, danger = true) {
+        SettingsGroupDivider(spec)
+        SettingsActionRow("清空播放缓存", "立即清空", spec) {
             cache.cancel()
             scope.launch {
                 withContext(Dispatchers.IO) { cache.disk.clear() }
@@ -70,10 +72,11 @@ internal fun MediaSettings(spec: LiquidGlassSpec, status: (String) -> Unit) {
         }
     }
     SettingsSectionGroup("显示与本地诊断", spec) {
-        FolioSwitchRow("播放页常亮", keepOn, spec) {
-            keepOn = it
+        SettingsActionRow("播放页保持常亮", if (keepOn) "已开启" else "已关闭", spec) {
+            keepOn = !keepOn
             context.displayPrefs().edit().putBoolean("keep_on", keepOn).apply()
         }
+        SettingsGroupDivider(spec)
         SettingsActionRow("导出脱敏诊断", "保存到文件", spec) { export.launch("coda-diagnostics.txt") }
     }
 }

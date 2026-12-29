@@ -30,13 +30,13 @@ import org.junit.Test
 class PanelLayoutTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun pressedPlatformButtonsKeepFeedbackInsideRoundedEdges() {
+    @Test fun pressedPlatformPillsKeepFeedbackInsideRoundedEdges() {
         var clicks = 0
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(2f, 1f)) {
                 Column(Modifier.testTag("pills").background(Color(0xFFC5D0DE)).padding(12.dp)) {
-                    PlatformButton("登录", LiquidGlassSpec.Light) { clicks++ }
-                    PlatformButton("管理", LiquidGlassSpec.Dark, accent = false) { clicks++ }
+                    PlatformPill("登录", LiquidGlassSpec.Light) { clicks++ }
+                    PlatformPill("管理", LiquidGlassSpec.Dark, accent = false) { clicks++ }
                 }
             }
         }

@@ -39,23 +39,23 @@ fun PlatformsAdvancedSection(
     onTogglePluginMode: (PluginSummaryModel) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Column(Modifier.fillMaxWidth().platformGlass(spec).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("跨端同步", color = spec.foregroundInk, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Text("连接自托管 Bridge 后可同步收藏，留空使用本机沙盒。", color = spec.secondaryInk, fontSize = 13.sp)
             PlatformField(bridgeUrlInput, onBridgeUrlChange, "Bridge 地址", spec)
             if (syncStatus.isNotBlank()) Text(syncStatus, color = spec.secondaryInk, fontSize = 13.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlatformButton("连接", spec, onClick = onConnectBridge)
-                PlatformButton("推送喜欢 ($likedCount)", spec, accent = false, onClick = onPushSync)
-                PlatformButton("拉取合并快照", spec, accent = false, onClick = onPullSync)
+                PlatformPill("连接", spec, onClick = onConnectBridge)
+                PlatformPill("推送喜欢 ($likedCount)", spec, accent = false, onClick = onPushSync)
+                PlatformPill("拉取合并快照", spec, accent = false, onClick = onPullSync)
             }
         }
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Column(Modifier.fillMaxWidth().platformGlass(spec).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("手动安装", color = spec.foregroundInk, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             PlatformField(pluginUrlInput, onPluginUrlChange, ".codaplugin 下载链接", spec)
-            PlatformButton("安装插件", spec, pluginUrlInput.isNotBlank()) {
+            PlatformPill("安装插件", spec, pluginUrlInput.isNotBlank()) {
                 onInstallPluginUrl(pluginUrlInput.trim())
                 onPluginUrlChange("")
             }
@@ -63,7 +63,7 @@ fun PlatformsAdvancedSection(
         }
         plugins.forEach { plugin ->
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                Modifier.fillMaxWidth().platformGlass(spec).padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -73,7 +73,7 @@ fun PlatformsAdvancedSection(
                     Text("${plugin.mode} · ${if (plugin.active) "运行中" else "未激活"}",
                         color = spec.secondaryInk, fontSize = 13.sp)
                 }
-                PlatformButton(if (plugin.mode == "enabled") "仅换源" else "全启用", spec) { onTogglePluginMode(plugin) }
+                PlatformPill(if (plugin.mode == "enabled") "仅换源" else "全启用", spec) { onTogglePluginMode(plugin) }
             }
         }
     }

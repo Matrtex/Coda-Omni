@@ -5,6 +5,9 @@ package dev.codaomni.android.ui.screens
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.platformAccent
+import dev.codaomni.android.ui.components.compactGlass
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -113,6 +116,7 @@ fun PlatformsScreen(
             },
             recentCount = recentTracks.size,
             localCount = localTracks.size,
+            isLight = isLight,
             spec = spec,
             onOpenLiked = { onOpenSubpage(ProfileSubpage.LIKED) },
             onOpenRecent = { onOpenSubpage(ProfileSubpage.RECENT) },
@@ -123,7 +127,7 @@ fun PlatformsScreen(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = scrollPadding,
-        verticalArrangement = Arrangement.spacedBy(if (twoColumns) 6.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (twoColumns) 8.dp else 16.dp),
     ) {
         item(key = "profile-identity-strip") {
             if (twoColumns && minimal) {
@@ -162,7 +166,7 @@ fun PlatformsScreen(
                 val label = if (store.corrupted) {
                     "自建歌单 · 本地歌单损坏，点击备份原件并恢复"
                 } else {
-                    "自建歌单 · ${store.lists.size}    管理"
+                    "自建歌单 · ${store.lists.size}    新建 / 导入 / 导出"
                 }
                 Text(
                     label,
@@ -208,7 +212,8 @@ fun PlatformsScreen(
 
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(30.dp)
+                            .compactGlass(spec.isLight)
                             .semantics { contentDescription = "刷新歌单" }
                             .iosTactileClickable {
                                 onRefreshAll()
@@ -237,7 +242,7 @@ fun PlatformsScreen(
         }
         if (visiblePlaylists.isEmpty() && !library.syncing && !library.failed && loggedInPlatforms.any { it.hasLibrary }) {
             item(key = "profile-playlists-zero") {
-                Text("暂无云端歌单，点按刷新重试", color = spec.secondaryInk, fontSize = 12.5.sp, modifier = Modifier.padding(vertical = 12.dp))
+                Text("暂无已同步的云端歌单，可点击右上角刷新重试", color = spec.secondaryInk, fontSize = 12.5.sp, modifier = Modifier.padding(vertical = 12.dp))
             }
         }
         if (visiblePlaylists.isEmpty() && !library.syncing && loggedInPlatforms.none { it.hasLibrary }) {
@@ -246,20 +251,23 @@ fun PlatformsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(IosSquircleShape(16.dp))
+                        .background(spec.surfaceCardBg)
                         .iosTactileClickable { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) }
-                        .padding(vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("同步云端歌单", color = spec.foregroundInk, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("同步你的云端歌单", color = spec.foregroundInk, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("登录音乐平台账号后自动展示", color = spec.secondaryInk, fontSize = 12.sp)
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Box(
                         modifier = Modifier
+                            .compactGlass(spec.isLight)
                             .padding(horizontal = 13.dp, vertical = 7.dp),
                     ) {
-                        Text("去登录", color = spec.foregroundInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text("去登录", color = spec.platformAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -273,6 +281,7 @@ fun PlatformsScreen(
                     spec = spec,
                     onOpen = { feedState.details.playlist(pl) },
                     onPlay = { feedState.details.play(pl.target()) },
+                    showDivider = idx + 1 < visiblePlaylists.size,
                 )
             }
         }

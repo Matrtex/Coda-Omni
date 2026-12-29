@@ -22,6 +22,7 @@ import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformsAdvancedSection
 import dev.codaomni.android.ui.components.PluginHubCatalogCard
 import dev.codaomni.android.ui.components.ProfileSubpageHeader
+import dev.codaomni.android.ui.components.platformGlass
 import dev.codaomni.shared.BootstrapCatalogModel
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginRepoEntryModel
@@ -98,12 +99,12 @@ internal fun PlatformManagerSubpage(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
-                    Modifier.fillMaxWidth()
-                        .iosTactileClickable(onClick = onToggleAdvanced).padding(vertical = 15.dp),
+                    Modifier.fillMaxWidth().platformGlass(spec, 18.dp)
+                        .iosTactileClickable(onClick = onToggleAdvanced).padding(15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("高级与同步", Modifier.weight(1f), color = spec.secondaryInk,
+                    Text("高级扩展与跨端同步", Modifier.weight(1f), color = spec.secondaryInk,
                         fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     CodaSfIcon(if (showAdvanced) CodaSfGlyph.ChevronDown else CodaSfGlyph.ChevronRight,
                         tint = spec.mutedInk, size = 13.dp)

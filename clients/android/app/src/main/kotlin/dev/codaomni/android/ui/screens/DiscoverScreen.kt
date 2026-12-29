@@ -33,6 +33,7 @@ import dev.codaomni.android.ui.components.LocalLandscapeHeader
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.DiscoverHeaderMetaRow
+import dev.codaomni.android.ui.components.HomeMoreSectionFooter
 import dev.codaomni.android.ui.components.HomeSectionHeader
 import dev.codaomni.android.ui.components.HorizontalAlbumRow
 import dev.codaomni.android.ui.components.HorizontalArtistShelf
@@ -42,6 +43,7 @@ import dev.codaomni.android.ui.components.PlatformFilterChipRow
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.TrackListSkeleton
+import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
@@ -103,7 +105,7 @@ fun DiscoverScreen(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = scrollPadding,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(if (header == null) 14.dp else 8.dp),
     ) {
         item(key = "discover-meta") {
             if (header == null) meta() else Box(Modifier.height(1.dp))
@@ -148,18 +150,24 @@ fun DiscoverScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .iosLiquidGlass(
+                            cornerRadius = 20.dp,
+                            tintAlpha = if (isLight) 0.80f else 0.36f,
+                            elevation = if (isLight) 10.dp else 8.dp,
+                            isLight = isLight,
+                        )
                         .padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("添加音源", color = spec.foregroundInk, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                    Text("发现热门单曲、歌手与专辑", color = spec.secondaryInk, fontSize = 12.5.sp)
+                    Text("下载音乐平台插件即可探索新发现", color = spec.foregroundInk, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("前往平台中心按需安装任意音乐平台扩展后，此处将自动呈现热门主题单曲、歌手与专辑。", color = spec.secondaryInk, fontSize = 12.5.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     GlassAction(
                         onClick = onOpenPlatforms,
                         spec = spec,
                     ) {
-                        Text("插件商店", fontWeight = FontWeight.SemiBold)
+                        Text("前往平台中心", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -174,11 +182,11 @@ fun DiscoverScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("暂无推荐", color = spec.secondaryInk, fontSize = 13.sp)
+                    Text("暂未拉取到探索内容", color = spec.secondaryInk, fontSize = 13.sp)
                     GlassAction(
                         onClick = { scope.launch { feedState.loadDiscover(bridge, authPlatforms, forceShuffle = true) } },
                         spec = spec,
-                    ) { Text("重试", fontWeight = FontWeight.SemiBold) }
+                    ) { Text("重试探索", fontWeight = FontWeight.SemiBold) }
                 }
             }
         } else {
@@ -193,7 +201,9 @@ fun DiscoverScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        HomeSectionHeader("单曲", null, spec, Modifier.weight(1f))
+                        HomeSectionHeader("单曲", null, spec, Modifier.weight(1f)) {
+                            if (songs.size > 6) expandAllSongs = !expandAllSongs
+                        }
                         if (songs.size > 6) {
                             Text(
                                 text = if (expandAllSongs) "收起" else "全部 ${songs.size} 首",
@@ -220,25 +230,37 @@ fun DiscoverScreen(
                         onOpenArtist = {
                             feedState.details.artist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
                         },
+                        showDivider = idx + 1 < displayed.size,
                         sourceBadge = platformMap[song.sourceId],
-                        showSourceBadge = isAggregate && enabledCount > 1,
+                        showSourceBadge = isAggregate,
                     )
                 }
 
+                if (!expandAllSongs && songs.size > 6) {
+                    item(key = "discover-songs-expand") {
+                        HomeMoreSectionFooter(
+                            label = "展开全部 ${songs.size} 首单曲",
+                            spec = spec,
+                            onClick = { expandAllSongs = true },
+                        )
+                    }
+                }
             }
 
             // 2. 歌手 >（圆形肖像横向精选带，点击直达完整歌手主页）
             if (artists.isNotEmpty()) {
                 item(key = "discover-artists") {
-                    Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HomeSectionHeader("歌手", artists.size.toString(), spec)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HomeSectionHeader("歌手", artists.size.toString(), spec) {
+                            artists.firstOrNull()?.let { feedState.details.artist(it) }
+                        }
                         HorizontalArtistShelf(
                             artists = artists,
                             isLight = isLight,
                             onOpenArtist = { ar -> feedState.details.artist(ar) },
                             persistKey = "discover:shelf:artists",
                             platformLookup = platformMap,
-                            showSourceBadge = isAggregate && enabledCount > 1,
+                            showSourceBadge = isAggregate,
                         )
                     }
                 }
@@ -247,8 +269,10 @@ fun DiscoverScreen(
             // 3. 专辑 >（1:1 方形圆角专辑唱片横向货架，点击直达完整专辑详情页）
             if (albums.isNotEmpty()) {
                 item(key = "discover-albums") {
-                    Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HomeSectionHeader("专辑", albums.size.toString(), spec)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HomeSectionHeader("专辑", albums.size.toString(), spec) {
+                            albums.firstOrNull()?.let { feedState.details.album(it) }
+                        }
                         HorizontalAlbumRow(
                             albums = albums,
                             activeAlbumKey = activePlaylistKey,
@@ -258,7 +282,7 @@ fun DiscoverScreen(
                             onPlayAlbum = { feedState.details.play(it.target()) },
                             persistKey = "discover:shelf:albums",
                             platformLookup = platformMap,
-                            showSourceBadge = isAggregate && enabledCount > 1,
+                            showSourceBadge = isAggregate,
                         )
                     }
                 }

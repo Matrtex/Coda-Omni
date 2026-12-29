@@ -57,7 +57,7 @@ import kotlinx.coroutines.delay
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun Modifier.iosTactileClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.97f,
+    pressedScale: Float = 0.95f,
     onClickLabel: String? = null,
     role: Role? = null,
     onLongClickLabel: String? = null,
@@ -79,18 +79,16 @@ fun Modifier.iosTactileClickable(
 internal fun Modifier.tactileSelectable(selected: Boolean, role: Role, onClick: () -> Unit) = composed {
     val interaction = remember { MutableInteractionSource() }
     selectable(selected, interaction, indication = null, role = role, onClick = onClick)
-        .pressScale(interaction, 0.97f)
+        .pressScale(interaction, 0.96f)
 }
 
 // 点击区域保持原尺寸，只缩放内部的玻璃和图标。
 @Composable
 private fun Modifier.pressScale(interaction: MutableInteractionSource, pressedScale: Float): Modifier {
     val pressed by interaction.collectIsPressedAsState()
-    val motion = LocalMotion.current
-    if (!motion) return graphicsLayer { alpha = if (pressed) .72f else 1f }
     val scaleState = animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = tween(if (pressed) 70 else 140),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
         visibilityThreshold = 0.001f,
         label = "iosTactileScale",
     )
@@ -111,9 +109,9 @@ fun CardPlayOrbButton(
     size: Dp = 36.dp,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
-    LiquidGlassOrbButton(size, onClick, modifier, isLight, touchSize = maxOf(size, 48.dp)) {
+    LiquidGlassOrbButton(size, onClick, modifier, isLight) {
         if (isPlayingActive) {
-            AnimatedEqualizerWave(color = spec.signalInk)
+            AnimatedEqualizerWave(color = spec.foregroundInk)
         } else {
             CodaSfIcon(
                 glyph = CodaSfGlyph.Play,

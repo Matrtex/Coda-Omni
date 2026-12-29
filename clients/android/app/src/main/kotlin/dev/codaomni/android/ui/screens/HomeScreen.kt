@@ -3,6 +3,8 @@
 package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,8 +53,8 @@ import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.SongModel
 
 internal val HomeGutter = 20.dp
-private val HomeSectionGap = 22.dp
-private val HomeShelfHeaderGap = 8.dp
+private val HomeSectionGap = 28.dp
+private val HomeShelfHeaderGap = 12.dp
 
 /** 计算首页顶部大标题滚动吸顶收起进度（0 = 展开大标题，1 = 收起为顶栏紧凑标题）。 */
 internal fun homeHeaderCollapseProgress(
@@ -111,7 +114,7 @@ fun HomeScreen(
     }
     val hasPersonalized = recommendedPlaylists.any { it.isPersonalized } ||
         authPlatforms.any { it.loggedIn && (selectedSourceId == "aggregate" || it.sourceId.equals(selectedSourceId, true)) }
-    val recommendPlaylistTitle = if (hasPersonalized) "专属歌单" else "推荐歌单"
+    val recommendPlaylistTitle = if (hasPersonalized) "为你专属推荐歌单" else "推荐歌单"
 
     val visibleTracks = allMerged
     val hasAnyContent = visibleTracks.isNotEmpty() || userPlaylists.isNotEmpty() || recommendedPlaylists.isNotEmpty() || bundle.albums.isNotEmpty()
@@ -211,7 +214,7 @@ fun HomeScreen(
                         ) {
                             HomeSectionHeader(
                                 title = recommendPlaylistTitle,
-                                countBadge = null,
+                                countBadge = recommendedPlaylists.size.toString(),
                                 spec = spec,
                                 modifier = Modifier.padding(end = HomeGutter),
                             ) {
@@ -237,8 +240,8 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
                         ) {
                             HomeSectionHeader(
-                                title = "新碟",
-                                countBadge = null,
+                                title = "热门新碟唱片",
+                                countBadge = bundle.albums.size.toString(),
                                 spec = spec,
                                 modifier = Modifier.padding(end = HomeGutter),
                             ) {
@@ -263,7 +266,7 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
                         ) {
                             HomeSectionHeader(
-                                title = "热门唱片",
+                                title = "热门唱片与发现",
                                 countBadge = null,
                                 spec = spec,
                                 modifier = Modifier.padding(end = HomeGutter),
@@ -291,7 +294,7 @@ fun HomeScreen(
                         Box(modifier = Modifier.padding(bottom = 8.dp)) {
                             HomeSectionHeader(
                                 title = "为你挑选",
-                                countBadge = null,
+                                countBadge = if (visibleTracks.size > 6) "${visibleTracks.size} 首" else null,
                                 spec = spec,
                             ) {
                                 openedSection = HomeCollectionSection.PICKS
@@ -311,6 +314,7 @@ fun HomeScreen(
                                 onOpenArtist = {
                                     feedState.details.artist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
                                 },
+                                showDivider = idx + 1 < previewPicks.size,
                             )
                         }
                     }
@@ -319,7 +323,7 @@ fun HomeScreen(
                         insetItem(key = "picks-more-cta") {
                             Box(modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)) {
                                 HomeMoreSectionFooter(
-                                    label = "查看全部 ${visibleTracks.size} 首",
+                                    label = "查看全部 ${visibleTracks.size} 首精选推荐",
                                     spec = spec,
                                     onClick = { openedSection = HomeCollectionSection.PICKS },
                                 )
@@ -336,7 +340,7 @@ fun HomeScreen(
                 HomeCollectionSection.MY_PLAYLISTS -> "我的歌单"
                 HomeCollectionSection.RECOMMEND_PLAYLISTS -> recommendPlaylistTitle
                 HomeCollectionSection.FEATURED -> "为你精选"
-                HomeCollectionSection.DISCOVERY -> "热门唱片"
+                HomeCollectionSection.DISCOVERY -> "热门唱片与发现"
                 HomeCollectionSection.PICKS -> "为你挑选"
             }
             val sectionTracks = if (activeSection == HomeCollectionSection.DISCOVERY && allMerged.size > 4) {
@@ -366,11 +370,15 @@ fun HomeScreen(
 @Composable
 private fun HomeRetryBanner(spec: LiquidGlassSpec, onRetry: () -> Unit) {
     val shape = IosSquircleShape(14.dp)
+    val fill = if (spec.isLight) Color(0x08141518) else Color(0x12FFFFFF)
+    val stroke = if (spec.isLight) Color(0x10141518) else Color(0x16FFFFFF)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 14.dp)
             .clip(shape)
+            .background(fill)
+            .border(0.5.dp, stroke, shape)
             .iosTactileClickable(pressedScale = 0.98f, onClick = onRetry)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -378,7 +386,7 @@ private fun HomeRetryBanner(spec: LiquidGlassSpec, onRetry: () -> Unit) {
     ) {
         CodaSfIcon(glyph = CodaSfGlyph.Refresh, tint = spec.secondaryInk, size = 14.dp)
         Text(
-            text = "部分推荐未加载，点按重试",
+            text = "部分推荐加载失败，轻点重试",
             color = spec.secondaryInk,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,

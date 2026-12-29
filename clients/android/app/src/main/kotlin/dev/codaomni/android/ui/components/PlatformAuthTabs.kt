@@ -4,7 +4,10 @@ package dev.codaomni.android.ui.components
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,12 +33,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -294,15 +300,34 @@ internal fun AuthSegmentedBar(
     spec: LiquidGlassSpec,
     onSelect: (String) -> Unit,
 ) {
-    if (options.isEmpty()) return
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // 大字号时保留换行，选中块只在包含当前方式的行出现。
+    val barShape = IosSquircleShape(14.dp)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().clip(barShape).background(spec.inputBg)
+            .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, barShape) else Modifier)
+            .padding(3.dp),
+    ) {
+        // 登录方式按可用宽度换行，给每种方式保留完整名称及触控区。
         val minWidth = with(LocalDensity.current) { 66.sp.toDp() }
         val columns = (maxWidth / minWidth).toInt().coerceAtLeast(1)
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             options.chunked(columns).forEach { row ->
-                FolioSegments(row.map { it.label }, row.indexOfFirst { it.id == selectedId }, spec) {
-                    onSelect(row[it].id)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    row.forEach { opt ->
+                        val active = selectedId == opt.id
+                        Box(
+                            Modifier.weight(1f).heightIn(min = 48.dp)
+                                .tactileSelectable(active, androidx.compose.ui.semantics.Role.Tab) { onSelect(opt.id) }
+                                .compactGlass(spec.isLight)
+                                .background(if (active) spec.platformAccent.copy(alpha = 0.13f) else Color.Transparent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                opt.label, color = if (active) spec.platformAccent else spec.secondaryInk,
+                                fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -323,19 +348,19 @@ internal fun PrimaryAuthActionPill(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .iosTactileClickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 4.dp)
-            .folioFace(if (enabled) spec.primaryCtaBg else spec.secondaryCtaBg)
-            .heightIn(min = 40.dp).padding(horizontal = 16.dp),
+            .compactGlass(spec.isLight)
+            .background(spec.platformAccent.copy(alpha = if (enabled) 0.07f else 0f))
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = if (enabled) spec.spark else spec.mutedInk, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = if (enabled) spec.platformAccent else spec.mutedInk, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
         }
         Text(
             text = text,
-            color = if (enabled) spec.primaryCtaFg else spec.mutedInk,
+            color = if (enabled) spec.platformAccent else spec.mutedInk,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -357,6 +382,8 @@ internal fun SecondaryAuthActionPill(
         modifier = modifier
             .heightIn(min = 48.dp)
             .iosTactileClickable(enabled = enabled, onClick = onClick)
+            .compactGlass(spec.isLight)
+            .background(spec.platformAccent.copy(alpha = if (enabled) 0.07f else 0f))
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,

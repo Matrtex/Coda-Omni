@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import dev.codaomni.android.ui.screens.homeHeaderCollapseProgress
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -457,14 +458,22 @@ private fun HeaderPlatformPopover(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(spec.signalInk),
+                            .background(spec.platformAccent),
                     )
                 }
             }
+            if (idx + 1 < options.size) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    thickness = 0.5.dp,
+                    color = spec.dividerColor,
+                )
+            }
         }
         if (onManage != null) {
+            HorizontalDivider(color = spec.dividerColor)
             Text("音乐平台与账号", Modifier.fillMaxWidth().clickable(onClick = onManage).padding(12.dp),
-                color = spec.foregroundInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                color = spec.platformAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

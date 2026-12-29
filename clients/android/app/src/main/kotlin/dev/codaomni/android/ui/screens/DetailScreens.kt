@@ -176,6 +176,7 @@ fun AlbumDetailScreen(
                         onPlay = { onPlayTracks(tracks, idx) },
                         onEnqueueNext = { onEnqueueNext(song) },
                         onOpenArtist = { onOpenArtist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim()) },
+                        showDivider = idx + 1 < tracks.size,
                         contrastOverride = albumTone.contrast,
                     )
                 }
@@ -323,6 +324,7 @@ internal fun ArtistDetailScreen(
                             isLight = artistTone.contrast.isBrightBackdrop,
                             onPlay = { onPlayTracks(hotSongs, idx) },
                             onEnqueueNext = { onEnqueueNext(song) },
+                            showDivider = idx + 1 < visibleSongs.size,
                             contrastOverride = artistTone.contrast,
                         )
                     }

@@ -14,9 +14,6 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,12 +60,7 @@ internal fun HomeMagazine(
             when {
                 song != null -> CoverStory(song.title, listOf(song.artistText, song.albumName).filter { it.isNotBlank() }
                     .joinToString(" · "), rememberCachedArtwork(song.coverUrl, song.songKey, 420, song.coverReferer),
-                    spec, activeSongKey == song.songKey && isPlaying,
-                    companions = remember(songs, song.coverUrl) {
-                        songs.asSequence().filter { !it.coverUrl.isNullOrBlank() && it.coverUrl != song.coverUrl }
-                            .distinctBy { it.coverUrl }.take(2).toList()
-                    },
-                    onPlay = { onPlay(index) })
+                    spec, activeSongKey == song.songKey && isPlaying, onPlay = { onPlay(index) })
                 album != null -> CoverStory(album.name, album.artistName, rememberCachedArtwork(album.coverUrl, album.albumKey, 420),
                     spec, activePlaylistKey == album.albumKey && isPlaying,
                     onOpen = { details.album(album) }, onPlay = { details.play(album.target()) })
@@ -76,7 +68,7 @@ internal fun HomeMagazine(
                     rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, 420), spec,
                     activePlaylistKey == playlist.playlistKey && isPlaying,
                     onOpen = { details.playlist(playlist) }, onPlay = { details.play(playlist.target()) })
-                else -> CoverStory("发现好音乐", "添加音源", null, spec, false,
+                else -> CoverStory("发现好音乐", "连接音乐平台，获取每日推荐", null, spec, false,
                     onOpen = { onNavigate(ProfileSubpage.PLATFORM_MANAGER) })
             }
         }
@@ -104,48 +96,14 @@ private fun CoverStory(
     art: ImageBitmap?,
     spec: LiquidGlassSpec,
     active: Boolean,
-    companions: List<SongModel> = emptyList(),
     onOpen: (() -> Unit)? = null,
     onPlay: (() -> Unit)? = null,
 ) {
     val pane = LocalPane.current
-    if (!pane.landscape) {
-        Column(Modifier.fillMaxWidth().iosTactileClickable(onClick = requireNotNull(onOpen ?: onPlay))) {
-            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val edge = (maxWidth * .64f).coerceAtMost(320.dp)
-                val shape = IosSquircleShape(edge * .12f)
-                // 后排只用不同的真实封面。左右同时就绪后出现，缺图时仍以完整主封面居中。
-                val sides = companions.map { rememberCachedArtwork(it.coverUrl, it.songKey, 224, it.coverReferer) }
-                if (art != null && sides.size == 2 && sides.all { it != null }) {
-                    sides.forEachIndexed { i, side ->
-                        val sign = if (i == 0) -1f else 1f
-                        Image(requireNotNull(side), null, Modifier.offset(x = edge * .31f * sign)
-                            .rotate(sign * 9f).size(edge * .80f).clip(shape), contentScale = ContentScale.Crop)
-                    }
-                }
-                Box(Modifier.size(edge).clip(shape)) {
-                    if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else RecordArtwork(0, hero = true)
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(title, color = spec.foregroundInk, fontSize = 22.sp, lineHeight = 28.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (subtitle.isNotBlank()) Text(subtitle, color = spec.secondaryInk, fontSize = 13.sp,
-                        lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (onPlay != null) GlassAction(spec, onPlay, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                    if (active) AnimatedEqualizerWave(spec.spark, modifier = Modifier.semantics { contentDescription = "正在播放" })
-                    else CodaSfIcon(CodaSfGlyph.Play, spec.spark, 14.dp, contentDescription = "播放")
-                } else CodaSfIcon(CodaSfGlyph.ChevronRight, spec.secondaryInk, 16.dp)
-            }
-        }
-        return
-    }
+    val compact = pane.landscape
     val fontScale = LocalDensity.current.fontScale
-    val frame = Modifier.height((pane.height - 142.dp).coerceIn(168.dp, 306.dp))
+    val frame = if (compact) Modifier.height((pane.height - 142.dp).coerceIn(168.dp, 306.dp))
+        else Modifier.heightIn(max = 390.dp).aspectRatio(362f / 242f)
     GlassCoverBox(art, Modifier.fillMaxWidth().then(frame).clip(IosSquircleShape(23.dp))
         .iosTactileClickable(pressedScale = 0.986f, onClick = requireNotNull(onOpen ?: onPlay))) { capture ->
         if (art != null) Image(art, null, capture.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -154,16 +112,16 @@ private fun CoverStory(
             0f to Color.Black.copy(alpha = 0.38f), 0.32f to Color.Transparent,
             0.56f to Color.Black.copy(alpha = 0.20f), 1f to Color(0xDB050916),
         )))
-        val inset = 15.dp
-        Text("今日推荐", Modifier.padding(inset), color = Color.White, fontWeight = FontWeight.Bold,
+        val inset = if (compact) 15.dp else 20.dp
+        Text("今日封面故事", Modifier.padding(inset), color = Color.White, fontWeight = FontWeight.Bold,
             fontSize = minOf(14f, 16f / fontScale).sp, letterSpacing = 1.sp)
         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(inset),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val titleSize = 25f
+                val titleSize = if (compact || title.length > 9) 25f else 34f
                 Text(title, color = Color.White, fontSize = minOf(titleSize, 38f / fontScale).sp,
                     lineHeight = minOf(titleSize + 6, 44f / fontScale).sp, letterSpacing = (-0.7).sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1,
+                    fontWeight = FontWeight.Bold, maxLines = if (!compact && pane.width >= 350.dp) 2 else 1,
                     overflow = TextOverflow.Ellipsis)
                 Text(subtitle, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1,
                     fontSize = minOf(14f, 18f / fontScale).sp, overflow = TextOverflow.Ellipsis)
@@ -191,7 +149,7 @@ internal fun MagazinePlaylists(
     val pane = LocalPane.current
     val width = if (pane.landscape) (pane.height - 242.dp).coerceIn(106.dp, 170.dp)
         else (pane.width * 0.376f).coerceIn(126.dp, 192.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HomeSectionHeader("我的歌单", null, spec, Modifier.padding(end = HomeGutter), onOpenAll)
         // 云端数据首批抵达后按保存的序号定位，避免左侧新插入的歌单被本地首项挤出视口。
         val galleryKey = if (profile) "profile:gallery" else "home:gallery:${feed.homeSourceId}"
@@ -203,14 +161,14 @@ internal fun MagazinePlaylists(
         ) {
             itemsIndexed(playlists, key = { idx, pl -> "cloud:${pl.playlistKey}:$idx" }) { index, pl ->
                 val art = rememberCachedArtwork(pl.coverUrl, pl.playlistKey, 168)
-                GalleryCard(pl.name, if (pl.trackCount > 0) "${pl.trackCount} 首" else pl.resolvedSourceName,
+                GalleryCard(pl.name, if (pl.trackCount > 0) "${pl.trackCount} 首歌曲" else pl.resolvedSourceName,
                     art, index, width, spec, activePlaylistKey == pl.playlistKey && isPlaying) { feed.details.playlist(pl) }
             }
             itemsIndexed(local, key = { _, list -> "device:${list.id}" }) { index, list ->
                 val song = list.songs.firstOrNull { !it.coverUrl.isNullOrBlank() }
                 val art = remember(list.coverImage) { PlaylistCoverCodec.decodeForDisplay(list.coverImage) }
                     ?: song?.let { rememberCachedArtwork(it.coverUrl, it.songKey, 168, it.coverReferer) }
-                GalleryCard(list.title, "${list.songs.size} 首", art, index, width, spec,
+                GalleryCard(list.title, "${list.songs.size} 首歌曲", art, index, width, spec,
                     activePlaylistKey == "local:${list.id}" && isPlaying) {
                     store?.selected = list.id
                     store?.open = true
@@ -218,7 +176,7 @@ internal fun MagazinePlaylists(
             }
             if (local.isEmpty() && playlists.isEmpty()) {
                 item {
-                    GalleryCard("我喜欢的", "${feed.library.listing.total} 首", null, 1, width, spec) {
+                    GalleryCard("我喜欢的", "${feed.library.listing.total} 首歌曲", null, 1, width, spec) {
                         onNavigate(ProfileSubpage.LIKED)
                     }
                 }
@@ -245,12 +203,12 @@ private fun GalleryCard(
     open: () -> Unit,
 ) {
     Column(Modifier.width(width).iosTactileClickable(onClick = open)) {
-        GlassCoverBox(art.takeIf { active }, Modifier.size(width).clip(IosSquircleShape(width * .12f))) { capture ->
+        GlassCoverBox(art.takeIf { active }, Modifier.size(width).clip(IosSquircleShape(16.dp))) { capture ->
             if (art != null) Image(art, null, capture.fillMaxSize(), contentScale = ContentScale.Crop)
             else RecordArtwork(index)
             if (active) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(30.dp)
                 .compactGlass(spec.isLight), contentAlignment = Alignment.Center) {
-                AnimatedEqualizerWave(spec.signalInk)
+                AnimatedEqualizerWave(spec.foregroundInk)
             }
         }
         Spacer(Modifier.height(7.dp))
@@ -276,7 +234,7 @@ private fun RecordArtwork(index: Int, hero: Boolean = false) {
         val highlight = Color(0xFF505965)
         drawCircle(Brush.sweepGradient(listOf(black, highlight, black, black, highlight, black, black), origin), r, origin)
         repeat(32) { drawCircle(Color.White.copy(alpha = 0.12f), r * (0.38f + it * 0.019f), origin, style = Stroke(1f)) }
-        drawCircle(sky, r * 0.34f, origin)
+        drawCircle(if (hero) IOS27_ACCENT_RED else sky, r * 0.34f, origin)
         drawCircle(black, r * 0.036f, origin)
     }
 }

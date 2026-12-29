@@ -71,8 +71,8 @@ internal fun LxScriptSection(
     Text("洛雪 JS 脚本 · $target", color = spec.foregroundInk)
     PlatformField(code, onChange, "粘贴脚本或选择文件", spec, enabled = !busy, lines = 4)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PlatformButton("选择文件", spec, !busy, accent = false) { picker.launch(arrayOf("*/*")) }
-        PlatformButton("导入脚本", spec, !busy && code.isNotBlank()) { confirm = true }
+        PlatformPill("选择文件", spec, !busy, accent = false) { picker.launch(arrayOf("*/*")) }
+        PlatformPill("导入脚本", spec, !busy && code.isNotBlank()) { confirm = true }
     }
     if (notice.isNotEmpty()) Text(notice, color = spec.secondaryInk)
     if (confirm) PlatformConfirm(
@@ -104,8 +104,8 @@ internal fun LxScriptSection(
         Text("${source.name} v${source.version} · ${source.platforms.joinToString()}", color = spec.foregroundInk)
         if (source.error != null) Text("初始化失败，请检查脚本兼容性", color = spec.secondaryInk)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlatformButton(if (source.enabled) "停用" else "启用", spec, !busy, accent = false) { change(!source.enabled) }
-            PlatformButton("移除", spec, !busy) { change(null) }
+            PlatformPill(if (source.enabled) "停用" else "启用", spec, !busy, accent = false) { change(!source.enabled) }
+            PlatformPill("移除", spec, !busy) { change(null) }
         }
     }
 }

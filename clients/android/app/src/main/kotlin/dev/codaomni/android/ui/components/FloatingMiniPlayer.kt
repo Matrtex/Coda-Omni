@@ -512,7 +512,7 @@ fun FloatingMiniPlayer(
                             }
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(spec.signalInk),
+                            .background(IOS27_ACCENT_RED),
                     )
                 }
             }

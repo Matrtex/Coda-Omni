@@ -2,6 +2,7 @@
 package dev.codaomni.android.ui.components
 
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -67,18 +68,17 @@ internal fun GlassAction(
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
-    val ink = if (accent) spec.primaryCtaFg else spec.foregroundInk
+    val ink = if (accent) spec.platformAccent else spec.foregroundInk
     CompositionLocalProvider(LocalContentColor provides ink) {
-        Box(modifier.iosTactileClickable(role = Role.Button, onClick = onClick).sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-            contentAlignment = Alignment.Center) {
-            Row(
-                Modifier.folioFace(if (accent) spec.primaryCtaBg else spec.secondaryCtaBg)
-                    .heightIn(min = 36.dp).padding(contentPadding),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-                content = content,
-            )
-        }
+        Row(
+            modifier.iosTactileClickable(role = Role.Button, onClick = onClick)
+                .compactGlass(spec.isLight)
+                .background(ink.copy(alpha = if (accent) 0.075f else 0f))
+                .padding(contentPadding),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
     }
 }
 
