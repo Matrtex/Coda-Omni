@@ -330,7 +330,7 @@ class BridgeApiClient(
         parseCommentPage(root, query, source, baseUrl)
     }
 
-    suspend fun checkAppUpdate(currentVersion: String = "0.1.20", platform: String = "android"): AppUpdateInfoModel? =
+    suspend fun checkAppUpdate(currentVersion: String = "0.1.21", platform: String = "android"): AppUpdateInfoModel? =
         withContext(Dispatchers.IO) {
             if (remoteBridgeOnline) {
                 val remote = runCatching {

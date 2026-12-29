@@ -1,3 +1,43 @@
+## v0.1.21 (2026-12-29)
+
+### 简体中文
+
+- **全端通用 / 核心与 Bridge**
+  - 自动绑定原生扩展三元组授权（#171）：从受控插件目录（严格校验有效 64 位 SHA-256 摘要与受信任来源）安装或升级含 `native-addon` 的插件时，自动绑定 `(plugin_id, package_sha256, native_binary_sha256)` 三元组授权并经临时文件原子落盘；本地 ZIP、普通 URL、本地目录安装及已被篡改撤销的条目严禁自动授权或继承既有授权，任何篡改或摘要失配立即持久化撤销并 fail-closed 拦截，撤销/卸载注册表落盘失败会向上传播。旧版兼容边界：对升级前已安装且尚未标记安装来源（`install_provenance`）的完整历史插件，首次启动执行一次一次性迁移绑定并标记 `LegacyMigrated`，不再放宽后续安装通道。
+  - 播放解析提速、防中途停播与安全 IPC 加固（#173）：引入常驻原生扩展子进程池（支持已授权插件后台预热、取消即刻强杀、卸载/停用/撤销立即回收）与本地音频直写通道，消除播放解析冷启动卡顿；通过受控临时副本隔离加载消除动态库加载 TOCTOU，统一响应文件重解析点防护，限定音频探测时间预算并在耗尽时 fail-closed；修复无头像账号刷新资料摘要时误触发会话中断与中途停播的问题，缓存空 profile 探测并对齐解析超时上限。
+  - 全端音质实际档位与标签收敛（#172）：在 `@coda-omni/core` 与桥接协议中保留 `actualQuality` 与试听态最高优先级，统一无损、高质量与试听等跨端显示名称。
+- **Windows 桌面端**
+  - 移除音乐平台页永久常驻的手动「授权原生扩展」行按钮（#171），受控目录安装自动绑定三元组授权，仅在检测到插件篡改或非受控来源未授权时展示明确拦截引导。
+  - 播放舞台解析态与音频缓存自愈（#172）：切歌解析期间稳定展示「解析中」状态，统一舞台与平台中心音质显示，保留 `actualQuality` 与试听优先级并收口失败态展示；磁盘音频缓存改用原子提交与可信 `cache_meta` 校验，自动丢弃无元数据的孤儿缓存文件并原子替换；同步更新 WPF 参考工程音质与播放解析模型。
+  - 会话刷新与解析超时对齐（#173）：修复无头像账号在会话纪元稳定时刷新资料摘要导致当前播放被误中断的问题，将客户端解析请求超时提升至 65 秒（覆盖 Bridge 60 秒上限并保留 5 秒裕量），避免客户端先于桥接切断结构化错误响应。
+- **Android 移动端（含 Wear OS）**
+  - 同步保留音频解析响应中的 `actualQuality` 与试听态优先级（#172），统一共享模块 `MusicFormatters` 与播放协调器的音质显示名称；界面 UI 本版无独立改动。
+- **Linux 桌面端**
+  - 同步桥接客户端与音质模型的 `actualQuality`、试听优先级与统一音质名称映射（#172）；界面 UI 暂未专项优化 / 仅随版本构建。
+- **Web / 小程序**
+  - Web 端同步播放上下文、音质解析与正在播放浮层的 `actualQuality`、试听优先级与失败态收敛（#172）；小程序暂未专项优化 / 仅随版本构建。
+- **安装与升级** Android 手机请下载 `Coda-Omni-0.1.21-Android.apk`（固定发布签名，支持原位覆盖升级），Wear OS 请下载 `Coda-Omni-0.1.21-WearOS.apk`；Windows 首次安装或手动升级请下载 `Coda-Omni-0.1.21-Windows-x64-Full-Setup.exe`（`v0.1.19` 及以上已支持自动更新提示与原目录覆盖升级，也可直接运行完整安装包）；Linux 请下载 `Coda-Omni-0.1.21-Linux-amd64.deb`。
+
+### English
+
+- **Cross-platform / Core & Bridge**
+  - Automatic triple-hash native-addon approval (#171): installing or upgrading a `native-addon` plugin from a controlled catalog with a valid 64-hex SHA-256 digest now automatically binds `(plugin_id, package_sha256, native_binary_sha256)` approval via atomic temp-file registry persistence; local ZIPs, plain URLs, directory installs, and tampered/revoked entries never auto-approve or inherit prior approval, any tamper mismatch persists revocation fail-closed, and registry write failures propagate cleanly. Legacy compatibility boundary: intact pre-upgrade plugins without `install_provenance` perform a one-time startup migration marked `LegacyMigrated` without relaxing future install channels.
+  - Faster playback resolution, mid-playback stall prevention, and IPC hardening (#173): introduced a resident native-addon worker pool (with background prewarm for approved plugins, immediate kill on cancel, and shutdown on uninstall/disable/revoke) plus direct local audio staging to eliminate cold-start resolve stalls; closed dynamic library load TOCTOU via staged copies, unified response-file reparse-point checks, and bounded audio probe budgets fail-closed; stopped avatarless profile refreshes from suspending active playback, cached empty profile probes, and aligned resolve timeouts.
+  - Cross-client `actualQuality` retention and label convergence (#172): preserved `actualQuality` and trial priority in `@coda-omni/core` and unified quality display names across clients.
+- **Windows Desktop**
+  - Removed the permanent manual native-addon approval button from platform rows (#171) now that controlled catalog installs auto-bind approval, keeping explicit error notices for tampered or unapproved non-catalog plugins.
+  - Stage resolving state and orphan audio cache self-healing (#172): displays an explicit resolving label while resolving tracks, unifies stage and hub quality labels, preserves `actualQuality` and trial priority across handoffs and failures, and commits disk audio caches atomically with trusted `cache_meta` validation so orphan cache files without metadata are discarded and replaced atomically; synced quality models in the WPF reference client.
+  - Session stability and resolve timeout alignment (#173): prevented avatarless profile refreshes with unchanged session epochs from suspending active playback and aligned client resolve timeout to 65s (covering the 60s Bridge cap plus 5s headroom).
+- **Android Mobile & Wear OS**
+  - Preserved `actualQuality` and trial priority in `AudioResolution`, `MusicModels`, and `PlaybackCoordinator` with unified quality display names (#172); no standalone UI changes in this release.
+- **Linux Desktop**
+  - Synced `actualQuality`, trial priority, and converged quality labels in the Linux bridge client and models (#172); UI has no dedicated changes in this release and is built with the release.
+- **Web / Miniapps**
+  - Synced `actualQuality`, trial priority, failure states, and converged quality labels across Web playback state and NowPlayingOverlay (#172); Miniapps have no dedicated changes in this release and are built with the release.
+- **Install and upgrade** For Android phones download `Coda-Omni-0.1.21-Android.apk` (persistent release signature for in-place upgrades) and for Wear OS download `Coda-Omni-0.1.21-WearOS.apk`; for Windows download `Coda-Omni-0.1.21-Windows-x64-Full-Setup.exe` (`v0.1.19` and later receive in-app update prompts, or run the full installer directly); for Linux download `Coda-Omni-0.1.21-Linux-amd64.deb`.
+
+---
+
 ## v0.1.20 (2026-12-28)
 
 ### 简体中文
