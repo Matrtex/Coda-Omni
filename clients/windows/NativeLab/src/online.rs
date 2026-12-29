@@ -8,6 +8,7 @@ mod catalog;
 mod install;
 mod challenge;
 mod comments;
+mod post_comment;
 mod content;
 mod discovery;
 pub(crate) mod engine;
@@ -482,7 +483,7 @@ pub struct Online {
     pub results: Vec<Shelf>,
     pub detail_meta: Option<DetailMeta>,
     pub comments: Vec<CommentItem>,
-    pub local_notes: Vec<String>,
+    pub composer: post_comment::Composer,
     pub comment_total: usize,
     pub comments_latest: bool,
     pub comments_has_more: bool,

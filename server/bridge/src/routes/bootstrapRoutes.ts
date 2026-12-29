@@ -6,7 +6,7 @@ import type http from 'node:http';
 import { URL } from 'node:url';
 import { isNewerSemver } from '../installer/pluginVersion.js';
 import { isValidSha256Hex, type PluginHostManager } from '../runtime/pluginHost.js';
-import { type NodeAuthSessionStore, restoreNodeSavedSessions } from './authRoutes.js';
+import { type NodeAuthSessionStore } from './authRoutes.js';
 import {
   annotatePlatformForceUpdate,
   type CatalogPlatformCandidate,
@@ -519,7 +519,7 @@ export async function tryHandleBootstrapRoutes(
       }
     }
     for (const id of wanted) failed.push({ id, error: '当前目录中找不到此插件' });
-    await restoreNodeSavedSessions(pluginManager, authStore);
+    await authStore.restoreAll();
     sendJson(res, 200, { ok: !failed.length, stale, installed, failed, connectedCount: pluginManager.listSources().length });
     return true;
   }

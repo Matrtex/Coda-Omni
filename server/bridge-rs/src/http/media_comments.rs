@@ -75,6 +75,7 @@ fn count_cache_key(source_id: &str, track_id: &str, allow_cross: bool) -> String
 
 #[allow(clippy::too_many_arguments)]
 fn build_comment_payload(
+    st: &BridgeState,
     source_id: &str,
     track_id: &str,
     items: Vec<Value>,
@@ -92,6 +93,7 @@ fn build_comment_payload(
         "hasMore": has_more,
         "supported": supported,
         "countOnly": count_only,
+        "canPostComment": matched_source_id.is_none() && super::post_comment::can_post(st, source_id),
     });
     if let Some(matched) = matched_source_id.filter(|s| !s.is_empty()) {
         payload["matchedSourceId"] = Value::String(matched.to_owned());
@@ -134,6 +136,7 @@ fn read_count_cache(
     let supported = cached.get("supported").and_then(Value::as_bool).unwrap_or(true);
     let matched = cached.get("matchedSourceId").and_then(Value::as_str);
     Some(build_comment_payload(
+        st,
         source_id,
         track_id,
         Vec::new(),
@@ -375,6 +378,7 @@ pub(crate) async fn get_track_comments(
         {
             let out_items = if count_only || limit == 0 { Vec::new() } else { items };
             let payload = build_comment_payload(
+                &st,
                 &source_id,
                 &track_id,
                 out_items,
@@ -396,6 +400,7 @@ pub(crate) async fn get_track_comments(
                 {
                     let out_items = if count_only || limit == 0 { Vec::new() } else { items };
                     let payload = build_comment_payload(
+                        &st,
                         &source_id,
                         &track_id,
                         out_items,
@@ -418,6 +423,7 @@ pub(crate) async fn get_track_comments(
                 }
             };
             ok(build_comment_payload(
+                &st,
                 &source_id,
                 &track_id,
                 Vec::new(),
@@ -469,11 +475,13 @@ pub(crate) async fn resolve_comments(
                     store_count_cache(&st, key, &source_id, total, true, None);
                 }
                 return ok(build_comment_payload(
+                    &st,
                     &source_id, &track_id, Vec::new(), total, true, true, true, None,
                 ));
             }
         } else if !items.is_empty() || limit <= 1 || total > 0 || !allow_fallback {
             return ok(build_comment_payload(
+                &st,
                 &source_id, &track_id, items, total, has_more, true, false, None,
             ));
         }
@@ -490,6 +498,7 @@ pub(crate) async fn resolve_comments(
                 }
             }
             return ok(build_comment_payload(
+                &st,
                 &source_id,
                 &track_id,
                 out_items,
@@ -503,6 +512,7 @@ pub(crate) async fn resolve_comments(
     }
 
     ok(build_comment_payload(
+        &st,
         &source_id,
         &track_id,
         Vec::new(),

@@ -14,6 +14,7 @@ mod liked_time;
 mod media;
 pub mod media_blob;
 mod media_comments;
+mod post_comment;
 mod media_detail_page;
 mod media_lyrics;
 mod media_match;
@@ -284,7 +285,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/comments", post(media_comments::resolve_comments))
         .route(
             "/api/tracks/{source}/{id}/comments",
-            get(media_comments::get_track_comments),
+            get(media_comments::get_track_comments).post(post_comment::post_comment),
         )
         .route("/api/detail", post(media::resolve_detail))
         .route("/api/detail/page", post(media_detail_page::resolve_detail_page))

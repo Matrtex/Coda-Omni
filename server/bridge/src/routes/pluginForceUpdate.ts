@@ -7,7 +7,7 @@ import {
   type PluginForceUpdateStatus,
 } from '@coda-omni/core';
 import { isValidSha256Hex, type PluginHostManager } from '../runtime/pluginHost.js';
-import { type NodeAuthSessionStore, restoreNodeSavedSessions } from './authRoutes.js';
+import { type NodeAuthSessionStore } from './authRoutes.js';
 
 export interface CatalogPlatformCandidate {
   id: string;
@@ -201,7 +201,7 @@ export class NodePluginForceUpdater {
             });
             if (rec.mode !== 'disabled' && !rec.active) throw new Error(rec.lastError || '新版本插件未能激活');
             if (rec.mode !== 'disabled') {
-              await restoreNodeSavedSessions(pluginManager, authStore);
+              await authStore.restoreAll();
             }
             const item = this.items.get(cand.id);
             if (item) {

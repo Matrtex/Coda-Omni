@@ -1,5 +1,4 @@
 // .codaplugin 插件生命周期管理、安装校验、插件源订阅与能力统一调用器。
-
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -21,8 +20,7 @@ import {
 } from '../installer/pluginCatalog.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
 import { PluginInstallJournal, isPluginMode, readRegistry, writeRegistry, type PluginMetadataFile } from './pluginInstallJournal.js';
-import { PluginShutdownCoordinator } from './pluginShutdown.js';
-
+import { type InvocationGuard, PluginShutdownCoordinator } from './pluginShutdown.js';
 export { deriveFallbackDownloadUrls, isValidSha256Hex };
 
 const DEFAULT_CALL_TIMEOUT_MS = 20_000;
@@ -155,6 +153,12 @@ export class PluginHostManager {
     return Array.from(this.records.values());
   }
 
+  public commentWriter(sourceId: string): string | undefined {
+    const rt = this.getSourceRuntime(sourceId);
+    if (!rt || this.records.get(rt.pluginId)?.mode !== 'enabled') return undefined;
+    return ['coda.comments@1', 'comments@1'].find((key) => typeof rt.capabilities[key]?.postComment === 'function');
+  }
+
   public listSources() {
     return Array.from(this.sources.values())
       .map((s) => {
@@ -162,6 +166,7 @@ export class PluginHostManager {
         const order = typeof rec?.manifest.order === 'number' ? rec.manifest.order : 100;
         return {
           id: s.sourceId, pluginId: s.pluginId, name: s.name, shortName: s.shortName,
+          canPostComment: Boolean(this.commentWriter(s.sourceId)),
           mode: rec?.mode ?? ('disabled' as PluginEnableMode), capabilities: Object.keys(s.capabilities),
           palette: s.palette, glyph: s.glyph, profile: s.profile, order,
         };
@@ -183,7 +188,7 @@ export class PluginHostManager {
         const shortName = typeof s.shortName === 'string' ? s.shortName : (s.shortName?.['zh-Hans'] || name);
         out.push({
           id: s.id, pluginId: rec.id, name, shortName, mode: rec.mode,
-          capabilities: [], palette: s.mark?.palette, glyph: s.mark?.glyph, profile: s.profile, order,
+          canPostComment: false, capabilities: [], palette: s.mark?.palette, glyph: s.mark?.glyph, profile: s.profile, order,
         });
       }
     }
@@ -575,7 +580,8 @@ export class PluginHostManager {
     capability: string,
     method: string,
     args: unknown[] = [],
-    timeoutMs = DEFAULT_CALL_TIMEOUT_MS
+    timeoutMs = DEFAULT_CALL_TIMEOUT_MS,
+    guard?: InvocationGuard
   ): Promise<unknown> {
     const rt = this.getSourceRuntime(sourceId);
     if (!rt) throw new SourceError('not-found', `音源未启用或不存在: ${sourceId}`);
@@ -583,12 +589,12 @@ export class PluginHostManager {
     if (!cap) throw new SourceError('unsupported', `音源 ${sourceId} 不支持能力 ${capability}`);
     const fn = cap[method];
     if (typeof fn !== 'function') throw new SourceError('unsupported', `能力 ${capability} 未实现方法 ${method}`);
-
     return this.shutdown.trackCall(
       rt.pluginId,
       () => (fn as (...a: unknown[]) => unknown)(...args),
       timeoutMs,
-      () => new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`)
+      () => new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`),
+      guard
     );
   }
 }

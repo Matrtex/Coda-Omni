@@ -387,11 +387,13 @@ impl Model {
         }
     }
     pub fn request_comments(&mut self, latest: bool) {
+        if self.online.composer.sending { return; }
         self.online.comments_latest = latest;
         self.shell.scroll_to = 0.;
         if let Some((_, song)) = self.shell.current.as_ref().filter(|(id, _)| *id == self.index()) {
             self.online.comments(song.clone(), latest);
         } else {
+            self.online.reset_composer();
             self.online.comment_total = 0;
             self.online.comments.clear();
         }
@@ -426,6 +428,9 @@ impl Model {
         self.online
             .refill_card_queue(&self.media.queue, self.media.current);
         let mut dirty = self.online.poll() | self.poll_cache_and_ops();
+        if std::mem::take(&mut self.online.composer.posted) && self.shell.panel == Some(Panel::Comments) {
+            self.shell.scroll_to = 0.;
+        }
         dirty |= self.ingest_likes_pages() | self.sync_likes_total();
         if let Some(songs) = self.online.snapshot.take() {
             for s in songs.into_iter().rev() {

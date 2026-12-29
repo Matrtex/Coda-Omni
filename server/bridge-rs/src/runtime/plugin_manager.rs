@@ -4,7 +4,7 @@ mod atomic_install;
 mod lifecycle;
 mod lifecycle_ops;
 mod login;
-pub(crate) use login::{LoginAttempt, LoginFailure};
+pub(crate) use login::{reports_revocation, LoginAttempt, LoginFailure};
 mod native_approval;
 mod recovery;
 mod uninstall_cleanup;
@@ -44,6 +44,7 @@ pub struct SourceRuntimeEntry {
     pub has_native_addon: bool,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
+    pub post_capability: String,
     pub profile: Option<Value>,
 }
 
@@ -59,8 +60,8 @@ pub struct PluginManager {
     native_addon_approvals: Arc<RwLock<HashMap<String, NativeAddonApproval>>>,
     meta: RwLock<PluginMetadataFile>,
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
-    sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
-    actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
+    sources: Arc<RwLock<HashMap<String, SourceRuntimeEntry>>>,
+    actors: Arc<RwLock<HashMap<String, Arc<PluginSlot>>>>,
     actor_registry: Arc<crate::runtime::native_addon_pool::PluginActorRegistry>,
     lifecycle_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     cookie_generations: Mutex<HashMap<String, Arc<Mutex<u64>>>>,
@@ -94,8 +95,8 @@ impl PluginManager {
             auth_store: Arc::new(crate::domain::auth_store::AuthSessionStore::new(data_dir)),
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
             native_addon_approvals: Arc::new(RwLock::new(approvals)),
-            meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: RwLock::new(HashMap::new()),
-            actors: RwLock::new(HashMap::new()),
+            meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: Arc::default(),
+            actors: Arc::default(),
             actor_registry: Arc::new(crate::runtime::native_addon_pool::PluginActorRegistry::default()),
             lifecycle_locks: Mutex::new(HashMap::new()), cookie_generations: Mutex::new(HashMap::new()), qr_sessions: Default::default(),
             logs: Arc::new(Mutex::new(Vec::new())),
@@ -248,6 +249,7 @@ impl PluginManager {
             let isolated = crate::runtime::native_addon_pool::plugin_quarantine_reason(&s.plugin_id).is_some();
             (mode != PluginEnableMode::Disabled && !isolated).then(|| ActiveSourceSummary {
                 id: s.source_id.clone(), plugin_id: s.plugin_id.clone(), name: s.name.clone(), short_name: s.short_name.clone(),
+                can_post_comment: mode == PluginEnableMode::Enabled && !s.post_capability.is_empty(),
                 mode, capabilities: s.capabilities.clone(), palette: s.palette.clone(), glyph: s.glyph.clone(),
                 icon_url: s.icon_url.clone(), brand_color: s.brand_color.clone(),
                 description: (!s.description.is_empty()).then(|| s.description.clone()), order: s.order, overseas: s.overseas, format: s.format,
@@ -281,6 +283,7 @@ impl PluginManager {
                         short_name: decl.short_name,
                         mode: rec.mode,
                         capabilities: Vec::new(),
+                        can_post_comment: false,
                         palette: decl.palette,
                         glyph: decl.glyph,
                         icon_url: icon_url.clone(),
@@ -347,7 +350,7 @@ impl PluginManager {
     }
 
     pub fn get_source_runtime(&self, source_id: &str) -> Option<SourceRuntimeEntry> {
-        let src = self.sources.read().ok()?.get(source_id)?.clone();
+        let mut src = self.sources.read().ok()?.get(source_id)?.clone();
         if crate::runtime::native_addon_pool::plugin_quarantine_reason(&src.plugin_id).is_some() {
             return None;
         }
@@ -355,6 +358,7 @@ impl PluginManager {
         if mode == PluginEnableMode::Disabled {
             return None;
         }
+        if mode != PluginEnableMode::Enabled { src.post_capability.clear(); }
         Some(src)
     }
 

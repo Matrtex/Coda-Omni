@@ -54,6 +54,36 @@ impl PluginSlot {
         self.running.lock().await.actor.clone()
     }
 
+    // 任务独立持有原会话代次。弱引用避免命令队列延长已卸载实例的生命周期。
+    pub(super) fn session_call(
+        self: &Arc<Self>,
+        manager: &PluginManager,
+        source: &str,
+        actor: &Arc<PluginActorHandle>,
+        scope: &crate::domain::session_scope::Scope,
+    ) -> crate::runtime::js_runtime::SessionCall {
+        let slot = Arc::downgrade(self);
+        let actor = Arc::downgrade(actor);
+        let actors = Arc::downgrade(&manager.actors);
+        let sources = Arc::downgrade(&manager.sources);
+        let store = manager.auth_store.clone();
+        let source = source.to_owned();
+        let scope = scope.clone();
+        crate::runtime::js_runtime::SessionCall::new(store.clone(), scope.clone(), async move {
+            let (Some(slot), Some(actor), Some(actors), Some(sources)) =
+                (slot.upgrade(), actor.upgrade(), actors.upgrade(), sources.upgrade())
+            else { return false };
+            let running = slot.running.lock().await;
+            let Ok(actors) = actors.read() else { return false };
+            let Ok(sources) = sources.read() else { return false };
+            running.actor.as_ref().is_some_and(|current| Arc::ptr_eq(current, &actor))
+                && !actor.is_stopped()
+                && actors.get(&slot.entry.id).is_some_and(|current| Arc::ptr_eq(current, &slot))
+                && sources.get(&source).is_some_and(|rt| rt.plugin_id == slot.entry.id)
+                && store.remove_current(&source, Some(&scope)).unwrap_or(false)
+        })
+    }
+
     fn current(&self, manager: &PluginManager) -> bool {
         manager
             .slot(&self.entry.id)
@@ -298,6 +328,7 @@ impl PluginSlot {
                         || parsed.permissions.iter().any(|p| p == "native-addon"),
                     capabilities: source.capabilities.clone(),
                     foreign_songs: source.foreign_songs,
+                    post_capability: source.post_capability.clone(),
                     profile: profile.clone(),
                 },
             );

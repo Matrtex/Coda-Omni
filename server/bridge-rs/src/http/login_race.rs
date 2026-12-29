@@ -10,7 +10,7 @@ async fn install(st: &BridgeState, package: &str, source: &str, endpoint: &str) 
         "permissions":["net"], "hosts":["127.0.0.1"], "sources":[{"id":source,"name":source}]});
     let script = r#"
         module.exports.activate = c => {
-            const received = [], dispatched = [];
+            const received = [], dispatched = [], comments = [];
             c.sources.register({id:"SOURCE",capabilities:{"auth@1":{
                 webLoginAuthorizeUrl: "https://auth.example.com/grant",
                 async validate(creds) {
@@ -24,8 +24,20 @@ async fn install(st: &BridgeState, package: &str, source: &str, endpoint: &str) 
                     if (creds.cookie==="pending-restore") await c.net.fetch("GATE");
                     return true;
                 },
-                getProfile() { return {nickname:"user",received,dispatched}; },
+                async getProfile(creds) {
+                    if (creds && creds.cookie === "profile-revoked") {
+                        await c.net.fetch("GATE");
+                        return {status:401};
+                    }
+                    return {nickname:"user",received,dispatched};
+                },
                 logout() {}
+            }, "comments@1":{
+                postComment({content}) { comments.push(content); return {id:"ok",content}; },
+                async getSongComments(block) {
+                    if (block) await c.net.fetch("GATE");
+                    return comments;
+                }
             }}});
         }
     "#.replace("SOURCE",source).replace("GATE",endpoint);
@@ -477,6 +489,86 @@ async fn cancelled_switch_rebuilds_before_waiting_read_and_does_not_clobber_next
     );
     assert_eq!(probe(&st).await, json!(["original", "fresh"]));
     assert_fresh_after_restart(&root).await;
+    server.abort();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn queued_comment_never_reaches_plugin_after_profile_revocation() {
+    queued_comment_after_revocation(None).await;
+}
+
+#[tokio::test]
+async fn queued_comment_blocked_after_profile_caller_timeout() {
+    queued_comment_after_revocation(Some(Duration::from_millis(20))).await;
+}
+
+#[tokio::test]
+async fn queued_comment_blocked_after_profile_caller_drop() {
+    queued_comment_after_revocation(Some(Duration::ZERO)).await;
+}
+
+async fn queued_comment_after_revocation(cancel_after: Option<Duration>) {
+    let root = std::env::temp_dir().join(format!("coda-queued-comment-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("network-proxy.json"), r#"{"mode":"direct"}"#).unwrap();
+    let st = BridgeState::new(root.clone()).unwrap();
+    let (endpoint, started, release, server) = delay_gate().await;
+    let id = "queued-comment";
+    install(&st, "comment-queue", id, &endpoint).await;
+    assert!(st.auth_store.save(id, [("cookie".into(), "profile-revoked".into())].into(), None, None));
+    let scope = st.auth_store.scope(id);
+    let mut profile = Box::pin(st.plugin_manager.invoke_saved_auth(id, "getProfile", &scope));
+    tokio::select! {
+        result = &mut profile => panic!("资料请求提前结束 {result:?}"),
+        ready = timeout(Duration::from_secs(5), started.notified()) => ready.unwrap(),
+    }
+    // 已确认资料调用在沙盒内运行。超时分支直接交出 Future 所有权，确保接收端已关闭。
+    let profile = match cancel_after {
+        Some(Duration::ZERO) => { drop(profile); None }
+        Some(duration) => { assert!(timeout(duration, profile).await.is_err()); None }
+        None => Some(profile),
+    };
+    // 宿主正在独占执行资料请求。将评论推进到等待 Actor 回执，再让资料请求返回撤权。
+    let mut queued = Box::pin(crate::http::post_comment::post_comment(
+        State(st.clone()),
+        Path((id.into(), "song".into())),
+        Ok(Json(json!({"content":"旧评论"}))),
+    ));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    assert!(scope.current() && st.auth_store.get(id).is_some());
+    release.notify_one();
+    if let Some(profile) = profile {
+        assert_eq!(timeout(Duration::from_secs(5), profile).await.unwrap().unwrap_err(), "login_required");
+    }
+    let response = timeout(Duration::from_secs(5), queued).await.unwrap();
+    let calls = st.plugin_manager.invoke_capability(id, "comments@1", "getSongComments", &[]).await.unwrap();
+    assert_eq!(calls, json!([]), "排队期间撤权后插件发评调用次数必须为零");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(!scope.current() && st.auth_store.get(id).is_none());
+    let cold = crate::domain::auth_store::AuthSessionStore::new(&root);
+    assert!(cold.for_restore(id).is_none(), "撤权后的旧凭据不能在重启后恢复");
+
+    // 即使出队时已登录，等待并发读取结束的窗口也可能换成另一个已确认账号。
+    assert!(st.auth_store.save(id, [("cookie".into(), "A".into())].into(), None, None));
+    let args = [json!(true)];
+    let mut read = Box::pin(st.plugin_manager.invoke_capability(id, "comments@1", "getSongComments", &args));
+    tokio::select! {
+        result = &mut read => panic!("评论读取提前结束 {result:?}"),
+        ready = timeout(Duration::from_secs(5), started.notified()) => ready.unwrap(),
+    }
+    let mut queued = Box::pin(crate::http::post_comment::post_comment(
+        State(st.clone()),
+        Path((id.into(), "song".into())),
+        Ok(Json(json!({"content":"换号前的评论"}))),
+    ));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    assert!(st.auth_store.save(id, [("cookie".into(), "C".into())].into(), None, None));
+    release.notify_one();
+    timeout(Duration::from_secs(5), read).await.unwrap().unwrap();
+    assert_eq!(timeout(Duration::from_secs(5), queued).await.unwrap().status(), StatusCode::CONFLICT);
+    let calls = st.plugin_manager.invoke_capability(id, "comments@1", "getSongComments", &[]).await.unwrap();
+    assert_eq!(calls, json!([]), "旧代次的评论不能由新账号发送");
     server.abort();
     let _ = fs::remove_dir_all(root);
 }

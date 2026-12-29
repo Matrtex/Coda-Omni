@@ -67,6 +67,9 @@ pub(crate) async fn invoke_source(
     Path(id): Path<String>,
     Json(body): Json<InvokeBody>,
 ) -> Response {
+    if body.method == "postComment" {
+        return err_resp(StatusCode::FORBIDDEN, "请使用曲目评论专用接口");
+    }
     match st
         .plugin_manager
         .invoke_capability(&id, &body.capability, &body.method, &body.args)

@@ -338,6 +338,10 @@ module.exports.activate = c => {
         return {items,offset,limit,total,nextOffset:offset+count,hasMore:offset+count<total};
       }
     },
+    'coda.comments@1': {
+      getComments: () => ({items: [], total: 0}),
+      postComment: ({trackId, content}) => ({id:trackId, content, user:{nickname:'虚构用户'}, time:1})
+    },
     'auth@1':{
       detectLocalAccounts:()=>({supported:true,protocolAvailable:true,sessionToken:'temporary',accounts:[{uin:'11111',nickname:'甲'},{uin:'22222',nickname:'乙'}]}),
       localQuickLogin:request=>{requireMock(request.uin==='22222'&&request.sessionToken==='temporary');return result();},
@@ -401,6 +405,15 @@ fn simulated_login_methods_and_interrupted_bridge() {
         o.plugins[0].auth_hint(),
         "扫码 · 一 / 扫码 · 二 / 本机快捷登录 / 短信验证 / 账号密码 / 手动凭据"
     );
+    let song = Song { source: "simulation".into(), id: "一 首".into(), ..Default::default() };
+    o.comments(song.clone(), false);
+    drain(&mut o);
+    assert!(o.composer.writable);
+    o.composer.draft = "第一条评论".into();
+    o.post_comment(&song);
+    drain(&mut o);
+    assert_eq!(o.composer.error, Some("请先登录该平台账号后再发表评论"));
+    assert!(o.comments.is_empty());
     for method in [
         Method::Local,
         Method::Sms,
@@ -451,6 +464,15 @@ fn simulated_login_methods_and_interrupted_bridge() {
         assert_eq!(o.plugins[0].avatar, "https://images.example.test/avatar");
         assert!(o.take_invalidated_source().is_none());
         if o.last_restart.is_none() {
+            o.comments(song.clone(), true);
+            drain(&mut o);
+            o.composer.draft = "第一条评论".into();
+            o.post_comment(&song);
+            o.post_comment(&song);
+            drain(&mut o);
+            assert_eq!(o.comment_total, 1, "{:?}", o.composer.error);
+            assert_eq!(o.comments[0].body, "第一条评论");
+            assert!(o.composer.draft.is_empty());
             // 聚合排序接口在桥接侧按插件 47 条不规则页长拉齐全量 1051 首，再按统一页长 50 稳定切片返回。
             o.load_first_likes();
             drain(&mut o);

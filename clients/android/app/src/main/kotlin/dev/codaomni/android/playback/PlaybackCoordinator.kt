@@ -26,6 +26,7 @@ import dev.codaomni.shared.LyricStatus
 import dev.codaomni.shared.QualityTierOption
 import dev.codaomni.shared.QueueController
 import dev.codaomni.shared.SongModel
+import dev.codaomni.shared.postComment
 import dev.codaomni.shared.TrackQualitiesModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -93,7 +94,10 @@ class PlaybackCoordinator(
         private set
     var lyricStatus by mutableStateOf(LyricStatus.EMPTY)
         private set
-    internal val commentFeed = TrackComments(scope, requests, { bridge.commentSession }, bridge::fetchCommentPage)
+    internal val commentFeed = TrackComments(
+        scope, requests, { bridge.commentSession }, bridge::fetchCommentPage,
+        publish = { song, text, session -> bridge.postComment(song, text, expectedSession = session) },
+    )
     var lyricOffsetMs by mutableLongStateOf(0L)
         private set
     var loopMode by mutableStateOf(LoopMode.REPEAT_ALL)

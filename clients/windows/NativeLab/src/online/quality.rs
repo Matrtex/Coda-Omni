@@ -558,7 +558,7 @@ impl Online {
         self.resolved = false;
         self.lyrics = None;
         self.comments.clear();
-        self.local_notes.clear();
+        self.reset_composer();
         self.comment_total = 0;
         self.comments_has_more = false;
         self.comments_loading_more = false;

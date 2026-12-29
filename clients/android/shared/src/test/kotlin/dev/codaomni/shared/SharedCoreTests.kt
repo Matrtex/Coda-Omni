@@ -243,6 +243,10 @@ class SharedCoreTests {
                         path == "/api/detail" -> "{\"detail\":{\"tracks\":[{\"id\":\"d1\",\"sourceId\":\"demo-a\",\"title\":\"歌单首曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}}"
                         path == "/api/lyrics/resolve" ->
                             """{"lyrics":{"main":"[00:01]行词","qrc":{"text":"[1000,500]桥(1000,500)"},"trans":"[00:01]译"}}"""
+                        path == "/api/tracks/demo-a/r1/comments" && method == "POST" -> {
+                            val body = JSONObject(reqBody)
+                            """{"ok":true,"comment":{"id":"${body.getString("replyToCommentId")}","content":"${body.getString("content")}"}}"""
+                        }
                         path == "/api/comments" -> {
                             lastCommentReq.set(reqBody)
                             if (JSONObject(reqBody).optBoolean("countOnly")) {
@@ -316,6 +320,7 @@ class SharedCoreTests {
             assertEquals(22_000L, totalCmts)
             assertEquals("https://example.com/a.jpg", latestCmts.firstOrNull()?.avatarUrl)
             assertTrue(lastCommentReq.get().contains("\"sort\":\"latest\""))
+            assertEquals("回复", client.postComment(rec[0], " 回复 ", "r1").content)
             assertTrue(client.pushSyncSnapshot(rec))
             assertEquals("推荐曲", client.pullSyncLikedSongs().firstOrNull()?.title)
             client.baseUrl = ""

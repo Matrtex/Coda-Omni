@@ -1,6 +1,6 @@
 // .codaplugin（格式 1）与洛雪自定义音源协议类型定义与清单校验
 
-import type { SourceProfile } from '../models/music.js';
+import type { CommentItem, SourceProfile } from '../models/music.js';
 
 export type LocalizedText = string | Record<string, string>;
 
@@ -20,10 +20,37 @@ export type CapabilityID =
   | 'coda.home@1'
   | 'coda.charts@1'
   | 'coda.browse@1'
+  | 'comments@1'
   | 'coda.comments@1'
   | 'coda.cloud@1'
   | 'coda.stats@1'
   | 'coda.settingsSync@1';
+
+export interface PostCommentRequest {
+  trackId: string;
+  content: string;
+  replyToCommentId?: string;
+}
+
+export type PostCommentResult =
+  | CommentItem
+  | { ok: false; code: 'login_required' | 'account_changed' | 'comment_unsupported' | 'comment_failed' };
+
+/** 两种评论读取协议共用的可选写入方法。 */
+export interface CommentCapability {
+  postComment?(request: PostCommentRequest): PostCommentResult | Promise<PostCommentResult>;
+}
+
+export interface TrackCommentsPage {
+  sourceId: string;
+  trackId: string;
+  matchedSourceId?: string;
+  items: CommentItem[];
+  total?: number;
+  hasMore?: boolean;
+  supported: boolean;
+  canPostComment: boolean;
+}
 
 export type PluginPermission = 'net' | 'storage' | 'secrets' | 'ui.web' | 'files.pick';
 
