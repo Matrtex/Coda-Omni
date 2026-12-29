@@ -4,7 +4,7 @@ import type { URL } from 'node:url';
 import type { PostCommentRequest, Song } from '@coda-omni/core';
 import { readJson, sendJson } from '../http/requestUtils.js';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
-import type { NodeAuthSessionStore } from './authRoutes.js';
+import { LoginRequired, type NodeAuthSessionStore, SessionConflict } from './authSessions.js';
 
 async function handleCommentsResolve(
   pluginManager: PluginHostManager,
@@ -52,7 +52,6 @@ async function handleCommentsResolve(
 async function postComment(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  manager: PluginHostManager,
   store: NodeAuthSessionStore,
   source: string,
   trackId: string
@@ -64,6 +63,7 @@ async function postComment(
   if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
     return fail(400, 'invalid_comment', '请提交 JSON 格式的评论');
   }
+  const publish = store.prepareComment(source);
   const body = await readJson(req).catch(() => null);
   const content = typeof body?.content === 'string' ? body.content.trim() : '';
   const reply = body?.replyToCommentId;
@@ -73,17 +73,11 @@ async function postComment(
   ) {
     return fail(400, 'invalid_comment', '评论参数无效');
   }
-  const capability = manager.commentWriter(source);
-  if (!capability) return unsupported();
-  const session = store.get(source);
-  if (!session || !Object.keys(session.credentials).length) return login();
+  if (!publish) return unsupported();
   const input: PostCommentRequest = { trackId, content };
   if (typeof reply === 'string') input.replyToCommentId = reply.trim();
   try {
-    const item = (await manager.invokeCapability(source, capability, 'postComment', [input], 10000)) as Record<string, unknown>;
-    if (store.get(source)?.credentials !== session.credentials) {
-      return fail(409, 'account_changed', '账号已变化，请刷新评论');
-    }
+    const item = (await publish(input)) as Record<string, unknown>;
     if (item?.code === 'login_required' || item?.reason === 'login_required') return login();
     if (item?.supported === false || item?.code === 'comment_unsupported') return unsupported();
     if (
@@ -92,7 +86,8 @@ async function postComment(
     ) return failed();
     sendJson(res, 200, { ok: true, comment: item });
   } catch (e) {
-    if ((e as { code?: string })?.code === 'login_required') return login();
+    if (e instanceof SessionConflict) return fail(409, 'account_changed', '账号已变化，请刷新评论');
+    if (e instanceof LoginRequired || (e as { code?: string })?.code === 'login_required') return login();
     failed();
   }
 }
@@ -118,7 +113,7 @@ export async function tryCommentRoutes(
       return true;
     }
     if (method === 'POST') {
-      await postComment(req, res, manager, store, sourceId, id);
+      await postComment(req, res, store, sourceId, id);
       return true;
     }
     const q = url.searchParams;

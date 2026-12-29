@@ -20,7 +20,7 @@ import {
 } from '../installer/pluginCatalog.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
 import { PluginInstallJournal, isPluginMode, readRegistry, writeRegistry, type PluginMetadataFile } from './pluginInstallJournal.js';
-import { PluginShutdownCoordinator } from './pluginShutdown.js';
+import { type InvocationGuard, PluginShutdownCoordinator } from './pluginShutdown.js';
 export { deriveFallbackDownloadUrls, isValidSha256Hex };
 
 const DEFAULT_CALL_TIMEOUT_MS = 20_000;
@@ -580,7 +580,8 @@ export class PluginHostManager {
     capability: string,
     method: string,
     args: unknown[] = [],
-    timeoutMs = DEFAULT_CALL_TIMEOUT_MS
+    timeoutMs = DEFAULT_CALL_TIMEOUT_MS,
+    guard?: InvocationGuard
   ): Promise<unknown> {
     const rt = this.getSourceRuntime(sourceId);
     if (!rt) throw new SourceError('not-found', `音源未启用或不存在: ${sourceId}`);
@@ -588,12 +589,12 @@ export class PluginHostManager {
     if (!cap) throw new SourceError('unsupported', `音源 ${sourceId} 不支持能力 ${capability}`);
     const fn = cap[method];
     if (typeof fn !== 'function') throw new SourceError('unsupported', `能力 ${capability} 未实现方法 ${method}`);
-
     return this.shutdown.trackCall(
       rt.pluginId,
       () => (fn as (...a: unknown[]) => unknown)(...args),
       timeoutMs,
-      () => new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`)
+      () => new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`),
+      guard
     );
   }
 }

@@ -2,6 +2,12 @@
 
 import { SourceError } from '@coda-omni/core';
 
+/** 会话操作在实际调用前复核，并跟踪超时后仍在执行的插件任务。 */
+export interface InvocationGuard {
+  check(): void;
+  track(call: Promise<unknown>): void;
+}
+
 export class PluginShutdownCoordinator {
   private readonly disposers = new Map<string, () => void>();
   private readonly cleanupFns = new Map<string, () => unknown>();
@@ -52,7 +58,8 @@ export class PluginShutdownCoordinator {
     pluginId: string,
     run: () => unknown,
     timeoutMs: number,
-    timeoutError: () => Error
+    timeoutError: () => Error,
+    guard?: InvocationGuard
   ): Promise<T> {
     const blocked = this.getBlockingReason(pluginId);
     if (blocked) return Promise.reject(new SourceError('reloading', blocked));
@@ -61,7 +68,11 @@ export class PluginShutdownCoordinator {
       set = new Set();
       this.inFlightCalls.set(pluginId, set);
     }
-    const underlying = Promise.resolve().then(() => run() as T);
+    const underlying = Promise.resolve().then(() => {
+      guard?.check();
+      return run() as T;
+    });
+    guard?.track(underlying);
     set.add(underlying);
     const release = () => {
       const cur = this.inFlightCalls.get(pluginId);

@@ -1,0 +1,233 @@
+// 用受控的沙盒调用与分段请求验证切号期间不会误发评论。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
+import { createZipBuffer } from '../src/installer/zip.js';
+import { NodeAuthSessionStore, SessionConflict } from '../src/routes/authSessions.js';
+import { createBridgeServer } from '../src/server.js';
+
+function gate() {
+  let open!: () => void;
+  const ready = new Promise<void>((resolve) => { open = resolve; });
+  return { open, ready };
+}
+
+async function fixture(t: test.TestContext) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-comment-order-'));
+  const bridge = await createBridgeServer({ port: 0, dataDir });
+  const { port } = await bridge.start();
+  const base = 'http://127.0.0.1:' + port;
+  const url = base + '/api/tracks/demo/song/comments';
+  const account = base + '/api/sources/demo/auth/';
+  const headers = { 'content-type': 'application/json' };
+  const post = (endpoint: string, body: unknown) =>
+    fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+  const login = (cookie: string) => post(account + 'cookie', { cookie });
+  const comment = (content = '新评论') => post(url, { content });
+  const entered = gate();
+  const release = gate();
+  const writes: string[] = [];
+  const restores: string[] = [];
+  t.after(async () => {
+    release.open();
+    await bridge.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const manifest = {
+    coda: 1, id: 'demo', name: '模拟评论源', version: '1.0.0', main: 'index.js',
+    sources: [{ id: 'demo', name: '模拟评论源', requires: ['auth@1', 'comments@1'] }],
+  };
+  const script = `
+    module.exports.activate = coda => {
+      let owner, hooks;
+      coda.sources.register({ id: 'demo', capabilities: {
+        'auth@1': {
+          configure(value) { hooks = value; },
+          restoreSession({cookie}) {
+            owner = cookie;
+            hooks.restores.push(cookie);
+            return cookie !== 'denied';
+          },
+          async getProfile() {
+            const nickname = owner;
+            if (nickname === 'B') {
+              hooks.entered.open();
+              await hooks.release.ready;
+            }
+            return { nickname };
+          },
+          logout() { owner = null; }
+        },
+        'comments@1': {
+          async postComment({content}) {
+            if (content === 'hold') {
+              hooks.entered.open();
+              await hooks.release.ready;
+            }
+            hooks.writes.push(owner);
+            return { id: 'posted', content, user: {nickname: owner} };
+          }
+        }
+      }});
+    };
+  `;
+  const zip = createZipBuffer([
+    { name: 'plugin.json', data: JSON.stringify(manifest) },
+    { name: 'index.js', data: script },
+  ]);
+  const install = await fetch(base + '/api/plugins/install-zip', { method: 'POST', body: new Uint8Array(zip) });
+  assert.equal(install.status, 200);
+  const hooks = { entered, release, writes, restores };
+  await bridge.pluginManager.invokeCapability('demo', 'auth@1', 'configure', [hooks]);
+  assert.equal((await login('A')).status, 200);
+  return { hooks, ...hooks, dataDir, account, url, headers, post, bridge, login, comment };
+}
+
+test('切号已修改插件但尚未提交资料时，发评返回冲突且零写入', { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  const switching = f.login('B');
+  await f.entered.ready;
+  const response = await f.comment();
+  f.release.open();
+  assert.equal((await switching).status, 200);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { code: string }).code, 'account_changed');
+  assert.deepEqual(f.writes, []);
+  assert.equal((await f.comment()).status, 200);
+  assert.deepEqual(f.writes, ['B']);
+});
+
+test('并发登录的资料反序就绪也按来源顺序提交，最终写入账号与资料一致', { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  const first = f.login('B');
+  await f.entered.ready;
+  const arrived = once(f.bridge.server, 'request');
+  const last = f.login('C');
+  const [req] = await arrived;
+  if (!req.readableEnded) await once(req, 'end');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const beforeRelease = [...f.restores];
+  f.release.open();
+  assert.equal((await first).status, 200);
+  assert.equal((await last).status, 200);
+  assert.deepEqual(beforeRelease, ['A', 'B']);
+  const state = await (await fetch(f.account + 'state')).json() as { profile: { nickname: string } };
+  assert.equal(state.profile.nickname, 'C');
+  assert.equal((await f.comment()).status, 200);
+  assert.deepEqual(f.writes, ['C']);
+});
+
+test('评论请求体读取期间换号，即使切回同一账号也不执行旧写入', { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  const arrived = once(f.bridge.server, 'request');
+  const request = http.request(f.url, { method: 'POST', headers: f.headers });
+  const response = once(request, 'response');
+  request.write('{"content":');
+  await arrived;
+  assert.equal((await f.login('C')).status, 200);
+  assert.equal((await f.login('A')).status, 200);
+  request.end('"旧草稿"}');
+  const [res] = await response;
+  res.resume();
+  assert.equal(res.statusCode, 409);
+  assert.deepEqual(f.writes, []);
+});
+
+test('恢复被拒绝后不能沿用旧会话，通用调用也不能直接改账号', async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.login('denied')).status, 401);
+  assert.equal((await f.comment()).status, 401);
+  const raw = { capability: 'auth@1', method: 'restoreSession', args: [{ cookie: 'other' }] };
+  assert.equal((await f.post(f.account.replace('/auth/', '/invoke'), raw)).status, 403);
+  assert.deepEqual(f.writes, []);
+});
+
+test('插件写入已排入微任务但调用前换号，最后一次复核阻止写入', async (t) => {
+  const f = await fixture(t);
+  const manager = f.bridge.pluginManager;
+  const store = new NodeAuthSessionStore(f.dataDir, manager);
+  await store.restoreAll();
+  const publish = store.prepareComment('demo')!;
+  const calls = t.mock.method(manager, 'invokeCapability');
+  const pending = publish({ trackId: 'song', content: '旧草稿' });
+  await Promise.resolve();
+  assert.equal(calls.mock.calls[0]?.arguments[2], 'postComment');
+  const switching = store.change('demo', async (session) => {
+    session.invalidate();
+    const creds = { cookie: 'C' };
+    await session.invoke('restoreSession', creds);
+    session.commit(creds, null, null);
+  });
+  await assert.rejects(pending, SessionConflict);
+  await switching;
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(f.restores, ['A', 'A', 'C']);
+});
+
+test('退出等待已经开始的发评，排队但尚未执行的发评失效', { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  const first = f.comment('hold');
+  await f.entered.ready;
+  const arrived = once(f.bridge.server, 'request');
+  const second = f.comment();
+  const [req] = await arrived;
+  if (!req.readableEnded) await once(req, 'end');
+  const logoutArrived = once(f.bridge.server, 'request');
+  const logout = f.post(f.account + 'logout', {});
+  await logoutArrived;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  f.release.open();
+  assert.equal((await first).status, 200);
+  assert.equal((await second).status, 409);
+  assert.equal((await logout).status, 200);
+  assert.equal((await f.comment()).status, 401);
+  assert.deepEqual(f.writes, ['A']);
+});
+
+test('同名插件重新加载后不能沿用旧实例的登录确认', async (t) => {
+  const f = await fixture(t);
+  const manager = f.bridge.pluginManager;
+  await manager.setPluginMode('demo', 'disabled');
+  await manager.setPluginMode('demo', 'enabled');
+  await manager.invokeCapability('demo', 'auth@1', 'configure', [f.hooks]);
+  assert.equal((await f.comment()).status, 401);
+  assert.deepEqual(f.writes, []);
+  assert.equal((await f.login('C')).status, 200);
+  assert.equal((await f.comment()).status, 200);
+  assert.deepEqual(f.writes, ['C']);
+});
+
+test('切号后账号无法落盘时，不准使用旧记录或未提交的新账号写入', async (t) => {
+  const f = await fixture(t);
+  const file = path.join(f.dataDir, 'auth-sessions.json');
+  fs.renameSync(file, file + '.original');
+  fs.mkdirSync(file);
+  assert.equal((await f.login('C')).status, 409);
+  assert.deepEqual(f.restores, ['A', 'C']);
+  assert.equal((await f.comment()).status, 401);
+  assert.deepEqual(f.writes, []);
+});
+
+test('发评超时但插件仍在执行时，拒绝换号和后续发评，直到底层任务结束', { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  const manager = f.bridge.pluginManager;
+  const invoke = manager.invokeCapability.bind(manager);
+  t.mock.method(manager, 'invokeCapability', (...args: Parameters<typeof invoke>) => {
+    if (args[2] === 'postComment') args[4] = 20;
+    return invoke(...args);
+  });
+  const first = f.comment('hold');
+  await f.entered.ready;
+  assert.equal((await first).status, 502);
+  assert.equal((await f.login('C')).status, 409);
+  assert.equal((await f.comment()).status, 409);
+  assert.deepEqual(f.restores, ['A']);
+  assert.deepEqual(f.writes, []);
+  f.release.open();
+  assert.equal((await f.login('C')).status, 200);
+  assert.deepEqual(f.writes, ['A']);
+});

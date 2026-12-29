@@ -6,7 +6,7 @@ import { URL } from 'node:url';
 import { SourceError } from '@coda-omni/core';
 import { readJson, sendCorsPreflight, sendJson } from './http/requestUtils.js';
 import { LxCustomSourceManager } from './lx/lxRuntime.js';
-import { NodeAuthSessionStore, restoreNodeSavedSessions, tryHandleAuthRoutes } from './routes/authRoutes.js';
+import { NodeAuthSessionStore, tryHandleAuthRoutes } from './routes/authRoutes.js';
 import { tryHandleBootstrapRoutes } from './routes/bootstrapRoutes.js';
 import { NodePluginForceUpdater } from './routes/pluginForceUpdate.js';
 import { tryHandleMediaRoutes } from './routes/mediaRoutes.js';
@@ -29,12 +29,12 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
     allowLoopbackCatalog: Boolean(options.allowLoopbackCatalog),
   });
   const lxManager = new LxCustomSourceManager(dataDir);
-  const authStore = new NodeAuthSessionStore(dataDir);
+  const authStore = new NodeAuthSessionStore(dataDir, pluginManager);
   const forceUpdater = new NodePluginForceUpdater();
 
   await pluginManager.initialize();
   await lxManager.initialize();
-  await restoreNodeSavedSessions(pluginManager, authStore);
+  await authStore.restoreAll();
 
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
