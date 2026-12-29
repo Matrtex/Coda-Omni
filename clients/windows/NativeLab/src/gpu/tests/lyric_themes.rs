@@ -16,7 +16,7 @@ fn lyric_theme_cards_render_and_switch_in_both_modes() -> Result<()> {
         let mut m = Model::new();
         m.light = light;
         m.navigate(Page::Settings);
-        m.scroll = 300.;
+        m.scroll = 500.;
         let out = std::env::var_os("CODA_QA_FRAMES").map(|dir| {
             std::path::PathBuf::from(dir).join(if light {
                 "themes-light.bmp"

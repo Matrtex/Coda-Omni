@@ -1,4 +1,4 @@
-// 复用 384 像素的连续圆角唱片和轻柔短距模糊倒影，按明暗主题统一台面轻雾与视口羽化。
+// 复用 384 DIP的连续圆角唱片和轻柔短距模糊倒影，按明暗主题统一台面轻雾与视口羽化。
 use crate::{
     art,
     paint::{rect, rgba, Paint, Rect},
@@ -276,6 +276,7 @@ impl Stage {
 #[derive(Default)]
 pub(super) struct Materials {
     entries: VecDeque<Pair>,
+    texture_dpi: u32,
     offscreen: Option<ID2D1DeviceContext>,
     stage: Option<Stage>,
 }
@@ -293,8 +294,18 @@ impl Materials {
             if self.offscreen.is_none() {
                 let device = p.dc.GetDevice()?;
                 let dc = device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-                dc.SetDpi(96., 96.);
                 self.offscreen = Some(dc);
+            }
+            // 只在投影所需像素跨档时重建唱片，保持投影和倒影接缝的逻辑尺寸。
+            let mut x = 96.;
+            let mut y = 96.;
+            p.dc.GetDpi(&mut x, &mut y);
+            let span = super::projection_span(area);
+            let dpi = ((span * x / 96. * 0.337 / 356.).ceil() as u32).clamp(1, 2) * 96;
+            if self.texture_dpi != dpi {
+                self.texture_dpi = dpi;
+                self.entries.clear();
+                self.offscreen.as_ref().unwrap().SetDpi(dpi as f32, dpi as f32);
             }
             if self
                 .stage
@@ -332,7 +343,8 @@ impl Materials {
         } else {
             Pair::build(self.offscreen.as_ref().unwrap(), p, original, light)?
         };
-        if self.entries.len() >= 24 {
+        let capacity = if self.texture_dpi > 96 { 12 } else { 24 };
+        if self.entries.len() >= capacity {
             self.entries.pop_back();
         }
         self.entries.push_front(entry);
@@ -342,10 +354,13 @@ impl Materials {
 
 fn target(dc: &ID2D1DeviceContext) -> Result<ID2D1Bitmap1> {
     unsafe {
+        let mut dpi_x = 96.;
+        let mut dpi_y = 96.;
+        dc.GetDpi(&mut dpi_x, &mut dpi_y);
         dc.CreateBitmap(
             D2D_SIZE_U {
-                width: 384,
-                height: 384,
+                width: (4. * dpi_x) as u32,
+                height: (4. * dpi_y) as u32,
             },
             None,
             0,
@@ -354,8 +369,8 @@ fn target(dc: &ID2D1DeviceContext) -> Result<ID2D1Bitmap1> {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                 },
-                dpiX: 96.,
-                dpiY: 96.,
+                dpiX: dpi_x,
+                dpiY: dpi_y,
                 bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
                 ..Default::default()
             },

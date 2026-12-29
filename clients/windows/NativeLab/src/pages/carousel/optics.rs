@@ -508,8 +508,8 @@ pub(super) fn draw_cached(
             let mut dpi_x = 96.0f32;
             let mut dpi_y = 96.0f32;
             dc.GetDpi(&mut dpi_x, &mut dpi_y);
-            let scale_x = (dpi_x / 96.0).max(1.0);
-            let scale_y = (dpi_y / 96.0).max(1.0);
+            let scale_x = dpi_x / 96.0;
+            let scale_y = dpi_y / 96.0;
             let bmp_props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,

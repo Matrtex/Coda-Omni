@@ -166,6 +166,7 @@ pub enum Cmd {
     Quality(usize),
     Comments(bool),
     Preferences(u8),
+    UiScale(u16),
     AnimationFps(crate::gpu::AnimationFps),
     CloudPlaylistReadOnly,
     ExportLogs,

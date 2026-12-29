@@ -16,7 +16,7 @@ struct Grid {
 impl Grid {
     fn new(width: f32, top: f32, compact: bool) -> Self {
         let width = width + 28.;
-        let cols = (((width + 14.) / 440.).floor() as usize).clamp(2, 3);
+        let cols = (((width + 14.) / 440.).floor() as usize).clamp(2, 10);
         Self {
             cols,
             stride: width / cols as f32,
@@ -270,4 +270,14 @@ fn playlist_grid_matches_reference_at_normal_and_wide_widths() {
     let wide = Grid::new(1500., 220., false);
     assert_eq!(wide.cols, 3);
     assert_eq!(wide.slot(3).top, 280.);
+}
+
+#[test]
+fn track_slots_use_extra_columns_without_overflow_on_4k() {
+    for (width, cols) in [(920., 2), (1280., 2), (1920., 3), (2560., 5), (3840., 8), (5120., 10)] {
+        let grid = Grid::new(width - X - 36., 120., false);
+        assert_eq!(grid.cols, cols);
+        assert!(grid.slot(cols - 1).right < width);
+        assert!(grid.slot(0).right < grid.slot(1).left);
+    }
 }

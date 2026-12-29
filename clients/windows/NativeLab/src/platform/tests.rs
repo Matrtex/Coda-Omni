@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn dialog_text_stays_centered_inside_the_pill_at_mixed_dpi() {
-    for dpi in [96, 120, 144, 168, 192] {
+    for dpi in [72, 82, 86, 96, 106, 120, 144, 168, 192] {
         let scale = dpi as f32 / 96.;
         for inset in [0, (10. * scale).round() as i32] {
             let client = RECT {
@@ -100,14 +100,14 @@ fn playlist_edit_survives_theme_changes_and_submits_only_on_enter() -> Result<()
 
 #[test]
 fn search_field_stays_inside_capsule_across_mixed_dpi() {
-    for dpi in [96, 120, 144, 168, 192] {
+    for dpi in [72, 82, 86, 96, 106, 120, 144, 168, 192] {
         for inset in [0, (10. * dpi as f32 / 96.).round() as i32] {
             let scale = dpi as f32 / 96.;
             let width = (1280. * scale) as i32 + inset * 2;
             let [x, y, w, h] = search_geometry(width, dpi, inset);
-            let r = crate::wall::hub::search_input_rect(1280.);
+            let r = crate::wall::hub::search_input_rect((width - inset * 2) as f32 / scale);
             assert!(((x - inset) as f32 - r.left * scale).abs() <= 0.51);
-            assert!(((x + w - inset) as f32 - r.right * scale).abs() <= 1.01);
+            assert!(((x + w - inset) as f32 - r.right * scale).abs() <= 0.51);
             assert!(
                 (y - inset) as f32 >= r.top * scale && ((y + h - inset) as f32) <= r.bottom * scale
             );

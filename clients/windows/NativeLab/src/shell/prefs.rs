@@ -110,11 +110,18 @@ pub struct Prefs {
     pub show_lyrics: bool,
     pub favorites_sort: crate::media::FavoriteSort,
     pub eco_glass: bool,
+    #[serde(deserialize_with = "read_ui_scale")]
+    pub ui_scale: u16,
     pub animation_fps: crate::gpu::AnimationFps,
     pub play_mode: Option<crate::media::PlayMode>,
     pub search_history: Vec<String>,
     pub audio_cache_enabled: bool,
     pub audio_cache_max_mb: u32,
+}
+
+fn read_ui_scale<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_u64().and_then(|n| u16::try_from(n).ok()).map_or(0, crate::ui_scale::normalize))
 }
 
 impl Default for Prefs {
@@ -140,6 +147,7 @@ impl Default for Prefs {
             primary_source: String::new(),
             source_order: Vec::new(),
             favorites_sort: Default::default(),
+            ui_scale: 0,
             animation_fps: Default::default(),
             play_mode: None,
             search_history: Vec::new(),
@@ -158,6 +166,14 @@ impl Model {
 
     pub(super) fn handle_settings_extra_cmd(&mut self, c: Cmd) -> bool {
         match c {
+            Cmd::UiScale(pct) => {
+                let pct = crate::ui_scale::normalize(pct);
+                if self.shell.prefs.ui_scale != pct {
+                    self.shell.prefs.ui_scale = pct;
+                    self.save();
+                }
+                true
+            }
             Cmd::ExportLogs => {
                 self.shell.notice("正在后台导出脱敏诊断日志…");
                 self.online.export_diagnostics();

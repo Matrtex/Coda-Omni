@@ -2,6 +2,7 @@
 use super::*;
 #[cfg(test)]
 use super::settings_extra::desktop_style_desc;
+mod appearance;
 mod themes;
 use crate::proxy::{pill_width, right_pills};
 
@@ -178,7 +179,7 @@ impl Scene {
 
         self.draw_section_title(m, top, "常规与播放")?;
         let card_top = top + SECTION_HEAD_H;
-        let card_h = stacked_card_height(5);
+        let card_h = stacked_card_height(4);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + SECTION_GAP);
         }
@@ -186,32 +187,14 @@ impl Scene {
 
         self.settings_pills_row(
             m,
-            (ix, ir, stacked_row_y(card_top, 0), 38.),
-            "外观主题",
-            "也可以点击窗口右上角的太阳或月亮图标切换外观",
-            (30., 28.),
-            [(
-                if m.light {
-                    "切换到深色"
-                } else {
-                    "切换到浅色"
-                },
-                Cmd::Theme,
-                false,
-            )],
-        )?;
-
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 0));
-        self.settings_pills_row(
-            m,
-            (ix, ir, stacked_row_y(card_top, 1), ROW_H),
+            (ix, ir, stacked_row_y(card_top, 0), ROW_H),
             "优先播放音质",
             "各平台默认播放最高可用音质，所选档位不可用时自动降级",
             (30., 28.),
             [("按平台设置", Cmd::Go(Page::Sources), false)],
         )?;
 
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 1));
+        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 0));
         let (tray, exit) = (m.shell.prefs.tray, m.shell.prefs.exit);
         let close_mode = if tray {
             1
@@ -222,7 +205,7 @@ impl Scene {
         };
         self.settings_pills_row(
             m,
-            (ix, ir, stacked_row_y(card_top, 2), ROW_H),
+            (ix, ir, stacked_row_y(card_top, 1), ROW_H),
             "关闭主窗口时",
             close_behavior_desc(tray, exit),
             (28., 26.),
@@ -233,7 +216,7 @@ impl Scene {
             ],
         )?;
 
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 2));
+        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 1));
         let desktop = m.shell.prefs.desktop;
         let lyrics_desc = if desktop {
             "歌词窗口已开启，可从托盘菜单锁定或解锁"
@@ -242,7 +225,7 @@ impl Scene {
         };
         self.settings_pills_row(
             m,
-            (ix, ir, stacked_row_y(card_top, 3), ROW_H),
+            (ix, ir, stacked_row_y(card_top, 2), ROW_H),
             "桌面悬浮歌词",
             lyrics_desc,
             (30., 28.),
@@ -257,7 +240,7 @@ impl Scene {
             )],
         )?;
 
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 3));
+        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 2));
         self.settings_desktop_style(m, card_top, ix, ir)?;
 
         Ok(card_top + card_h + SECTION_GAP)
@@ -561,6 +544,7 @@ impl Scene {
     }
 
     pub(super) fn settings(&mut self, m: &mut Model, mut t: f32) -> Result<f32> {
+        t = self.settings_appearance(m, t)?;
         t = self.settings_general(m, t)?;
         t = self.settings_lyric_themes(m, t)?;
         t = self.settings_audio_cache(m, t)?;

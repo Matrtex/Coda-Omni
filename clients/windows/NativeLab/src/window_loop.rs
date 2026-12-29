@@ -13,7 +13,7 @@ use windows::{
         Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM},
         Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
         UI::{
-            HiDpi::{GetDpiForSystem, GetDpiForWindow},
+            HiDpi::GetDpiForSystem,
             Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT},
             Shell::{DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::*,
@@ -532,7 +532,7 @@ pub fn handle_wm_size(hwnd: HWND) {
                 let now = (
                     client.right as u32,
                     client.bottom as u32,
-                    GetDpiForWindow(hwnd).max(96),
+                    crate::ui_scale::current(),
                     IsZoomed(hwnd).as_bool(),
                 );
                 if *ctx.size != now {

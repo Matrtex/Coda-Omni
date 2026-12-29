@@ -8,6 +8,7 @@ mod profile_bench;
 mod sidebar;
 mod startup_bench;
 mod titlebar;
+mod ui_scale;
 use crate::glass::Variant;
 use windows::{
     core::w,

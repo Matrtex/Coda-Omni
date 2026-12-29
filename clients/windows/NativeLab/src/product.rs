@@ -50,6 +50,7 @@ impl Paths {
 
 /// 钳制数值型偏好字段，避免手改或异常配置导致越界偏移或非有限数。
 fn sanitize_prefs(mut prefs: Prefs) -> Prefs {
+    prefs.ui_scale = crate::ui_scale::normalize(prefs.ui_scale);
     prefs.offset = prefs.offset.clamp(-120, 120);
     if !prefs.seconds.is_finite() || prefs.seconds < 0.0 {
         prefs.seconds = 0.0;
@@ -100,6 +101,7 @@ fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
     take(&map, "compact", &mut prefs.compact);
     take(&map, "show_lyrics", &mut prefs.show_lyrics);
     take(&map, "favorites_sort", &mut prefs.favorites_sort);
+    take(&map, "ui_scale", &mut prefs.ui_scale);
     take(&map, "eco_glass", &mut prefs.eco_glass);
     take(&map, "audio_cache_enabled", &mut prefs.audio_cache_enabled);
     take(&map, "audio_cache_max_mb", &mut prefs.audio_cache_max_mb);
@@ -200,6 +202,7 @@ mod tests {
         let raw = br#"{
             "dark": false,
             "offset": 9999,
+            "ui_scale": 175,
             "seconds": -42.5,
             "source": "itunes",
             "favorites_sort": "futureSortMode",
@@ -209,6 +212,7 @@ mod tests {
         let prefs = parse_preferences_tolerant(raw);
         assert!(!prefs.dark);
         assert_eq!(prefs.offset, 120);
+        assert_eq!(prefs.ui_scale, 175);
         assert_eq!(prefs.seconds, 0.0);
         assert_eq!(prefs.source, "itunes");
         assert_eq!(prefs.favorites_sort, crate::media::FavoriteSort::AddedDesc);

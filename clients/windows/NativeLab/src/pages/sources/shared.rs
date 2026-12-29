@@ -110,7 +110,8 @@ pub(super) fn wpf_responsive_columns(
         return lo;
     }
     let cols = ((available_width + 14.) / target_item_width).floor() as usize;
-    cols.clamp(lo, hi)
+    let wide = (available_width / (target_item_width * 1.3)).ceil() as usize;
+    cols.clamp(lo, hi.max(wide))
 }
 
 /// 解析平台展示名称，严格遵循插件运行时清单。

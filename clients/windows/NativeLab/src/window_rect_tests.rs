@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn snap_hit_follows_actual_pill_and_leaves_grabber_draggable() {
-    for dpi in [96, 120, 144, 168, 192] {
+    for dpi in [72, 82, 86, 96, 106, 120, 144, 168, 192] {
         for maximized in [false, true] {
             let layout = FrameLayout::new(1800, 1200, dpi, true, maximized);
             let w = layout.content_w_dip;
@@ -345,4 +345,13 @@ fn sidebar_logo_acts_as_caption_drag_while_update_badge_stays_clickable() {
         control_hit(layout, (180. + ins, 28. + ins), false, state),
         HTCLIENT
     );
+}
+
+#[test]
+fn oversized_dpi_suggestion_stays_in_target_work_area() {
+    let work = RECT { left: -1366, top: -160, right: 0, bottom: 568 };
+    let large = RECT { left: -1440, top: -200, right: 480, bottom: 880 };
+    assert_eq!(fit_to_work(large, work), work);
+    let small = RECT { left: -900, top: 0, right: 100, bottom: 660 };
+    assert_eq!(fit_to_work(small, work), RECT { left: -1000, top: -92, right: 0, bottom: 568 });
 }

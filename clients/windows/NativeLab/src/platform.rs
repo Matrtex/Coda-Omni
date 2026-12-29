@@ -44,7 +44,7 @@ pub unsafe fn edit_brush(w: WPARAM) -> LRESULT {
 }
 unsafe fn margin(hwnd: HWND) -> i32 {
     if CUSTOM.get() && !IsZoomed(hwnd).as_bool() {
-        (crate::window_rect::SHADOW_MARGIN * GetDpiForWindow(hwnd).max(96) as f32 / 96.).round()
+        (crate::window_rect::SHADOW_MARGIN * crate::ui_scale::current() as f32 / 96.).round()
             as i32
     } else {
         0
@@ -146,7 +146,7 @@ impl Host {
         self.field = None;
         let mut r = RECT::default();
         GetClientRect(self.hwnd, &mut r)?;
-        let scale = GetDpiForWindow(self.hwnd).max(96) as i32;
+        let scale = crate::ui_scale::current() as i32;
         FIELD_LIGHT.set(m.light);
         let [x, y, width, h] = field_geometry(kind, r, scale, margin(self.hwnd));
         let proxy;
@@ -212,7 +212,7 @@ impl Host {
         };
         let hwnd = self.hwnd;
         let point = || {
-            let scale = 96. / GetDpiForWindow(hwnd).max(96) as f32;
+            let scale = 96. / crate::ui_scale::current() as f32;
             let inset = margin(hwnd) as f32;
             (
                 (msg.lParam.0 as i16 as f32 - inset) * scale,
@@ -239,7 +239,7 @@ impl Host {
                     }
                     let mut rc = RECT::default();
                     let out = GetClientRect(self.hwnd, &mut rc).is_ok() && {
-                        let s = 96. / GetDpiForWindow(self.hwnd).max(96) as f32;
+                        let s = 96. / crate::ui_scale::current() as f32;
                         let ins = margin(self.hwnd) as f32 * s;
                         x < 0. || y < 0. || x >= rc.right as f32 * s - ins * 2. || y >= rc.bottom as f32 * s - ins * 2.
                     };
@@ -296,7 +296,7 @@ impl Host {
             // 原生文字区之外的圆角和留白也属于输入框，点击只恢复焦点。
             let mut client = RECT::default();
             if GetClientRect(hwnd, &mut client).is_ok() {
-                let dip = 96. / GetDpiForWindow(hwnd).max(96) as f32;
+                let dip = 96. / crate::ui_scale::current() as f32;
                 let inset = 2 * margin(hwnd);
                 let size = |px| (px - inset) as f32 * dip;
                 let pill = crate::panel::input_pill(size(client.right), size(client.bottom));

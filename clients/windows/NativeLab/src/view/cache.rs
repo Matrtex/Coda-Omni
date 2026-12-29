@@ -155,6 +155,7 @@ pub(crate) fn hash_common_backdrop(
         prefs.show_lyrics,
         prefs.eco_glass,
         prefs.animation_fps,
+        prefs.ui_scale,
     )
         .hash(h);
     (

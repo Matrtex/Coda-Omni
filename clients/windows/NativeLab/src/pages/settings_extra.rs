@@ -27,7 +27,7 @@ impl Scene {
         let style = m.shell.prefs.desktop_style;
         self.settings_pills_row(
             m,
-            (ix, ir, stacked_row_y(card_top, 4), ROW_H),
+            (ix, ir, stacked_row_y(card_top, 3), ROW_H),
             "桌面歌词样式",
             desktop_style_desc(style),
             (28., 24.),

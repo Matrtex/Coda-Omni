@@ -36,6 +36,7 @@ mod sidebar;
 mod signin;
 mod slider;
 mod stage;
+mod ui_scale;
 mod view;
 mod wall;
 mod watchdog;
@@ -172,8 +173,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_GETMINMAXINFO => window_rect::limits(hwnd, &mut *(lp.0 as *mut MINMAXINFO)),
         WM_DPICHANGED => {
             window_loop::mark_display_refresh_dirty();
-            let r = &*(lp.0 as *const RECT);
+            let r = window_rect::fit_to_monitor(*(lp.0 as *const RECT));
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => {
@@ -238,6 +240,7 @@ fn interactive(
     let mut pacer = gpu::FramePacer::new();
     let mut zero_paced = Instant::now() - Duration::from_millis(16);
     let mut size = (0u32, 0u32, 96u32, false);
+    let mut applied_scale = 0;
     let mut display_hz = 0u32;
     let mut applied_fps: Option<gpu::AnimationFps> = None;
     let mut dwm_light: Option<bool> = None;
@@ -252,6 +255,7 @@ fn interactive(
         let mut async_woke = false;
         let mut client = RECT::default();
         let fg;
+        let system_dpi;
         unsafe {
             let iconic = IsIconic(hwnd).as_bool();
             let hidden = iconic || (visible && !IsWindowVisible(hwnd).as_bool());
@@ -307,7 +311,7 @@ fn interactive(
                     continue;
                 }
                 if msg.hwnd == hwnd {
-                    let input_dpi = GetDpiForWindow(hwnd).max(96);
+                    let input_dpi = ui_scale::current();
                     let input_inset = if framed && !IsZoomed(hwnd).as_bool() {
                         (window_rect::SHADOW_MARGIN * input_dpi as f32 / 96.).round() * 96.
                             / input_dpi as f32
@@ -354,15 +358,30 @@ fn interactive(
                 m.online.check_app_update_if_due(shown);
                 watchdog::set_phase(watchdog::Phase::HostSync);
                 host.sync(&mut m);
-                dirty |= host.sync_field(&mut m);
-                watchdog::set_phase(watchdog::Phase::DesktopSync);
-                desktop::theme::sync_album(&mut m, scene.as_ref().map(|s| &s.p.albums), hidden);
-                dirty |= desktop.sync(&mut m);
                 if !IsWindow(Some(hwnd)).as_bool() {
                     m.save();
                     async_save::flush_bounded(Duration::from_millis(500));
                     return Ok(());
                 }
+            }
+            system_dpi = GetDpiForWindow(hwnd).max(96);
+            let selected = m.shell.prefs.ui_scale;
+            if !IsIconic(hwnd).as_bool() && selected != applied_scale {
+                applied_scale = selected;
+                if selected != 0 && framed && !IsZoomed(hwnd).as_bool() {
+                    window_rect::make_room(hwnd, ui_scale::requested(system_dpi, selected));
+                }
+            }
+            GetClientRect(hwnd, &mut client)?;
+            ui_scale::sync(
+                client.right as u32, client.bottom as u32, system_dpi, selected,
+                framed && !IsZoomed(hwnd).as_bool(),
+            );
+            if visible {
+                dirty |= host.sync_field(&mut m);
+                watchdog::set_phase(watchdog::Phase::DesktopSync);
+                desktop::theme::sync_album(&mut m, scene.as_ref().map(|s| &s.p.albums), hidden);
+                dirty |= desktop.sync(&mut m);
             }
             redraw = false;
             if IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool()) {
@@ -382,7 +401,6 @@ fn interactive(
             if hidden_since.take().is_some() {
                 dirty = true;
             }
-            GetClientRect(hwnd, &mut client)?;
         }
         if dwm_light != Some(m.light) {
             unsafe {
@@ -393,7 +411,7 @@ fn interactive(
         let now = (
             client.right as u32,
             client.bottom as u32,
-            unsafe { GetDpiForWindow(hwnd) }.max(96),
+            ui_scale::current(),
             unsafe { IsZoomed(hwnd).as_bool() },
         );
         if now.0 == 0 || now.1 == 0 {
@@ -404,9 +422,18 @@ fn interactive(
         if size != now || scene.is_none() {
             m.wave = None;
             m.up(0., 0., true);
+            let layout = window_rect::FrameLayout::new(now.0, now.1, now.2, framed, now.3);
+            if visible && size.2 != now.2 {
+                let mut pt = POINT::default();
+                unsafe {
+                    if GetCursorPos(&mut pt).is_ok() && ScreenToClient(hwnd, &mut pt).as_bool() {
+                        let dip = |v| (v as f32 - layout.inset_px as f32) * 96. / now.2 as f32;
+                        m.cursor = (dip(pt.x), dip(pt.y));
+                    }
+                }
+            }
             size = now;
             m.shell.maximized = now.3;
-            let layout = window_rect::FrameLayout::new(size.0, size.1, size.2, framed, size.3);
             watchdog::set_phase(watchdog::Phase::SceneResize);
             let resized = if let Some(s) = scene.as_mut() { s.resize(layout) } else { Err(Error::empty()) };
             if resized.is_err() {
@@ -442,7 +469,7 @@ fn interactive(
         if applied_fps != Some(wanted_fps) {
             s.gpu.set_sync_interval(pacer.set_pacing(display_hz, wanted_fps));
             applied_fps = Some(wanted_fps);
-            diag_log::update_env(size.2, display_hz, s.gpu.adapter());
+            diag_log::update_env(system_dpi, display_hz, s.gpu.adapter());
         }
         if fg && m.high_refresh_animated() {
             pacer.promote_high_refresh();
