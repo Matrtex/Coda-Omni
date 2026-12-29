@@ -48,6 +48,10 @@ impl PluginSlot {
         running.actor.take()
     }
 
+    pub(super) async fn current_actor(&self) -> Option<Arc<PluginActorHandle>> {
+        self.running.lock().await.actor.clone()
+    }
+
     fn current(&self, manager: &PluginManager) -> bool {
         manager
             .slot(&self.entry.id)

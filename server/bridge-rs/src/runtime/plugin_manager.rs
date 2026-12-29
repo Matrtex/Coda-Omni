@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use url::Url;
@@ -56,6 +56,8 @@ pub struct PluginManager {
     lifecycle_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     allow_loopback_catalog: AtomicBool,
+    shutdown_timeout_ms: AtomicU64,
+    before_swap_hook: RwLock<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
 }
 
 fn sort_summaries(list: &mut [ActiveSourceSummary]) {
@@ -85,6 +87,8 @@ impl PluginManager {
             lifecycle_locks: Mutex::new(HashMap::new()),
             logs: Arc::new(Mutex::new(Vec::new())),
             allow_loopback_catalog: AtomicBool::new(false),
+            shutdown_timeout_ms: AtomicU64::new(4_000),
+            before_swap_hook: RwLock::new(None),
         })
     }
 
@@ -417,6 +421,8 @@ impl PluginManager {
         let parsed = parse_and_validate_manifest(raw_manifest)?;
         let dir_sha = crate::runtime::native_addon::compute_disk_package_sha256(&resolved)?;
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
+        let lock = self.plugin_lifecycle_lock(&parsed.id);
+        let _guard = lock.lock().await;
         let approval = self.keep_native_approval(&parsed.id, &dir_sha, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
@@ -444,7 +450,8 @@ impl PluginManager {
         let entry = entry_opt.ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
         self.save_registry();
         if mode == PluginEnableMode::Disabled {
-            let _drain = self.stop_and_wait_plugin_runtime(plugin_id, true).await;
+            let _ = self.stop_and_wait_plugin_runtime(plugin_id, true).await;
+            self.media_blobs.purge_plugin(plugin_id);
             if let Ok(mut recs) = self.records.write() {
                 if let Some(rec) = recs.get_mut(plugin_id) {
                     rec.mode = PluginEnableMode::Disabled;
@@ -469,15 +476,12 @@ impl PluginManager {
         self.set_native_addon_approved(&plugin_id, approved)
     }
 
-    pub async fn uninstall_plugin_async(&self, plugin_id: &str) {
+    /// 唯一公开卸载入口：按 plugin_id 生命周期互斥锁串行化停机、Blob 清理与磁盘移除。
+    pub async fn uninstall_plugin(&self, plugin_id: &str) {
         let lock = self.plugin_lifecycle_lock(plugin_id);
         let _guard = lock.lock().await;
-        let _drain = self.stop_and_wait_plugin_runtime(plugin_id, true).await;
-        self.uninstall_plugin_unlocked(plugin_id);
-    }
-
-    pub fn uninstall_plugin(&self, plugin_id: &str) {
-        self.unload_plugin(plugin_id);
+        let _ = self.stop_and_wait_plugin_runtime(plugin_id, true).await;
+        self.media_blobs.purge_plugin(plugin_id);
         self.uninstall_plugin_unlocked(plugin_id);
     }
 
@@ -542,10 +546,6 @@ impl PluginManager {
         }
         let data: Value = res.json().await.map_err(|e| format!("解析插件源 JSON 失败: {e}"))?;
         crate::http::discovery::validate_catalog_feed(raw_url, data, |u| self.is_allowed_catalog_url(u))
-    }
-
-    fn unload_plugin(&self, plugin_id: &str) {
-        self.unload_plugin_with_blobs(plugin_id, true);
     }
 
     pub(super) fn unload_plugin_with_blobs(&self, plugin_id: &str, purge_blobs: bool) {

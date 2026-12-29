@@ -79,7 +79,7 @@ export async function tryHandlePluginRoutes(
 
   const pluginMatch = /^\/api\/plugins\/([^/]+)$/.exec(pathname);
   if (method === 'DELETE' && pluginMatch) {
-    pluginManager.uninstallPlugin(decodeURIComponent(pluginMatch[1]!));
+    await pluginManager.uninstallPlugin(decodeURIComponent(pluginMatch[1]!));
     sendJson(res, 200, { ok: true });
     return true;
   }

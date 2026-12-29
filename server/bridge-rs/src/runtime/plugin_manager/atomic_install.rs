@@ -14,6 +14,10 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
 pub(crate) const UNINSTALLED_DURING_UPDATE_ERR: &str = "插件已在更新途中被卸载，已中止覆盖";
 
 fn versions_strictly_equal(expected: &str, actual: &str) -> bool {
@@ -24,31 +28,51 @@ fn versions_strictly_equal(expected: &str, actual: &str) -> bool {
 }
 
 impl PluginManager {
-    /// 停止并等待指定插件的活跃 JS Actor 与原生扩展子进程/DLL 句柄全部释放。
+    #[doc(hidden)]
+    pub fn set_shutdown_timeout_for_test(&self, timeout: Duration) {
+        self.shutdown_timeout_ms
+            .store(timeout.as_millis().max(1) as u64, Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn set_before_swap_hook_for_test(&self, hook: Option<Arc<dyn Fn(&str) + Send + Sync>>) {
+        if let Ok(mut guard) = self.before_swap_hook.write() {
+            *guard = hook;
+        }
+    }
+
+    #[doc(hidden)]
+    pub async fn active_actor_handle_for_test(
+        &self,
+        plugin_id: &str,
+    ) -> Option<Arc<crate::runtime::js_runtime::PluginActorHandle>> {
+        let slot = self.actors.read().ok()?.get(plugin_id).cloned()?;
+        slot.current_actor().await
+    }
+
+    /// 停止并等待指定插件的活跃 JS Actor 与原生扩展子进程/DLL 句柄全部释放；任一超时均 fail-closed 返回 Err。
     pub(super) async fn stop_and_wait_plugin_runtime(
         &self,
         plugin_id: &str,
         purge_blobs: bool,
-    ) -> crate::runtime::native_addon_pool::PluginDrainGuard {
+    ) -> Result<crate::runtime::native_addon_pool::PluginDrainGuard, String> {
+        let total = Duration::from_millis(self.shutdown_timeout_ms.load(Ordering::Acquire).max(1));
+        let grace = Duration::from_millis((total.as_millis() as u64 / 4).clamp(20, 450));
         let slot = self.actors.write().ok().and_then(|mut m| m.remove(plugin_id));
         if let Ok(mut sources) = self.sources.write() {
             sources.retain(|_, s| s.plugin_id != plugin_id);
         }
         if let Some(slot) = slot {
             if let Some(actor) = slot.take_actor().await {
-                actor.shutdown_and_wait(std::time::Duration::from_secs(4)).await;
+                actor.shutdown_and_wait(total).await?;
             }
         }
-        let drain_guard = crate::runtime::native_addon_pool::drain_plugin_workers(
-            plugin_id,
-            std::time::Duration::from_millis(450),
-            std::time::Duration::from_secs(4),
-        )
-        .await;
+        let drain_guard =
+            crate::runtime::native_addon_pool::drain_plugin_workers(plugin_id, grace, total).await?;
         if purge_blobs {
             self.media_blobs.purge_plugin(plugin_id);
         }
-        drain_guard
+        Ok(drain_guard)
     }
 
     /// 原子校验并安装/升级插件压缩包；任何校验或激活失败均 fail-closed 并回滚旧可用版本，切换前同步停机释放运行时句柄。
@@ -178,21 +202,15 @@ impl PluginManager {
 
         let is_upgrade = previous_entry.is_some();
 
-        // 仅在临界区内最新记录仍为 native_addon_approved == true 且强校验包/二进制 SHA-256 时才顺延新三元组授权。
+        // 仅在临界区内最新记录仍为 native_addon_approved == true 且强校验包/二进制 SHA-256 时才顺延新三元组授权（待目录替换确认后再落内存）。
         let approval = if rebuild_native_approval
             && verified_pkg_sha
             && previous_entry.as_ref().is_some_and(|p| p.native_addon_approved)
         {
-            binary_sha.as_deref().map(|bin_sha| {
-                let rec = NativeAddonApproval {
-                    plugin_id: parsed.id.clone(),
-                    package_sha256: pkg_sha.clone(),
-                    native_binary_sha256: bin_sha.to_string(),
-                };
-                if let Ok(mut map) = self.native_addon_approvals.write() {
-                    map.insert(parsed.id.clone(), rec.clone());
-                }
-                rec
+            binary_sha.as_deref().map(|bin_sha| NativeAddonApproval {
+                plugin_id: parsed.id.clone(),
+                package_sha256: pkg_sha.clone(),
+                native_binary_sha256: bin_sha.to_string(),
             })
         } else {
             self.keep_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref())
@@ -208,11 +226,24 @@ impl PluginManager {
             PluginEnableMode::Enabled
         };
 
-        // 目录切换前显式停机并等待该插件活跃 JS Actor 与原生扩展隔离 worker/DLL 句柄全部释放。
-        let drain_guard = self.stop_and_wait_plugin_runtime(&parsed.id, false).await;
+        // 目录切换前显式停机并确认活跃 JS Actor 与原生扩展隔离 worker/DLL 句柄全部释放；超时或失败则中止替换并保留旧目录。
+        let drain_guard = match self.stop_and_wait_plugin_runtime(&parsed.id, false).await {
+            Ok(guard) => guard,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&staging_dir);
+                if let Some(ref prev) = previous_entry {
+                    let _ = self.load_record_with_options(prev, true, false).await;
+                }
+                return Err(format!("插件停机确认失败，已中止目录替换并保留旧版插件: {e}"));
+            }
+        };
+        if let Some(hook) = self.before_swap_hook.read().ok().and_then(|h| h.clone()) {
+            hook(&parsed.id);
+        }
         let had_backup = match swap_staging_dir_with_backup(&staging_dir, &target_dir, &backup_dir) {
             Ok(b) => b,
             Err(e) => {
+                let _ = fs::remove_dir_all(&staging_dir);
                 drop(drain_guard);
                 if let Some(ref prev) = previous_entry {
                     let _ = self.load_record_with_options(prev, true, false).await;
@@ -221,6 +252,13 @@ impl PluginManager {
             }
         };
 
+        if let Ok(mut map) = self.native_addon_approvals.write() {
+            if let Some(ref rec) = approval {
+                map.insert(parsed.id.clone(), rec.clone());
+            } else {
+                map.remove(&parsed.id);
+            }
+        }
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(),
             format: parsed.format,
@@ -253,7 +291,7 @@ impl PluginManager {
         if let Some(reason) = activation_err {
             if had_backup {
                 if let Some(prev) = previous_entry {
-                    let rb_drain = self.stop_and_wait_plugin_runtime(&parsed.id, false).await;
+                    let rb_drain = self.stop_and_wait_plugin_runtime(&parsed.id, false).await.ok();
                     rollback_backup_dir(&target_dir, &backup_dir);
                     self.replace_meta_entry(&prev);
                     if let Ok(mut map) = self.native_addon_approvals.write() {

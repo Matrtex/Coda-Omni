@@ -343,7 +343,7 @@ test('Node Bridge 强制更新支持 SHA-256 fail-closed 保留旧版、重试�
     assert.equal(bridge.pluginManager.listPlugins()[0]?.manifest.version, '1.2.0');
 
     // 4. 卸载后再次以 requireInstalled 提交强制更新绝不可复活插件
-    bridge.pluginManager.uninstallPlugin('force-node');
+    await bridge.pluginManager.uninstallPlugin('force-node');
     await assert.rejects(
       () =>
         bridge.pluginManager.installFromZip(v2, sha2, {

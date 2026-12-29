@@ -352,8 +352,8 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
   };
 }
 
-/** 在独立 VM 沙盒中加载并激活插件，返回可选的清理函数 */
-export async function activatePluginInSandbox(opts: ActivatePluginOptions): Promise<(() => void) | undefined> {
+/** 在独立 VM 沙盒中加载并激活插件，返回可选的同步/异步清理函数 */
+export async function activatePluginInSandbox(opts: ActivatePluginOptions): Promise<(() => unknown) | undefined> {
   const { manifest, directory, onLog } = opts;
   const mainPath = path.resolve(directory, manifest.main);
   if (!fs.existsSync(mainPath)) {
@@ -412,5 +412,5 @@ export async function activatePluginInSandbox(opts: ActivatePluginOptions): Prom
     if (timer) clearTimeout(timer);
   });
 
-  return typeof cleanup === 'function' ? (cleanup as () => void) : undefined;
+  return typeof cleanup === 'function' ? (cleanup as () => unknown) : undefined;
 }

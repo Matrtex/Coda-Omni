@@ -116,6 +116,38 @@ class PluginForceUpdateSecurityTest {
             }.exceptionOrNull()
             assertTrue("超过 512 条目必须拦截", countErr?.message?.contains("512") == true)
 
+            // 1b. 目录与文件混合边界：总条目 = 512 允许，513 拒绝（含目录项立即计数，防空目录炸弹绕过）
+            fun buildMixedZip(id: String, dirCount: Int, extraFileCount: Int): Pair<ByteArray, String> {
+                val out = ByteArrayOutputStream()
+                ZipOutputStream(out).use { zos ->
+                    zos.putNextEntry(ZipEntry("plugin.json"))
+                    zos.write("""{"coda":1,"id":"$id","name":"边界测试","version":"1.0.0","main":"main.js","sources":[{"id":"$id","name":"边界测试"}]}""".toByteArray())
+                    zos.closeEntry()
+                    zos.putNextEntry(ZipEntry("main.js"))
+                    zos.write("module.exports={};".toByteArray())
+                    zos.closeEntry()
+                    for (i in 1..dirCount) {
+                        zos.putNextEntry(ZipEntry("d_$i/"))
+                        zos.closeEntry()
+                    }
+                    for (i in 1..extraFileCount) {
+                        zos.putNextEntry(ZipEntry("f/item_$i.txt"))
+                        zos.write("x".toByteArray())
+                        zos.closeEntry()
+                    }
+                }
+                val bytes = out.toByteArray()
+                return bytes to DirectHttp.sha256Hex(bytes)
+            }
+            val (exact512Zip, exact512Sha) = buildMixedZip("mixed-512", dirCount = 255, extraFileCount = 255)
+            val ok512 = PluginZipInstaller.installFromZipBytes(storage, exact512Zip, expectedSha256 = exact512Sha, requireSha256 = true)
+            assertEquals("mixed-512", ok512.id)
+            val (over513Zip, over513Sha) = buildMixedZip("mixed-513", dirCount = 256, extraFileCount = 255)
+            val dirsErr = runCatching {
+                PluginZipInstaller.installFromZipBytes(storage, over513Zip, expectedSha256 = over513Sha, requireSha256 = true)
+            }.exceptionOrNull()
+            assertTrue("目录与文件合计 513 项必须拦截", dirsErr?.message?.contains("512") == true)
+
             // 2. 单文件解压超 16 MiB（17 MiB 零字节 Deflate 压缩体极小）
             val single17M = ByteArray(17 * 1024 * 1024)
             val (bigSingleZip, bigSingleSha) = pluginZip("bomb-single", "1.0.0", listOf("assets/big.bin" to single17M))

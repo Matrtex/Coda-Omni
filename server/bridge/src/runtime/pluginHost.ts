@@ -14,38 +14,14 @@ import type {
 import { fetchWithSafeRedirects, isLoopbackUrl, isSafeExternalUrl } from '../http/requestUtils.js';
 import { extractZipBuffer } from '../installer/zip.js';
 import { isNewerSemver } from '../installer/pluginVersion.js';
+import {
+  deriveFallbackDownloadUrls,
+  isValidSha256Hex,
+  parsePluginRepoFeed,
+} from '../installer/pluginCatalog.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
 
-const JSDELIVR_MIRROR_HOSTS = ['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net'] as const;
-
-export function isValidSha256Hex(raw?: string): boolean {
-  return typeof raw === 'string' && /^[0-9a-f]{64}$/i.test(raw.trim());
-}
-
-/** 推导受信任多节点镜像备用地址，严禁对含查询参数、凭据或片段的地址派生第三方镜像。 */
-export function deriveFallbackDownloadUrls(rawUrl: string): string[] {
-  try {
-    const u = new URL(rawUrl.trim());
-    if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || u.port) return [];
-    const host = u.hostname.replace(/\.+$/, '').toLowerCase();
-    const m = (JSDELIVR_MIRROR_HOSTS as readonly string[]).includes(host)
-      ? /^\/gh\/([^/]+)\/([^/@]+)@([^/]+)\/(.+)$/.exec(u.pathname)
-      : host === 'raw.githubusercontent.com'
-        ? /^\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/.exec(u.pathname)
-        : null;
-    if (!m) return [];
-    const [, owner, repo, ref, pathInRepo] = m as unknown as [string, string, string, string, string];
-    if (!owner || !repo || !ref || !pathInRepo || pathInRepo.split('/').some((s) => !s || s === '..')) return [];
-    const out = JSDELIVR_MIRROR_HOSTS.map((h) => `https://${h}/gh/${owner}/${repo}@${ref}/${pathInRepo}`).filter(
-      (c) => c !== u.toString()
-    );
-    const rawC = `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${pathInRepo}`;
-    if (rawC !== u.toString()) out.push(rawC);
-    return out;
-  } catch {
-    return [];
-  }
-}
+export { deriveFallbackDownloadUrls, isValidSha256Hex };
 
 interface PluginMetadataFile {
   plugins: Array<{
@@ -72,9 +48,36 @@ export class PluginHostManager {
   private meta: PluginMetadataFile = { plugins: [], repos: [] };
   private records = new Map<string, InstalledPluginRecord>();
   private sources = new Map<string, RegisteredSourceRuntime>();
-  private cleanupFns = new Map<string, () => void>();
+  private cleanupFns = new Map<string, () => unknown>();
+  private lifecycleLocks = new Map<string, Promise<void>>();
   private logs: PluginLogEntry[] = [];
   private readonly allowLoopbackCatalog: boolean;
+  private unloadTimeoutMs = 4_000;
+  public onBeforeSwapForTest?: (pluginId: string) => void;
+
+  public setUnloadTimeoutForTest(ms: number): void {
+    this.unloadTimeoutMs = Math.max(10, Math.trunc(ms));
+  }
+
+  /** 按 pluginId 串行化安装提交、启停、卸载与旧实例 cleanup，消除并发 TOCTOU 竞态。 */
+  private async withPluginLock<T>(pluginId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.lifecycleLocks.get(pluginId) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.then(() => next, () => next);
+    this.lifecycleLocks.set(pluginId, tail);
+    await prev.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.lifecycleLocks.get(pluginId) === tail) {
+        this.lifecycleLocks.delete(pluginId);
+      }
+    }
+  }
 
   constructor(dataDir: string, options: { allowLoopbackCatalog?: boolean } = {}) {
     this.allowLoopbackCatalog = Boolean(options.allowLoopbackCatalog);
@@ -154,16 +157,9 @@ export class PluginHostManager {
         const rec = this.records.get(s.pluginId);
         const order = typeof rec?.manifest.order === 'number' ? rec.manifest.order : 100;
         return {
-          id: s.sourceId,
-          pluginId: s.pluginId,
-          name: s.name,
-          shortName: s.shortName,
-          mode: rec?.mode ?? ('disabled' as PluginEnableMode),
-          capabilities: Object.keys(s.capabilities),
-          palette: s.palette,
-          glyph: s.glyph,
-          profile: s.profile,
-          order,
+          id: s.sourceId, pluginId: s.pluginId, name: s.name, shortName: s.shortName,
+          mode: rec?.mode ?? ('disabled' as PluginEnableMode), capabilities: Object.keys(s.capabilities),
+          palette: s.palette, glyph: s.glyph, profile: s.profile, order,
         };
       })
       .filter((s) => s.mode !== 'disabled')
@@ -182,16 +178,8 @@ export class PluginHostManager {
         const name = typeof s.name === 'string' ? s.name : (s.name['zh-Hans'] || s.name.en || s.id);
         const shortName = typeof s.shortName === 'string' ? s.shortName : (s.shortName?.['zh-Hans'] || name);
         out.push({
-          id: s.id,
-          pluginId: rec.id,
-          name,
-          shortName,
-          mode: rec.mode,
-          capabilities: [],
-          palette: s.mark?.palette,
-          glyph: s.mark?.glyph,
-          profile: s.profile,
-          order,
+          id: s.id, pluginId: rec.id, name, shortName, mode: rec.mode,
+          capabilities: [], palette: s.mark?.palette, glyph: s.mark?.glyph, profile: s.profile, order,
         });
       }
     }
@@ -306,48 +294,82 @@ export class PluginHostManager {
         }
       }
     }
-    const prevMeta = this.meta.plugins.find((p) => p.id === manifest.id);
-    if (catalog?.requireInstalled && !prevMeta) throw new Error('插件已在更新途中被卸载，已中止覆盖');
-    const local = this.records.get(manifest.id)?.manifest.version;
-    if (catalog && local) {
-      if (isNewerSemver(local, manifest.version)) throw new Error('插件包版本低于已安装版本，已保留本机插件');
-      if (catalog.requireInstalled && !isNewerSemver(manifest.version, local)) {
-        throw new Error('插件包版本未高于本机已安装版本，已跳过覆盖');
+    return this.withPluginLock(manifest.id, async () => {
+      const prevMeta = this.meta.plugins.find((p) => p.id === manifest.id);
+      if (catalog?.requireInstalled && !prevMeta) throw new Error('插件已在更新途中被卸载，已中止覆盖');
+      const local = this.records.get(manifest.id)?.manifest.version;
+      if (catalog && local) {
+        if (isNewerSemver(local, manifest.version)) throw new Error('插件包版本低于已安装版本，已保留本机插件');
+        if (catalog.requireInstalled && !isNewerSemver(manifest.version, local)) {
+          throw new Error('插件包版本未高于本机已安装版本，已跳过覆盖');
+        }
       }
-    }
 
-    const targetDir = path.join(this.pluginsDir, manifest.id);
-    const stagingDir = path.join(this.pluginsDir, `.staging-${manifest.id}-${crypto.randomUUID()}`);
-    const backupDir = path.join(this.pluginsDir, `.backup-${manifest.id}-${crypto.randomUUID()}`);
-    fs.mkdirSync(stagingDir, { recursive: true });
-    try {
-      for (const entry of entries) {
-        if (prefix && !entry.name.startsWith(prefix)) continue;
-        const rel = prefix ? entry.name.slice(prefix.length) : entry.name;
-        if (!rel) continue;
-        const dest = path.resolve(stagingDir, rel);
-        if (!dest.startsWith(path.resolve(stagingDir))) throw new Error(`非法释放路径: ${rel}`);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, entry.data);
+      const targetDir = path.join(this.pluginsDir, manifest.id);
+      const stagingDir = path.join(this.pluginsDir, `.staging-${manifest.id}-${crypto.randomUUID()}`);
+      const backupDir = path.join(this.pluginsDir, `.backup-${manifest.id}-${crypto.randomUUID()}`);
+      fs.mkdirSync(stagingDir, { recursive: true });
+      let hadBackup = false;
+      try {
+        for (const entry of entries) {
+          if (prefix && !entry.name.startsWith(prefix)) continue;
+          const rel = prefix ? entry.name.slice(prefix.length) : entry.name;
+          if (!rel) continue;
+          const dest = path.resolve(stagingDir, rel);
+          if (!dest.startsWith(path.resolve(stagingDir))) throw new Error(`非法释放路径: ${rel}`);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, entry.data);
+        }
+
+        // 目录替换前必须先完整停止并 await 旧实例 cleanup（带超时 fail-closed）；最后一次 await 后再次复核安装态、版本与启停模式再改名。
+        await this.unloadPlugin(manifest.id, true);
+        const stillInstalled = this.meta.plugins.find((p) => p.id === manifest.id);
+        if (catalog?.requireInstalled && !stillInstalled) {
+          throw new Error('插件已在更新途中被卸载，已中止覆盖');
+        }
+        const latestLocal = this.records.get(manifest.id)?.manifest.version;
+        if (catalog && latestLocal) {
+          if (isNewerSemver(latestLocal, manifest.version)) throw new Error('插件包版本低于已安装版本，已保留本机插件');
+          if (catalog.requireInstalled && !isNewerSemver(manifest.version, latestLocal)) {
+            throw new Error('插件包版本未高于本机已安装版本，已跳过覆盖');
+          }
+        }
+        const modeAfterAwait: PluginEnableMode = catalog?.preserveMode && stillInstalled ? stillInstalled.mode : 'enabled';
+
+        this.onBeforeSwapForTest?.(manifest.id);
+        hadBackup = fs.existsSync(targetDir);
+        if (hadBackup) fs.renameSync(targetDir, backupDir);
+        try {
+          fs.renameSync(stagingDir, targetDir);
+        } catch (e) {
+          if (hadBackup && fs.existsSync(backupDir)) fs.renameSync(backupDir, targetDir);
+          throw e;
+        }
+        const entryMeta = { id: manifest.id, mode: modeAfterAwait, installedAt: Date.now(), sha256, directory: targetDir, isDevFolder: false };
+        this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
+        this.meta.plugins.push(entryMeta);
+        this.saveRegistry();
+      } catch (err) {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+        throw err;
       }
-      const hadBackup = fs.existsSync(targetDir);
-      if (hadBackup) fs.renameSync(targetDir, backupDir);
-      try { fs.renameSync(stagingDir, targetDir); } catch (e) {
-        if (hadBackup && fs.existsSync(backupDir)) fs.renameSync(backupDir, targetDir);
-        throw e;
+
+      const entryMeta = this.meta.plugins.find((p) => p.id === manifest.id)!;
+
+      const rec = await this.loadPluginFromEntry(entryMeta);
+      if (hadBackup && prevMeta && rec.mode !== 'disabled' && !rec.active) {
+        await this.unloadPlugin(manifest.id, false);
+        if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
+        if (fs.existsSync(backupDir)) fs.renameSync(backupDir, targetDir);
+        this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
+        this.meta.plugins.push(prevMeta);
+        this.saveRegistry();
+        await this.loadPluginFromEntry(prevMeta);
+        throw new Error(`新版本激活失败，已回滚旧版插件: ${rec.lastError || '未知错误'}`);
       }
       if (hadBackup) fs.rmSync(backupDir, { recursive: true, force: true });
-    } catch (err) {
-      fs.rmSync(stagingDir, { recursive: true, force: true });
-      throw err;
-    }
-
-    const mode: PluginEnableMode = catalog?.preserveMode && prevMeta ? prevMeta.mode : 'enabled';
-    const entryMeta = { id: manifest.id, mode, installedAt: Date.now(), sha256, directory: targetDir, isDevFolder: false };
-    this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
-    this.meta.plugins.push(entryMeta);
-    this.saveRegistry();
-    return this.loadPluginFromEntry(entryMeta);
+      return rec;
+    });
   }
 
   public async installFromUrl(
@@ -388,48 +410,49 @@ export class PluginHostManager {
     }
 
     const manifest = validation.manifest;
-    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(manifestPath)).digest('hex');
-    const entryMeta = {
-      id: manifest.id,
-      mode: 'enabled' as PluginEnableMode,
-      installedAt: Date.now(),
-      sha256,
-      directory: resolved,
-      isDevFolder,
-    };
-    this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
-    this.meta.plugins.push(entryMeta);
-    this.saveRegistry();
-    return this.loadPluginFromEntry(entryMeta);
+    return this.withPluginLock(manifest.id, async () => {
+      const sha256 = crypto.createHash('sha256').update(fs.readFileSync(manifestPath)).digest('hex');
+      const entryMeta = {
+        id: manifest.id, mode: 'enabled' as PluginEnableMode, installedAt: Date.now(), sha256, directory: resolved, isDevFolder,
+      };
+      this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
+      this.meta.plugins.push(entryMeta);
+      this.saveRegistry();
+      return this.loadPluginFromEntry(entryMeta);
+    });
   }
 
   public async setPluginMode(pluginId: string, mode: PluginEnableMode): Promise<InstalledPluginRecord> {
-    const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
-    if (!metaItem) throw new Error(`插件不存在: ${pluginId}`);
-    metaItem.mode = mode;
-    this.saveRegistry();
+    return this.withPluginLock(pluginId, async () => {
+      const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
+      if (!metaItem) throw new Error(`插件不存在: ${pluginId}`);
+      metaItem.mode = mode;
+      this.saveRegistry();
 
-    if (mode === 'disabled') {
-      this.unloadPlugin(pluginId);
-      const rec = this.records.get(pluginId);
-      if (rec) {
-        rec.mode = 'disabled';
-        rec.active = false;
-        return rec;
+      if (mode === 'disabled') {
+        await this.unloadPlugin(pluginId, false);
+        const rec = this.records.get(pluginId);
+        if (rec) {
+          rec.mode = 'disabled';
+          rec.active = false;
+          return rec;
+        }
       }
-    }
-    return this.loadPluginFromEntry(metaItem);
+      return this.loadPluginFromEntry(metaItem);
+    });
   }
 
-  public uninstallPlugin(pluginId: string): void {
-    this.unloadPlugin(pluginId);
-    const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
-    this.meta.plugins = this.meta.plugins.filter((p) => p.id !== pluginId);
-    this.saveRegistry();
-    this.records.delete(pluginId);
-    if (metaItem && !metaItem.isDevFolder && fs.existsSync(metaItem.directory)) {
-      fs.rmSync(metaItem.directory, { recursive: true, force: true });
-    }
+  public async uninstallPlugin(pluginId: string): Promise<void> {
+    return this.withPluginLock(pluginId, async () => {
+      await this.unloadPlugin(pluginId, false);
+      const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
+      this.meta.plugins = this.meta.plugins.filter((p) => p.id !== pluginId);
+      this.saveRegistry();
+      this.records.delete(pluginId);
+      if (metaItem && !metaItem.isDevFolder && fs.existsSync(metaItem.directory)) {
+        fs.rmSync(metaItem.directory, { recursive: true, force: true });
+      }
+    });
   }
 
   public listRepoUrls(): string[] {
@@ -453,53 +476,39 @@ export class PluginHostManager {
   }
 
   public async fetchRepoFeed(url: string): Promise<PluginRepoFeed> {
-    const base = new URL(url);
+    new URL(url);
     if (!this.isAllowedCatalogUrl(url)) {
       throw new Error('当前插件源指向本地或内网地址并被安全规则拦截，请在高级选项留空重置为默认社区源');
     }
     const res = await fetchWithSafeRedirects(url, (u) => this.isAllowedCatalogUrl(u), 15_000);
     if (!res.ok) throw new Error(`拉取插件源失败: HTTP ${res.status}`);
     const data = (await res.json()) as { name?: string; plugins?: Array<Record<string, unknown>> };
-    if (!data || typeof data !== 'object' || !Array.isArray(data.plugins) || data.plugins.length === 0) {
-      throw new Error('插件目录缺少有效的非空 plugins 列表');
-    }
-    const plugins = data.plugins.map((item) => {
-      if (!item || typeof item !== 'object') throw new Error('插件目录条目无效');
-      const next = { ...item };
-      const id = String(item.id || '').trim();
-      if (!id || id === '.' || id === '..' || !/^[a-zA-Z0-9._-]{1,64}$/.test(id)) {
-        throw new Error('插件目录包含非法插件 ID，已拒绝加载');
-      }
-      const rawUrl = String(item.url || item.downloadUrl || '').trim();
-      if (!rawUrl) throw new Error(`插件 ${id} 缺少下载地址，已拒绝加载`);
-      const absUrl = new URL(rawUrl, base).toString();
-      if (!this.isAllowedCatalogUrl(absUrl)) throw new Error(`插件 ${id} 下载地址不受信任，已拒绝加载`);
-      next.url = absUrl;
-      if (item.sha256 !== undefined && item.sha256 !== null && !isValidSha256Hex(String(item.sha256))) {
-        throw new Error(`插件 ${id} 的 SHA-256 摘要格式无效，已拒绝加载`);
-      }
-      const rawIcon = String(item.iconUrl || '').trim();
-      if (rawIcon) {
-        try {
-          const absIcon = new URL(rawIcon, base).toString();
-          if (this.isAllowedCatalogUrl(absIcon)) next.iconUrl = absIcon;
-          else delete next.iconUrl;
-        } catch {
-          delete next.iconUrl;
-        }
-      }
-      return next;
-    });
-    return { name: data.name || base.hostname, url, plugins: plugins as unknown as PluginRepoFeed['plugins'], fetchedAt: Date.now() };
+    return parsePluginRepoFeed(url, data, (u) => this.isAllowedCatalogUrl(u));
   }
 
-  private unloadPlugin(pluginId: string): void {
+  private async unloadPlugin(pluginId: string, failOnError = false): Promise<void> {
     const cleanup = this.cleanupFns.get(pluginId);
     if (cleanup) {
+      let timer: NodeJS.Timeout | undefined;
       try {
-        cleanup();
-      } catch {
-        // 忽略清理异常
+        await Promise.race([
+          Promise.resolve().then(() => cleanup()),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`等待旧插件实例清理超时（${this.unloadTimeoutMs}ms）`)),
+              this.unloadTimeoutMs
+            );
+            timer.unref();
+          }),
+        ]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.addLog(pluginId, 'warn', [`旧插件实例清理失败: ${msg}`]);
+        if (failOnError) {
+          throw new Error(`插件停机确认失败，已中止目录替换并保留旧版插件: ${msg}`);
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
       }
       this.cleanupFns.delete(pluginId);
     }
@@ -509,7 +518,7 @@ export class PluginHostManager {
   }
 
   private async loadPluginFromEntry(entry: PluginMetadataFile['plugins'][number]): Promise<InstalledPluginRecord> {
-    this.unloadPlugin(entry.id);
+    await this.unloadPlugin(entry.id, false);
     const manifestPath = path.join(entry.directory, 'plugin.json');
     const rawManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const validation = validatePluginManifest(rawManifest);

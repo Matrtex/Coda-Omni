@@ -7,7 +7,9 @@ use axum::routing::get;
 use axum::Router;
 use coda_bridge::routes::{create_router, BridgeState};
 use coda_bridge::runtime::native_addon::current_target_candidates;
-use coda_bridge::runtime::native_addon_pool::{active_native_worker_count, enter_native_worker};
+use coda_bridge::runtime::native_addon_pool::{
+    active_native_worker_count, draining_plugin_ids, enter_native_worker,
+};
 use coda_bridge::runtime::zip_util::sha256_hex;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -347,6 +349,175 @@ async fn package_version_higher_than_catalog_is_rejected_and_active_runtime_drai
 
     let rec_v2: Value = client.get(format!("{base}/api/recommend?pluginId=strict-sync")).send().await.unwrap().json().await.unwrap();
     assert_eq!(rec_v2["tracks"][0]["title"], "精确新版");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn real_js_actor_exits_before_directory_swap_on_force_update() {
+    let dir = std::env::temp_dir().join(format!("coda-actor-order-{}", uuid::Uuid::new_v4()));
+    let (zip_v1, sha_v1) = make_plugin_zip("order-actor", "1.0.0", "旧版曲目", None);
+    let (zip_v2, sha_v2) = make_plugin_zip("order-actor", "1.2.0", "新版曲目", None);
+    let (hub_base, hub) = start_gate_hub(
+        json!({ "name": "目录", "plugins": [{ "id": "order-actor", "version": "1.0.0", "url": "pkg.codaplugin", "sha256": sha_v1 }] }),
+        zip_v1,
+    )
+    .await;
+
+    let state = BridgeState::new(dir.clone()).unwrap();
+    state.plugin_manager.allow_loopback_catalog_for_test();
+    let st_ref = state.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { let _ = axum::serve(listener, create_router(state)).await; });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{hub_base}/catalog.json") })).send().await.unwrap();
+    client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["order-actor"] })).send().await.unwrap();
+
+    // 触发真实 QuickJS Actor 驻留并抓取真实句柄
+    let rec_v1: Value = client.get(format!("{base}/api/recommend?pluginId=order-actor")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(rec_v1["tracks"][0]["title"], "旧版曲目");
+    let live_actor = st_ref
+        .plugin_manager
+        .active_actor_handle_for_test("order-actor")
+        .await
+        .expect("应存在真实驻留 QuickJS Actor");
+    assert!(!live_actor.is_exited(), "升级前真实 JS Actor 应处于运行态");
+
+    // 替换前钩子：断言执行目录 swap 之前真实 JS Actor 已退出且磁盘仍为旧版 v1.0.0
+    let hook_fired = Arc::new(AtomicBool::new(false));
+    let actor_exited_before_swap = Arc::new(AtomicBool::new(false));
+    let disk_ver_before_swap = Arc::new(RwLock::new(String::new()));
+    let hook_fired_c = hook_fired.clone();
+    let actor_exited_c = actor_exited_before_swap.clone();
+    let disk_ver_c = disk_ver_before_swap.clone();
+    let dir_c = dir.clone();
+    st_ref.plugin_manager.set_before_swap_hook_for_test(Some(Arc::new(move |pid| {
+        if pid != "order-actor" { return; }
+        hook_fired_c.store(true, Ordering::Release);
+        actor_exited_c.store(live_actor.is_exited(), Ordering::Release);
+        let raw = std::fs::read_to_string(dir_c.join("plugins").join("order-actor").join("plugin.json")).unwrap_or_default();
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            *disk_ver_c.write().unwrap() = v["version"].as_str().unwrap_or("").to_string();
+        }
+    })));
+
+    *hub.pkg_bytes.write().unwrap() = zip_v2;
+    *hub.catalog.write().unwrap() = json!({
+        "name": "目录",
+        "plugins": [{ "id": "order-actor", "version": "1.2.0", "url": "pkg.codaplugin", "sha256": sha_v2 }]
+    });
+    let res: Value = client
+        .post(format!("{base}/api/plugins/force-update"))
+        .json(&json!({ "refresh": true }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(res["state"], "up_to_date");
+    assert!(hook_fired.load(Ordering::Acquire), "应执行目录原子替换");
+    assert!(actor_exited_before_swap.load(Ordering::Acquire), "目录替换前真实 JS Actor 必须已确认退出");
+    assert_eq!(*disk_ver_before_swap.read().unwrap(), "1.0.0", "停机确认完成时目录尚未切换，磁盘仍为旧版");
+
+    let rec_v2: Value = client.get(format!("{base}/api/recommend?pluginId=order-actor")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(rec_v2["tracks"][0]["title"], "新版曲目");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn shutdown_timeout_aborts_swap_and_keeps_old_directory_usable() {
+    let dir = std::env::temp_dir().join(format!("coda-actor-timeout-{}", uuid::Uuid::new_v4()));
+    let manifest_v1 = json!({
+        "coda": 1, "id": "timeout-actor", "name": "停机超时插件", "version": "1.0.0", "main": "main.js",
+        "sources": [{ "id": "timeout-actor", "name": "停机超时插件" }]
+    });
+    let js_v1 = r#"module.exports.activate = coda => coda.sources.register({
+        id: 'timeout-actor',
+        capabilities: {
+            'recommendations@1': { async getRecommendations() { return { songs: [{ id: 's1', title: '旧版可用', artists: ['回归'] }] }; } },
+            'auth@1': { getProfile() { return new Promise(r => setTimeout(() => r({ nickname: 'busy-v1' }), 1200)); } }
+        }
+    });"#;
+    let zip_v1 = build_zip(&[("plugin.json", manifest_v1.to_string().as_bytes()), ("main.js", js_v1.as_bytes())]);
+    let sha_v1 = sha256_hex(&zip_v1);
+    let (zip_v2, sha_v2) = make_plugin_zip("timeout-actor", "1.2.0", "不应覆盖", None);
+    let (hub_base, hub) = start_gate_hub(
+        json!({ "name": "目录", "plugins": [{ "id": "timeout-actor", "version": "1.0.0", "url": "pkg.codaplugin", "sha256": sha_v1 }] }),
+        zip_v1,
+    )
+    .await;
+
+    let state = BridgeState::new(dir.clone()).unwrap();
+    state.plugin_manager.allow_loopback_catalog_for_test();
+    state.plugin_manager.set_shutdown_timeout_for_test(Duration::from_millis(200));
+    let st_ref = state.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { let _ = axum::serve(listener, create_router(state)).await; });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{hub_base}/catalog.json") })).send().await.unwrap();
+    client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["timeout-actor"] })).send().await.unwrap();
+
+    let swap_attempted = Arc::new(AtomicBool::new(false));
+    let swap_attempted_c = swap_attempted.clone();
+    st_ref.plugin_manager.set_before_swap_hook_for_test(Some(Arc::new(move |_| {
+        swap_attempted_c.store(true, Ordering::Release);
+    })));
+
+    // 1. 真实 JS Actor 正在执行长耗时独占调用导致停机超时：绝不替换目录，清理暂存并保持旧目录可用
+    let st_bg = st_ref.clone();
+    let busy_call = tokio::spawn(async move {
+        let _ = st_bg.plugin_manager.invoke_capability("timeout-actor", "auth@1", "getProfile", &[]).await;
+    });
+    tokio::time::sleep(Duration::from_millis(90)).await;
+
+    *hub.pkg_bytes.write().unwrap() = zip_v2;
+    *hub.catalog.write().unwrap() = json!({
+        "name": "目录",
+        "plugins": [{ "id": "timeout-actor", "version": "1.2.0", "url": "pkg.codaplugin", "sha256": sha_v2 }]
+    });
+    let res_js: Value = client
+        .post(format!("{base}/api/plugins/force-update"))
+        .json(&json!({ "refresh": true }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(res_js["state"], "failed");
+    assert!(res_js["items"][0]["error"].as_str().unwrap_or("").contains("超时"));
+    assert!(!swap_attempted.load(Ordering::Acquire), "JS Actor 停机超时绝不可执行目录替换");
+    let disk_v1: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("plugins/timeout-actor/plugin.json")).unwrap()).unwrap();
+    assert_eq!(disk_v1["version"], "1.0.0");
+    let has_staging = std::fs::read_dir(dir.join("plugins")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".staging-"));
+    assert!(!has_staging, "超时中止后必须清理暂存目录");
+    let still_ok: Value = client.get(format!("{base}/api/recommend?pluginId=timeout-actor")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(still_ok["tracks"][0]["title"], "旧版可用");
+    let _ = busy_call.await;
+
+    // 2. 原生扩展 worker 句柄未在超时内释放：同样 fail-closed 中止替换并保持旧版可用
+    let stuck_permit = enter_native_worker("timeout-actor").expect("登记阻塞原生 worker");
+    let res_native: Value = client
+        .post(format!("{base}/api/plugins/force-update"))
+        .json(&json!({ "refresh": true }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(res_native["state"], "failed");
+    assert!(res_native["items"][0]["error"].as_str().unwrap_or("").contains("超时"));
+    assert!(!swap_attempted.load(Ordering::Acquire), "原生扩展句柄排空超时绝不可执行目录替换");
+    assert!(!draining_plugin_ids().contains("timeout-actor"), "超时返回后必须解除排空标记");
+    drop(stuck_permit);
+    let still_ok2: Value = client.get(format!("{base}/api/recommend?pluginId=timeout-actor")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(still_ok2["tracks"][0]["title"], "旧版可用");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

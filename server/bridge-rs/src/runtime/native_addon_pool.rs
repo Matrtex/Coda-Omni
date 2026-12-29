@@ -54,14 +54,22 @@ impl ActorShutdown {
         fut.await;
     }
 
-    pub async fn shutdown_and_wait(&self, timeout: Duration) {
+    pub async fn shutdown_and_wait(&self, timeout: Duration) -> Result<(), String> {
         self.stop_flag.store(true, Ordering::Release);
         self.stop_notify.notify_waiters();
         let mut rx = self.exit_rx.clone();
         if *rx.borrow() {
-            return;
+            return Ok(());
         }
-        let _ = tokio::time::timeout(timeout, rx.wait_for(|&exited| exited)).await;
+        let waited = tokio::time::timeout(timeout, rx.wait_for(|&exited| exited))
+            .await
+            .map(|r| r.is_ok());
+        match waited {
+            Ok(true) => Ok(()),
+            Ok(false) if *rx.borrow() => Ok(()),
+            Ok(false) => Err("插件 JS 沙盒退出通道异常中断".to_string()),
+            Err(_) => Err(format!("等待插件 JS 沙盒退出超时（{}ms）", timeout.as_millis())),
+        }
     }
 }
 
@@ -155,12 +163,12 @@ pub fn enter_native_worker(plugin_id: &str) -> Result<NativeWorkerPermit, (&'sta
     })
 }
 
-/// 停止并等待指定插件的全部活跃原生扩展子进程退出并释放 DLL 句柄。
+/// 停止并等待指定插件的全部活跃原生扩展子进程退出并释放 DLL 句柄；超时或仍有活跃任务时 fail-closed 返回 Err。
 pub async fn drain_plugin_workers(
     plugin_id: &str,
     grace: Duration,
     total: Duration,
-) -> PluginDrainGuard {
+) -> Result<PluginDrainGuard, String> {
     let tracker = NativeWorkerTracker::global();
     {
         let mut guard = tracker.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -186,8 +194,10 @@ pub async fn drain_plugin_workers(
         }
     };
 
-    if tokio::time::timeout(grace, wait_zero).await.is_ok() {
-        return drain_guard;
+    if tokio::time::timeout(grace, wait_zero).await.is_ok()
+        && active_native_worker_count(plugin_id) == 0
+    {
+        return Ok(drain_guard);
     }
 
     // 超过平滑等待窗口后，立即向该插件在途子进程下发取消标记触发 kill + wait 释放句柄。
@@ -214,8 +224,17 @@ pub async fn drain_plugin_workers(
             notified.await;
         }
     };
-    let _ = tokio::time::timeout(total.saturating_sub(grace), wait_forced).await;
-    drain_guard
+    let remaining_budget = total.saturating_sub(grace);
+    let drained = tokio::time::timeout(remaining_budget, wait_forced).await.is_ok()
+        && active_native_worker_count(plugin_id) == 0;
+    if !drained {
+        let remaining = active_native_worker_count(plugin_id);
+        drop(drain_guard);
+        return Err(format!(
+            "等待插件 {plugin_id} 原生扩展句柄释放超时（仍有 {remaining} 个活跃任务）"
+        ));
+    }
+    Ok(drain_guard)
 }
 
 pub fn active_native_worker_count(plugin_id: &str) -> usize {

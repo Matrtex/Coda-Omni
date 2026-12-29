@@ -214,17 +214,20 @@ internal object PluginZipInstaller {
         }
 
         val entries = linkedMapOf<String, ByteArray>()
-        var fileCount = 0
+        var entryCount = 0
         var totalBytes = 0L
         val buf = ByteArray(8192)
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
-                if (!entry.isDirectory) {
-                    fileCount += 1
-                    if (fileCount > MAX_ZIP_FILES) {
-                        throw IllegalStateException("插件包文件数量超过 $MAX_ZIP_FILES 上限，已拒绝安装")
-                    }
+                entryCount += 1
+                if (entryCount > MAX_ZIP_FILES) {
+                    throw IllegalStateException("插件包条目数量超过 $MAX_ZIP_FILES 上限，已拒绝安装")
+                }
+                if (entry.isDirectory) {
+                    val dirRaw = entry.name.trimEnd('/', '\\')
+                    if (dirRaw.isNotEmpty()) normalizeZipEntryPath(dirRaw)
+                } else {
                     val clean = normalizeZipEntryPath(entry.name)
                     if (entries.containsKey(clean)) {
                         throw IllegalStateException("插件包存在重复文件路径：$clean")
