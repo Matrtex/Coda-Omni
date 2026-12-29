@@ -314,8 +314,10 @@ fn fetch(task: &super::engine::Task, mut cursor: Cursor, paged: bool) -> Result<
         }
         let cover = detail_image(&row["meta"]);
         let bio = string(&row["meta"]["description"]);
-        if !cover.is_empty() || !bio.is_empty() {
+        let evidence = crate::poster::ArtistEvidence::for_shelf(&cursor.shelf.kind, &row["meta"]);
+        if !cover.is_empty() || !bio.is_empty() || !evidence.genres.is_empty() {
             meta = Some(DetailMeta {
+                evidence,
                 source: cursor.shelf.source.clone(),
                 id: cursor.shelf.id.clone(),
                 cover,

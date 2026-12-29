@@ -55,6 +55,20 @@ impl Model {
         if s.panel == Some(Panel::Volume) {
             s.fade.step(shown, dt, 0.14, 0.105);
             s.slide.spring(shown, dt, 0.25, 0.175, 0.18);
+        } else if matches!(
+            s.panel,
+            Some(
+                Panel::ScaleMenu
+                    | Panel::PlatformActions
+                    | Panel::PlatformQuality
+                    | Panel::ClearCache
+                    | Panel::Logout(_)
+                    | Panel::RemovePlugin(_)
+                    | Panel::Qr
+            )
+        ) {
+            s.fade.step(shown, dt, 0.24, 0.18);
+            s.slide.step(shown, dt, 0.24, 0.18);
         } else if s.panel == Some(Panel::Flip) {
             s.fade.step(shown, dt, 0.22, 0.18);
             s.slide.step(shown, dt, 0.26, 0.18);
@@ -68,6 +82,9 @@ impl Model {
             s.slide.spring(shown, dt, 0.23, 0.155, amp);
         }
         if s.leaving && s.fade.v == 0. && s.slide.v == 0. {
+            if matches!(self.page, Page::Settings | Page::Sources) {
+                s.focus = s.index.restore_focus.take();
+            }
             s.panel = None;
             s.platform_anchor = None;
             s.track_menu_anchor = None;

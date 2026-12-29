@@ -1,6 +1,7 @@
 // 在新建临时目录中启动真实 Bridge，仅安装本地自制的离线元数据插件。
 pub(crate) mod platform_ui;
 pub(crate) mod lx;
+mod queue_data;
 use super::*;
 use serde_json::json;
 use std::{

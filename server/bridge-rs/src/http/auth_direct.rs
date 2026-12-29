@@ -237,7 +237,8 @@ pub(crate) async fn finish_direct_auth_resp(login: &LoginAttempt<'_>, raw: &Valu
             avatar,
         } => {
             let (profile, membership) = match finalize_login_session(login, creds, nickname, avatar).await {
-                Ok(info) => info,
+                Ok(Some(info)) => info,
+                Ok(None) => return super::expired_session(),
                 Err(e) => return login_error(e),
             };
             ok(json!({

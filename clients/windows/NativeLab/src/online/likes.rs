@@ -8,7 +8,7 @@ use super::{
     Online, Result, Shelf, Song,
 };
 use crate::media::FavoriteSort;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 #[derive(Clone)]
 struct UnifiedCursor {
@@ -24,14 +24,14 @@ pub struct Likes {
     pages: VecDeque<Vec<Song>>,
     failed: usize,
     totals: std::collections::HashMap<String, (usize, usize)>,
-    unified_total: Option<(usize, usize)>,
     cloud_summary_total: Option<usize>,
     persisted_total: Option<usize>,
     accounts_settled: bool,
     pub extend_queue: bool,
     pub sort: FavoriteSort,
     pub server_sorted: bool,
-    count: usize,
+    seen: HashSet<(String, String)>,
+    complete: bool,
     previous: Option<usize>,
     next: Vec<(String, String, String, usize)>,
     unified_next: Option<UnifiedCursor>,
@@ -202,7 +202,7 @@ impl Online {
         &mut self,
         sources: &[(String, String, String)],
         sort: FavoriteSort,
-        mut rows: Vec<Song>,
+        rows: Vec<Song>,
         offset: usize,
         total: usize,
         failed_sources: usize,
@@ -212,16 +212,21 @@ impl Online {
         }
         self.likes.server_sorted = true;
         self.likes.failed = self.likes.failed.max(failed_sources);
-        for (idx, song) in rows.iter_mut().enumerate() {
-            song.liked_rank.get_or_insert(offset.saturating_add(idx));
-        }
-        let seen = offset.saturating_add(rows.len());
-        self.likes.unified_total = Some((total.max(seen), seen));
-        self.likes.cloud_summary_total = Some(total.max(seen));
+        self.likes.cloud_summary_total = Some(total);
         self.likes.persisted_total = None;
-        self.likes.count = seen;
-        self.likes.message = format!("已读取 {} 首", self.likes.count);
+        self.queue_unique_likes(rows, offset);
+    }
+
+    fn queue_unique_likes(&mut self, mut rows: Vec<Song>, base_rank: usize) -> usize {
+        // 分页游标只用于续读和排序。重叠页、旧桥接重复行不能增加云端收藏数。
+        rows.retain(|s| self.likes.seen.insert((s.source.clone(), s.id.clone())));
+        for (idx, song) in rows.iter_mut().enumerate() {
+            song.liked_rank.get_or_insert(base_rank.saturating_add(idx));
+        }
+        let added = rows.len();
+        self.likes.message = format!("已读取 {} 首", self.likes.seen.len());
         self.likes.pages.push_back(rows);
+        added
     }
 
     fn accept_likes(
@@ -241,22 +246,16 @@ impl Online {
             return;
         }
         rows.retain(|s| s.source == id && !s.id.is_empty());
+        let base_rank = self.likes.totals.get(id).map_or(0, |stats| stats.1);
+        let added = self.queue_unique_likes(rows, base_rank);
         let stats = self.likes.totals.entry(id.to_owned()).or_default();
         stats.0 = stats.0.max(total.unwrap_or_default());
-        let base_rank = stats.1;
-        for (offset, song) in rows.iter_mut().enumerate() {
-            song.liked_rank.get_or_insert(base_rank + offset);
-        }
-        stats.1 += rows.len();
-        self.likes.count += rows.len();
-        self.likes.message = format!("已读取 {} 首", self.likes.count);
-        self.likes.pages.push_back(rows);
+        stats.1 += added;
     }
 
     pub fn seed_persisted_likes_total(&mut self, total: Option<usize>) {
         if !self.likes.accounts_settled
             && self.likes.cloud_summary_total.is_none()
-            && self.likes.unified_total.is_none()
             && self.likes.totals.is_empty()
         {
             self.likes.persisted_total = total;
@@ -264,13 +263,12 @@ impl Online {
     }
 
     pub fn live_cloud_likes_total(&self) -> Option<usize> {
-        if let Some((total, seen)) = self.likes.unified_total {
-            return Some(total.max(seen));
-        }
         if !self.likes.totals.is_empty() {
-            return Some(self.likes.totals.values().map(|(t, s)| (*t).max(*s)).sum());
+            return Some(self.likes.totals.values().fold(0usize, |n, &(total, seen)| {
+                n.saturating_add(total.max(seen))
+            }));
         }
-        self.likes.cloud_summary_total
+        self.likes.cloud_summary_total.map(|n| n.max(self.likes.seen.len()))
     }
 
     pub fn cloud_likes_settled_empty(&self) -> bool {
@@ -286,7 +284,8 @@ impl Online {
 
     pub(super) fn accept_likes_summary(&mut self, sources: &[(String, String, String)], total: usize) {
         if self.all_sessions_match(sources)
-            && self.likes.unified_total.is_none()
+            && !self.likes.server_sorted
+            && !self.likes.complete
             && self.likes.totals.is_empty()
         {
             self.likes.cloud_summary_total = Some(total);
@@ -312,7 +311,12 @@ impl Online {
             }
             return;
         }
-        if self.likes.unified_total.is_some() || !self.likes.totals.is_empty() || self.likes.pending > 0 || !self.paged {
+        if self.likes.server_sorted
+            || self.likes.complete
+            || !self.likes.totals.is_empty()
+            || self.likes.pending > 0
+            || !self.paged
+        {
             return;
         }
         let encoded = sources.iter().map(|(id, _, _)| escape(id)).collect::<Vec<_>>().join(",");
@@ -343,21 +347,17 @@ impl Online {
     }
 
     pub fn likes_count_for(&self, loaded: usize, local_only: usize) -> usize {
-        if let Some(previous) = self.likes.previous {
-            return previous.max(loaded);
+        if self.likes.complete && self.likes.pages.is_empty() {
+            return loaded;
         }
-        if let Some((total, seen)) = self.likes.unified_total {
-            return loaded.saturating_add(total.saturating_sub(seen));
-        }
-        if !self.likes.totals.is_empty() {
-            return self.likes.totals.values().fold(loaded, |n, (total, seen)| {
-                n.saturating_add(total.saturating_sub(*seen))
-            });
-        }
-        if let Some(summary) = self.likes.cloud_summary_total.or(self.likes.persisted_total) {
-            return summary.saturating_add(local_only).max(loaded);
-        }
-        loaded
+        // 已恢复的在线收藏也可能在尚未读取的云端页内。只有本机文件必然与云端不重叠。
+        let cloud = self
+            .likes
+            .previous
+            .or_else(|| self.live_cloud_likes_total())
+            .or(self.likes.persisted_total)
+            .unwrap_or_default();
+        loaded.max(cloud.saturating_add(local_only))
     }
 
     pub fn likes_count(&self, loaded: usize) -> usize { self.likes_count_for(loaded, 0) }
@@ -403,10 +403,16 @@ impl Online {
         self.likes.pending = self.likes.pending.saturating_sub(1);
         self.likes.failed += usize::from(failed);
         if self.likes.pending == 0 {
+            let count = self.likes.seen.len();
             self.likes.message = if self.has_more_likes() {
-                format!("已读取 {} 首", self.likes.count)
+                format!("已读取 {count} 首")
             } else if self.likes.failed == 0 {
-                format!("已同步 {} 首", self.likes.count)
+                // 同步完整后只持久化去重后的云端数量，界面以所有页入库后的实际并集为准。
+                self.likes.complete = true;
+                self.likes.cloud_summary_total = Some(count);
+                self.likes.totals.clear();
+                self.likes.seen = HashSet::new();
+                format!("已同步 {count} 首")
             } else {
                 format!("{} 个声源未完成，可重新同步", self.likes.failed)
             };

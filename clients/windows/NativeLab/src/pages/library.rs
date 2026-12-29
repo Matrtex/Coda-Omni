@@ -1,7 +1,13 @@
-// 收藏与歌单沿用同一封面头和逐行排列的曲目矩阵，虚拟化时保留真实播放序号。
-use super::*;
-use crate::interactions::Kind;
-mod rows;
+// 收藏与歌单详情视图：封面主色融底、常规标题与自动反色曲目矩阵。
+use super::{
+    sources::{
+        detail_hero::{DetailCoverSource, PosterHeroSpec},
+        shared::Palette,
+    },
+    *,
+};
+use crate::{interactions::Kind, poster::DetailEntityKind};
+pub(in crate::pages) mod rows;
 mod sort_bar;
 
 fn subtitle(prefix: &str, total: usize, shown: usize, liked: bool) -> String {
@@ -30,13 +36,7 @@ fn header(m: &Model) -> (String, String) {
     match m.page {
         Page::Favorites => (
             m.title().into(),
-            subtitle(
-                "",
-                m.online
-                    .likes_count_for(n, m.media.local_favorites_count()),
-                n,
-                true,
-            ),
+            subtitle("", m.favorites_total(), n, true),
         ),
         Page::Remote => {
             let Some(item) = m.shell.detail.as_ref() else {
@@ -85,142 +85,202 @@ impl Scene {
                 .load_first_likes_sorted(m.shell.prefs.favorites_sort);
         }
         let w = self.w - X - 36.;
-        let top = if liked {
-            y + 4.
-        } else {
-            self.back_pill_button(m, rect(X, y, 34., 34.))?;
-            y + 54.
-        };
-        if top + 148. > 0. {
-            let art = rect(X, top, 148., 148.);
+        let mut detail_pal: Option<Palette> = None;
+        let mut start = if !liked {
+            // 在线歌单与本地歌单共用封面取色与标题排版。
+            let (title, summary) = header(m);
             let local_custom_cover = match m.page {
                 Page::Playlist(i) => m.media.playlists.get(i).and_then(|p| p.cover_image.clone()),
                 _ => None,
             };
-            if liked {
-                self.p.liked_cover(art)?;
-            } else if let Some(ref custom) = local_custom_cover {
-                if !self.p.draw_cover_image(custom, art, 18., 1.)? {
-                    self.p.water(art, 18., m.light, 0.75)?;
-                    self.p.text("\u{e8d6}", art, 58., Icon, ink(m), 0.68)?;
-                }
-            } else if let Some(cover) = m
+            let remote_cover = m
                 .shell
                 .detail
                 .as_ref()
                 .filter(|_| remote)
                 .map(|s| s.cover.clone())
                 .filter(|s| !s.is_empty())
-            {
-                let id = self.p.queue_remote(&mut m.online, &cover);
-                self.p.image(id, art, 18., false, 1.)?;
+                .or_else(|| {
+                    remote
+                        .then(|| m.online.songs.first().map(|s| s.cover.clone()))
+                        .flatten()
+                        .filter(|s| !s.is_empty())
+                });
+            let cover_key = if local_custom_cover.is_some() {
+                None
+            } else if let Some(ref url) = remote_cover {
+                Some(self.p.queue_remote(&mut m.online, url))
             } else if let Some(i) = m.shell.selection.first().copied() {
-                self.p.queue_cover(m, i);
-                self.p.image(i, art, 18., false, 1.)?;
+                self.p.queue_cover_priority(m, i);
+                Some(i)
             } else {
-                self.p.water(art, 18., m.light, 0.75)?;
-                self.p.text("\u{e8d6}", art, 58., Icon, ink(m), 0.68)?;
-            }
-            let (title, summary) = header(m);
-            let x = X + 174.;
-            self.p.text(
+                None
+            };
+            let grid = if let Some(ref custom) = local_custom_cover {
+                self.p.custom_cover_grid(custom).map(|g| (*g).clone())
+            } else {
+                cover_key.and_then(|k| self.p.albums.cover_grid(k).cloned())
+            };
+            let entity_key = match (&m.page, m.shell.detail.as_ref()) {
+                (Page::Remote, Some(d)) => format!("{}:{}", d.source, d.id),
+                (Page::Playlist(i), _) => format!("local-playlist:{i}:{title}"),
+                _ => format!("playlist:{title}"),
+            };
+            let tone = self.p.poster.resolve_palette(
+                grid.as_ref(),
+                &entity_key,
                 &title,
-                rect(x, top + 14., w - 174., 42.),
-                30.,
-                Bold,
-                ink(m),
-                1.,
-            )?;
-            self.p.text(
-                &summary,
-                rect(x, top + 60., w - 174., 21.),
-                13.,
-                Text,
-                ink(m),
-                0.78,
-            )?;
-            let by = top + 96.;
-            self.primary_play_pill(
+                DetailEntityKind::Playlist,
+                m.light,
+                None,
+            );
+            let pal = Palette::from_detail_tone(&tone);
+            detail_pal = Some(pal);
+            self.paint_detail_backdrop(&tone)?;
+
+            let cover_src = if let Some(ref custom) = local_custom_cover {
+                DetailCoverSource::Custom(custom)
+            } else if let Some(k) = cover_key {
+                DetailCoverSource::AlbumKey(k)
+            } else {
+                DetailCoverSource::None
+            };
+            let desc = m
+                .shell
+                .detail
+                .as_ref()
+                .filter(|_| remote)
+                .map(|d| d.bio.trim().to_owned())
+                .unwrap_or_default();
+            let mut next_y = self.cinematic_card_hero(
                 m,
-                rect(x, by, 120., 37.),
-                "播放全部",
-                if remote {
-                    Cmd::DetailPlay(false)
-                } else {
-                    Cmd::PlayAll
+                y,
+                &tone,
+                PosterHeroSpec {
+                    title: &title,
+                    subtitle: "",
+                    subtitle_cmd: None,
+                    meta_line: &summary,
+                    placeholder_glyph: "\u{e8d6}",
+                    play_cmd: if remote {
+                        Cmd::DetailPlay(false)
+                    } else {
+                        Cmd::PlayAll
+                    },
+                    shuffle_cmd: remote.then_some(Cmd::DetailPlay(true)),
+                    show_info_orb: !desc.is_empty(),
+                    info_active: m.shell.show_bio,
+                    cover: cover_src,
                 },
-            )?;
-            if liked && m.online.can_sync_likes() {
-                if m.online.likes.pending > 0 {
-                    self.p.loading_compact(
-                        m,
-                        rect(x + 130., by, 148., 37.),
-                        "正在同步…",
-                        false,
-                        1.,
+                true,
+            )? + 12.;
+
+            // 在线歌单简介折叠卡与刷新按钮，或本地自建歌单管理栏。
+            if remote {
+                if m.shell.show_bio && !desc.is_empty() {
+                    let body_h = super::sources::shared::wrapped_text_height(
+                        &desc,
+                        w - 36.,
+                        12.5,
+                        20.,
+                        10,
+                    )
+                    .max(20.);
+                    let card_h = 14. + 22. + 6. + body_h + 14.;
+                    let card = rect(X, next_y, w, card_h);
+                    self.detail_status_card(tone.is_bright_backdrop, card)?;
+                    self.p.text(
+                        "歌单简介",
+                        rect(X + 18., next_y + 14., 120., 22.),
+                        13.5,
+                        Bold,
+                        pal.primary,
+                        pal.primary_a,
                     )?;
-                } else {
-                    self.material_button(
-                        m,
-                        rect(x + 130., by, 80., 37.),
-                        "同步喜欢",
-                        Cmd::SyncLikes,
-                        Variant::Standalone,
+                    self.p.wrapped(
+                        &desc,
+                        rect(X + 18., next_y + 42., w - 36., body_h),
+                        12.5,
+                        pal.secondary,
+                        pal.secondary_a,
                     )?;
+                    next_y += card_h + 16.;
+                }
+                let refresh_r = rect(X + w - 82., next_y - 4., 82., 28.);
+                if refresh_r.bottom > 0. && refresh_r.top < self.h {
+                    self.detail_pill_button(m, refresh_r, "刷新", Cmd::ReloadDetail, pal)?;
                 }
             } else if let Page::Playlist(i) = m.page {
                 let has_cover = local_custom_cover.is_some();
-                let mut bx = x + 130.;
-                label(
-                    &self.p,
-                    m,
-                    rect(bx, by, 86., 37.),
-                    if has_cover { "更换封面" } else { "自选封面" },
-                    Cmd::PickPlaylistCover(i),
-                )?;
-                bx += 94.;
+                let mut actions: Vec<(&str, f32, Cmd)> = vec![
+                    (
+                        if has_cover { "更换封面" } else { "自选封面" },
+                        86.,
+                        Cmd::PickPlaylistCover(i),
+                    ),
+                ];
                 if has_cover {
-                    label(
-                        &self.p,
-                        m,
-                        rect(bx, by, 86., 37.),
-                        "移除封面",
-                        Cmd::ClearPlaylistCover(i),
-                    )?;
-                    bx += 94.;
+                    actions.push(("移除封面", 86., Cmd::ClearPlaylistCover(i)));
                 }
-                label(
-                    &self.p,
-                    m,
-                    rect(bx, by, 76., 37.),
-                    "重命名",
-                    Cmd::Input(Edit::Rename(i)),
-                )?;
-                bx += 84.;
-                label(
-                    &self.p,
-                    m,
-                    rect(bx, by, 90., 37.),
-                    "导出 JSON",
-                    Cmd::ExportPlaylist(i),
-                )?;
-                bx += 98.;
-                label(
-                    &self.p,
-                    m,
-                    rect(bx, by, 86., 37.),
-                    "删除歌单",
-                    Cmd::Pop(Panel::Delete(i)),
-                )?;
-            } else if remote {
-                // 保留随机播放、刷新快捷操作，仅在指向详情头时显示。
-                self.library_tools(m, rect(x + 130., by, 164., 37.), rect(X, top, w, 148.))?;
+                actions.push(("重命名", 74., Cmd::Input(Edit::Rename(i))));
+                actions.push(("导出 JSON", 90., Cmd::ExportPlaylist(i)));
+                actions.push(("删除歌单", 86., Cmd::Pop(Panel::Delete(i))));
+                let total_w: f32 =
+                    actions.iter().map(|(_, bw, _)| *bw).sum::<f32>() + 8. * (actions.len() - 1) as f32;
+                let mut bx = X + ((w - total_w) * 0.5).max(0.);
+                for (lbl, bw, cmd) in actions {
+                    self.detail_pill_button(m, rect(bx, next_y, bw, 32.), lbl, cmd, pal)?;
+                    bx += bw + 8.;
+                }
+                next_y += 46.;
             }
-        }
-        let mut start = if liked {
-            self.favorites_sort_bar(m, top + 168., w)?
+            next_y + 10.
         } else {
-            top + 176.
+            let top = y + 4.;
+            if top + 148. > 0. {
+                let art = rect(X, top, 148., 148.);
+                self.p.liked_cover(art)?;
+                let (title, summary) = header(m);
+                let x = X + 174.;
+                self.p.text(
+                    &title,
+                    rect(x, top + 14., w - 174., 42.),
+                    30.,
+                    Bold,
+                    ink(m),
+                    1.,
+                )?;
+                self.p.text(
+                    &summary,
+                    rect(x, top + 60., w - 174., 21.),
+                    13.,
+                    Text,
+                    ink(m),
+                    0.78,
+                )?;
+                let by = top + 96.;
+                self.primary_play_pill(m, rect(x, by, 120., 37.), "播放全部", Cmd::PlayAll)?;
+                if m.online.can_sync_likes() {
+                    if m.online.likes.pending > 0 {
+                        self.p.loading_compact(
+                            m,
+                            rect(x + 130., by, 148., 37.),
+                            "正在同步…",
+                            false,
+                            1.,
+                        )?;
+                    } else {
+                        self.material_button(
+                            m,
+                            rect(x + 130., by, 80., 37.),
+                            "同步喜欢",
+                            Cmd::SyncLikes,
+                            Variant::Standalone,
+                        )?;
+                    }
+                }
+            }
+            self.favorites_sort_bar(m, top + 168., w)?
         };
         if liked {
             let count = m.media.recoverable_likes(&m.online.selected);
@@ -244,6 +304,7 @@ impl Scene {
         } else {
             m.shell.selection.len()
         };
+        let empty_ink = detail_pal.map_or_else(|| ink(m), |p| p.primary);
         if count == 0 {
             if (remote && m.shell.busy) || (liked && m.online.likes.pending > 0) {
                 self.p.loading_full(
@@ -266,8 +327,8 @@ impl Scene {
                     rect(X, start, w, 60.),
                     14.,
                     Center,
-                    ink(m),
-                    0.6,
+                    empty_ink,
+                    0.65,
                 )?;
                 if remote {
                     self.material_button(
@@ -281,7 +342,7 @@ impl Scene {
             }
             return Ok(start + 122.);
         }
-        let end = self.track_grid(
+        let end = self.track_grid_themed(
             m,
             start,
             if remote {
@@ -289,6 +350,7 @@ impl Scene {
             } else {
                 rows::Group::Selection
             },
+            detail_pal,
         )?;
         if liked {
             if end < self.h + 280. && !m.online.likes_failed() {
@@ -324,6 +386,25 @@ impl Scene {
         }
     }
 
+    fn detail_pill_button(
+        &self,
+        m: &mut Model,
+        r: Rect,
+        text: &str,
+        cmd: Cmd,
+        pal: Palette,
+    ) -> Result<()> {
+        let action = Action::Do(cmd);
+        m.register(r, action);
+        let (face, hover, _) = m.effect(Kind::Button, action, r);
+        let radius = (face.bottom - face.top) * 0.5;
+        self.p.fill(face, radius, pal.badge, pal.badge_a + 0.08 * hover);
+        self.p.edge(face, radius, pal.primary, 0.14 + 0.10 * hover);
+        self.p
+            .text(text, face, 12., CenterBold, pal.primary, pal.primary_a)
+    }
+
+    #[allow(dead_code)]
     fn library_tools(&self, m: &mut Model, r: Rect, zone: Rect) -> Result<()> {
         // 头部下方按钮区的热区固定，经过按钮与间隙时不反复触发。
         m.shell.detail_zone = Some(zone);

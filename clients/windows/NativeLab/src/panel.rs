@@ -3,6 +3,7 @@ mod app_update;
 mod desktop_menu;
 mod dialogs;
 mod platform_menu;
+mod index_menu;
 mod popovers;
 mod quality_tooltip;
 mod sign_in;
@@ -104,7 +105,7 @@ impl Scene {
             ),
             Some(Panel::Sources) => rect(8., 116., 224., (self.h - 140.).max(120.)),
             Some(Panel::Volume) => return None,
-            Some(panel @ (Panel::PlatformQuality | Panel::PlatformActions)) => {
+            Some(panel @ (Panel::ScaleMenu | Panel::PlatformQuality | Panel::PlatformActions)) => {
                 let (_, r) = self.platform_menu_rect(m, panel)?;
                 rect(
                     (r.left - 10.).max(0.),
@@ -169,7 +170,7 @@ impl Scene {
                 m.hotspots.clear();
                 m.register(rect(0., 0., self.w, self.h), Action::Do(Cmd::Dismiss));
             }
-            if matches!(panel, Panel::PlatformQuality | Panel::PlatformActions) {
+            if matches!(panel, Panel::ScaleMenu | Panel::PlatformQuality | Panel::PlatformActions) {
                 self.platform_menu(m, panel)?;
             } else if let Panel::Track(i) = panel {
                 m.shell.track_menu_hotspot_base = Some(m.hotspots.len());
@@ -296,6 +297,7 @@ impl Scene {
                 scaled(base, 0.88 + 0.12 * slide, -10. * (1. - slide))
             }
             Add(i) => centered(364., add_panel_height(m, i, height)),
+            ClearCache | Logout(_) | RemovePlugin(_) => centered(320.,172.),
             NativeAddon(_) => centered(448., 224.),
             Disclaimer => centered(495., 270.),
             AppUpdate => centered(456., 228.),
@@ -421,6 +423,8 @@ impl Scene {
             }
             _ => {
                 let title = match panel {
+                    ClearCache => "清空音频缓存？",
+                    Logout(_) => "退出登录？",
                     Quit => "关闭 Coda-Omni",
                     Queue => "播放列表",
                     Comments => "歌曲评论",
@@ -566,7 +570,7 @@ impl Scene {
             Disclaimer => render_disclaimer_body(p, m, x, w, &mut t, c)?,
             AppUpdate => app_update::render_app_update_body(p, m, x, w, t, c, light)?,
             NativeAddon(i) => platform_menu::render_native_addon_body(p, m, i, x, w, t, c)?,
-            Delete(_) | RemovePlugin(_) => render_confirm_body(p, m, panel, x, w, t, c)?,
+            ClearCache | Logout(_) | Delete(_) | RemovePlugin(_) => render_confirm_body(p, m, panel, x, w, t, c)?,
             _ => render_menu_ops_body(p, m, panel, r, x, w, &mut t, start)?,
         }
         let mut keep = cursor;

@@ -210,3 +210,19 @@ fn unavailable_bridge_or_rejected_job_cannot_leave_a_false_playing_state() {
         assert!(m.shell.auto_skip.pending.is_some());
     }
 }
+
+#[test]
+fn paged_queue_keeps_plugin_metadata() {
+    let mut m = queued();
+    m.page = Page::Remote;
+    m.online.songs = vec![m.shell.streams[&0].clone()];
+    m.network_command(Cmd::Remote(0, false));
+    let data = serde_json::json!({"variants":[1,2]});
+    let mut next = m.shell.streams[&1].clone();
+    next.sync_data(data.as_object());
+    m.online.songs.push(next);
+    m.grow_queue();
+    assert_eq!(m.media.queue, [0, 1]);
+    assert_eq!(m.media.stream_data(1), data.as_object());
+    assert_eq!(m.shell.streams[&1].stream_data(), data.as_object());
+}

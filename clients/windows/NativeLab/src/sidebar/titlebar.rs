@@ -1,4 +1,4 @@
-// 右上角悬停展开液态玻璃控制簇：静息三微点、浏览态设置与主题工具、舞台态精简三键与关闭红底。
+// 浏览页和播放舞台共用的窗口控制点、悬停玻璃按钮与浏览工具。
 use super::icon_tone;
 use crate::{
     glass::Variant,
@@ -9,6 +9,29 @@ use crate::{
     view::{ink, Scene},
 };
 use windows::core::Result;
+
+#[derive(Clone, Copy)]
+struct CaptionDot {
+    light: u32,
+    dark: u32,
+}
+
+// 静息三微点采用低饱和、低亮度的灰调莫兰迪微彩，无外描边，保持温润克制的三色区分。
+const DOTS: [CaptionDot; 3] = [
+    CaptionDot {
+        light: 0xa89574,
+        dark: 0xa49272,
+    },
+    CaptionDot {
+        light: 0x6f9987,
+        dark: 0x6c9684,
+    },
+    CaptionDot {
+        light: 0xad7d7b,
+        dark: 0xa67775,
+    },
+];
+const DOT_OPACITY: f32 = 0.78;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CaptionSlots {
@@ -79,21 +102,17 @@ impl Scene {
         m.shell.area = Some(layout.hot);
         m.register(layout.hot, Action::Do(Cmd::Block));
 
-        // 1. 静息三微点：悬停时先快速缩至 0.55x 并淡出（对齐 TopBarWindowControls IdleDotsPanel）。
-        let dot_alpha = (1. - k * 2.2).clamp(0., 1.) * if light { 0.28 } else { 0.34 };
+        // 1. 静息三微点：纯平滑抗锯齿圆点（零描边），悬停时缩至 0.55x 并淡出。
+        let dot_alpha = (1. - k * 2.2).clamp(0., 1.);
         if dot_alpha > 0.001 {
-            let dot_color = if light { 0x161822 } else { 0xffffff };
             let dot_scale = 1. - 0.45 * k.min(1.);
-            let d = 5. * dot_scale;
+            let d = 7. * dot_scale;
             let cy = 25. - shift;
-            for i in 0..3 {
+            for (i, dot) in DOTS.iter().enumerate() {
                 let cx = right - 40.5 + i as f32 * 12.;
-                self.p.fill(
-                    rect(cx - d * 0.5, cy - d * 0.5, d, d),
-                    d * 0.5,
-                    dot_color,
-                    dot_alpha,
-                );
+                let area = rect(cx - d * 0.5, cy - d * 0.5, d, d);
+                let tint = if light { dot.light } else { dot.dark };
+                self.p.fill(area, d * 0.5, tint, DOT_OPACITY * dot_alpha);
             }
         }
         if k < 0.001 {
@@ -121,7 +140,14 @@ impl Scene {
             let hover_tint = if light { 0x000000 } else { 0xffffff };
             let hover_alpha = if light { 0.055 } else { 0.09 };
 
+            let inset = 3.;
+            let hover_top = layout.pill.top + inset;
+            let hover_bottom = layout.pill.bottom - inset;
+            let hover_radius = ((hover_bottom - hover_top) * 0.5).max(1.);
+
             let mut draw_caption = |slot: Rect,
+                                    hover_left: f32,
+                                    hover_right: f32,
                                     action: Action,
                                     glyph: &str,
                                     size: f32,
@@ -134,10 +160,16 @@ impl Scene {
                 let s = row_scale * (lift.right - lift.left) / (slot.right - slot.left).max(1.);
                 let face = scaled(slot, s, 0.);
                 if hover > 0.001 {
+                    let bg = Rect {
+                        left: hover_left,
+                        top: hover_top,
+                        right: hover_right,
+                        bottom: hover_bottom,
+                    };
                     if is_close {
-                        self.p.fill(face, 8., 0xfa2d48, 0.90 * hover);
+                        self.p.fill(bg, hover_radius, 0xfa2d48, 0.90 * hover);
                     } else {
-                        self.p.fill(face, 8., hover_tint, hover_alpha * hover);
+                        self.p.fill(bg, hover_radius, hover_tint, hover_alpha * hover);
                     }
                 }
                 let final_tint = if is_close && hover > 0.35 {
@@ -155,8 +187,11 @@ impl Scene {
             };
 
             if layout.show_utility {
+                let settings_slot = rect(right - 163. + slide_x, 11. - shift, 28., 28.);
                 draw_caption(
-                    rect(right - 163. + slide_x, 11. - shift, 28., 28.),
+                    settings_slot,
+                    (layout.pill.left + inset).min(settings_slot.left + 0.5),
+                    settings_slot.right - 0.5,
                     Action::Do(Cmd::Go(Page::Settings)),
                     "\u{e713}",
                     14.5,
@@ -164,8 +199,11 @@ impl Scene {
                     1.,
                     false,
                 )?;
+                let theme_slot = rect(right - 133. + slide_x, 11. - shift, 28., 28.);
                 draw_caption(
-                    rect(right - 133. + slide_x, 11. - shift, 28., 28.),
+                    theme_slot,
+                    theme_slot.left + 0.5,
+                    theme_slot.right - 0.5,
                     Action::Theme,
                     if light { "\u{e708}" } else { "\u{e706}" },
                     14.5,
@@ -178,19 +216,44 @@ impl Scene {
                 }
             }
             let slots = caption_slots(self.w, maximized, k);
-            for (slot, glyph, action, size, is_close) in [
-                (slots.min, "\u{e921}", Action::Do(Cmd::Minimize), 12., false),
+            let min_left = if layout.show_utility {
+                slots.min.left + 1.
+            } else {
+                (layout.pill.left + inset).min(slots.min.left + 1.)
+            };
+            for (slot, hover_left, hover_right, glyph, action, size, is_close) in [
+                (
+                    slots.min,
+                    min_left,
+                    slots.min.right - 1.,
+                    "\u{e921}",
+                    Action::Do(Cmd::Minimize),
+                    12.,
+                    false,
+                ),
                 (
                     slots.max,
+                    slots.max.left + 1.,
+                    slots.max.right - 1.,
                     if maximized { "\u{e923}" } else { "\u{e922}" },
                     Action::Do(Cmd::Maximize),
                     12.,
                     false,
                 ),
-                (slots.close, "\u{e8bb}", Action::Do(Cmd::Close), 11.5, true),
+                (
+                    slots.close,
+                    slots.close.left + 1.,
+                    (layout.pill.right - inset).max(slots.close.right - 1.),
+                    "\u{e8bb}",
+                    Action::Do(Cmd::Close),
+                    11.5,
+                    true,
+                ),
             ] {
                 draw_caption(
                     slot,
+                    hover_left,
+                    hover_right,
                     action,
                     glyph,
                     size,
@@ -208,6 +271,39 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::poster::color_math::{compute_relative_luminance, lerp_rgb, rgb_u32_to_hsl};
+
+    #[test]
+    fn caption_dots_keep_distinct_muted_hues_with_low_saturation_and_brightness() {
+        for (dot, hue) in DOTS
+            .into_iter()
+            .zip([30.0..=45.0, 145.0..=165.0, 0.0..=8.0])
+        {
+            for tint in [dot.light, dot.dark] {
+                let [h, s, l] = rgb_u32_to_hsl(tint);
+                assert!(hue.contains(&h), "hue {h} out of range for {tint:06x}");
+                assert!(
+                    (0.14..=0.28).contains(&s),
+                    "saturation {s} not muted Morandi for {tint:06x}"
+                );
+                assert!(
+                    (0.45..=0.62).contains(&l),
+                    "lightness {l} not restrained for {tint:06x}"
+                );
+            }
+            let dark_blended = lerp_rgb(0x141518, dot.dark, DOT_OPACITY);
+            assert!(
+                compute_relative_luminance(dark_blended) < 0.22,
+                "dark dot too bright: {dark_blended:06x}"
+            );
+            let light_blended = lerp_rgb(0xfafafa, dot.light, DOT_OPACITY);
+            let [_, light_sat, _] = rgb_u32_to_hsl(light_blended);
+            assert!(
+                light_sat < 0.26,
+                "light dot too saturated: {light_blended:06x} (s={light_sat})"
+            );
+        }
+    }
 
     #[test]
     fn titlebar_hides_utilities_and_narrows_hotzone_on_stage() {

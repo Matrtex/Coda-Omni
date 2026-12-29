@@ -69,11 +69,17 @@ async fn finalize_login_session(
     creds: HashMap<String, String>,
     fallback_nickname: Option<String>,
     fallback_avatar: Option<String>,
-) -> Result<(Option<Value>, Option<Value>), &'static str> {
-    if let Err(LoginFailure::Retry(e)) = login.invoke("restoreSession", &[json!(creds)]).await {
+) -> Result<Option<(Option<Value>, Option<Value>)>, &'static str> {
+    let restoration = login.invoke("restoreSession", &[json!(creds)]).await;
+    if let Err(LoginFailure::Retry(e)) = restoration {
         return Err(e);
     }
     let (mut profile, membership) = login.profile(&creds).await?;
+    if restoration.as_ref().is_ok_and(restore::rejected)
+        && !restore::confirmed(profile.as_ref(), membership.as_ref())
+    {
+        return Ok(None);
+    }
     let fb_nick = fallback_nickname.filter(|s| !s.trim().is_empty());
     let fb_av = fallback_avatar.filter(|s| !s.trim().is_empty());
     match profile.as_mut() {
@@ -90,7 +96,15 @@ async fn finalize_login_session(
         _ => {}
     }
     login.commit(creds, profile.clone(), membership.clone(), None)?;
-    Ok((profile, membership))
+    Ok(Some((profile, membership)))
+}
+
+fn expired_session() -> Response {
+    use axum::response::IntoResponse;
+    (StatusCode::UNAUTHORIZED, Json(json!({
+        "ok": false, "loggedIn": false, "status": "expired",
+        "error": "登录会话已失效，请重新登录", "message": "登录会话已失效，请重新登录"
+    }))).into_response()
 }
 
 #[cfg(test)]
@@ -321,7 +335,8 @@ pub(crate) async fn poll_qr_login(
     if status == "confirmed" || status == "success" {
         let creds = raw.get("credentials").map(extract_string_map).unwrap_or_default();
         let (profile, membership) = match finalize_login_session(&login, creds, nickname.clone(), avatar).await {
-            Ok(info) => info,
+            Ok(Some(info)) => info,
+            Ok(None) => return expired_session(),
             Err(e) => return login_error(e),
         };
         let resolved_nick = profile
@@ -539,7 +554,7 @@ pub(crate) async fn cookie_login(
 
     let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
     match login.invoke("restoreSession", &[creds_val]).await {
-        Ok(value) if value != false && value["ok"] != false => {}
+        Ok(value) if !restore::rejected(&value) => {}
         Err(LoginFailure::Retry(e)) => return login_error(e),
         _ => return err_resp(StatusCode::UNAUTHORIZED, "恢复登录会话失败"),
     }

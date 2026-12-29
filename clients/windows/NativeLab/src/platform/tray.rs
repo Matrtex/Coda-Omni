@@ -530,7 +530,7 @@ unsafe fn apply_outcome(hwnd: HWND, outcome: Outcome, m: &mut Model) {
             let visible = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
                 && GetClientRect(hwnd, &mut r).is_ok();
             let origin = visible.then(|| {
-                let dip = 96. / super::GetDpiForWindow(hwnd).max(96) as f32;
+                let dip = 96. / crate::ui_scale::current() as f32;
                 let inset = super::margin(hwnd) * 2;
                 ((r.right - inset) as f32 * dip, (r.bottom - inset) as f32 * dip)
             });

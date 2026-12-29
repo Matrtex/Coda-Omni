@@ -41,7 +41,7 @@ impl FrameLayout {
     }
 
     pub fn new(total_w_px: u32, total_h_px: u32, dpi: u32, framed: bool, maximized: bool) -> Self {
-        let dpi = dpi.max(96);
+        let dpi = dpi.max(1);
         let scale = dpi as f32 / 96.0;
         let inv = 96.0 / dpi as f32;
         let inset_px = if framed && !maximized {
@@ -145,6 +145,35 @@ pub fn initial(dpi: i32) -> RECT {
                 ..Default::default()
             });
         centered(work, dpi)
+    }
+}
+
+fn fit_to_work(r: RECT, work: RECT) -> RECT {
+    let w = (r.right - r.left).clamp(1, (work.right - work.left).max(1));
+    let h = (r.bottom - r.top).clamp(1, (work.bottom - work.top).max(1));
+    let left = r.left.clamp(work.left, work.right - w);
+    let top = r.top.clamp(work.top, work.bottom - h);
+    RECT { left, top, right: left + w, bottom: top + h }
+}
+
+pub unsafe fn fit_to_monitor(r: RECT) -> RECT {
+    monitor_info(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST))
+        .map_or(r, |m| fit_to_work(r, m.rcWork))
+}
+
+// 手动放大时尽量保留当前窗口，只在放不下最小布局时扩大到工作区允许的尺寸。
+pub unsafe fn make_room(hwnd: HWND, dpi: u32) {
+    let Some((work, _)) = work_and_monitor(hwnd) else { return };
+    let mut r = RECT::default();
+    if GetWindowRect(hwnd, &mut r).is_err() { return; }
+    let pad = 2 * (SHADOW_MARGIN * dpi as f32 / 96.).round() as i32;
+    let min = |n| ceil_dip(n as i32, dpi as i32) + pad;
+    let w = (r.right - r.left).max(min(crate::ui_scale::MIN_W));
+    let h = (r.bottom - r.top).max(min(crate::ui_scale::MIN_H));
+    let next = fit_to_work(RECT { right: r.left + w, bottom: r.top + h, ..r }, work);
+    if next != r {
+        let _ = SetWindowPos(hwnd, None, next.left, next.top, next.right - next.left,
+            next.bottom - next.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 
@@ -379,7 +408,7 @@ pub unsafe fn hit(hwnd: HWND, lp: LPARAM, stage_or_panel: bool) -> LRESULT {
     if GetClientRect(hwnd, &mut r).is_err() || r.right <= 0 || r.bottom <= 0 {
         return LRESULT(HTCLIENT as isize);
     }
-    let dpi = GetDpiForWindow(hwnd).max(96);
+    let dpi = crate::ui_scale::current();
     let maximized = IsZoomed(hwnd).as_bool();
     let layout = FrameLayout::new(r.right as u32, r.bottom as u32, dpi, true, maximized);
     let inv = 96.0 / dpi as f32;

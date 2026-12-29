@@ -181,6 +181,9 @@ pub(crate) fn sync_backdrop_regions(
         return base_version | (1u64 << 63);
     }
 
+    for r in m.shell.index.dirty_regions() {
+        gpu.invalidate_blur_region(r, 3.);
+    }
     let ws_bar_opacity = m.shell.scrolling.bars[0].opacity.v;
     let ws_bar_hover = m.cursor.0 > w - 15. && m.cursor.1 >= 51.;
     let side_bar_opacity = m.shell.scrolling.bars[1].opacity.v;
@@ -285,10 +288,8 @@ pub(crate) fn sidebar_cache_key(
         return None;
     }
     if seam_x > 240.0 {
-        let artist_hero = m.page == Page::Remote
-            && !m.shell.ranking
-            && m.shell.detail.as_ref().is_some_and(|d| d.kind == "artist");
-        if matches!(m.page, Page::Wall | Page::Flow | Page::Search) || artist_hero {
+        let detail_hero = crate::pages::is_immersive_detail_page(m);
+        if matches!(m.page, Page::Wall | Page::Flow | Page::Search) || detail_hero {
             return None;
         }
     }
@@ -327,9 +328,7 @@ pub(crate) fn sidebar_cache_key(
     m.media.revision.hash(&mut h);
     m.media.list_revision.hash(&mut h);
     m.media.favorites_revision.hash(&mut h);
-    m.online
-        .likes_count_for(m.media.favorites.len(), m.media.local_favorites_count())
-        .hash(&mut h);
+    m.favorites_total().hash(&mut h);
     p.albums.loaded_revision().hash(&mut h);
     if seam_x > 240.0 {
         scroll_fade_alpha.to_bits().hash(&mut h);

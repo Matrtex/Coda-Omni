@@ -13,7 +13,7 @@ use windows::{
         Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM},
         Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
         UI::{
-            HiDpi::{GetDpiForSystem, GetDpiForWindow},
+            HiDpi::GetDpiForSystem,
             Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT},
             Shell::{DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::*,
@@ -97,6 +97,9 @@ pub fn handle_wheel(
     };
     let dismissed =
         m.shell.panel.is_some_and(Panel::is_context_menu) && m.dismiss_track_menu_now();
+    if m.shell.edit == Some(Edit::Search) && m.mosaic.suggest.contains(m.cursor.0, m.cursor.1) {
+        return dismissed;
+    }
     if m.shell.edit == Some(Edit::Search)
         && m.mosaic.hot_strip_contains(m.cursor.0, m.cursor.1)
     {
@@ -530,7 +533,7 @@ pub fn handle_wm_size(hwnd: HWND) {
                 let now = (
                     client.right as u32,
                     client.bottom as u32,
-                    GetDpiForWindow(hwnd).max(96),
+                    crate::ui_scale::current(),
                     IsZoomed(hwnd).as_bool(),
                 );
                 if *ctx.size != now {

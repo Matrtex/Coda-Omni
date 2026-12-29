@@ -1,16 +1,14 @@
 // 原生设置页的网络与代理水卡布局、连接测试和应用操作，复用全局按钮反馈与明暗配色。
 use crate::{
-    glass::Variant,
     model::Model,
     paint::{Font::*, *},
     shell::{Cmd, Edit},
     view::{ink, Scene},
-    widgets::{primary, water_card},
 };
 use windows::core::Result;
 
 const X: f32 = 276.;
-const CARD_RADIUS: f32 = 18.;
+const CARD_RADIUS: f32 = 16.;
 const PAD_X: f32 = 20.;
 const PAD_Y: f32 = 16.;
 const ROW_H: f32 = 37.;
@@ -229,23 +227,8 @@ impl Scene {
         if r.bottom <= 0. || r.top >= self.h {
             return Ok(());
         }
-        if disabled {
-            let c = ink(m);
-            self.p.fill(
-                r,
-                (r.bottom - r.top) * 0.5,
-                c,
-                if active { 0.14 } else { 0.05 },
-            );
-            return self.p.text(text, r, 12.5, Center, c, 0.48);
-        }
-        if active {
-            primary(&self.p, m, r, text, cmd)
-        } else {
-            self.material_button(m, r, text, cmd, Variant::Standalone)
-        }
+        self.index_action(m, r, text, cmd, active, disabled)
     }
-
     fn proxy_chip_row<const N: usize>(
         &mut self,
         m: &mut Model,
@@ -259,18 +242,18 @@ impl Scene {
         if y + ROW_H <= 0. || y >= self.h {
             return Ok(());
         }
-        let widths = chips.map(|(text, _, _)| pill_width(text, 26.));
-        let (rects, left_edge) = right_pills(ir, y + (ROW_H - 28.) * 0.5, 28., 8., widths);
-        let tw = (left_edge - ix - 16.).max(0.);
-        let c = ink(m);
+        let width = (ir - ix - 132.).min(if N == 3 { 312. } else { 276. });
+        let tw = ir - ix - width - 12.;
         self.p
-            .text(title, rect(ix, y, tw, 19.), 14.5, Bold, c, 0.95)?;
+            .text(title, rect(ix, y, tw, 19.), 15., Text, ink(m), 1.)?;
         self.p
-            .text(desc, rect(ix, y + 20., tw, 17.), 12., Text, c, 0.62)?;
-        for (r, (text, key, selected)) in rects.into_iter().zip(chips) {
-            self.proxy_pill(m, r, text, Cmd::Proxy(key), selected, busy)?;
-        }
-        Ok(())
+            .text(desc, rect(ix, y + 20., tw, 17.), 12., Text, ink(m), 0.62)?;
+        self.segment(
+            m,
+            rect(ir - width, y + 2.5, width, 32.),
+            &chips.map(|(text, key, on)| (text, Cmd::Proxy(key), on)),
+            busy,
+        )
     }
 
     pub fn proxy_settings(&mut self, m: &mut Model, top: f32) -> Result<f32> {
@@ -279,7 +262,7 @@ impl Scene {
         let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
         let ir = ix + iw;
         let c = ink(m);
-        let div_a = if m.light { 0.04 } else { 0.08 };
+        let div_a = if m.light { 0.065 } else { 0.075 };
         let badge_a = if m.light { 0.045 } else { 0.086 };
         let inset_a = if m.light { 0.035 } else { 0.07 };
 
@@ -295,8 +278,7 @@ impl Scene {
         let layout = proxy_card_layout(top, iw, !direct, custom, probes.len());
 
         if top + 24. > 0. && top < self.h {
-            self.p
-                .text("网络与代理", rect(X, top, 180., 24.), 18., Bold, c, 0.95)?;
+            self.group_title(m, top, 4, "网络与代理", "")?;
             let badge = proxy_badge_text(
                 &mode,
                 &address,
@@ -315,7 +297,8 @@ impl Scene {
         if card.bottom <= 0. || card.top >= self.h {
             return Ok(layout.next_top);
         }
-        water_card(&self.p, m, card, CARD_RADIUS)?;
+        self.p
+            .fill(card, CARD_RADIUS, crate::pages::index::paper(m), 1.);
 
         self.proxy_chip_row(
             m,
@@ -332,7 +315,7 @@ impl Scene {
 
         if let (Some(div_y), Some(y)) = (layout.scope_div_y, layout.scope_y) {
             if div_y + 1. > 0. && div_y < self.h {
-                self.p.fill(rect(ix, div_y, iw, 0.7), 0., c, div_a);
+                self.p.fill(rect(ix, div_y, iw, 0.5), 0., c, div_a);
             }
             self.proxy_chip_row(
                 m,
@@ -349,7 +332,7 @@ impl Scene {
 
         if let (Some(div_y), Some(y)) = (layout.custom_div_y, layout.custom_y) {
             if div_y + 1. > 0. && div_y < self.h {
-                self.p.fill(rect(ix, div_y, iw, 0.7), 0., c, div_a);
+                self.p.fill(rect(ix, div_y, iw, 0.5), 0., c, div_a);
             }
             if y + CUSTOM_H > 0. && y < self.h {
                 let panel = rect(ix, y, iw, CUSTOM_H);
@@ -381,7 +364,7 @@ impl Scene {
 
         if layout.action_div_y + 1. > 0. && layout.action_div_y < self.h {
             self.p
-                .fill(rect(ix, layout.action_div_y, iw, 0.7), 0., c, div_a);
+                .fill(rect(ix, layout.action_div_y, iw, 0.5), 0., c, div_a);
         }
         let ay = layout.action_y;
         if ay + ACTION_H > 0. && ay < self.h {

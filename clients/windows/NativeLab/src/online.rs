@@ -5,6 +5,7 @@ mod artwork;
 mod cache;
 mod card_queue;
 mod catalog;
+mod install;
 mod challenge;
 mod comments;
 mod content;
@@ -64,7 +65,7 @@ pub struct Plugin {
     pub icon: String,
     pub order: i32,
     methods: Vec<crate::signin::Method>,
-    package: String,
+    pub(crate) package: String,
     entry: String,
     pub(crate) web_url: String,
     pub(crate) web_title: String,
@@ -176,6 +177,7 @@ pub struct DetailMeta {
     pub id: String,
     pub cover: String,
     pub bio: String,
+    pub evidence: crate::poster::ArtistEvidence,
 }
 
 #[derive(Clone, Default)]
@@ -194,6 +196,21 @@ pub struct Song {
     album_id: String,
     pub(crate) data: Value,
 }
+
+impl Song {
+    pub(crate) fn stream_data(&self) -> Option<&serde_json::Map<String, Value>> {
+        self.data.as_object().filter(|data| !data.is_empty())
+    }
+
+    pub(crate) fn sync_data(&mut self, data: Option<&serde_json::Map<String, Value>>) {
+        if let Some(data) = data {
+            if self.stream_data() != Some(data) {
+                self.data = Value::Object(data.clone());
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Shelf {
     pub artist: String,
@@ -209,6 +226,7 @@ pub struct Shelf {
     pub play_count: Option<u64>,
     pub personalized: bool,
     pub bio: String,
+    pub evidence: crate::poster::ArtistEvidence,
 }
 impl Shelf {
     pub fn artist_shelf(&self) -> Option<Self> {
@@ -445,6 +463,8 @@ pub struct Online {
     pub lx_status: String,
     pub plugins: Vec<Plugin>,
     pub catalog: Vec<Plugin>,
+    pub installing: std::collections::HashSet<String>,
+    pub failed_installs: std::collections::HashSet<String>,
     pub accepted: bool,
     pub hub: String,
     pub selected: String,

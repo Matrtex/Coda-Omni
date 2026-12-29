@@ -313,12 +313,15 @@ impl Model {
                             && r.bottom <= e.r.bottom
                             && r.right - r.left < e.r.right - e.r.left)
                 });
-            e.hover.spring(hot, dt, enter, exit, amplitude);
+            let index=matches!(self.page,crate::model::Page::Settings|crate::model::Page::Sources)
+                && e.r.left>=240. && !self.stage.open;
+            if index { e.hover.step(hot,dt,0.10,0.14); }
+            else { e.hover.spring(hot, dt, enter, exit, amplitude); }
             let pressed = hot && (press == Some(e.action) || e.pulse > 0.);
             e.press.step(
                 pressed,
                 dt,
-                if matches!(
+                if index {0.08} else if matches!(
                     e.kind,
                     Kind::Circle | Kind::Caption | Kind::ArtistPlay | Kind::ArtistSide
                 ) {
@@ -326,7 +329,7 @@ impl Model {
                 } else {
                     0.1
                 },
-                0.18,
+                if index {0.14}else{0.18},
             );
             e.pulse = if hot { (e.pulse - dt).max(0.) } else { 0. };
         }

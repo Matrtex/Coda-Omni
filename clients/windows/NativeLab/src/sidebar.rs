@@ -32,17 +32,27 @@ pub(super) enum PlaylistCover<'a> {
 pub(super) fn icon_tone(light: bool, active: bool) -> u32 {
     match (light, active) {
         (true, false) => 0x4e525c,
-        (true, true) => 0x141518,
+        (true, true) => 0xe52240,
         (false, false) => 0x9a9ea8,
-        (false, true) => 0xf6f7fa,
+        (false, true) => 0xfa2d48,
     }
+}
+
+// 封面和头像保留原色，在图像外留出 1 DIP 间隔描边。
+fn selected_image_border(p: &Paint, r: Rect, radius: f32, light: bool) {
+    let border = Rect {
+        left: r.left - 1.5,
+        top: r.top - 1.5,
+        right: r.right + 1.5,
+        bottom: r.bottom + 1.5,
+    };
+    p.edge(border, radius + 1.5, icon_tone(light, true), 1.);
 }
 
 pub(super) fn nav_text_ink(light: bool, active: bool) -> (u32, f32) {
     match (light, active) {
-        (true, true) => (0x101624, 245. / 255.),
+        (_, true) => (icon_tone(light, true), 1.),
         (true, false) => (0x1d2433, 180. / 255.),
-        (false, true) => (0xffffff, 1.),
         (false, false) => (0xffffff, 170. / 255.),
     }
 }
@@ -203,32 +213,34 @@ impl Scene {
         let shift = self.scroll_nav_surface(m, r, hit, viewport, action, active, clipped)?;
         let (fg, fg_a) = nav_text_ink(light, active);
         let cover_r = rect(25. + shift, r.top + 6., 23., 23.);
-        match cover {
-            PlaylistCover::Remote(url) => self.remote_image_priority(m, url, cover_r, 6.)?,
+        let has_cover = match cover {
+            PlaylistCover::Remote(url) => {
+                self.remote_image_priority(m, url, cover_r, 6.)?;
+                true
+            }
             PlaylistCover::Local(id) => {
                 self.p.queue_cover_priority(m, id);
                 self.p.image(id, cover_r, 6., false, 1.)?;
+                true
             }
-            PlaylistCover::Embedded(img) => {
-                if !self.p.draw_cover_image(img, cover_r, 6., 1.)? {
-                    self.p.fill(
-                        cover_r,
-                        6.,
-                        hover_tint,
-                        if light { 9. / 255. } else { 18. / 255. },
-                    );
-                    self.p.text("\u{e8d6}", cover_r, 12., Icon, c, 0.56)?;
-                }
-            }
-            PlaylistCover::None => {
-                self.p.fill(
-                    cover_r,
-                    6.,
-                    hover_tint,
-                    if light { 9. / 255. } else { 18. / 255. },
-                );
-                self.p.text("\u{e8d6}", cover_r, 12., Icon, c, 0.56)?;
-            }
+            PlaylistCover::Embedded(img) => self.p.draw_cover_image(img, cover_r, 6., 1.)?,
+            PlaylistCover::None => false,
+        };
+        if !has_cover {
+            let (tint, alpha) = if active {
+                (icon_tone(light, true), 1.)
+            } else {
+                (c, 0.56)
+            };
+            self.p.fill(
+                cover_r,
+                6.,
+                hover_tint,
+                if light { 9. / 255. } else { 18. / 255. },
+            );
+            self.p.text("\u{e8d6}", cover_r, 12., Icon, tint, alpha)?;
+        } else if active {
+            selected_image_border(&self.p, cover_r, 6., light);
         }
         let title_w = if count.is_empty() { 158. } else { 128. };
         self.p.text(
@@ -395,10 +407,7 @@ impl Scene {
                     fg_a,
                 )?;
                 if i == 5 {
-                    let likes_total = m.online.likes_count_for(
-                        m.media.favorites.len(),
-                        m.media.local_favorites_count(),
-                    );
+                    let likes_total = m.favorites_total();
                     if likes_total > 0 {
                         self.p.text(
                             &likes_total.to_string(),
@@ -423,11 +432,19 @@ impl Scene {
                 *clipped = true;
             }
             let has_lists = !plan.groups.is_empty() || plan.show_local;
+            let active = !m.stage.open && m.page == Page::Collection;
+            let (fg, alpha) = if active { nav_text_ink(light, true) } else { (c, 0.52) };
             self.p
-                .text("我的歌单", rect(25., y, 52., 26.), 11., Bold, c, 0.52)?;
+                .text("我的歌单", rect(25., y, 52., 26.), 11., Bold, fg, alpha)?;
             if has_lists {
-                self.p
-                    .text("\u{e76c}", rect(76., y + 9.5, 8., 8.), 8., Icon, c, 0.50)?;
+                self.p.text(
+                    "\u{e76c}",
+                    rect(76., y + 9.5, 8., 8.),
+                    8.,
+                    Icon,
+                    fg,
+                    if active { 1. } else { 0.50 },
+                )?;
             }
             if let Some(hit) = cloud::clip_rect(rect(14., y, 146., 28.), top, bottom) {
                 m.register(hit, Action::Do(Cmd::Go(Page::Collection)));
@@ -501,6 +518,9 @@ impl Scene {
                 if light { 9. / 255. } else { 18. / 255. },
             );
             self.remote_image_priority(m, &account.avatar, avatar_r, 11.)?;
+            if src_active {
+                selected_image_border(&self.p, avatar_r, 11., light);
+            }
             56. + shift
         };
         self.p.text(

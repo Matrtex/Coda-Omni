@@ -238,16 +238,130 @@ fn wall_hover_occluded_blocks_top_drag_bar_search_controls_dropdown_refresh_and_
     m.mosaic.hot_strip = Some(hot_rect);
     assert!(wall_hover_occluded(&m, w, h, (hot_rect.left + 20., hot_rect.top + 10.)));
     m.mosaic.hot_strip = None;
-    m.mosaic.suggest.on_focus();
+    m.shell.edit = Some(Edit::Search);
     m.shell.prefs.search_history.push("晴天".into());
-    suggest::refresh_suggestions(&mut m, true);
-    assert!(m.mosaic.suggest.visible());
-    let drop_r = rect(pill.left, pill.bottom + 6., pill.right - pill.left, 120.);
-    m.mosaic.suggest.set_panel_rect_for_test(Some(drop_r));
+    let drop_r = m.layout_search_suggestions(pill).unwrap();
     assert!(wall_hover_occluded(&m, w, h, (drop_r.left + 20., drop_r.top + 14.)));
     m.mosaic.suggest.dismiss();
     // 4. 纯空白专辑墙区域允许正常悬停。
     assert!(!wall_hover_occluded(&m, w, h, (420., 400.)));
+}
+
+#[test]
+fn search_dropdown_replaces_fading_chips_and_owns_the_first_row() {
+    use crate::shell::Cmd;
+
+    for (width, dt) in [(1280., 0.14), (960., 0.07), (700., 0.035)] {
+        let mut m = Model::new();
+        m.page = Page::Wall;
+        m.shell.edit = Some(Edit::Search);
+        m.shell.prefs.search_history = vec!["晴天".into()];
+        m.online.hot_words = vec!["动漫".into(), "刘宇".into()];
+        let pill = search_pill_rect(width);
+        let old_strip = rect(276., pill.bottom + 12., width - 312., 28.);
+        let (x, y) = (pill.left + 52., old_strip.top + 13.);
+        m.mosaic.hot_strip = Some(old_strip);
+        m.mosaic.hot_rects.push((0, old_strip));
+        m.register(old_strip, Action::Do(Cmd::HotWord(0)));
+        assert!(m.mosaic.begin_hot(x, y));
+        m.tick_search(dt);
+        assert!(m.mosaic.reveal.words > 0.);
+
+        let panel = m.layout_search_suggestions(pill).unwrap();
+        assert_eq!((panel.left, panel.right), (pill.left, pill.right));
+        assert_eq!(panel.top, pill.bottom + 8.);
+        assert_eq!(panel.bottom - panel.top, 12. + 3. * 36.);
+        assert_eq!(m.hit(x, y), Some(Action::Do(Cmd::Block)));
+        assert_eq!(m.mosaic.suggest.hit_text(x, y).as_deref(), Some("晴天"));
+        assert_eq!(
+            m.mosaic.suggest.hit_text(x, y + 36.).as_deref(),
+            Some("动漫")
+        );
+        assert!(m.mosaic.suggest.hit_text(x, panel.top + 2.).is_none());
+        assert!(!m.mosaic.holding_hot());
+        assert!(m.mosaic.hot_strip.is_none() && m.mosaic.hot_rects.is_empty());
+        assert!(!m.mosaic.begin_hot(x, y));
+        assert_eq!(m.mosaic.reveal.words, 0.);
+        m.cursor = (x, y);
+        assert!(!crate::window_loop::handle_wheel(
+            &mut m, 1., 840., true, false
+        ));
+        m.tick_search(0.14);
+        assert!(!m.revealing_search());
+        assert_eq!(m.mosaic.reveal.words, 0.);
+
+        m.mosaic.suggest.dismiss();
+        assert!(m.layout_search_suggestions(pill).is_none());
+        assert!(!m.mosaic.suggest.contains(x, y));
+        m.tick_search(0.14);
+        assert_eq!(m.mosaic.reveal.words, 1.);
+        assert!(!m.revealing_search());
+    }
+}
+
+#[test]
+#[ignore = "需要 Windows 图形设备与隐藏窗口，验证搜索浮层实际合成帧"]
+fn search_dropdown_in_real_scene() -> windows::core::Result<()> {
+    use crate::shell::Cmd;
+    use windows::{
+        core::w,
+        Win32::{System::Com::*, UI::WindowsAndMessaging::*},
+    };
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!("Search"),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            1280,
+            820,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        for (w, h, dpi) in [(1280, 820, 96), (1440, 980, 144)] {
+            let mut scene = Scene::new(hwnd, w, h, dpi)?;
+            let mut m = Model::fixture();
+            m.page = Page::Wall;
+            m.light = dpi == 96;
+            m.shell.edit = Some(Edit::Search);
+            m.shell.prefs.search_history = ["晴天", "可爱女人", "周", "夜曲"]
+                .map(String::from)
+                .to_vec();
+            m.online.hot_words = ["动漫", "薛之谦", "新歌", "刘宇"]
+                .map(String::from)
+                .to_vec();
+            let pill = search_pill_rect(scene.w);
+            let (x, y) = (pill.left + 60., pill.bottom + 25.);
+            for phase in ["opening", "settled"] {
+                m.tick_search(0.07);
+                let path = std::env::var_os("CODA_QA_FRAMES").map(|dir| {
+                    std::path::PathBuf::from(dir).join(format!("search-{phase}-{dpi}.bmp"))
+                });
+                scene.frame(&mut m, path.as_deref())?;
+                assert_eq!(m.mosaic.suggest.hit_text(x, y).as_deref(), Some("晴天"));
+                assert_eq!(m.hit(x, y), Some(Action::Do(Cmd::Block)));
+                assert!(!m
+                    .hotspots
+                    .iter()
+                    .any(|(_, a)| matches!(a, Action::Do(Cmd::HotWord(_)))));
+                assert_eq!(m.mosaic.reveal.words, 0.);
+            }
+            assert!(!m.revealing_search());
+            m.mosaic.suggest.dismiss();
+            m.tick_search(0.14);
+            scene.frame(&mut m, None)?;
+            assert!(m.mosaic.hot_strip_contains(x, y));
+            assert!(!m.mosaic.suggest.contains(x, y));
+        }
+        DestroyWindow(hwnd)?;
+        CoUninitialize();
+    }
+    Ok(())
 }
 
 #[test]

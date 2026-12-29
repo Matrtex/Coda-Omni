@@ -22,22 +22,29 @@ impl Scene {
             return Ok(y);
         };
         let w = (self.w - X - 36.).max(320.);
-        let pal = Palette::of(m.light);
 
         if m.shell.ranking {
+            let (_, tone) = self.resolve_artist_tone(m, &item);
+            let pal = Palette::from_detail_tone(&tone);
+            self.paint_detail_backdrop(&tone)?;
             self.back_pill_button(m, rect(X, y, 34., 34.))?;
-            self.primary_play_pill(
+            self.primary_play_pill_themed(
                 m,
                 rect(X + w - 120., y, 120., 37.),
                 "播放全部",
                 Cmd::DetailPlay(false),
+                tone.primary_button_bg,
+                tone.primary_button_fg,
+                !tone.is_bright_backdrop,
             )?;
             let bottom = self.artist_more_songs(m, y + 54., w, pal, 0)?;
             return self.detail_pagination_footer(m, bottom, w);
         }
 
-        // 1. 全幅通顶通边电影级歌手肖像 Hero。
-        let mut t = self.artist_hero_banner(m, &item, y)? + 10.;
+        // 1. 全幅通顶通边电影级歌手肖像 Hero + 封面主色无缝融底 + 缓存艺术字大标题。
+        let (hero_bottom, tone) = self.artist_hero_banner(m, &item, y)?;
+        let pal = Palette::from_detail_tone(&tone);
+        let mut t = hero_bottom + 10.;
 
         let album_indices: Vec<usize> = m
             .online
@@ -71,7 +78,7 @@ impl Scene {
             let body_h = wrapped_text_height(&bio_text, w - 36., 12.5, 20., 16).max(20.);
             let card_h = 14. + 22. + 6. + body_h + 14.;
             let card = rect(X, t, w, card_h);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(tone.is_bright_backdrop, card)?;
             self.p.text(
                 "关于歌手",
                 rect(X + 18., t + 14., 120., 22.),
@@ -102,7 +109,7 @@ impl Scene {
         // 3. 首屏加载态与空态重试卡片。
         if m.shell.busy && m.online.songs.is_empty() && album_indices.is_empty() {
             let card = rect(X, t, w, 136.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(m.light, card)?;
             self.p.loading_full(
                 m,
                 card,
@@ -113,7 +120,7 @@ impl Scene {
         }
         if !m.shell.busy && m.online.songs.is_empty() && album_indices.is_empty() {
             let card = rect(X, t, w, 146.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(tone.is_bright_backdrop, card)?;
             self.p.text(
                 "暂时未能从对应平台加载该歌手详情",
                 rect(X + 20., t + 26., w - 40., 24.),

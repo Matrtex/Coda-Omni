@@ -18,9 +18,11 @@ mod library;
 mod search;
 pub(crate) use search::HitRevision;
 mod search_sections;
+pub(crate) mod index;
 mod settings;
 mod settings_extra;
 mod sources;
+pub(crate) use sources::is_immersive_detail_page;
 pub(crate) mod spinner;
 const X: f32 = 276.;
 impl Model {
@@ -182,19 +184,30 @@ impl Scene {
         let c = ink(m);
         let y = 40. - m.scroll;
         let kind = m.shell.detail.as_ref().map(|item| item.kind.as_str());
+        let base = m.hotspots.len();
         let special = match m.page {
             Page::Sources => Some(self.source_page(m, y)?),
+            Page::Settings => Some(self.settings(m, y)?),
             Page::Discover => Some(self.discover_page(m, y)?),
             Page::Remote if matches!(kind, Some("artist" | "album")) => {
                 Some(self.record_detail(m, y)?)
             }
             Page::Favorites | Page::Playlist(_) => Some(self.library_page(m, y)?),
+            Page::Artist(_) => Some(self.local_detail_page(m, y, true)?),
+            Page::Album(_) => Some(self.local_detail_page(m, y, false)?),
             Page::Remote if matches!(kind, Some("playlist" | "liked")) => {
                 Some(self.library_page(m, y)?)
             }
             _ => None,
         };
         if let Some(end) = special {
+            if matches!(m.page, Page::Sources | Page::Settings) {
+                let index = &mut m.shell.index;
+                index.viewport = self.h;
+                index.columns = if w >= 510. { 3 } else { 2 };
+                index.controls.clear();
+                index.controls.extend_from_slice(&m.hotspots[base..]);
+            }
             m.shell.content_h = end + m.scroll;
             return Ok(());
         }
@@ -318,19 +331,7 @@ impl Scene {
             Page::Remote => {
                 t = self.remote_detail(m, t)?;
             }
-            Page::Sources => unreachable!(),
-            Page::Settings => {
-                if y + 48. > 0. {
-                    self.material_button(
-                        m,
-                        rect(X + w - 76., y + 18., 76., 30.),
-                        "返回主页",
-                        Cmd::Go(Page::Home),
-                        Variant::Standalone,
-                    )?;
-                }
-                t = self.settings(m, t)?;
-            }
+            Page::Sources | Page::Settings => unreachable!(),
             Page::Report => {
                 label(
                     p,

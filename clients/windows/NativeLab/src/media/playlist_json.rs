@@ -240,6 +240,7 @@ impl Media {
                 if need_meta {
                     self.set_stream_meta(idx, kind, song.data.clone());
                 }
+                self.restored_streams.push((idx, song.source_id.clone(), song.id.clone()));
             }
             return Some((idx, None));
         }

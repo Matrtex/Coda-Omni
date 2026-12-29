@@ -69,12 +69,167 @@ fn account_change_and_mismatched_sources_cannot_append_likes() {
         ],
         Some(1288),
     );
-    assert_eq!(o.likes_count(3), 1290);
+    assert_eq!(o.likes_count_for(3, 2), 1290);
     assert_eq!(o.take_likes().unwrap().len(), 1);
     o.likes.pending = 2;
     o.source_finished(true);
     o.source_finished(false);
     assert!(o.likes.message.contains("1 个声源"));
+}
+
+#[test]
+fn restored_three_source_favorites_do_not_double_on_first_page_or_repeated_sync() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let mut m = crate::model::Model::new();
+    let mut rows = Vec::new();
+    for (source, count) in [("alpha", 695), ("beta", 508), ("gamma", 83)] {
+        m.online.plugins.push(super::super::Plugin {
+            id: source.into(),
+            enabled: true,
+            logged_in: true,
+            has_library: true,
+            ..Default::default()
+        });
+        for id in 0..count {
+            let song = Song {
+                source: source.into(),
+                id: id.to_string(),
+                title: format!("曲目 {id}"),
+                ..Default::default()
+            };
+            // 本机恢复的在线收藏中有两首不在本次云端快照内，各平台共用部分数字 ID。
+            if source != "gamma" || id < 81 {
+                rows.push(serde_json::json!({"sourceId": source, "id": id, "title": song.title}));
+            }
+            let index = m.prepare_catalog_song(song);
+            m.media.favorites.push(index);
+        }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        // 首屏、切换排序后的首屏、连续三轮主动全量刷新。
+        let offsets = [0, 0]
+            .into_iter()
+            .chain((0..3).flat_map(|_| (0..1284).step_by(50)));
+        for offset in offsets {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            let request = lines.next().unwrap().unwrap();
+            assert!(
+                request.starts_with(&format!("GET /api/favorites/liked-songs?offset={offset}&"))
+            );
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let end = (offset + 50).min(rows.len());
+            let body = serde_json::json!({
+                "sorted": true, "total": rows.len(), "items": &rows[offset..end],
+                "nextOffset": end, "hasMore": end < rows.len()
+            })
+            .to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    m.online
+        .attach_mock_client(port, Default::default(), "a".repeat(64));
+    m.online.paged = true;
+    m.media.cloud_likes_total = Some(1284);
+    m.update_online();
+    let original = m.media.favorites.clone();
+    for round in 0..5 {
+        match round {
+            0 => m.online.load_first_likes(),
+            1 => {
+                m.media.clear_cloud_favorites();
+                m.online
+                    .reload_likes_for_sort(FavoriteSort::PlatformDefault);
+            }
+            _ => m.online.sync_likes(),
+        }
+        super::super::tests::drain(&mut m.online);
+        loop {
+            m.update_online();
+            let loaded = m.media.favorites.len();
+            assert_eq!(m.favorites_total(), loaded);
+            assert_eq!(loaded, 1286);
+            if !m.online.has_pending_likes_pages() {
+                break;
+            }
+        }
+        assert!(!m.online.likes_failed());
+        assert_eq!(m.online.has_more_likes(), round < 2);
+        assert_eq!(m.media.favorites, original);
+        assert!(m.media.cloud_likes.is_empty());
+        assert_eq!(m.media.cloud_likes_total, Some(1284));
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn legacy_source_pages_count_unique_ids_and_local_files_after_drain() {
+    let mut m = crate::model::Model::new();
+    m.media.tracks.push(crate::media::Track {
+        path: "local.flac".into(),
+        title: "本机".into(),
+        artist: String::new(),
+        album: String::new(),
+        duration: 1.,
+    });
+    m.media.favorites.push(0);
+    let song = |source: &str, id: &str| Song {
+        source: source.into(),
+        id: id.into(),
+        title: id.into(),
+        ..Default::default()
+    };
+    for source in ["a", "b", "c"] {
+        m.online.plugins.push(super::super::Plugin {
+            id: source.into(),
+            enabled: true,
+            logged_in: true,
+            has_library: true,
+            ..Default::default()
+        });
+        let restored = m.prepare_catalog_song(song(source, "2"));
+        m.media.favorites.push(restored);
+    }
+    for _ in 0..3 {
+        m.online.likes = Likes {
+            pending: 3,
+            ..Default::default()
+        };
+        for source in ["a", "b", "c"] {
+            m.online
+                .accept_likes(source, "", "", vec![song(source, "1")], Some(2));
+        }
+        m.update_online();
+        assert_eq!(m.favorites_total(), 7);
+        for source in ["a", "b", "c"] {
+            m.online.accept_likes(
+                source,
+                "",
+                "",
+                vec![song(source, "1"), song(source, "2")],
+                Some(3),
+            );
+            m.online.source_finished(false);
+        }
+        m.update_online();
+        assert_eq!(m.media.cloud_likes_total, Some(6));
+        assert_eq!(m.favorites_total(), 7);
+        assert_eq!(m.media.favorites.len(), 7);
+        assert_eq!(m.online.likes.message, "已同步 6 首");
+    }
 }
 
 #[test]
@@ -120,11 +275,7 @@ fn cross_platform_accept_likes_stamps_ranks_and_interleaves_without_burying() {
     while m.update_online() {}
     let ordered: Vec<&str> = m
         .media
-        .sorted_favorites(
-            FavoriteSort::AddedDesc,
-            &m.shell.streams,
-            &m.online.plugins,
-        )
+        .sorted_favorites(FavoriteSort::AddedDesc, &m.shell.streams, &m.online.plugins)
         .into_iter()
         .map(|i| m.media.tracks[i].title.as_str())
         .collect();

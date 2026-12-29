@@ -58,6 +58,7 @@ pub(super) struct SidebarPlan {
     pub bottom: f32,
     pub groups: Vec<CloudGroup>,
     pub show_sync_hint: bool,
+    pub hint_height: f32,
     pub show_local: bool,
     pub side_limit: f32,
 }
@@ -247,8 +248,10 @@ pub(super) fn build_plan(m: &Model, window_h: f32) -> SidebarPlan {
         + NAV_ROW_STRIDE * 2.
         + PLAYLIST_HEADER_GAP
         + PLAYLIST_HEADER_STRIDE;
+    let hint_room = bottom - top - content_h - SYNC_HINT_TOP_GAP;
+    let hint_height = if hint_room < SYNC_HINT_H { 42. } else { SYNC_HINT_H };
     if hint {
-        content_h += SYNC_HINT_TOP_GAP + SYNC_HINT_H + SYNC_HINT_BOTTOM_GAP;
+        content_h += SYNC_HINT_TOP_GAP + hint_height + SYNC_HINT_BOTTOM_GAP;
     }
     for group in &groups {
         content_h += GROUP_TOP_GAP + GROUP_HEADER_STRIDE;
@@ -270,6 +273,7 @@ pub(super) fn build_plan(m: &Model, window_h: f32) -> SidebarPlan {
         bottom,
         groups,
         show_sync_hint: hint,
+        hint_height,
         show_local,
         side_limit,
     }
@@ -353,38 +357,46 @@ impl Scene {
         // 空态云歌单同步提示卡（保留既有视觉配色与文案）。
         if plan.show_sync_hint {
             y += SYNC_HINT_TOP_GAP;
-            if y < bottom && y + SYNC_HINT_H > top {
+            if y < bottom && y + plan.hint_height > top {
                 ensure_clip(&self.p, viewport, clipped);
                 let logged_in = has_scope_login(m);
-                let card = rect(18., y, 203., SYNC_HINT_H);
+                let card = rect(18., y, 203., plan.hint_height);
                 self.p
                     .fill(card, 14., hover_tint, if light { 0.047 } else { 0.10 });
                 self.p
                     .edge(card, 14., hover_tint, if light { 0.012 } else { 0.13 });
+                let compact = plan.hint_height < SYNC_HINT_H;
                 self.p.text(
                     "同步你的云端歌单",
-                    rect(30., y + 10., 179., 19.),
+                    rect(30., y + 10., 104., 19.),
                     12.,
                     Bold,
                     c,
                     0.80,
                 )?;
-                self.p.wrapped(
-                    if logged_in {
-                        "暂未获取到歌单，可点击下方按钮重新同步。"
-                    } else {
-                        "登录已下载的音乐平台账号，个人歌单与收藏将自动出现在这里"
-                    },
-                    rect(30., y + 28., 179., 36.),
-                    11.,
-                    c,
-                    0.62,
-                )?;
-                if y + 100. > top && y + 74. < bottom {
+                if !compact {
+                    self.p.wrapped(
+                        if logged_in {
+                            "暂未获取到歌单，可点击下方按钮重新同步。"
+                        } else {
+                            "登录已下载的音乐平台账号，个人歌单与收藏将自动出现在这里"
+                        },
+                        rect(30., y + 28., 179., 36.),
+                        11.,
+                        c,
+                        0.62,
+                    )?;
+                }
+                let button = if compact {
+                    rect(140., y + 8., 72., 26.)
+                } else {
+                    rect(30., y + 74., 72., 26.)
+                };
+                if button.bottom > top && button.top < bottom {
                     primary(
                         &self.p,
                         m,
-                        rect(30., y + 74., 72., 26.),
+                        button,
                         if logged_in {
                             "刷新同步"
                         } else {
@@ -398,7 +410,7 @@ impl Scene {
                     )?;
                 }
             }
-            y += SYNC_HINT_H + SYNC_HINT_BOTTOM_GAP;
+            y += plan.hint_height + SYNC_HINT_BOTTOM_GAP;
         }
 
         // 云歌单分组与展开/折叠条目。

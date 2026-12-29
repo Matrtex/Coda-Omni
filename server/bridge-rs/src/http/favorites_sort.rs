@@ -366,9 +366,19 @@ pub(crate) async fn load_full_source_liked_songs(
             fetched = Some(combined);
         }
     }
-    let Some(all) = fetched else {
+    let Some(mut all) = fetched else {
         return Err("暂时无法获取喜欢的歌曲".to_owned());
     };
+    // 插件可能返回重叠页。按原始游标拉完后再在单源内去重，保留首次出现的顺序与跨源同号曲目。
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|song| {
+        let key = match &song["id"] {
+            Value::String(s) => s.trim().to_owned(),
+            Value::Number(n) => n.to_string(),
+            _ => return false,
+        };
+        !key.is_empty() && seen.insert(key)
+    });
     st.media_cache.insert_scoped(
         full_key,
         Value::Array(all.clone()),

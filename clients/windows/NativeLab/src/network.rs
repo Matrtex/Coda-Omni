@@ -80,19 +80,17 @@ impl Model {
             self.shell.fetch = None;
             return;
         }
-        for song in &self.online.songs[f.seen..] {
-            let i = self.media.prepare_stream(&key(song), track(song));
-            self.media.set_stream_cover(i, &song.cover);
-            self.shell.streams.insert(i, song.clone());
-            if self.shell.covers.get(&i).is_none_or(|cur| cur != &song.cover) {
-                self.shell.covers.insert(i, song.cover.clone());
-                self.shell.ui_rev = self.shell.ui_rev.wrapping_add(1);
-            }
+        let start = f.seen;
+        f.seen = self.online.songs.len();
+        let prefetch = self.online.can_prefetch() && f.rounds > 0;
+        if prefetch {
+            f.rounds -= 1;
+        }
+        for n in start..self.online.songs.len() {
+            let i = self.prepare_catalog_song(self.online.songs[n].clone());
             self.media.enqueue(i);
         }
-        f.seen = self.online.songs.len();
-        if self.online.can_prefetch() && f.rounds > 0 {
-            f.rounds -= 1;
+        if prefetch {
             self.online.more();
         }
     }
@@ -174,6 +172,9 @@ impl Model {
             Enable(i) => {
                 if self.shell.panel == Some(Panel::PlatformActions) {
                     self.hide_panel();
+                    if self.online.plugins.get(i).map(|p| &p.id) != self.shell.editing_source.as_ref() {
+                        return;
+                    }
                 }
                 self.online.toggle(i);
             }
@@ -181,6 +182,14 @@ impl Model {
                 self.shell.pending = Some(c);
             }
             Auth(i) => {
+                if let Some(Panel::Logout(_)) = self.shell.panel {
+                    self.hide_panel();
+                    if !self.online.plugins.get(i).is_some_and(|p| {
+                        p.logged_in && Some(&p.id) == self.shell.editing_source.as_ref()
+                    }) {
+                        return;
+                    }
+                }
                 if self.online.plugins.get(i).is_some_and(|p| p.logged_in) {
                     self.online.logout(i);
                 } else {
@@ -217,36 +226,29 @@ impl Model {
                     if indices.binary_search(&i).is_err() {
                         return;
                     }
-                    Some(indices)
+                    Some(indices.to_vec())
                 } else {
                     None
                 };
-                let count = subset.map_or(source.len(), <[usize]>::len);
-                let mut ids = Vec::with_capacity(count);
-                let mut selected = None;
-                for slot in 0..count {
-                    let n = subset.map_or(slot, |indices| indices[slot]);
-                    let Some(song) = source.get(n) else {
-                        continue;
-                    };
-                    let id = self.media.prepare_stream(&key(song), track(song));
-                    self.media.set_stream_cover(id, &song.cover);
-                    self.shell.streams.insert(id, song.clone());
-                    if self.shell.covers.get(&id).is_none_or(|cur| cur != &song.cover) {
-                        self.shell.covers.insert(id, song.cover.clone());
-                        self.shell.ui_rev = self.shell.ui_rev.wrapping_add(1);
-                    }
-                    if n == i {
-                        selected = Some(id);
-                    }
-                    ids.push(id);
-                }
+                let count = subset.as_ref().map_or(source.len(), Vec::len);
                 if !recommend && matches!(self.page, Page::Remote | Page::Flow) {
                     self.shell.fetch = Some(Fetch {
                         first: (source[0].source.clone(), source[0].id.clone()),
                         seen: source.len(),
                         rounds: 30,
                     });
+                }
+                let mut ids = Vec::with_capacity(count);
+                let mut selected = None;
+                for slot in 0..count {
+                    let n = subset.as_ref().map_or(slot, |indices| indices[slot]);
+                    let Some(id) = self.prepare_remote(n, recommend) else {
+                        continue;
+                    };
+                    if n == i {
+                        selected = Some(id);
+                    }
+                    ids.push(id);
                 }
                 if let Some(id) = selected {
                     if !recommend && self.page == Page::Remote {
@@ -345,11 +347,7 @@ impl Model {
     }
     pub fn prepare_remote(&mut self, i: usize, recommend: bool) -> Option<usize> {
         let song = if recommend { self.online.recommend.get(i) } else { self.online.songs.get(i) }?.clone();
-        let id = self.media.prepare_stream(&key(&song), track(&song));
-        self.media.set_stream_cover(id, &song.cover);
-        self.shell.set_cover(id, song.cover.clone());
-        self.shell.streams.insert(id, song);
-        Some(id)
+        Some(self.prepare_catalog_song(song))
     }
     pub fn remote_liked(&self, i: usize, recommend: bool) -> bool {
         let song = if recommend { self.online.recommend.get(i) } else { self.online.songs.get(i) };
@@ -408,21 +406,22 @@ impl Model {
             song.fill_missing(previous);
         }
         let id = self.media.prepare_stream(&identity, track(&song));
+        // 摘要可能缺少解析参数。只用非空的新数据替换旧值，不改变歌单里的曲目类型。
+        if let Some(data) = song.stream_data() {
+            self.media.set_stream_data(id, data);
+        } else {
+            song.sync_data(self.media.stream_data(id));
+        }
         if !song.cover.is_empty() {
             self.media.set_stream_cover(id, &song.cover);
             self.shell.set_cover(id, song.cover.clone());
         }
         self.shell.streams.insert(id, song);
+        self.sync_current_data(id);
         id
     }
     pub fn update_online(&mut self) -> bool {
-        for (i, source, id) in self.media.take_restored_streams() {
-            if let Some(t) = self.media.tracks.get(i) {
-                let cover = self.media.stream_cover(i).to_owned();
-                if !cover.is_empty() { self.shell.set_cover(i, cover.clone()); }
-                self.shell.streams.entry(i).or_insert_with(|| Song::restored_with_cover(source, id, t, cover));
-            }
-        }
+        self.restore_streams();
         self.dispatch_pending_stream();
         self.online
             .refill_card_queue(&self.media.queue, self.media.current);
@@ -457,6 +456,7 @@ impl Model {
                     detail.cover.clone_from(&meta.cover);
                     updated = true;
                 }
+                updated |= detail.evidence.merge(&meta.evidence);
                 if detail.bio.is_empty() && !meta.bio.is_empty() {
                     detail.bio.clone_from(&meta.bio);
                     updated = true;

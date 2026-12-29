@@ -555,3 +555,16 @@ fn projected_textures_and_flip_on_device() -> Result<()> {
     assert_eq!(model.page, Page::Wall);
     Ok(())
 }
+
+#[test]
+fn cover_projection_clears_title_and_controls_on_short_and_wide_screens() {
+    for (w,h) in [(920.,520.), (1260.,660.), (1346.,708.), (1920.,1040.), (3840.,640.), (5120.,2784.)] {
+        let page = page_layout(w,h);
+        let t = camera(page.stage,0.,false);
+        let (left, top) = project(&t,14.,14.);
+        let (right, bottom) = project(&t,370.,370.);
+        assert!(left >= page.stage.left && right <= w && top >= 0. && bottom < page.title.top);
+        assert!(page.meta.bottom <= page.controls.play.top);
+        assert!(page.controls.play.bottom < crate::widgets::bar_rect(w,h).top);
+    }
+}

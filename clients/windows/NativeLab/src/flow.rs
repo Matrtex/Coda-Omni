@@ -154,6 +154,10 @@ const LOCAL: f64 = 2.28 / SIZE;
 const SEAM: f64 = 370.;
 const REFLECTION: f64 = 0.78 / LOCAL;
 
+fn projection_span(area: Rect) -> f32 {
+    (area.right - area.left).min((area.bottom - area.top) * 2.05)
+}
+
 fn camera(area: Rect, delta: f32, reflect: bool) -> Matrix4x4 {
     camera_posed(area, delta, reflect, CardPose::default(), 0.)
 }
@@ -179,7 +183,9 @@ fn camera_posed(area: Rect, delta: f32, reflect: bool, pose: CardPose, vel_tilt:
         1. + (0.016 * center_weight + 0.022 * (1. - center_weight)) * hover - 0.024 * press;
     let scale = base_scale * micro_scale;
 
-    let focus = (area.right - area.left) as f64 * 0.5 / (std::f64::consts::PI / 8.).tan();
+    // 横向视角只在高度足够时随窗口增大，给悬停放大和倒影留出纵向余量。
+    let span = projection_span(area);
+    let focus = span as f64 * 0.5 / (std::f64::consts::PI / 8.).tan();
     let cx = (area.left + area.right) as f64 * 0.5;
     let cy = (area.top + area.bottom) as f64 * 0.5;
     let pitch = 0.072f64.atan();

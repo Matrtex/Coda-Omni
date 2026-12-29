@@ -48,6 +48,12 @@ pub struct SavedAuthSession {
     pub(crate) membership_checked: bool,
 }
 
+pub(crate) enum RestoreOutcome {
+    Suspended,
+    Restored,
+    Confirmed { profile: Option<Value>, membership: Option<Value> },
+}
+
 pub struct AuthSessionStore {
     file_path: PathBuf,
     sessions: RwLock<HashMap<String, SavedAuthSession>>,
@@ -232,15 +238,30 @@ impl AuthSessionStore {
         self.sessions.read().ok()?.get(source_id).cloned()
     }
 
-    pub(crate) fn record_restore(&self, source_id: &str, scope: &Scope, restored: bool) {
+    pub(crate) fn record_restore(&self, source_id: &str, scope: &Scope, result: RestoreOutcome) {
+        let mut changed = false;
         if let Ok(mut map) = self.sessions.write() {
-            if let Some(entry) = map.get_mut(source_id) {
-                let failed = !restored;
-                if scope.current() && entry.restore_failed != failed {
-                    self.invalidate(source_id);
-                    entry.restore_failed = failed;
+            let Some(entry) = map.get_mut(source_id) else { return };
+            if !scope.current() {
+                return;
+            }
+            let failed = matches!(result, RestoreOutcome::Suspended);
+            if let RestoreOutcome::Confirmed { profile, membership } = result {
+                // 重新核实的身份不能沿用旧会员权限，资料和权益必须来自同一次确认。
+                if entry.profile != profile || entry.membership != membership {
+                    entry.profile = profile;
+                    entry.membership = membership;
+                    entry.updated_at = now_ms();
+                    changed = true;
                 }
             }
+            if changed || entry.restore_failed != failed {
+                self.invalidate(source_id);
+                entry.restore_failed = failed;
+            }
+        }
+        if changed {
+            self.persist();
         }
     }
 

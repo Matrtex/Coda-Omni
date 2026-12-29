@@ -23,6 +23,9 @@ pub use tween::{Marquee, Tween};
 pub enum Panel {
     Quit,
     Qr,
+    ScaleMenu,
+    ClearCache,
+    Logout(usize),
     PlatformQuality,
     PlatformActions,
     Queue,
@@ -115,6 +118,10 @@ pub enum Cmd {
     Desktop,
     DesktopStyle(prefs::DesktopLyricsStyle),
     DesktopColorPreset(prefs::DesktopLyricsPreset),
+    DesktopOrb(prefs::DesktopLyricsPreset, bool),
+    Appearance(bool),
+    SourceHandle(usize),
+    ToggleDisabled,
     DesktopFontScale(u16),
     Minimize,
     Maximize,
@@ -167,6 +174,7 @@ pub enum Cmd {
     Quality(usize),
     Comments(bool),
     Preferences(u8),
+    UiScale(u16),
     AnimationFps(crate::gpu::AnimationFps),
     CloudPlaylistReadOnly,
     ExportLogs,
@@ -182,6 +190,7 @@ pub struct Shell {
     pub detail_zone: Option<Rect>,
     pub advanced_sources: bool,
     pub editing_source: Option<String>,
+    pub index: crate::pages::index::State,
     pub platform_anchor: Option<Rect>,
     pub track_menu_anchor: Option<(f32, f32)>,
     pub track_menu_rect: Option<Rect>,
@@ -281,6 +290,7 @@ impl Shell {
         .iter()
         .any(|v| v.active())
             || self.droplet.moving()
+            || self.index.moving()
             || self.micro.moving()
             || self.scrolling.moving()
             || self.ttl > 0.
@@ -386,6 +396,7 @@ impl Model {
         self.shell.old_likes_scope = None;
         self.shell.flow_wheel = 0.;
         self.shell.focus = None;
+        self.shell.index = Default::default();
         self.scroll = 0.;
         self.target = 0.;
         self.hide_panel();
@@ -437,9 +448,16 @@ impl Model {
                 .filter(|v| !v.lx && v.has_native_addon)
                 .map(|v| (v.id.clone(), v.name.clone(), !v.native_addon_approved));
         }
+        if self.shell.panel.is_none() && matches!(self.page,Page::Settings|Page::Sources) {
+            self.shell.index.restore_focus=self.shell.focus;
+        }
         self.shell.panel = Some(p);
         self.shell.leaving = false;
-        self.shell.focus = None;
+        self.shell.focus = if self.shell.focus.is_some() && matches!(p,Panel::ClearCache|Panel::Logout(_)|Panel::RemovePlugin(_)|Panel::NativeAddon(_)) {
+            Some(Action::Do(Cmd::Dismiss))
+        } else {
+            None
+        };
         match p {
             Panel::Quit => self.shell.remember_close = false,
             Panel::Quality => self.request_qualities(),
@@ -512,7 +530,7 @@ impl Model {
         false
     }
     pub fn update_shell(&mut self, dt: f32) -> bool {
-        let mut dirty = self.update_online();
+        let mut dirty = self.update_online() | self.shell.index.tick(dt);
         if self.online.release.exit {
             self.shell.pending = Some(Cmd::Exit);
         }

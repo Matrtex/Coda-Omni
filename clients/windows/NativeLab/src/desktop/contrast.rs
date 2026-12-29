@@ -1,6 +1,6 @@
-// 桌面歌词（经典与左侧鱼眼共用）自动背景明暗判定、三套配色预设与背景杂乱度自适应柔影。
+// 桌面歌词（经典与左侧鱼眼共用）自动背景明暗判定、配色主题与背景杂乱度自适应柔影。
 use super::render::{Canvas, Frame};
-use crate::shell::DesktopLyricsPreset;
+use super::theme::Tones;
 use std::{
     cell::Cell,
     time::{Duration, Instant},
@@ -53,60 +53,41 @@ pub(super) struct Ink {
     pub shadow_boost: u8,
 }
 
-/// 预设一「暖金护眼」（默认）：高明度香槟暖金已唱 + 琥珀扫光 + 纯净亮白未唱 + 柔光暖杏译文。
+/// 晨曦暖金沿用原有配色：高明度香槟暖金已唱 + 琥珀扫光 + 纯净亮白未唱 + 柔光暖杏译文。
 pub(super) const WARM_GOLD: Ink = Ink {
-    sung: 0xffffe48f,
+    sung: 0xff000000 | Tones::EMBER.high,
     pending: 0xfff7f9fc,
     inactive: 0xffeef2f8,
     sub: 0xffffebb8,
     glow: 0xfffff7d6,
-    tip: 0xffffb84d,
+    tip: 0xff000000 | Tones::EMBER.accent,
     edge: 0xff000000,
     pending_alpha: 235,
     sub_alpha: 242,
     shadow_boost: 0,
 };
 
-/// 预设二「纯净月白」：极纯高亮白 + 鲜明薄荷青扫光 + 清亮银白未唱 + 浅冰青白译文。
-pub(super) const PURE_MOON: Ink = Ink {
-    sung: 0xffffffff,
-    pending: 0xffedf2f8,
-    inactive: 0xfff2f5fa,
-    sub: 0xffcbefff,
-    glow: 0xffb8fff3,
-    tip: 0xff62ffe6,
+/// 灰白主题从扫光到译文都保持中性。
+pub(super) const LIGHT: Ink = Ink {
+    sung: 0xff000000 | Tones::SILVER.high,
+    pending: 0xffcccccc,
+    inactive: 0xffe1e1e1,
+    sub: 0xffe5e5e5,
+    glow: 0xffffffff,
+    tip: 0xffeeeeee,
     edge: 0xff000000,
     pending_alpha: 224,
-    sub_alpha: 240,
-    shadow_boost: 0,
-};
-
-/// 预设三「清透青金」：高亮冰薄荷青已唱 + 清透青金扫光 + 纯白未唱 + 淡香槟金译文。
-pub(super) const CLEAR_CYAN: Ink = Ink {
-    sung: 0xff7cffee,
-    pending: 0xffffffff,
-    inactive: 0xffeef4f8,
-    sub: 0xffffe8b3,
-    glow: 0xffe8fff9,
-    tip: 0xff35e6d0,
-    edge: 0xff000000,
-    pending_alpha: 235,
     sub_alpha: 242,
     shadow_boost: 0,
 };
 
-/// 默认亮字体系别名，指向默认预设「暖金护眼」。
-#[cfg(test)]
-pub(super) const LIGHT: Ink = WARM_GOLD;
-
-/// 仅在确认是真正高亮度均匀背景时启用的柔和深炭灰配色（无生硬白边）。
 pub(super) const DARK: Ink = Ink {
-    sung: 0xff181e28,
-    pending: 0xff434c5c,
-    inactive: 0xff4b5566,
-    sub: 0xff465060,
-    glow: 0xff1e5fae,
-    tip: 0xff2d7ad4,
+    sung: 0xff000000 | Tones::SILVER.low,
+    pending: 0xff595959,
+    inactive: 0xff505050,
+    sub: 0xff454545,
+    glow: 0xff141414,
+    tip: 0xff373737,
     edge: 0xffffffff,
     pending_alpha: 235,
     sub_alpha: 242,
@@ -115,7 +96,7 @@ pub(super) const DARK: Ink = Ink {
 
 impl Default for Ink {
     fn default() -> Self {
-        WARM_GOLD
+        LIGHT
     }
 }
 
@@ -164,11 +145,32 @@ pub(super) fn spread_to_shadow_boost_hysteresis(spread: f32, previous_boost: Opt
 }
 
 impl Ink {
-    pub fn for_preset(preset: DesktopLyricsPreset) -> Self {
-        match preset {
-            DesktopLyricsPreset::WarmGold => WARM_GOLD,
-            DesktopLyricsPreset::PureMoon => PURE_MOON,
-            DesktopLyricsPreset::ClearCyan => CLEAR_CYAN,
+    pub fn for_theme(tones: Tones, bright: bool) -> Self {
+        use crate::poster::color_math::lerp_rgb;
+        if tones == Tones::SILVER {
+            return if bright { DARK } else { LIGHT };
+        }
+        let opaque = |rgb| 0xff000000 | rgb;
+        if bright {
+            return Self {
+                sung: opaque(tones.low),
+                glow: opaque(lerp_rgb(tones.low, 0, 0.28)),
+                tip: opaque(lerp_rgb(tones.low, tones.accent, 0.22)),
+                sub: opaque(lerp_rgb(tones.low, DARK.sub, 0.56)),
+                ..DARK
+            };
+        }
+        if tones == Tones::EMBER {
+            return WARM_GOLD;
+        }
+        Self {
+            sung: opaque(tones.high),
+            glow: opaque(lerp_rgb(tones.high, 0xffffff, 0.70)),
+            tip: opaque(tones.accent),
+            sub: opaque(lerp_rgb(tones.high, 0xffffff, 0.42)),
+            pending: 0xffe3e5e9,
+            inactive: 0xffedf0f4,
+            ..LIGHT
         }
     }
 
@@ -213,7 +215,7 @@ impl Ink {
         let sung = mix(self.sung, to.sung);
         let probe = Self { sung, ..self };
         let edge = if probe.is_on_dark_bg() {
-            WARM_GOLD.edge
+            LIGHT.edge
         } else {
             DARK.edge
         };
@@ -247,12 +249,16 @@ pub(super) fn plate(light: bool) -> u32 {
 }
 
 impl Surface {
-    /// 统一明暗配色判定：暗色/中灰/明暗混杂背景按所选预设输出高可读亮色并按背景杂乱度驱动紧凑柔影，仅确认均匀亮底输出柔和深炭灰 `DARK`。
-    pub(super) fn ink_for_preset(
+    /// 统一明暗配色判定：暗色/中灰/明暗混杂背景按所选预设输出高可读亮色并按背景杂乱度驱动紧凑柔影，均匀亮底改用同色系深色字。
+    #[cfg(test)]
+    pub(super) fn ink_for_preset(self, hover: f32, light: bool, tones: Tones, previous: Ink) -> Ink {
+        self.ink_for_pair(hover, light, [tones; 2], previous)
+    }
+    fn ink_for_pair(
         self,
         hover: f32,
         light: bool,
-        preset: DesktopLyricsPreset,
+        tones: [Tones; 2],
         previous: Ink,
     ) -> Ink {
         let plate = plate(light);
@@ -267,17 +273,17 @@ impl Surface {
             lum >= BRIGHT_ENTER_MEAN && spread <= BRIGHT_ENTER_SPREAD
         };
         if is_bright {
-            DARK
+            Ink::for_theme(tones[1], true)
         } else {
             let prev_boost = previous.is_on_dark_bg().then_some(previous.shadow_boost);
-            Ink::for_preset(preset)
+            Ink::for_theme(tones[0], false)
                 .with_shadow_boost(spread_to_shadow_boost_hysteresis(spread, prev_boost))
         }
     }
 
     #[cfg(test)]
     pub(super) fn ink(self, hover: f32, light: bool, previous: Ink) -> Ink {
-        self.ink_for_preset(hover, light, DesktopLyricsPreset::default(), previous)
+        self.ink_for_preset(hover, light, Tones::SILVER, previous)
     }
 }
 
@@ -293,9 +299,9 @@ impl Default for Fade {
     fn default() -> Self {
         Self {
             start: Instant::now(),
-            from: [WARM_GOLD; 2],
-            target: [WARM_GOLD; 2],
-            shown: [WARM_GOLD; 2],
+            from: [LIGHT; 2],
+            target: [LIGHT; 2],
+            shown: [LIGHT; 2],
         }
     }
 }
@@ -372,7 +378,7 @@ unsafe extern "system" fn switched(
     }
 }
 
-fn animations() -> bool {
+pub(crate) fn animations() -> bool {
     let mut enabled = 0i32;
     unsafe {
         SystemParametersInfoW(
@@ -393,7 +399,7 @@ pub(super) struct Adaptive {
     surface: [Surface; 2],
     fade: Fade,
     animate: bool,
-    initialized: bool,
+    last_tones: Option<[Tones; 2]>,
     covered: bool,
     foreground: HWND,
 }
@@ -432,7 +438,7 @@ impl Adaptive {
             mean: 0.12,
             spread: 0.0,
         }; 2];
-        self.initialized = false;
+        self.last_tones = None;
         self.covered = true;
     }
 
@@ -443,7 +449,7 @@ impl Adaptive {
         bounds: RECT,
         pos: POINT,
         frame: &Frame,
-        preset: DesktopLyricsPreset,
+        tones: [Tones; 2],
         moved: bool,
         interval: u32,
     ) -> (bool, u32) {
@@ -468,12 +474,11 @@ impl Adaptive {
             }
         }
         let target = std::array::from_fn(|i| {
-            self.surface[i].ink_for_preset(frame.hover, frame.light, preset, self.fade.target[i])
+            self.surface[i].ink_for_pair(frame.hover, frame.light, tones, self.fade.target[i])
         });
-        let moving = self
-            .fade
-            .step(now, target, self.initialized && self.animate);
-        self.initialized = true;
+        // 切换主题只失效一次字形缓存。仅背景明暗变化保留渐变，避免换色首帧仍显示旧色。
+        let same_theme = self.last_tones.replace(tones) == Some(tones);
+        let moving = self.fade.step(now, target, same_theme && self.animate);
         let wake = if moving {
             16
         } else if self.covered {

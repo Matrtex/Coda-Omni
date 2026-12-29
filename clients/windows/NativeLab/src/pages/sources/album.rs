@@ -1,9 +1,10 @@
-// 在线专辑详情页：严格对齐 WPF AlbumDetailPageView 的返回钮、176px 高清封面、可点击歌手、操作按钮与编号曲目列表。
+// 在线专辑详情页：封面主色融底、常规标题、歌手链接与自动反色曲目列表。
 use super::{
     super::{
         badges::{estimate_text_width, tight_text_rect},
         X,
     },
+    detail_hero::{DetailCoverSource, PosterHeroSpec},
     shared::{
         album_meta_line, find_album_artist_song_index, is_current_remote, platform_label,
         wrapped_text_height, Palette,
@@ -14,12 +15,12 @@ use crate::{
     interactions::Kind,
     model::{Action, Model},
     paint::{inside, rect, rgba, Font::*},
+    poster::DetailEntityKind,
     shell::Cmd,
     view::{time, Scene},
 };
 use windows::core::Result;
 
-const COVER_SIZE: f32 = 176.;
 const ROW_H: f32 = 51.;
 
 impl Scene {
@@ -28,14 +29,8 @@ impl Scene {
             return Ok(y);
         };
         let w = (self.w - X - 36.).max(320.);
-        let pal = Palette::of(m.light);
-        let mut t = y;
 
-        // 1. 左上角 34×34 液态玻璃返回圆钮（Margin="0,0,0,18"）。
-        self.back_pill_button(m, rect(X, t, 34., 34.))?;
-        t += 52.;
-
-        // 2. 专辑主视觉头图（176px 方形 G² 圆角封面 + 垂直居中的元信息与操作按钮）。
+        // 1. 封面拉取、主色情绪分析与全工作区无缝融底画布。
         let cover_url = if item.cover.is_empty() {
             m.online
                 .songs
@@ -46,19 +41,30 @@ impl Scene {
         } else {
             item.cover.clone()
         };
-        let cover_r = rect(X, t, COVER_SIZE, COVER_SIZE);
-        if cover_r.bottom > 0. && cover_r.top < self.h {
-            self.cover_shadow(cover_r, 18., 26., 8., 0.24);
-            self.draw_cover_or_placeholder_full(m, &cover_url, cover_r, 18.)?;
-        }
+        let cover_key = if cover_url.is_empty() {
+            None
+        } else {
+            Some(self.p.queue_remote(&mut m.online, &cover_url))
+        };
+        let grid = cover_key.and_then(|k| self.p.albums.cover_grid(k).cloned());
 
-        let info_x = X + COVER_SIZE + 28.;
-        let info_w = (w - COVER_SIZE - 28.).max(180.);
         let album_title = if item.name.trim().is_empty() {
             "专辑"
         } else {
             item.name.trim()
         };
+        let entity_key = format!("{}:{}", item.source, item.id);
+        let tone = self.p.poster.resolve_palette(
+            grid.as_ref(),
+            &entity_key,
+            album_title,
+            DetailEntityKind::Album,
+            m.light,
+            None,
+        );
+        let pal = Palette::from_detail_tone(&tone);
+        self.paint_detail_backdrop(&tone)?;
+
         let artist_name = if !item.artist.trim().is_empty() {
             item.artist.trim().to_owned()
         } else {
@@ -75,110 +81,57 @@ impl Scene {
             .page_total
             .or_else(|| item.track_count.and_then(|n| usize::try_from(n).ok()));
         let meta_line = album_meta_line(total, m.online.songs.len(), &platform);
-        let desc = item.bio.trim();
-        let desc_h = if desc.is_empty() {
-            0.
-        } else {
-            wrapped_text_height(desc, info_w, 12.5, 19., 2).min(38.)
-        };
-
-        let stack_h =
-            38. + 5. + 26. + 5. + 18. + if desc_h > 0. { 8. + desc_h } else { 0. } + 18. + 36.;
-        let mut iy = t + ((COVER_SIZE - stack_h) * 0.5).max(0.);
-
-        // 专辑标题（30px Bold）。
-        self.p.text(
-            album_title,
-            rect(info_x, iy, info_w, 38.),
-            30.,
-            Bold,
-            pal.primary,
-            pal.primary_a,
-        )?;
-        iy += 43.;
-
-        // 可点击歌手入口（TextLinkButtonStyle + 右箭头，优先跳转曲目中的精确歌手标识）。
         let artist_song_idx = find_album_artist_song_index(&m.online.songs, &artist_name);
-        let artist_text_w = estimate_text_width(&artist_name, 15.5).min((info_w - 28.).max(40.));
-        let link_r = rect(info_x - 4., iy, (artist_text_w + 26.).min(info_w + 4.), 26.);
-        let link_hover = self.text_link_hit(
+        let desc = item.bio.trim();
+
+        // 2. 专辑封面、常规标题与播放操作。
+        let mut t = self.cinematic_card_hero(
             m,
-            link_r,
-            artist_song_idx.map(|i| Cmd::SongDetail(i, false, true)),
-            m.light,
-        );
-        self.p.text(
-            &artist_name,
-            rect(info_x, iy, artist_text_w + 4., 26.),
-            15.5,
-            Bold,
-            if link_hover > 0. {
-                pal.primary
-            } else {
-                pal.secondary
+            y,
+            &tone,
+            PosterHeroSpec {
+                title: album_title,
+                subtitle: &artist_name,
+                subtitle_cmd: artist_song_idx.map(|i| Cmd::SongDetail(i, false, true)),
+                meta_line: &meta_line,
+                placeholder_glyph: "\u{e93c}",
+                play_cmd: Cmd::DetailPlay(false),
+                shuffle_cmd: Some(Cmd::DetailPlay(true)),
+                show_info_orb: !desc.is_empty(),
+                info_active: m.shell.show_bio,
+                cover: cover_key.map_or(DetailCoverSource::None, DetailCoverSource::AlbumKey),
             },
-            if link_hover > 0. {
-                pal.primary_a
-            } else {
-                pal.secondary_a
-            },
-        )?;
-        self.p.text(
-            "\u{e76c}",
-            rect(info_x + artist_text_w + 6., iy + 1., 12., 24.),
-            10.,
-            Icon,
-            pal.tertiary,
-            pal.tertiary_a,
-        )?;
-        iy += 31.;
+            true,
+        )? + 14.;
 
-        // 发行/曲目数/来源元信息行。
-        self.p.text(
-            &meta_line,
-            rect(info_x, iy, info_w, 18.),
-            12.,
-            Text,
-            pal.tertiary,
-            pal.tertiary_a,
-        )?;
-        iy += 18.;
-
-        // 专辑简介（最多 2 行，与 WPF MaxHeight="38" 一致）。
-        if desc_h > 0. {
-            iy += 8.;
+        // 2B. 点击「i」圆钮展开的专辑简介玻璃卡。
+        if m.shell.show_bio && !desc.is_empty() {
+            let body_h = wrapped_text_height(desc, w - 36., 12.5, 20., 12).max(20.);
+            let card_h = 14. + 22. + 6. + body_h + 14.;
+            let card = rect(X, t, w, card_h);
+            self.detail_status_card(tone.is_bright_backdrop, card)?;
+            self.p.text(
+                "专辑简介",
+                rect(X + 18., t + 14., 120., 22.),
+                13.5,
+                Bold,
+                pal.primary,
+                pal.primary_a,
+            )?;
             self.p.wrapped(
                 desc,
-                rect(info_x, iy, info_w, desc_h),
+                rect(X + 18., t + 42., w - 36., body_h),
                 12.5,
                 pal.secondary,
                 pal.secondary_a,
             )?;
-            iy += desc_h;
+            t += card_h + 20.;
         }
-
-        // 操作按钮行：播放全部（PrimaryPill）+ 随机播放（GlassPill）。
-        iy += 18.;
-        let play_r = rect(info_x, iy, 126., 36.);
-        self.primary_play_pill(m, play_r, "播放全部", Cmd::DetailPlay(false))?;
-        let shuffle_r = rect(info_x + 136., iy, 96., 36.);
-        if shuffle_r.bottom > 0. && shuffle_r.top < self.h {
-            self.material_button(
-                m,
-                shuffle_r,
-                "随机播放",
-                Cmd::DetailPlay(true),
-                Variant::Standalone,
-            )?;
-        }
-
-        let hero_bottom = (t + COVER_SIZE).max(iy + 36.);
-        t = hero_bottom + 28.;
 
         // 3. 首屏加载态与空态重试卡片。
         if m.shell.busy && m.online.songs.is_empty() {
             let card = rect(X, t, w, 136.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(m.light, card)?;
             self.p.loading_full(
                 m,
                 card,
@@ -189,7 +142,7 @@ impl Scene {
         }
         if !m.shell.busy && m.online.songs.is_empty() {
             let card = rect(X, t, w, 114.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(tone.is_bright_backdrop, card)?;
             self.p.text(
                 "暂时未能加载到该专辑曲目，请返回重试",
                 rect(X + 20., t + 20., w - 40., 24.),
