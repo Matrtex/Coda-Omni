@@ -30,6 +30,9 @@ data class PlatformAccountModel(
     val supportsQr: Boolean,
     val supportsSms: Boolean,
     val supportsPassword: Boolean = false,
+    val supportsTwoStep: Boolean = false,
+    val passwordAccountKind: String? = null,
+    val requiresCountryCode: Boolean? = null,
     val supportsCookie: Boolean,
     val supportsWebLogin: Boolean = false,
     val webLoginAuthorizeUrl: String? = null,
@@ -53,12 +56,6 @@ data class PlatformAccountModel(
     val qualities: List<QualityTierOption> = emptyList(),
     val qualityCatalog: TrackQualitiesModel? = null,
     val hasRecommendations: Boolean = true,
-)
-
-data class AuthActionResult(
-    val ok: Boolean,
-    val nickname: String? = null,
-    val message: String = "",
 )
 
 data class QrSessionModel(
@@ -200,6 +197,11 @@ suspend fun BridgeApiClient.fetchAuthSummaryOrNull(): List<PlatformAccountModel>
                             supportsQr = auth.optBoolean("qr", false),
                             supportsSms = auth.optBoolean("sms", false),
                             supportsPassword = auth.optBoolean("password", false),
+                            supportsTwoStep = auth.optBoolean("twoStep", false),
+                            passwordAccountKind = auth.optCleanStringOrNull("passwordAccountKind"),
+                            requiresCountryCode = if (auth.has("requiresCountryCode") && !auth.isNull("requiresCountryCode")) {
+                                auth.optBoolean("requiresCountryCode")
+                            } else null,
                             supportsCookie = auth.optBoolean("cookie", false),
                             supportsWebLogin = auth.optBoolean("webLogin", false) || authorizeUrl != null,
                             webLoginAuthorizeUrl = authorizeUrl,
@@ -335,28 +337,6 @@ suspend fun BridgeApiClient.smsLogin(
     code: String,
     countryCode: String = "86",
 ): String? = smsLoginDetailed(sourceId, phone, code, countryCode).takeIf { it.ok }?.nickname
-
-suspend fun BridgeApiClient.passwordLogin(
-    sourceId: String,
-    account: String,
-    password: String,
-    countryCode: String = "86",
-): AuthActionResult = withContext(Dispatchers.IO) {
-    LocalDiagnostics.record(DiagnosticEvent.PASSWORD, remoteBridgeOnline)
-    if (remoteBridgeOnline) {
-        return@withContext runCatching {
-            val enc = URLEncoder.encode(sourceId, "UTF-8")
-            val body = JSONObject()
-                .put("phone", account.trim())
-                .put("password", password)
-                .put("countryCode", countryCode.trim().ifEmpty { "86" })
-            val root = request("POST", "/api/sources/$enc/auth/password", body.toString())
-            val nick = root.optJSONObject("profile")?.optString("nickname")?.ifBlank { null } ?: "已认证听友"
-            AuthActionResult(true, nickname = nick, message = "登录成功")
-        }.getOrElse { AuthActionResult(false, message = it.message ?: "密码登录失败") }
-    }
-    pluginEngine.passwordLogin(sourceId, account, password, countryCode)
-}.also { if (it.ok) accountVersion.incrementAndGet() }
 
 suspend fun BridgeApiClient.cookieLogin(
     sourceId: String,

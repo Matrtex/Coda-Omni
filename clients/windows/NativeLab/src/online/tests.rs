@@ -418,6 +418,7 @@ fn simulated_login_methods_and_interrupted_bridge() {
                 secret: secret.into(),
                 country: code.into(),
                 pending_token: String::new(),
+                two_factor_send: None,
             };
             match &method {
                 Method::Local => access::local_login(task, &p, |methods| {

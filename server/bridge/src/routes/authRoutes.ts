@@ -5,6 +5,13 @@ import path from 'node:path';
 import type http from 'node:http';
 import QRCode from 'qrcode';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
+import {
+  handleNodePasswordLogin,
+  handleNodeTwoFactorSend,
+  inspectTwoStepMethods,
+  type PasswordLoginPayload,
+  type TwoFactorSendPayload,
+} from './authDirect.js';
 
 interface SavedSession {
   credentials: Record<string, string>;
@@ -117,7 +124,9 @@ async function buildAuthState(
     loggedIn,
     qr: typeof auth?.createQr === 'function' && typeof auth?.checkLogin === 'function',
     sms: typeof auth?.sendSmsCode === 'function' && typeof auth?.smsLogin === 'function',
-    password: typeof auth?.passwordLogin === 'function',
+    password: inspectTwoStepMethods(auth).hasPasswordLogin || inspectTwoStepMethods(auth).twoStep,
+    twoStep: inspectTwoStepMethods(auth).twoStep,
+    twoStepSendMethod: inspectTwoStepMethods(auth).twoStepSendMethod,
     localQuick: typeof auth?.detectLocalAccounts === 'function' && typeof auth?.localQuickLogin === 'function',
     cookie: typeof auth?.restoreSession === 'function' || typeof auth?.credentialLogin === 'function',
     webLogin: Boolean(authorizeUrl || auth?.webLoginUrl),
@@ -274,16 +283,16 @@ export async function tryHandleAuthRoutes(
   const pwdMatch = /^\/api\/sources\/([^/]+)\/auth\/password$/.exec(pathname);
   if (method === 'POST' && pwdMatch) {
     const id = decodeURIComponent(pwdMatch[1]!);
-    const body = await readJson<{ phone: string; password: string; countryCode?: string }>(req);
-    const raw = (await pluginManager.invokeCapability(id, 'auth@1', 'passwordLogin', [
-      { phone: body.phone.trim(), password: body.password, countryCode: body.countryCode || '86' },
-    ])) as Record<string, unknown>;
-    const creds = toStringMap(raw?.credentials ?? raw);
-    await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [creds]).catch(() => undefined);
-    const profile = (await pluginManager.invokeCapability(id, 'auth@1', 'getProfile', [creds]).catch(() => null)) ?? (raw?.nickname ? { nickname: String(raw.nickname) } : null);
-    const membership = await pluginManager.invokeCapability(id, 'auth@1', 'getMembership', [creds]).catch(() => null);
-    authStore.save(id, creds, profile, membership);
-    sendJson(res, 200, { ok: true, loggedIn: true, profile, membership });
+    const body = await readJson<PasswordLoginPayload>(req);
+    await handleNodePasswordLogin(id, body, res, pluginManager, authStore, toStringMap, sendJson);
+    return true;
+  }
+
+  const tfSendMatch = /^\/api\/sources\/([^/]+)\/auth\/two-factor\/send$/.exec(pathname);
+  if (method === 'POST' && tfSendMatch) {
+    const id = decodeURIComponent(tfSendMatch[1]!);
+    const body = await readJson<TwoFactorSendPayload>(req);
+    await handleNodeTwoFactorSend(id, body, res, pluginManager, sendJson);
     return true;
   }
 

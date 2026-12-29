@@ -103,7 +103,7 @@ mod restore;
 #[path = "web_grant.rs"]
 mod web_grant;
 pub(crate) use web_grant::origin as web_grant_origin;
-pub(crate) use direct::PasswordLoginBody;
+pub(crate) use direct::{PasswordLoginBody, TwoFactorSendBody};
 pub use restore::restore_saved_sessions;
 pub(super) use restore::restore_package;
 
@@ -184,6 +184,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         "sms": inspect.get("sms").and_then(|v| v.as_bool()).unwrap_or(false),
         "password": inspect.get("password").and_then(|v| v.as_bool()).unwrap_or(false),
         "twoStep": inspect.get("twoStep").and_then(|v| v.as_bool()).unwrap_or(false),
+        "twoStepSendMethod": inspect.get("twoStepSendMethod").cloned().unwrap_or(Value::Null),
         "passwordAccountKind": inspect.get("passwordAccountKind").cloned().unwrap_or(Value::Null),
         "requiresCountryCode": inspect.get("requiresCountryCode").cloned().unwrap_or(Value::Null),
         "passwordRequiresNativeAddon": inspect.get("passwordRequiresNativeAddon").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -416,6 +417,14 @@ pub(crate) async fn password_login(
     Json(body): Json<PasswordLoginBody>,
 ) -> Response {
     direct::handle_password_login(&st, &id, body).await
+}
+
+pub(crate) async fn two_factor_send(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<TwoFactorSendBody>,
+) -> Response {
+    direct::handle_two_factor_send(&st, &id, body).await
 }
 
 pub(crate) async fn get_local_accounts(

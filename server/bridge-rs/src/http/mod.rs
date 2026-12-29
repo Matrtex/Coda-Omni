@@ -270,6 +270,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/sources/{id}/auth/sms/send", post(auth::send_sms_code))
         .route("/api/sources/{id}/auth/sms/login", post(auth::sms_login))
         .route("/api/sources/{id}/auth/password", post(auth::password_login))
+        .route("/api/sources/{id}/auth/two-factor/send", post(auth::two_factor_send))
         .route("/api/sources/{id}/auth/local-accounts", get(auth::get_local_accounts))
         .route("/api/sources/{id}/auth/local-quick", post(auth::local_quick_login))
         .route("/api/sources/{id}/auth/cookie", post(auth::cookie_login))
