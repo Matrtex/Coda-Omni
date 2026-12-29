@@ -129,8 +129,26 @@ def known_quality_name(quality: str) -> str | None:
     return QUALITY_NAMES.get(key)
 
 
+def valid_catalog_quality_label(key: str, raw_label: str, *, allow_trial: bool = False) -> str | None:
+    label = raw_label.strip()
+    if not label:
+        return None
+    trimmed_key = key.strip()
+    if trimmed_key and label.isascii() and label.lower() == trimmed_key.lower():
+        return None
+    low = label.lower()
+    if not allow_trial and ('试听' in label or 'trial' in low or 'preview' in low):
+        return None
+    return known_quality_name(label) or label
+
+
 def format_quality_label(quality: str, bitrate: float | None = None, label: str = '') -> str:
-    name = label or QUALITY_NAMES.get(quality.strip().lower(), quality)
+    key = quality.strip()
+    name = (
+        label.strip()
+        or known_quality_name(key)
+        or (key if key and not key.isascii() else '未知音质')
+    )
     if bitrate and bitrate > 0:
         kbps = bitrate / 1000.0 if bitrate > 10000 else bitrate
         rounded = round(kbps, 1)

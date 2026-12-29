@@ -57,7 +57,8 @@ impl Model {
         };
         if let Some(requested) = quality {
             self.online.status.clear();
-            self.media.switch_quality_with_actual(&p.url, requested, p.actual_quality, p.is_preview);
+            self.media
+                .switch_quality_with_actual(&p.url, requested, p.actual_quality, p.is_preview, p.lx);
             return;
         }
         let identity = key(&p.song);
@@ -67,7 +68,9 @@ impl Model {
             != Some(i)
             || !self.media.reuses_stream(i)
         {
-            self.media.stream_failed("播放地址无效，请稍后重试");
+            let msg = "播放地址无效，请稍后重试".to_owned();
+            self.media.stream_failed(&msg);
+            self.schedule_auto_skip(msg);
             return;
         }
         self.online.activate_playback(&mut p);

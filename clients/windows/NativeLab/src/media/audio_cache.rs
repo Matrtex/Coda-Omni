@@ -57,11 +57,14 @@ pub(crate) struct CacheEntry {
     pub(crate) accessed_ms: u64,
 }
 
+use io_util::{load_legacy_actual, load_meta, save_meta_atomic, PersistedEntryMeta};
+
 #[derive(Debug)]
 pub(crate) struct CacheIndex {
     pub(crate) entries: HashMap<String, CacheEntry>,
     pub(crate) last_quality: HashMap<(String, String), String>,
     pub(crate) actual_quality: HashMap<String, String>,
+    entry_meta: HashMap<String, PersistedEntryMeta>,
     pub(crate) total_bytes: u64,
     pub(crate) enabled: bool,
     pub(crate) max_bytes: u64,
@@ -73,6 +76,7 @@ impl CacheIndex {
             entries: HashMap::new(),
             last_quality: HashMap::new(),
             actual_quality: HashMap::new(),
+            entry_meta: HashMap::new(),
             total_bytes: 0,
             enabled,
             max_bytes: u64::from(normalize_cap_mb(max_mb)) * 1024 * 1024,
@@ -109,8 +113,29 @@ impl CacheIndex {
 
     pub(crate) fn evict(&mut self, key: &str) -> Option<String> {
         self.actual_quality.remove(key);
+        let removed_meta = self.entry_meta.remove(key);
         let old = self.entries.remove(key)?;
         self.total_bytes = self.total_bytes.saturating_sub(old.size);
+        if let Some(meta) = removed_meta {
+            let track_key = (meta.source, meta.track_id);
+            if self.last_quality.get(&track_key).is_some_and(|q| q == &meta.quality) {
+                let replacement = self
+                    .entry_meta
+                    .iter()
+                    .filter(|(_, m)| m.source == track_key.0 && m.track_id == track_key.1)
+                    .filter_map(|(k, m)| self.entries.get(k).map(|e| (e.accessed_ms, m.quality.clone())))
+                    .max_by_key(|(ts, _)| *ts)
+                    .map(|(_, q)| q);
+                match replacement {
+                    Some(q) => {
+                        self.last_quality.insert(track_key, q);
+                    }
+                    None => {
+                        self.last_quality.remove(&track_key);
+                    }
+                }
+            }
+        }
         Some(old.filename)
     }
 
@@ -134,6 +159,7 @@ impl CacheIndex {
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.entry_meta.clear();
         self.total_bytes = 0;
     }
 }
@@ -144,12 +170,12 @@ enum CacheCmd {
         source: String,
         track_id: String,
         quality: String,
+        actual_quality: String,
         url: String,
         cancel: Arc<AtomicBool>,
     },
     Touch(PathBuf),
-    SaveActualMeta(HashMap<String, String>),
-    Delete(PathBuf),
+    Delete(PathBuf, HashMap<String, PersistedEntryMeta>),
     EnforceCap,
     Clear,
 }
@@ -232,6 +258,7 @@ impl AudioCache {
         }
     }
 
+    #[cfg(test)]
     pub fn record_quality(&self, source: &str, track_id: &str, quality: &str) {
         if source.is_empty() || track_id.is_empty() || quality.is_empty() {
             return;
@@ -239,28 +266,6 @@ impl AudioCache {
         if let Ok(mut idx) = self.index.lock() {
             idx.last_quality
                 .insert((source.to_owned(), track_id.to_owned()), quality.to_owned());
-        }
-    }
-
-    pub fn record_actual_quality(
-        &self,
-        source: &str,
-        track_id: &str,
-        quality: &str,
-        actual_quality: &str,
-    ) {
-        if source.is_empty() || track_id.is_empty() || quality.is_empty() {
-            return;
-        }
-        let key = cache_key(source, track_id, quality);
-        if let Ok(mut idx) = self.index.lock() {
-            let trimmed = actual_quality.trim();
-            if trimmed.is_empty() {
-                idx.actual_quality.remove(&key);
-            } else {
-                idx.actual_quality.insert(key, trimmed.to_owned());
-            }
-            let _ = self.tx.try_send(CacheCmd::SaveActualMeta(idx.actual_quality.clone()));
         }
     }
 
@@ -297,27 +302,28 @@ impl AudioCache {
         Some((key, quality, path))
     }
 
-    /// 自愈淘汰：本地缓存文件缺失或解码失败时立即移除索引并异步清理磁盘文件。
+    /// 自愈淘汰：本地缓存文件缺失或解码失败时立即移除索引并异步清理磁盘文件与元数据。
     pub fn evict(&self, key: &str) {
         let removed = if let Ok(mut idx) = self.index.lock() {
             let file = idx.evict(key);
             self.total_bytes.store(idx.total_bytes, Ordering::Relaxed);
             self.entry_count.store(idx.entries.len(), Ordering::Relaxed);
-            file
+            file.map(|f| (f, idx.entry_meta.clone()))
         } else {
             None
         };
-        if let Some(filename) = removed {
-            let _ = self.tx.try_send(CacheCmd::Delete(self.dir.join(filename)));
+        if let Some((filename, meta)) = removed {
+            let _ = self.tx.try_send(CacheCmd::Delete(self.dir.join(filename), meta));
         }
     }
 
-    /// 在后台下载并原子提交完整非试听音轨；试听/预览片段严格跳过不缓存。
+    /// 在后台下载并原子提交完整非试听音轨；试听/预览、禁用或已有文件严格跳过，绝不提前改写元数据。
     pub fn schedule_download(
         &self,
         source: &str,
         track_id: &str,
         quality: &str,
+        actual_quality: &str,
         is_preview: bool,
         ticket_url: &str,
     ) {
@@ -349,6 +355,7 @@ impl AudioCache {
             source: source.to_owned(),
             track_id: track_id.to_owned(),
             quality: quality.to_owned(),
+            actual_quality: actual_quality.trim().to_owned(),
             url: ticket_url.to_owned(),
             cancel,
         });
@@ -402,36 +409,55 @@ fn scan_existing(
             .map_or(0, |d| d.as_millis() as u64);
         found.push((stem.to_owned(), name.to_owned(), meta.len(), accessed_ms));
     }
-    let meta_path = dir.join("actual_quality.json");
-    let persisted_actual: HashMap<String, String> = fs::read_to_string(&meta_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    let evicted = if let Ok(mut idx) = index.lock() {
+    found.sort_by_key(|(key, _, _, accessed_ms)| (*accessed_ms, key.clone()));
+    let persisted_meta = load_meta(dir);
+    let legacy_actual = load_legacy_actual(dir);
+    let (evicted, meta_snapshot) = if let Ok(mut idx) = index.lock() {
         for (key, filename, size, accessed_ms) in found {
             idx.total_bytes = idx.total_bytes.saturating_add(size);
             idx.entries.insert(
-                key,
+                key.clone(),
                 CacheEntry {
                     filename,
                     size,
                     accessed_ms,
                 },
             );
-        }
-        for (key, actual) in persisted_actual {
-            if idx.entries.contains_key(&key) && !actual.trim().is_empty() {
-                idx.actual_quality.insert(key, actual.trim().to_owned());
+            if let Some(mut entry_meta) = persisted_meta.get(&key).cloned() {
+                if !entry_meta.source.is_empty()
+                    && !entry_meta.track_id.is_empty()
+                    && !entry_meta.quality.is_empty()
+                {
+                    entry_meta.actual_quality = entry_meta.actual_quality.trim().to_owned();
+                    idx.last_quality.insert(
+                        (entry_meta.source.clone(), entry_meta.track_id.clone()),
+                        entry_meta.quality.clone(),
+                    );
+                    if !entry_meta.actual_quality.is_empty() {
+                        idx.actual_quality
+                            .insert(key.clone(), entry_meta.actual_quality.clone());
+                    }
+                    idx.entry_meta.insert(key.clone(), entry_meta);
+                }
+            }
+            if !idx.actual_quality.contains_key(&key) {
+                if let Some(actual) = legacy_actual.get(&key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    idx.actual_quality.insert(key, actual.to_owned());
+                }
             }
         }
         let removed = idx.evict_to_cap();
         sync_atomics(&idx, total_bytes, entry_count);
-        removed
+        let snapshot = (!removed.is_empty()).then(|| idx.entry_meta.clone());
+        (removed, snapshot)
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
     for file in evicted {
         let _ = fs::remove_file(dir.join(file));
+    }
+    if let Some(meta) = meta_snapshot {
+        save_meta_atomic(dir, &meta);
     }
 }
 
@@ -448,30 +474,24 @@ fn handle_cmd(
                 let _ = file.set_modified(SystemTime::now());
             }
         }
-        CacheCmd::SaveActualMeta(meta) => {
-            let path = dir.join("actual_quality.json");
-            if meta.is_empty() {
-                let _ = fs::remove_file(&path);
-            } else if let Ok(json) = serde_json::to_vec(&meta) {
-                let tmp = dir.join("actual_quality.json.part");
-                if fs::write(&tmp, &json).is_ok() {
-                    let _ = fs::rename(&tmp, &path);
-                }
-            }
-        }
-        CacheCmd::Delete(path) => {
+        CacheCmd::Delete(path, meta) => {
             let _ = fs::remove_file(path);
+            save_meta_atomic(dir, &meta);
         }
         CacheCmd::EnforceCap => {
-            let evicted = if let Ok(mut idx) = index.lock() {
+            let (evicted, meta_snapshot) = if let Ok(mut idx) = index.lock() {
                 let removed = idx.evict_to_cap();
                 sync_atomics(&idx, total_bytes, entry_count);
-                removed
+                let snapshot = (!removed.is_empty()).then(|| idx.entry_meta.clone());
+                (removed, snapshot)
             } else {
-                Vec::new()
+                (Vec::new(), None)
             };
             for file in evicted {
                 let _ = fs::remove_file(dir.join(file));
+            }
+            if let Some(meta) = meta_snapshot {
+                save_meta_atomic(dir, &meta);
             }
         }
         CacheCmd::Clear => {
@@ -487,6 +507,7 @@ fn handle_cmd(
             source,
             track_id,
             quality,
+            actual_quality,
             url,
             cancel,
         } => {
@@ -494,20 +515,39 @@ fn handle_cmd(
                 return;
             }
             if let Some((filename, size)) = io_util::download_ticket_atomic(dir, &key, &url, &cancel) {
-                let evicted = if let Ok(mut idx) = index.lock() {
-                    if !idx.enabled {
-                        vec![filename]
+                let (evicted, meta_snapshot) = if let Ok(mut idx) = index.lock() {
+                    if !idx.enabled || cancel.load(Ordering::Acquire) {
+                        (vec![filename], None)
                     } else {
-                        idx.last_quality.insert((source, track_id), quality);
+                        let actual = actual_quality.trim().to_owned();
+                        idx.last_quality
+                            .insert((source.clone(), track_id.clone()), quality.clone());
+                        if actual.is_empty() {
+                            idx.actual_quality.remove(&key);
+                        } else {
+                            idx.actual_quality.insert(key.clone(), actual.clone());
+                        }
+                        idx.entry_meta.insert(
+                            key.clone(),
+                            PersistedEntryMeta {
+                                source,
+                                track_id,
+                                quality,
+                                actual_quality: actual,
+                            },
+                        );
                         let removed = idx.insert_committed(key, filename, size, now_epoch_ms());
                         sync_atomics(&idx, total_bytes, entry_count);
-                        removed
+                        (removed, Some(idx.entry_meta.clone()))
                     }
                 } else {
-                    Vec::new()
+                    (vec![filename], None)
                 };
                 for file in evicted {
                     let _ = fs::remove_file(dir.join(file));
+                }
+                if let Some(meta) = meta_snapshot {
+                    save_meta_atomic(dir, &meta);
                 }
             }
         }

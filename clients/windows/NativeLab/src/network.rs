@@ -514,16 +514,10 @@ impl Model {
             self.accept_resolution(p);
             dirty = true;
         }
-        if let Some((quality, actual_quality, is_preview)) = self.media.take_quality_with_actual() {
-            self.online.current_quality_id = quality;
-            self.online.current_actual_quality_id = actual_quality;
-            self.online.current_preview = is_preview;
-            let label = crate::stage::quality_badge_text(self, true);
-            self.shell.bump_ui_rev();
-            if let Some(label) = label {
-                self.shell.notice(format!("已切换至{label}"));
-            }
-            // 舞台切换只影响当前曲目，平台偏好由插件中心维护。
+        if let Some((quality, actual_quality, is_preview, url, lx)) =
+            self.media.take_quality_with_actual()
+        {
+            self.commit_switched_quality(quality, actual_quality, is_preview, url, lx);
             dirty = true;
         }
         if let Some(lrc) = self.online.take_lyrics() {

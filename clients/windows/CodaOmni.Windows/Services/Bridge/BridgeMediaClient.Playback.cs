@@ -19,10 +19,13 @@ public sealed partial class BridgeMediaClient
             var id = item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
                 ? idEl.GetString()?.Trim() : null;
             if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
+            var rawLabel = item.TryGetProperty("label", out var lEl) && lEl.ValueKind == JsonValueKind.String
+                ? lEl.GetString()
+                : null;
             list.Add(new TrackQualityOptionItem
             {
                 Id = id,
-                Label = item.TryGetProperty("label", out var lEl) && !string.IsNullOrWhiteSpace(lEl.GetString()) ? lEl.GetString()! : id,
+                Label = FormatHelpers.FormatCatalogOptionLabel(id, rawLabel),
                 Detail = item.TryGetProperty("detail", out var dEl) ? dEl.GetString() ?? string.Empty : string.Empty,
                 Badge = item.TryGetProperty("badge", out var bEl) ? bEl.GetString() ?? string.Empty : string.Empty,
                 Available = !item.TryGetProperty("available", out var avEl) || avEl.ValueKind != JsonValueKind.False,

@@ -56,19 +56,34 @@ export function findQualityOption(
   return qualities.find((item) => item.id.trim() === target);
 }
 
+function validCatalogLabel(id: string, rawLabel?: string): string | null {
+  const label = rawLabel?.trim() ?? '';
+  if (!label) return null;
+  const trimmedId = id.trim();
+  const isAsciiPlaceholder =
+    Boolean(trimmedId) &&
+    label.toLowerCase() === trimmedId.toLowerCase() &&
+    /^[\x00-\x7f]+$/.test(label);
+  if (isAsciiPlaceholder) return null;
+  if (label.includes('试听') || /trial|preview/i.test(label)) return null;
+  return getKnownQualityDisplayName(label) ?? label;
+}
+
 export function resolveQualityDisplayLabel(
   qualityId: string | undefined,
   qualities: readonly TrackQualityOption[]
 ): string {
-  if (!qualityId) return '高品质';
-  const matched = findQualityOption(qualities, qualityId);
-  if (matched?.label && matched.label.trim().toLowerCase() !== qualityId.trim().toLowerCase()) {
-    return matched.label;
-  }
-  return getQualityDisplayName(qualityId);
+  const key = qualityId?.trim() ?? '';
+  if (!key) return '高品质';
+  const known = getKnownQualityDisplayName(key);
+  if (known) return known;
+  const matched = findQualityOption(qualities, key);
+  const catalog = validCatalogLabel(key, matched?.label);
+  if (catalog) return catalog;
+  return /[^\x00-\x7f]/.test(key) ? key : '未知音质';
 }
 
-/** 统一解析音频展示文案：试听标志 → 可识别 actualQuality → 回执档 → 目录/兜底 */
+/** 统一解析音频展示文案：试听标志 > 可识别 actualQuality > 可识别回执档 > 过滤占位 ID 后的有效目录标签 */
 export function formatResolvedAudioQualityLabel(
   audio: AudioSource | null | undefined,
   qualities: readonly TrackQualityOption[],
@@ -79,40 +94,40 @@ export function formatResolvedAudioQualityLabel(
   if (isTrial) {
     return '试听';
   }
+  const bitrateOpts = {
+    bitrate: audio?.bitrate,
+    sizeBytes: audio?.size,
+    durationMs: audio?.durationMs ?? durationMs,
+  };
   const actualId = audio?.actualQuality?.trim() ?? '';
   const knownActual = getKnownQualityDisplayName(actualId);
   if (knownActual) {
-    return formatQualityLabel(actualId, {
-      actualQuality: actualId,
-      bitrate: audio?.bitrate,
-      sizeBytes: audio?.size,
-      durationMs: audio?.durationMs ?? durationMs,
-    });
+    return formatQualityLabel(actualId, { actualQuality: actualId, ...bitrateOpts });
+  }
+  const activeKey = audio?.quality?.trim() || fallbackQualityId?.trim() || '';
+  const knownLogical = getKnownQualityDisplayName(activeKey);
+  if (knownLogical) {
+    return formatQualityLabel(activeKey, bitrateOpts);
   }
   if (actualId) {
     const actualOption = findQualityOption(qualities, actualId);
-    if (actualOption?.label && actualOption.label.trim().toLowerCase() !== actualId.toLowerCase()) {
-      return formatQualityLabel(actualOption.label, {
-        bitrate: audio?.bitrate,
-        sizeBytes: audio?.size,
-        durationMs: audio?.durationMs ?? durationMs,
-      });
+    const label = validCatalogLabel(actualId, actualOption?.label);
+    if (label) {
+      return formatQualityLabel(actualId, { ...bitrateOpts, brandName: label });
     }
   }
-  const activeKey = audio?.quality?.trim() || fallbackQualityId?.trim() || '';
-  const matchedOption = activeKey ? findQualityOption(qualities, activeKey) : undefined;
-  if (audio?.quality?.trim()) {
-    return formatQualityLabel(audio.quality, {
-      bitrate: audio.bitrate,
-      sizeBytes: audio.size,
-      durationMs: audio.durationMs ?? durationMs,
-      brandName: matchedOption?.label,
-    });
+  if (activeKey) {
+    const matchedOption = findQualityOption(qualities, activeKey);
+    const label = validCatalogLabel(activeKey, matchedOption?.label);
+    if (label) {
+      return formatQualityLabel(activeKey, { ...bitrateOpts, brandName: label });
+    }
+    if (audio?.quality?.trim()) {
+      return formatQualityLabel(activeKey, bitrateOpts);
+    }
+    return /[^\x00-\x7f]/.test(activeKey) ? activeKey : '未知音质';
   }
-  if (matchedOption?.label) {
-    return matchedOption.label;
-  }
-  return activeKey ? getQualityDisplayName(activeKey) : '高品质';
+  return '高品质';
 }
 
 export function updateMediaSessionMetadata(song: Song, proxiedCover?: string): void {

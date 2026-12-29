@@ -26,6 +26,20 @@ fn explicit_quality_label<'a>(id: &str, label: &'a str) -> Option<&'a str> {
     (!label.is_empty() && !placeholder).then_some(label)
 }
 
+fn is_trial_catalog_label(label: &str) -> bool {
+    let low = label.to_ascii_lowercase();
+    label.contains("试听") || low.contains("trial") || low.contains("preview")
+}
+
+/// 过滤空白、ASCII 占位 ID 及含试听字样的目录标签，避免非试听曲目被目录误覆盖。
+fn valid_catalog_label<'a>(id: &str, label: &'a str) -> Option<&'a str> {
+    let name = explicit_quality_label(id, label)?;
+    if is_trial_catalog_label(name) {
+        return None;
+    }
+    Some(known_quality_label(name).unwrap_or(name))
+}
+
 /// 返回协议内置可识别音质键的规范中文名，未知键返回 None 以便先回退有效目录标签。
 fn known_quality_label(key: &str) -> Option<&'static str> {
     match key.trim().to_ascii_lowercase().as_str() {
@@ -67,7 +81,7 @@ pub(crate) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
             .quality_options
             .iter()
             .find(|o| o.id.eq_ignore_ascii_case(target))
-            .and_then(|o| explicit_quality_label(target, &o.label))
+            .and_then(|o| valid_catalog_label(target, &o.label))
             .or_else(|| {
                 let song = m.shell.streams.get(&m.display_index())?;
                 let source = m.online.plugins.iter().find(|p| p.id == song.source)?;
@@ -75,7 +89,7 @@ pub(crate) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
                     .levels
                     .iter()
                     .find(|l| l.id.eq_ignore_ascii_case(target))
-                    .and_then(|level| explicit_quality_label(target, &level.label))
+                    .and_then(|level| valid_catalog_label(target, &level.label))
             })
     };
     // 尚未起播时保留平台偏好，实际起播后只显示回执确认的档位。
@@ -84,28 +98,28 @@ pub(crate) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
         id => id,
     };
     let actual_id = m.online.current_actual_quality_id.trim();
+    // 统一优先级：试听标志 > 可识别 actualQuality > 可识别回执档 > 过滤占位 ID 后的有效目录标签。
+    if let Some(known) = known_quality_label(actual_id) {
+        return Some(known.to_owned());
+    }
+    if let Some(known) = known_quality_label(current_id) {
+        return Some(known.to_owned());
+    }
     if !actual_id.is_empty() {
-        if let Some(known) = known_quality_label(actual_id) {
-            return Some(known.to_owned());
-        }
         if let Some(label) = catalog_label(actual_id) {
-            return Some(localized_quality_label(actual_id, label).to_owned());
+            return Some(label.to_owned());
         }
-        if !current_id.is_empty() {
-            if let Some(label) = catalog_label(current_id) {
-                return Some(localized_quality_label(current_id, label).to_owned());
-            }
-            if let Some(known) = known_quality_label(current_id) {
-                return Some(known.to_owned());
-            }
+    }
+    if !current_id.is_empty() {
+        if let Some(label) = catalog_label(current_id) {
+            return Some(label.to_owned());
         }
         return Some("未知音质".into());
     }
-    if current_id.is_empty() {
-        return None;
+    if !actual_id.is_empty() {
+        return Some("未知音质".into());
     }
-    let label = catalog_label(current_id).unwrap_or_default();
-    Some(localized_quality_label(current_id, label).to_owned())
+    None
 }
 
 pub(super) fn has_quality_menu(m: &Model, remote: bool) -> bool {

@@ -108,7 +108,7 @@ class QualityPickerTest(unittest.TestCase):
         self.app.bridge.fetch_track_qualities.return_value = parse_track_qualities({}, 'src')
         self._load()
         self.gtk.MenuButton.assert_not_called()
-        self.assertEqual(self.gtk.Label.call_args.kwargs['label'], 'A')
+        self.assertEqual(self.gtk.Label.call_args.kwargs['label'], '未知音质')
         self.picker.bind(Song('1', 'local', '本地', local_path='local.flac'))
         self.picker.select('A')
         self.app.bridge.fetch_track_qualities.assert_called_once_with(self.song)
@@ -234,3 +234,20 @@ class QualityPickerTest(unittest.TestCase):
         self.assertEqual(resolved.actual_quality, 'aac-256')
         self.assertTrue(resolved.is_trial)
         self.assertEqual(catalog.label(resolved), '试听')
+
+        # 冲突目录与占位 ID：无 actualQuality、无试听标志时 higher 显示「较高」而不被目录「官方试听预览」覆盖，且占位 ID 不外露。
+        conflict = parse_track_qualities({
+            'sourceId': 'src',
+            'supportsQualitySwitch': True,
+            'qualities': [
+                {'id': 'higher', 'label': '官方试听预览'},
+                {'id': 'custom-raw', 'label': 'custom-raw'},
+                {'id': 'custom-empty'},
+                {'id': 'custom-studio', 'label': '录音室母带'},
+            ],
+        }, 'src')
+        self.assertEqual(conflict.find('custom-raw').label, '未知音质')
+        self.assertEqual(conflict.find('custom-empty').label, '未知音质')
+        self.assertEqual(conflict.label(ResolvedAudio('http://e', 'higher', is_trial=False)), '较高')
+        self.assertEqual(conflict.label(ResolvedAudio('http://f', 'custom-raw', is_trial=False)), '未知音质')
+        self.assertEqual(conflict.label(ResolvedAudio('http://g', 'custom-studio', is_trial=False)), '录音室母带')

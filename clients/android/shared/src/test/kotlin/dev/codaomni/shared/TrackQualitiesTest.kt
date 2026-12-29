@@ -51,7 +51,8 @@ class TrackQualitiesTest {
         assertFalse(result.menuQualities.first().available)
         assertEquals("需要会员", result.menuQualities.first().reason)
         assertEquals("high", result.defaultQuality)
-        assertEquals("高清 · 320 kbps", result.currentLabel("high", "极高 · 320 kbps"))
+        assertEquals("极高 · 320 kbps", result.currentLabel("high", "极高 · 320 kbps"))
+        assertEquals("录音室 · 320 kbps", result.currentLabel("HQ-Plus", "未知音质 · 320 kbps"))
         assertEquals("试听片段 · 30s", result.currentLabel("high", "试听片段 · 30s"))
     }
 
@@ -238,5 +239,34 @@ class TrackQualitiesTest {
         )
         assertFalse(fullHigher.isTrial)
         assertEquals("较高", fullHigher.qualityLabel)
+
+        // 冲突目录与占位 ID：higher 目录标「官方试听预览」时不覆盖非试听回执，未知占位 ID 收敛为「未知音质」。
+        val conflictCatalog = parseTrackQualitiesJson(
+            JSONObject(
+                """
+                {
+                  "supportsQualitySwitch": true,
+                  "qualities": [
+                    {"id": "higher", "label": "官方试听预览", "available": true, "selectable": true},
+                    {"id": "custom-raw", "label": "custom-raw", "available": true, "selectable": true},
+                    {"id": "custom-studio", "label": "录音室母带", "available": true, "selectable": true}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+            "itunes",
+        )
+        val conflictHigher = parseAudioResponse(
+            JSONObject("""{"status":"playable","audio":{"url":"mock:higher","quality":"higher","isTrial":false}}"""),
+            "itunes", "Apple Music", "higher", true, catalog = conflictCatalog,
+        )
+        assertEquals("较高", conflictHigher.qualityLabel)
+        assertEquals("较高", conflictCatalog.currentLabel("higher", conflictHigher.qualityLabel))
+        val rawPlaceholder = parseAudioResponse(
+            JSONObject("""{"status":"playable","audio":{"url":"mock:raw","quality":"custom-raw","isTrial":false}}"""),
+            "itunes", "Apple Music", "custom-raw", true, catalog = conflictCatalog,
+        )
+        assertEquals("未知音质", rawPlaceholder.qualityLabel)
+        assertEquals("录音室母带", conflictCatalog.currentLabel("custom-studio", "未知音质"))
     }
 }

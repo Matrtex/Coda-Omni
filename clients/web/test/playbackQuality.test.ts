@@ -72,4 +72,25 @@ test('统一音质文案优先试听标志，其次可识别 actualQuality，再
     formatResolvedAudioQualityLabel({ url: 'http://x', quality: 'alac', actualQuality: 'alac' }, catalog),
     '无损'
   );
+
+  // 目录冲突与占位符：无 actualQuality 且无试听标志时，higher 不被「官方试听预览」或占位 ID 覆盖；未知档不暴露原始占位 ID。
+  const conflictCatalog = [
+    { id: 'higher', label: '官方试听预览', available: true },
+    { id: 'custom-raw', label: 'custom-raw', available: true },
+    { id: 'custom-studio', label: '录音室母带', available: true },
+  ];
+  assert.equal(
+    formatResolvedAudioQualityLabel({ url: 'http://x', quality: 'higher', isTrial: false }, conflictCatalog),
+    '较高'
+  );
+  assert.equal(
+    formatResolvedAudioQualityLabel({ url: 'http://x', quality: 'custom-raw', isTrial: false }, conflictCatalog),
+    '未知音质'
+  );
+  assert.equal(
+    formatResolvedAudioQualityLabel({ url: 'http://x', quality: 'custom-studio', isTrial: false }, conflictCatalog),
+    '录音室母带'
+  );
+  assert.equal(resolveQualityDisplayLabel('higher', conflictCatalog), '较高');
+  assert.equal(resolveQualityDisplayLabel('custom-raw', conflictCatalog), '未知音质');
 });

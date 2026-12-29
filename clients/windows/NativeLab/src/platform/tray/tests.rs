@@ -62,7 +62,7 @@ fn tray_subtitle_prefers_track_then_source_labels_over_raw_keys() {
     let mut plugin = Plugin::default();
     plugin.id = "cloud".into();
     plugin.levels.push(QualityOption {
-        id: "jymaster".into(),
+        id: "custom-master".into(),
         label: "超清母带".into(),
         ..Default::default()
     });
@@ -70,9 +70,14 @@ fn tray_subtitle_prefers_track_then_source_labels_over_raw_keys() {
     m.online.current_quality_id = "JYMASTER".into();
     m.online.quality_options.push(QualityOption {
         id: "jymaster".into(),
-        label: "jymaster".into(),
+        label: "官方试听预览".into(),
         ..Default::default()
     });
+    assert_eq!(subtitle(&m), "远岸 · 母带");
+
+    m.online.current_quality_id = "custom-master".into();
+    m.online.quality_options[0].id = "custom-master".into();
+    m.online.quality_options[0].label = "custom-master".into();
     assert_eq!(subtitle(&m), "远岸 · 超清母带");
     m.online.quality_options[0].label = "臻品母带".into();
     assert_eq!(subtitle(&m), "远岸 · 臻品母带");
@@ -81,8 +86,6 @@ fn tray_subtitle_prefers_track_then_source_labels_over_raw_keys() {
     m.online.quality_options[0].id = "jyeffect".into();
     m.online.quality_options[0].label = "jyeffect".into();
     assert_eq!(subtitle(&m), "远岸 · 高清臻音");
-    m.online.quality_options[0].label = "鲸云音效".into();
-    assert_eq!(subtitle(&m), "远岸 · 鲸云音效");
 
     m.online.current_quality_id = "custom".into();
     m.online.quality_options[0].id = "custom".into();

@@ -212,7 +212,7 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
         selectable: true,
         ..Default::default()
     });
-    assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some("无损 FLAC"));
+    assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some("无损"));
     assert!(!controls::has_quality_menu(&m, true));
     m.online.qualities.push("lossless".into());
     m.online.supports_quality_switch = true;

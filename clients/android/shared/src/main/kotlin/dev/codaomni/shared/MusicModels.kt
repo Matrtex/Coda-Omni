@@ -268,20 +268,26 @@ data class TrackQualitiesModel(
 
     fun currentLabel(id: String, fallback: String, actualId: String = ""): String {
         if (fallback.startsWith("试听")) return fallback
-        val actual = actualId.trim()
-        if (actual.isNotEmpty()) {
-            if (MusicFormatters.knownQualityName(actual) != null) return fallback
-            val actualTier = qualities.firstOrNull { it.id == actual }
-                ?: qualities.firstOrNull { it.id.equals(actual, true) }
-            if (actualTier != null) {
-                val suffix = if (fallback.endsWith(" kbps")) fallback.substringAfterLast(" · ", "") else ""
-                return if (suffix.isBlank()) actualTier.label else "${actualTier.label} · $suffix"
-            }
-        }
-        val tier = qualities.firstOrNull { it.id == id }
-            ?: qualities.firstOrNull { it.id.equals(id, true) } ?: return fallback
         val suffix = if (fallback.endsWith(" kbps")) fallback.substringAfterLast(" · ", "") else ""
-        return if (suffix.isBlank()) tier.label else "${tier.label} · $suffix"
+        fun withSuffix(name: String): String = if (suffix.isBlank()) name else "$name · $suffix"
+        val actual = actualId.trim()
+        MusicFormatters.knownQualityName(actual)?.let { return withSuffix(it) }
+        MusicFormatters.knownQualityName(id)?.let { return withSuffix(it) }
+        fun validTierLabel(target: String): String? {
+            if (target.isBlank()) return null
+            val tier = qualities.firstOrNull { it.id == target }
+                ?: qualities.firstOrNull { it.id.equals(target, true) }
+                ?: return null
+            val label = tier.label.trim()
+            if (label.isEmpty()) return null
+            if (label.equals(tier.id.trim(), true) && label.all { it.code < 128 }) return null
+            val low = label.lowercase(Locale.US)
+            if (label.contains("试听") || low.contains("trial") || low.contains("preview")) return null
+            return MusicFormatters.knownQualityName(label) ?: label
+        }
+        validTierLabel(actual)?.let { return withSuffix(it) }
+        validTierLabel(id)?.let { return withSuffix(it) }
+        return fallback
     }
 }
 

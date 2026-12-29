@@ -95,13 +95,57 @@ impl Model {
             {
                 if idx == self.index() {
                     if let Some(cache) = &self.shell.audio_cache {
-                        cache.record_quality(&source, &id, &quality);
-                        cache.record_actual_quality(&source, &id, &quality, &actual_quality);
-                        cache.schedule_download(&source, &id, &quality, is_preview, &url);
+                        cache.schedule_download(
+                            &source,
+                            &id,
+                            &quality,
+                            &actual_quality,
+                            is_preview,
+                            &url,
+                        );
                     }
                 }
             }
         }
         dirty
+    }
+
+    /// 切档预解码交接成功后更新音质展示，并将非试听、非 LX 的新流同步写入磁盘缓存。
+    pub(super) fn commit_switched_quality(
+        &mut self,
+        quality: String,
+        actual_quality: String,
+        is_preview: bool,
+        url: String,
+        lx: bool,
+    ) {
+        self.online.current_quality_id = quality.clone();
+        self.online.current_actual_quality_id = actual_quality.clone();
+        self.online.current_preview = is_preview;
+        let label = crate::stage::quality_badge_text(self, true);
+        self.shell.bump_ui_rev();
+        if let Some(label) = label {
+            self.shell.notice(format!("已切换至{label}"));
+        }
+        if !lx && !is_preview {
+            let active = self.index();
+            let song = self
+                .shell
+                .current
+                .as_ref()
+                .filter(|(id, _)| *id == active)
+                .map(|(_, s)| s)
+                .or_else(|| self.shell.streams.get(&active));
+            if let (Some(cache), Some(song)) = (&self.shell.audio_cache, song) {
+                cache.schedule_download(
+                    &song.source,
+                    &song.id,
+                    &quality,
+                    &actual_quality,
+                    false,
+                    &url,
+                );
+            }
+        }
     }
 }

@@ -93,7 +93,7 @@ pub struct Media {
     mode_from_prefs: bool,
     player: Option<Output>,
     quality_switch: Option<quality::QualitySwitch>,
-    switched_quality: Option<(String, String, bool)>,
+    switched_quality: Option<(String, String, bool, String, bool)>,
     terminal_failure: Option<(usize, String)>,
     playback_ready: bool,
     pub(super) started: bool,
@@ -144,6 +144,29 @@ impl Media {
         }
     }
     pub fn take_terminal_failure(&mut self) -> Option<(usize, String)> { self.terminal_failure.take() }
+    #[cfg(test)]
+    pub(crate) fn inject_timed_out_output_for_test(&mut self) {
+        self.player = Some(Output::TimedOut);
+        self.playing = true;
+    }
+    #[cfg(test)]
+    pub(crate) fn inject_switched_quality_for_test(
+        &mut self,
+        quality: &str,
+        actual: &str,
+        is_preview: bool,
+        url: &str,
+        lx: bool,
+    ) {
+        self.quality_switch = None;
+        self.switched_quality = Some((
+            quality.to_owned(),
+            actual.to_owned(),
+            is_preview,
+            url.to_owned(),
+            lx,
+        ));
+    }
     pub fn take_playback_ready(&mut self) -> bool { std::mem::take(&mut self.playback_ready) }
     pub fn lyrics_settled(&self) -> bool { self.lyrics_task.is_none() && self.lyrics_settled_gen == self.lyrics_generation }
     pub fn import(&mut self, paths: Vec<PathBuf>) {
@@ -171,12 +194,17 @@ impl Media {
         };
         let native = matches!(player, Output::Native(..));
         let Some(snapshot) = player.snapshot() else {
-            // 资源繁忙不代表音源损坏。保留导航路径和进度，允许原地重试。
+            // 资源繁忙不代表音源损坏。保留导航路径和进度，但播放中超时须纳入失败态避免回显旧音质。
             self.cancel_quality();
             self.player = None;
-            self.status = if self.playing { "音频资源忙，请稍后重试" } else { "已暂停" }.into();
+            let was_playing = self.playing;
+            let msg = if was_playing { "音频资源忙，请稍后重试" } else { "已暂停" };
+            self.status = msg.into();
             self.playing = false;
             self.started = false;
+            if was_playing {
+                self.terminal_failure = Some((self.current, msg.into()));
+            }
             self.changed();
             return true;
         };

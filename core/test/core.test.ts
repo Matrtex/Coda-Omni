@@ -38,7 +38,12 @@ test('音质与时长格式化符合规范', () => {
     formatQualityLabel('lossless', { sizeBytes: 28_131_000, durationMs: 240_000 }),
     '无损 · 约937.7 kbps'
   );
-  assert.equal(formatQualityLabel('jymaster', { brandName: '母带全景' }), '母带（母带全景）');
+  assert.equal(formatQualityLabel('jymaster', { brandName: '母带全景' }), '母带');
+  assert.equal(formatQualityLabel('custom-studio', { brandName: '母带全景' }), '母带全景');
+  assert.equal(formatQualityLabel('higher', { brandName: '官方试听预览' }), '较高');
+  assert.equal(formatQualityLabel('higher', { brandName: 'higher' }), '较高');
+  assert.equal(formatQualityLabel('custom-raw', { brandName: 'custom-raw' }), '未知音质');
+  assert.equal(formatQualityLabel('custom-raw', { brandName: '官方试听预览' }), '未知音质');
   assert.equal(getQualityDisplayName('aac-256'), '高质量');
   assert.equal(getQualityDisplayName('AAC-256'), '高质量');
   assert.equal(getQualityDisplayName('alac'), '无损');

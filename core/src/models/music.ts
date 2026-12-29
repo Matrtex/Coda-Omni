@@ -433,7 +433,20 @@ export function formatKbps(rawBitrate?: number): string | null {
   return `${text} kbps`;
 }
 
-/** 生成统一音质展示标签（优先试听标志，其次可识别 actualQuality，再回退回执档与目录名称） */
+function isValidCatalogLabel(id: string, rawLabel?: string): string | null {
+  const label = rawLabel?.trim() ?? '';
+  if (!label) return null;
+  const trimmedId = id.trim();
+  const isAsciiPlaceholder =
+    Boolean(trimmedId) &&
+    label.toLowerCase() === trimmedId.toLowerCase() &&
+    /^[\x00-\x7f]+$/.test(label);
+  if (isAsciiPlaceholder) return null;
+  if (label.includes('试听') || /trial|preview/i.test(label)) return null;
+  return getKnownQualityDisplayName(label) ?? label;
+}
+
+/** 生成统一音质展示标签（试听标志 > 可识别 actualQuality > 可识别回执档 > 过滤占位 ID 后的有效目录标签） */
 export function formatQualityLabel(
   quality: Quality | string,
   options?: {
@@ -448,12 +461,13 @@ export function formatQualityLabel(
   if (options?.isTrial) {
     return '试听';
   }
-  const knownActual = getKnownQualityDisplayName(options?.actualQuality);
-  const baseName = knownActual ?? getQualityDisplayName(quality);
-  const displayName =
-    !knownActual && options?.brandName && options.brandName !== baseName
-      ? `${baseName}（${options.brandName}）`
-      : baseName;
+  const actualKey = options?.actualQuality?.trim() ?? '';
+  const logicalKey = quality.trim();
+  const knownActual = getKnownQualityDisplayName(actualKey);
+  const knownLogical = getKnownQualityDisplayName(logicalKey);
+  const validBrand = isValidCatalogLabel(logicalKey || actualKey, options?.brandName);
+  const fallbackLogical = logicalKey && /[^\x00-\x7f]/.test(logicalKey) ? logicalKey : null;
+  const displayName = knownActual ?? knownLogical ?? validBrand ?? fallbackLogical ?? '未知音质';
 
   const direct = formatKbps(options?.bitrate);
   if (direct) return `${displayName} · ${direct}`;
