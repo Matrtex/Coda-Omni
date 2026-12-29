@@ -43,14 +43,14 @@
 - **本地播放与多格式歌词**　Windows 将 [Rust 音频引擎](core/native)（Symphonia 解码、WASAPI 输出，格式或设备不兼容时回退系统播放器）和 [SQLite 曲库](core/library) 静态链接到播放器，支持 YRC / KRC / QRC / TTML 逐字歌词、双语译文与独立伴唱渲染，以及支持整句译文与背景亮度自适应选色的透明悬浮桌面歌词。Android 使用 Media3 实现后台播放、多厂商锁屏/灵动岛适配与折叠屏自适应布局，并已对齐逐字与离线歌词体验。
 - **低占用液态玻璃与原生交互**　Windows 按需绘制并复用静态图层与模糊结果，支持节能玻璃模式、分档动画帧率、无限 2D 专辑墙搜索、3D 封面流与液态玻璃托盘播控面板。Android 提供全宽贴底液态玻璃导航、悬浮播放胶囊、紧凑左上角操作菜单与深浅双主题动态对比度适配。
 - **严格单源、分平台音质与已播缓存**　Windows 与 Android 均默认严格按单源播放并透传不可播原因，支持分平台独立音质档位、试听状态清晰标注及基于真实历史的可逆随机切歌。已播放的非试听在线音轨可缓存在本机磁盘（默认上限 512 MB，按 LRU 淘汰，可在设置中调整上限、关闭或清空），重播优先读取本地缓存。
-- **插件沙盒、隔离授权与云同步**　Windows 通过独立进程 [bridge-rs](server/bridge-rs) 运行 QuickJS 沙盒，Android 支持设备内 QuickJS 沙盒，按 [Bridge 接口契约](docs/bridge-api-contract.md) 处理检索、封面、短期音频票据与多源账号资料库隔离，支持前台插件更新检查与歌单/红心云同步（按音源能力声明）。插件声明 HTTPS 授权回调时，仅在独立隔离窗口中展示带域名来源警示的官方授权页，严禁注入脚本或读取网页 Cookie。
+- **插件沙盒、强制更新、隔离授权与云同步**　Windows 通过独立进程 [bridge-rs](server/bridge-rs) 运行 QuickJS 沙盒与常驻原生扩展隔离池，Android 支持设备内 QuickJS 沙盒，按 [Bridge 接口契约](docs/bridge-api-contract.md) 处理检索、封面、短期音频票据、多源账号资料库隔离与歌单/红心云同步（按音源能力声明）。受控插件目录安装含 `native-addon` 的插件时自动绑定三元组哈希授权（篡改自动持久化撤销并 fail-closed）；已安装插件在目录出现更高版本或低于 `minVersion` 时支持全端自动强制更新（强校验 64 位 SHA-256、原子目录切换、WAL 崩溃恢复与失败自动回滚）。插件声明 HTTPS 授权回调时，仅在独立隔离窗口中展示带域名来源警示的官方授权页，严禁注入脚本或读取网页 Cookie。
 - **离线脱敏诊断**　Windows（「设置与关于 → 诊断与日志」）与 Android（「设置与关于 → 显示与本地诊断」）均可一键导出脱敏诊断报告（仅写入本机文件，不自动上传），分享前可自行检查内容。
 
 本项目零内置任何商业音乐平台代码、接口域名或商业图标，严禁破解 VIP 付费锁或绕过 DRM。外部扩展支持 `.codaplugin`、`.qplug` 与洛雪 `globalThis.lx` 脚本（Windows 与 Android 均已接入洛雪脚本导入与隔离管理），使用前请阅读[插件协议](docs/PLUGIN_PROTOCOL.md)。
 
 <h2 id="安装与更新">安装与更新</h2>
 
-- **Windows x64**：从 [GitHub Releases](https://github.com/Matrtex/Coda-Omni/releases/latest) 下载 `Coda-Omni-<版本>-Windows-x64-Full-Setup.exe` 离线安装。从旧版 WPF（如 `v0.1.16`）升级时，安装器会沿用原安装目录、回收匹配官方摘要的旧卸载器，并在首次启动时自动迁移旧设置、曲库、收藏、自建歌单与播放历史（保留原文件）。运行中重装按文件变更协调播放器安全退出与重试；应用内更新根据已安装清单与 SHA-256 校验优先拉取 `.codadelta` 差量热更新包，基线不符时回退至同版本 Full 包；卸载按清单清理程序并保留个人曲库与用户文件（详见 [Windows 说明](clients/windows/README.md) 与[迁移与验收](docs/WINDOWS_MIGRATION.md)）。
+- **Windows x64**：从 [GitHub Releases](https://github.com/Matrtex/Coda-Omni/releases/latest) 下载 `Coda-Omni-<版本>-Windows-x64-Full-Setup.exe` 离线安装。从旧版 WPF（如 `v0.1.16`）升级时，安装器会沿用原安装目录、回收匹配官方摘要的旧卸载器，并在首次启动时自动迁移旧设置、曲库、收藏、自建歌单与播放历史（保留原文件）。运行中重装按文件变更协调播放器安全退出与重试；应用内更新统一校验并拉取精确匹配的官方完整安装包（`Full-Setup.exe`）与 SHA-256 摘要，经用户确认后静默覆盖升级；卸载按清单清理程序并保留个人曲库与用户文件（详见 [Windows 说明](clients/windows/README.md) 与[迁移与验收](docs/WINDOWS_MIGRATION.md)）。
 - **Android & Wear OS**：从 [GitHub Releases](https://github.com/Matrtex/Coda-Omni/releases/latest) 下载 `Coda-Omni-<版本>-Android.apk` 或 `Coda-Omni-<版本>-WearOS.apk`。正式 Release 强制使用固定发布签名（CI 公开前经 `apksigner` 校验双端证书 SHA-256 指纹），支持直接原位覆盖升级，也可在应用「设置与关于」内检查新版本并流式下载安装。
 
 <h2 id="界面预览">界面预览</h2>
