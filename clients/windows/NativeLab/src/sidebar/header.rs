@@ -15,9 +15,10 @@ impl Scene {
                 m.online.catalog.iter().filter(|p| p.update).count()
             }
         };
+        let force_banner = m.online.force_update_banner();
         let has_app_update = m.online.release.has_offer();
         self.p.logo(rect(20., 16., 30., 30.), light)?;
-        let title_w = if updates != 0 || has_app_update {
+        let title_w = if force_banner.is_some() || updates != 0 || has_app_update {
             92.
         } else {
             161.
@@ -30,7 +31,14 @@ impl Scene {
             c,
             0.97,
         )?;
-        if updates != 0 {
+        if let Some((_, is_failed)) = force_banner {
+            let badge_r = rect(152., 18., 74., 25.);
+            let tint = if is_failed { 0xfa2d48 } else { 0x3b82f6 };
+            self.p.fill(badge_r, 12.5, tint, if light { 0.16 } else { 0.26 });
+            let badge = m.online.update_badge();
+            let cmd = if is_failed { Cmd::RetryForceUpdate } else { Cmd::Go(Page::Sources) };
+            label(&self.p, m, badge_r, &badge, cmd)?;
+        } else if updates != 0 {
             let badge = if m.online.update_count() > 0 {
                 m.online.update_badge()
             } else {

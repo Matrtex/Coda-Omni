@@ -148,6 +148,7 @@ pub enum Cmd {
     FlowPlay,
     Choose(Option<usize>),
     Refresh,
+    RetryForceUpdate,
     ToggleAdvanced,
     Install(usize),
     Uninstall(usize),

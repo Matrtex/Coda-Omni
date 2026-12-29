@@ -1,7 +1,7 @@
-// Bridge 插件桥接服务连接态、已安装插件、音源、平台登录态与登录用户云端歌单状态 Hook。
+// Bridge 插件桥接服务连接态、强制更新状态、已安装插件、音源、平台登录态与登录用户云端歌单状态 Hook。
 
-import { useCallback, useEffect, useState } from 'react';
-import type { CustomLxSourceRecord, InstalledPluginRecord, Playlist } from '@coda-omni/core';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CustomLxSourceRecord, InstalledPluginRecord, Playlist, PluginForceUpdateStatus } from '@coda-omni/core';
 import {
   bridgeApi,
   type ActiveSourceSummary,
@@ -18,6 +18,8 @@ export function useBridgeState() {
   const [pluginRepos, setPluginRepos] = useState<string[]>([]);
   const [authPlatforms, setAuthPlatforms] = useState<PlatformAuthSummaryItem[]>([]);
   const [cloudPlaylists, setCloudPlaylists] = useState<Playlist[]>([]);
+  const [pluginUpdateStatus, setPluginUpdateStatus] = useState<PluginForceUpdateStatus | null>(null);
+  const lastSyncedUpdateRevRef = useRef(0);
 
   const syncCloudPlaylists = useCallback(async (platforms: PlatformAuthSummaryItem[]) => {
     const loggedInWithLib = platforms.filter((item) => item.auth.loggedIn && item.auth.hasLibrary);
@@ -85,9 +87,63 @@ export function useBridgeState() {
     }
   }, [syncCloudPlaylists]);
 
+  const retryForcePluginUpdate = useCallback(async () => {
+    if (!bridgeOnline) return;
+    setPluginUpdateStatus((prev) => ({
+      state: 'updating',
+      blocking: true,
+      revision: (prev?.revision ?? 0) + 1,
+      message: '正在更新必要插件…',
+      total: prev?.total ?? 1,
+      completed: 0,
+      failedCount: 0,
+      inFlightIds: prev?.inFlightIds ?? [],
+      updatedIds: [],
+      items: prev?.items ?? [],
+    }));
+    try {
+      const next = await bridgeApi.triggerForcePluginUpdate(undefined, true);
+      setPluginUpdateStatus(next);
+      if (next.state !== 'failed') {
+        await refreshBridgeState();
+      }
+    } catch (err) {
+      setPluginUpdateStatus((prev) => ({
+        state: 'failed',
+        blocking: true,
+        revision: (prev?.revision ?? 0) + 1,
+        message: `插件更新失败，请重试（${err instanceof Error ? err.message : String(err)}）`,
+        total: prev?.total ?? 1,
+        completed: 0,
+        failedCount: 1,
+        inFlightIds: [],
+        updatedIds: [],
+        items: prev?.items ?? [],
+      }));
+    }
+  }, [bridgeOnline, refreshBridgeState]);
+
   useEffect(() => {
     void refreshBridgeState();
   }, [refreshBridgeState]);
+
+  useEffect(() => {
+    if (!bridgeOnline) return;
+    const handleStatus = (next: PluginForceUpdateStatus) => {
+      setPluginUpdateStatus(next);
+      if (
+        next.state === 'up_to_date' &&
+        next.updatedIds.length > 0 &&
+        next.revision > lastSyncedUpdateRevRef.current
+      ) {
+        lastSyncedUpdateRevRef.current = next.revision;
+        void refreshBridgeState();
+      }
+    };
+    void bridgeApi.getPluginUpdateStatus().then(handleStatus).catch(() => {});
+    const unsubscribe = bridgeApi.subscribePluginUpdateEvents(handleStatus);
+    return unsubscribe;
+  }, [bridgeOnline, refreshBridgeState]);
 
   return {
     bridgeOnline,
@@ -98,6 +154,8 @@ export function useBridgeState() {
     pluginRepos,
     authPlatforms,
     cloudPlaylists,
+    pluginUpdateStatus,
+    retryForcePluginUpdate,
     refreshBridgeState,
     refreshAuthSummary,
   };

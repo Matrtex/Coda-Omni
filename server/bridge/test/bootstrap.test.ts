@@ -214,3 +214,121 @@ test('Node Bridge 拦截 IPv4-mapped IPv6 与 30x 私网/超限重定向 SSRF', 
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('Node Bridge 强制更新支持 SHA-256 fail-closed 保留旧版、重试恢复与并发去重', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-node-force-'));
+  let downloads = 0;
+  let serveGoodSha = false;
+  const makeZip = (version: string) =>
+    createZipBuffer([
+      {
+        name: 'plugin.json',
+        data: JSON.stringify({
+          coda: 1,
+          id: 'force-node',
+          name: '强制更新测试插件',
+          version,
+          main: 'main.js',
+          sources: [{ id: 'force-node', name: '强制更新测试插件', requires: ['search@1'] }],
+        }),
+      },
+      {
+        name: 'main.js',
+        data: `module.exports.activate = (coda) => coda.sources.register({ id: 'force-node', capabilities: { 'search@1': { search: async () => ({ items: [] }) } } });`,
+      },
+    ]);
+  const v1 = makeZip('1.0.0');
+  const v2 = makeZip('1.2.0');
+  const sha1 = crypto.createHash('sha256').update(v1).digest('hex');
+  const sha2 = crypto.createHash('sha256').update(v2).digest('hex');
+  let mode: 'v1' | 'v2' = 'v1';
+
+  const hub = http.createServer(async (req, res) => {
+    if (req.url === '/catalog.json') {
+      const payload =
+        mode === 'v1'
+          ? { name: '测试目录', plugins: [{ id: 'force-node', name: '强制更新测试插件', version: '1.0.0', url: '/pkg.codaplugin', sha256: sha1 }] }
+          : {
+              name: '测试目录',
+              plugins: [
+                {
+                  id: 'force-node',
+                  name: '强制更新测试插件',
+                  version: '1.2.0',
+                  minVersion: '1.1.0',
+                  required: true,
+                  forceUpdate: true,
+                  url: '/pkg.codaplugin',
+                  sha256: serveGoodSha ? sha2 : '0'.repeat(64),
+                },
+              ],
+            };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(payload));
+      return;
+    }
+    downloads += 1;
+    if (mode === 'v2' && serveGoodSha) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    res.writeHead(200, { 'content-type': 'application/zip' });
+    res.end(mode === 'v1' ? v1 : v2);
+  });
+  hub.listen(0, '127.0.0.1');
+  await once(hub, 'listening');
+  const hubAddr = hub.address();
+  assert.ok(hubAddr && typeof hubAddr !== 'string');
+
+  const bridge = await createBridgeServer({ port: 0, dataDir: dir, allowLoopbackCatalog: true });
+  const { port } = await bridge.start();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    await fetch(`${base}/api/bootstrap/config`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ repoUrl: `http://127.0.0.1:${hubAddr.port}/catalog.json` }),
+    });
+    const conn = await (
+      await fetch(`${base}/api/bootstrap/connect`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ids: ['force-node'] }),
+      })
+    ).json();
+    assert.equal(conn.ok, true);
+
+    // 1. SHA-256 校验失败：fail-closed，保留旧版 v1.0.0
+    mode = 'v2';
+    serveGoodSha = false;
+    const failed = await (
+      await fetch(`${base}/api/plugins/force-update`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ refresh: true }),
+      })
+    ).json();
+    assert.equal(failed.state, 'failed');
+    assert.equal(failed.blocking, true);
+    assert.equal(bridge.pluginManager.listPlugins()[0]?.manifest.version, '1.0.0');
+
+    // 2. 修复摘要后并发 3 路重试：严格去重为单次下载并成功升至 v1.2.0
+    serveGoodSha = true;
+    downloads = 0;
+    const results = await Promise.all(
+      [0, 1, 2].map(() =>
+        fetch(`${base}/api/plugins/force-update`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ refresh: true }),
+        }).then((r) => r.json())
+      )
+    );
+    for (const r of results) assert.equal(r.state, 'up_to_date');
+    assert.equal(downloads, 1);
+    assert.equal(bridge.pluginManager.listPlugins()[0]?.manifest.version, '1.2.0');
+  } finally {
+    await bridge.close();
+    hub.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

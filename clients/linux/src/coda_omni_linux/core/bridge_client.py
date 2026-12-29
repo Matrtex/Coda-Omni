@@ -358,6 +358,15 @@ class BridgeClient:
         except Exception:
             return {'configured': False, 'discoveryMode': 'community', 'availablePlatforms': []}
 
+    def get_plugin_update_status(self) -> dict[str, Any]:
+        try:
+            return self._request_json('GET', '/api/plugins/update-status')
+        except Exception:
+            return {'state': 'idle', 'blocking': False, 'message': ''}
+
+    def trigger_force_plugin_update(self) -> dict[str, Any]:
+        return self._request_json('POST', '/api/plugins/force-update', {'refresh': True})
+
     def set_bootstrap_config(self, repo_url: str, reset: bool = False) -> dict[str, Any]:
         return self._request_json('POST', '/api/bootstrap/config', {'repoUrl': repo_url, 'reset': reset})
 

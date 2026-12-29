@@ -80,6 +80,16 @@ const blob = coda.media.publishAudio(fullAudioBytes, { mimeType: 'audio/mp4', ex
 - **通用解析超时声明（`profile.playback.resolveTimeoutMs`）**：
   - 插件可在 `sources[].profile.playback.resolveTimeoutMs` 声明单曲音频解析超时毫秒数（宿主限制在 `[8500, 60000]` 毫秒区间内），用于兼容需要多段握手、拉取分片或本地重封装的音源；未声明时遵循宿主默认值（Android 普通源 12s、海外源 40s）。
 
+### 3.1 目录强制更新契约（通用协议）
+- 外部插件目录（`catalog.json`）中的每条插件记录除标准 `id`、`version`、`url`、`sha256`、`variants` 外，可选声明以下通用字段：
+  - `minVersion?: string`：最低兼容语义化版本号（非法格式在目录校验阶段 fail-closed 拒绝）；当本机已安装版本低于 `minVersion` 时触发强制更新。
+  - `forceUpdate?: boolean` / `required?: boolean`：显式标记该插件版本为必要强制更新。
+  - `updateMessage?: string`：面向用户的更新说明文案。
+- **默认策略与安全边界**：
+  - 凡目录中已安装插件存在更高版本（或标记 `forceUpdate` / `required` / 低于 `minVersion`），宿主在启动、定时目录刷新及显式刷新时默认自动触发强制更新（按插件 ID 严格并发去重，不并发双下）。
+  - 自动强制更新强制要求有效的 64 位 SHA-256 摘要，并先在独立暂存目录完成解压、清单校验与原生扩展二进制 SHA-256 核验，再原子替换目标目录；校验或激活失败时自动回滚并完整保留旧可用版本，绝不覆盖或加载未校验代码，同时通过统一状态端点向全端暴露「正在更新必要插件…」与「插件更新失败，重试」强提示态。
+  - 热升级期间保留正在播放的 `coda.media` 音频 Blob，并在可信目录强校验通过后重建已授权插件的原生扩展三元组绑定。
+
 ## 4. 可选的插件账号授权
 
 Windows、Android 手机与平板 和 Web 支持在外部插件的 `auth@1` 中声明 `webLoginAuthorizeUrl`。仅在已配置官方授权服务时提供该字段。入口必须是绝对 HTTPS 地址，不含用户名、密码或片段。`webLoginUrl` 继续表示旧版手动入口。不要通过插件下发在登录页执行的提取脚本。

@@ -137,6 +137,7 @@ impl Model {
             }
             Refresh if self.page == Page::Sources => self.online.check_updates_manual(),
             Refresh => self.online.refresh(),
+            RetryForceUpdate => self.online.retry_force_update(),
             Install(i) => {
                 if self.online.accepted {
                     self.online.install(i);

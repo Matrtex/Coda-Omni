@@ -40,6 +40,18 @@ impl Scene {
             )?;
         }
         let mut t = top + 52.;
+        if let Some((banner_msg, is_failed)) = m.online.force_update_banner().map(|(s, f)| (s.to_string(), f)) {
+            let r = rect(X, t, w, 46.);
+            let tint = if is_failed { 0xfa2d48 } else { 0x3b82f6 };
+            self.p.fill(r, 14., tint, if m.light { 0.12 } else { 0.20 });
+            self.p.edge(r, 14., tint, 0.35);
+            let text_w = if is_failed { (w - 104.).max(40.) } else { (w - 32.).max(40.) };
+            self.p.text(&banner_msg, rect(X + 14., t, text_w, 46.), 12.5, Bold, c, 0.94)?;
+            if is_failed {
+                primary(&self.p, m, rect(X + w - 82., t + 9., 68., 28.), "重试", Cmd::RetryForceUpdate)?;
+            }
+            t += 58.;
+        }
         if m.online.plugins.is_empty() && m.online.catalog.is_empty() {
             water_card(&self.p, m, rect(X, t, w, 53.), 14.)?;
             let msg = if m.online.status.is_empty() {

@@ -30,6 +30,21 @@
             </StackPanel>
         </DockPanel>
 
+        <!-- 强制插件更新状态强提示条（下载中 / 校验失败可重试，绝不静默吞错） -->
+        <shell:IosSquircleBorder Visibility="{Binding ForceUpdateBannerVisibility, FallbackValue=Collapsed}"
+                                 CornerRadius="14" Background="{DynamicResource AccentSoftBrush}"
+                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.8"
+                                 Padding="14,10" Margin="0,0,0,16" ClipContent="False">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="重试" Click="OnRetryForceUpdateClick"
+                        Visibility="{Binding ForceUpdateRetryVisibility, FallbackValue=Collapsed}"
+                        Style="{StaticResource PrimaryPillButtonStyle}" Padding="14,5" FontSize="12" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ForceUpdateMessage}" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                           TextWrapping="Wrap" Margin="0,0,12,0" />
+            </DockPanel>
+        </shell:IosSquircleBorder>
+
         <!-- 一、已安装平台：纯正 macOS Inset Grouped List（单一圆角分组 + 细分割线，第一视野直接管理账号与声源） -->
         <StackPanel Visibility="{Binding HasPlatformsVisibility}" Margin="0,0,0,26">
             <DockPanel Margin="4,0,4,8">

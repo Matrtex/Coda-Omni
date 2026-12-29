@@ -384,6 +384,9 @@ internal object CommunityPluginDiscovery {
                     .put("authBadges", JSONArray(it.authBadges))
                     .put("url", it.url)
                     .put("sha256", it.sha256 ?: "")
+                    .put("minVersion", it.minVersion)
+                    .put("required", it.required)
+                    .put("forceUpdate", it.forceUpdate)
                     .put("order", it.order),
             )
         }
@@ -443,6 +446,9 @@ internal object CommunityPluginDiscovery {
                             url = itemUrl,
                             sha256 = sha,
                             order = o.optInt("order", 100),
+                            minVersion = o.optString("minVersion", "").trim(),
+                            required = o.optBoolean("required", false),
+                            forceUpdate = o.optBoolean("forceUpdate", false),
                         ),
                     )
                 }
@@ -464,10 +470,17 @@ internal object CommunityPluginDiscovery {
         val installedMap = PluginZipInstaller.loadInstalledPlugins(storage).associateBy { it.id }
         val updated = model.items.map { item ->
             val inst = installedMap[item.id]
+            val upd = !model.stale && inst != null && PluginZipInstaller.compareSemver(item.version, inst.version) > 0
+            val belowMin = !model.stale && inst != null && item.minVersion.isNotEmpty() &&
+                PluginZipInstaller.compareSemver(item.minVersion, inst.version) > 0
+            val forceUpd = upd || belowMin
             item.copy(
                 installed = inst != null,
                 installedVersion = inst?.version.orEmpty(),
-                updateAvailable = !model.stale && inst != null && PluginZipInstaller.compareSemver(item.version, inst.version) > 0,
+                updateAvailable = upd,
+                belowMinVersion = belowMin,
+                forceUpdate = forceUpd,
+                required = forceUpd || item.required,
                 enabled = inst?.enabled ?: false,
             )
         }

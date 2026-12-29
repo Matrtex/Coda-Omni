@@ -1,5 +1,6 @@
 // 插件生命周期管理器：统一安装、校验、启停、卸载、图标读取与调度 .codaplugin (Coda) 及 .qplug (QPlayer) 音源插件。
 
+mod atomic_install;
 mod lifecycle;
 
 use crate::domain::models::{
@@ -8,7 +9,6 @@ use crate::domain::models::{
     PluginMetadataFile,
 };
 use crate::http::{media_blob::MediaBlobStore, network::NetworkProxyManager};
-use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
 use lifecycle::PluginSlot;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -125,6 +125,7 @@ impl PluginManager {
     }
 
     pub async fn initialize(&self) {
+        self.cleanup_stale_staging_dirs();
         let entries = self.meta.read().map(|m| m.plugins.clone()).unwrap_or_default();
         for entry in entries {
             if Path::new(&entry.directory).exists() {
@@ -324,62 +325,7 @@ impl PluginManager {
     }
 
     pub async fn install_from_zip(&self, zip_bytes: &[u8], expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
-        self.install_checked_zip(zip_bytes, expected_sha256, None).await
-    }
-
-    async fn install_checked_zip(
-        &self,
-        zip_bytes: &[u8],
-        expected_sha256: Option<&str>,
-        catalog: Option<(&str, Option<&str>)>,
-    ) -> Result<InstalledPluginRecord, String> {
-        let sha256 = sha256_hex(zip_bytes);
-        if let Some(exp) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
-            if !crate::http::discovery::is_valid_sha256_hex(exp) {
-                return Err("插件包 SHA-256 摘要格式无效，已拒绝安装".to_string());
-            }
-            if !exp.eq_ignore_ascii_case(&sha256) {
-                return Err(format!("插件包 SHA-256 校验失败：期望 {exp}，实际 {sha256}"));
-            }
-        }
-        let entries = extract_zip_entries(zip_bytes)?;
-        let manifest_entry = entries
-            .iter()
-            .find(|e| e.name == "plugin.json" || e.name.ends_with("/plugin.json"))
-            .ok_or_else(|| "压缩包中未找到 plugin.json".to_string())?;
-        let prefix = if manifest_entry.name == "plugin.json" { "" } else { &manifest_entry.name[..manifest_entry.name.len() - "plugin.json".len()] };
-        let raw_manifest: Value = serde_json::from_slice(&manifest_entry.data).map_err(|_| "plugin.json 不是有效的 JSON".to_string())?;
-        let parsed = parse_and_validate_manifest(raw_manifest)?;
-        // 部分目录没有摘要，下载通道也可能滞后。覆盖目录前核对包内标识和真实版本。
-        if let Some((id, version)) = catalog {
-            use crate::http::discovery::is_newer_semver;
-            if parsed.id != id || version.is_some_and(|v| is_newer_semver(v, &parsed.version)) {
-                return Err("插件包标识或版本与目录不符，请刷新目录后重试".into());
-            }
-            let records = self.records.read().map_err(|_| "暂时无法读取已安装插件")?;
-            if let Some(local) = records.get(id).and_then(|r| r.manifest["version"].as_str()) {
-                if is_newer_semver(local, &parsed.version) {
-                    return Err("插件包版本低于已安装版本，已保留本机插件".into());
-                }
-            }
-        }
-        let target_dir = self.plugins_dir.join(&parsed.id);
-        write_entries_to_dir(&entries, prefix, &target_dir)?;
-
-        let pkg_sha = crate::runtime::native_addon::compute_disk_package_sha256(&target_dir)?;
-        let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&target_dir, &parsed.permissions, &parsed.native_addons).ok().flatten();
-        let approval = self.keep_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref());
-        let entry_meta = PluginMetadataEntry {
-            id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(), sha256: pkg_sha, directory: target_dir.to_string_lossy().into_owned(),
-            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval,
-        };
-        if let Ok(mut meta) = self.meta.write() {
-            meta.plugins.retain(|p| p.id != entry_meta.id);
-            meta.plugins.push(entry_meta.clone());
-        }
-        self.save_registry();
-        self.load_plugin_from_entry(&entry_meta).await
+        self.install_checked_zip_atomic(zip_bytes, expected_sha256, None, false, false).await
     }
 
     pub async fn install_from_url(&self, raw_url: &str, expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
@@ -391,6 +337,17 @@ impl PluginManager {
         raw_url: &str,
         expected_sha256: Option<&str>,
         catalog: Option<(&str, Option<&str>)>,
+    ) -> Result<InstalledPluginRecord, String> {
+        self.install_from_catalog_with_options(raw_url, expected_sha256, catalog, false, false).await
+    }
+
+    pub(crate) async fn install_from_catalog_with_options(
+        &self,
+        raw_url: &str,
+        expected_sha256: Option<&str>,
+        catalog: Option<(&str, Option<&str>)>,
+        rebuild_native_approval: bool,
+        preserve_mode: bool,
     ) -> Result<InstalledPluginRecord, String> {
         let mut urls = vec![raw_url.trim().to_string()];
         urls.extend(crate::http::discovery::derive_fallback_download_urls(raw_url));
@@ -411,7 +368,16 @@ impl PluginManager {
             }
             match self.network.get_with_proxy_retry(&target, &[], Duration::from_secs(30)).await {
                 Ok(res) if res.status().is_success() => match res.bytes().await {
-                    Ok(bytes) => match self.install_checked_zip(&bytes, expected_sha256, catalog).await {
+                    Ok(bytes) => match self
+                        .install_checked_zip_atomic(
+                            &bytes,
+                            expected_sha256,
+                            catalog,
+                            rebuild_native_approval,
+                            preserve_mode,
+                        )
+                        .await
+                    {
                         Ok(rec) => return Ok(rec),
                         Err(e) => last_err = e,
                     },
@@ -537,9 +503,15 @@ impl PluginManager {
     }
 
     fn unload_plugin(&self, plugin_id: &str) {
+        self.unload_plugin_with_blobs(plugin_id, true);
+    }
+
+    pub(super) fn unload_plugin_with_blobs(&self, plugin_id: &str, purge_blobs: bool) {
         if let Ok(mut actors) = self.actors.write() { actors.remove(plugin_id); }
         if let Ok(mut sources) = self.sources.write() { sources.retain(|_, s| s.plugin_id != plugin_id); }
-        self.media_blobs.purge_plugin(plugin_id);
+        if purge_blobs {
+            self.media_blobs.purge_plugin(plugin_id);
+        }
     }
 
     async fn load_plugin_from_entry(&self, entry: &PluginMetadataEntry) -> Result<InstalledPluginRecord, String> {

@@ -1,6 +1,9 @@
-// Bridge 去中心化社区插件自动发现、免责确认与按需下载接口封装。
+// Bridge 去中心化社区插件自动发现、强制更新状态订阅、免责确认与按需下载接口封装。
 
+import type { PluginForceUpdateStatus } from '@coda-omni/core';
 import { postJson, requestJson } from './http';
+
+export type { PluginForceUpdateStatus };
 
 export interface BootstrapPlatformItem {
   id: string;
@@ -8,6 +11,11 @@ export interface BootstrapPlatformItem {
   shortName?: string;
   version: string;
   installedVersion?: string;
+  minVersion?: string;
+  required?: boolean;
+  forceUpdate?: boolean;
+  belowMinVersion?: boolean;
+  updateMessage?: string;
   description?: string;
   brandColor?: string;
   glyph?: string;
@@ -23,6 +31,7 @@ export interface BootstrapPlatformItem {
 
 export interface BootstrapPayload {
   configured: boolean;
+  stale?: boolean;
   discoveryMode?: 'community' | 'custom';
   discoveryTopic?: string;
   repoUrl?: string | null;
@@ -30,6 +39,7 @@ export interface BootstrapPayload {
   disclaimerAccepted?: boolean;
   connectedCount: number;
   availablePlatforms: BootstrapPlatformItem[];
+  pluginUpdateStatus?: PluginForceUpdateStatus;
   error?: string;
   errorCode?: string;
 }
@@ -51,4 +61,28 @@ export const bootstrapApi = {
         acceptDisclaimer,
       }
     ),
+  getPluginUpdateStatus: () => requestJson<PluginForceUpdateStatus>('/api/plugins/update-status'),
+  triggerForcePluginUpdate: (ids?: string[], refresh = true) =>
+    postJson<PluginForceUpdateStatus>('/api/plugins/force-update', { ids: ids ?? [], refresh }),
+  subscribePluginUpdateEvents: (onStatus: (status: PluginForceUpdateStatus) => void): (() => void) => {
+    if (typeof EventSource === 'undefined') {
+      return () => {};
+    }
+    const es = new EventSource('/api/plugins/update-events');
+    const handler = (event: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(String(event.data || '{}')) as PluginForceUpdateStatus;
+        if (parsed && typeof parsed.state === 'string') {
+          onStatus(parsed);
+        }
+      } catch {
+        // 忽略非法推送帧
+      }
+    };
+    es.addEventListener('plugin-update', handler as EventListener);
+    return () => {
+      es.removeEventListener('plugin-update', handler as EventListener);
+      es.close();
+    };
+  },
 };

@@ -28,6 +28,11 @@
       </text>
     </div>
 
+    <div class="update-banner {{pluginUpdateState === 'failed' ? 'update-failed' : ''}}" if="{{pluginUpdateState === 'updating' || pluginUpdateState === 'failed'}}">
+      <text class="update-text">{{pluginUpdateMessage}}</text>
+      <text class="update-retry" if="{{pluginUpdateState === 'failed'}}" onclick="onRetryForceUpdate">重试</text>
+    </div>
+
     <div class="section-row">
       <text class="section-title">为你推荐（{{tracks.length}}）</text>
       <text class="section-action" onclick="refreshAll">刷新</text>
@@ -70,6 +75,8 @@ import {
   loadBridgeUrl,
   saveBridgeUrl,
   checkHealth,
+  getPluginUpdateStatus,
+  triggerForcePluginUpdate,
   fetchRecommend,
   formatQuality
 } from '../../common/api'
@@ -79,6 +86,8 @@ export default {
   private: {
     bridgeUrl: 'http://127.0.0.1:4318',
     bridgeOnline: false,
+    pluginUpdateState: 'idle',
+    pluginUpdateMessage: '',
     tracks: [],
     playerState: player.getState()
   },
@@ -112,6 +121,7 @@ export default {
   refreshAll() {
     checkHealth().then(() => {
       this.bridgeOnline = true
+      getPluginUpdateStatus().then((st) => this.applyForceUpdateStatus(st))
       return fetchRecommend('')
     }).then((res) => {
       const list = (res && (res.tracks || res.songs || res.items)) || []
@@ -132,6 +142,25 @@ export default {
   onTogglePlay(e) {
     if (e && e.stopPropagation) e.stopPropagation()
     player.togglePlay()
+  },
+
+  applyForceUpdateStatus(st) {
+    if (!st || typeof st !== 'object') return
+    const state = st.state || 'idle'
+    this.pluginUpdateState = state
+    this.pluginUpdateMessage = st.message || (state === 'failed' ? '插件更新失败，请重试' : '正在更新必要插件…')
+  },
+
+  onRetryForceUpdate() {
+    this.pluginUpdateState = 'updating'
+    this.pluginUpdateMessage = '正在更新必要插件…'
+    triggerForcePluginUpdate().then((st) => {
+      this.applyForceUpdateStatus(st)
+      if (!st || st.state !== 'failed') this.refreshAll()
+    }).catch(() => {
+      this.pluginUpdateState = 'failed'
+      this.pluginUpdateMessage = '插件更新失败，请重试'
+    })
   },
 
   goPage(uri) {
@@ -212,6 +241,34 @@ export default {
   color: #8e9099;
   font-size: 22px;
   line-height: 32px;
+}
+.update-banner {
+  margin-top: 14px;
+  padding: 16px 20px;
+  border-radius: 18px;
+  background-color: #16263d;
+  border: 1px solid #3b82f6;
+  justify-content: space-between;
+  align-items: center;
+}
+.update-failed {
+  background-color: #3a1620;
+  border-color: #fa2d48;
+}
+.update-text {
+  flex: 1;
+  color: #ffffff;
+  font-size: 23px;
+  font-weight: bold;
+}
+.update-retry {
+  margin-left: 14px;
+  padding: 8px 22px;
+  border-radius: 999px;
+  background-color: #fa2d48;
+  color: #ffffff;
+  font-size: 22px;
+  font-weight: bold;
 }
 .section-row {
   justify-content: space-between;

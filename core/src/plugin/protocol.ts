@@ -96,6 +96,18 @@ export interface PluginRepoItem {
   author?: string;
   url: string;
   sha256?: string;
+  /** 可选：目录声明的最低兼容版本；本机版本低于此值时视为必要强制更新 */
+  minVersion?: string;
+  /** 可选：目录显式声明该插件或版本为必要项 */
+  required?: boolean;
+  /** 可选：目录显式声明该版本需强制更新；已安装插件存在更高版本时默认自动强制更新 */
+  forceUpdate?: boolean;
+  /** 可选：面向用户的更新说明 */
+  updateMessage?: string;
+  installed?: boolean;
+  installedVersion?: string;
+  updateAvailable?: boolean;
+  belowMinVersion?: boolean;
 }
 
 export interface PluginRepoFeed {
@@ -103,6 +115,99 @@ export interface PluginRepoFeed {
   url: string;
   plugins: PluginRepoItem[];
   fetchedAt: number;
+}
+
+export type PluginForceUpdateState = 'idle' | 'checking' | 'updating' | 'up_to_date' | 'failed';
+
+export type PluginForceUpdateItemStatus = 'pending' | 'updating' | 'updated' | 'failed';
+
+export interface PluginForceUpdateItem {
+  id: string;
+  name: string;
+  currentVersion: string;
+  targetVersion: string;
+  minVersion?: string;
+  required: boolean;
+  forceUpdate: boolean;
+  status: PluginForceUpdateItemStatus;
+  error?: string;
+  attempts: number;
+}
+
+export interface PluginForceUpdateStatus {
+  state: PluginForceUpdateState;
+  blocking: boolean;
+  revision: number;
+  message: string;
+  total: number;
+  completed: number;
+  failedCount: number;
+  inFlightIds: string[];
+  updatedIds: string[];
+  lastCheckedAt?: number;
+  lastUpdatedAt?: number;
+  items: PluginForceUpdateItem[];
+}
+
+/** 严格解析语义化版本号数字段，拒绝空段或非数字段。 */
+export function parseSemverSegments(raw: string | undefined | null): number[] | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const stripped = trimmed.startsWith('v') || trimmed.startsWith('V') ? trimmed.slice(1) : trimmed;
+  const core = stripped.split(/[-+]/, 1)[0] ?? '';
+  if (!core) return null;
+  const parts = core.split('.');
+  const out: number[] = [];
+  for (const seg of parts) {
+    if (!seg || !/^\d+$/.test(seg)) return null;
+    const val = Number(seg);
+    if (!Number.isSafeInteger(val)) return null;
+    out.push(val);
+  }
+  return out.length > 0 ? out : null;
+}
+
+/** 仅当远端版本严格高于本地版本时返回 true；任一版本非法返回 false。 */
+export function isNewerSemver(remote: string | undefined | null, local: string | undefined | null): boolean {
+  const r = parseSemverSegments(remote);
+  const l = parseSemverSegments(local);
+  if (!r || !l) return false;
+  const len = Math.max(r.length, l.length);
+  for (let i = 0; i < len; i++) {
+    const rv = r[i] ?? 0;
+    const lv = l[i] ?? 0;
+    if (rv !== lv) return rv > lv;
+  }
+  return false;
+}
+
+/**
+ * 评估已安装插件与目录条目的强制更新策略（全端共享单一基准）：
+ * 凡目录存在更高版本、显式标记 forceUpdate/required 或低于 minVersion，均触发自动强制更新。
+ */
+export function evaluatePluginForceUpdate(
+  item: Pick<PluginRepoItem, 'version' | 'minVersion' | 'required' | 'forceUpdate'>,
+  installedVersion: string | undefined | null,
+  stale = false
+): {
+  updateAvailable: boolean;
+  belowMinVersion: boolean;
+  required: boolean;
+  forceUpdate: boolean;
+} {
+  if (stale || !installedVersion || !installedVersion.trim()) {
+    return { updateAvailable: false, belowMinVersion: false, required: false, forceUpdate: false };
+  }
+  const updateAvailable = isNewerSemver(item.version, installedVersion);
+  const belowMinVersion = Boolean(item.minVersion && isNewerSemver(item.minVersion, installedVersion));
+  const explicitMandatory = Boolean(item.forceUpdate || item.required || belowMinVersion);
+  const forceUpdate = updateAvailable || belowMinVersion;
+  return {
+    updateAvailable,
+    belowMinVersion,
+    required: forceUpdate && (explicitMandatory || updateAvailable),
+    forceUpdate,
+  };
 }
 
 export interface CustomLxSourceRecord {

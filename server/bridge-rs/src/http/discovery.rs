@@ -106,6 +106,15 @@ pub fn validate_catalog_feed(
             }
         }
 
+        if let Some(min_val) = entry.get("minVersion") {
+            match min_val.as_str() {
+                Some(s) if s.trim().is_empty() => {}
+                Some(s) if parse_semver_segments(s).is_some() => {}
+                None if min_val.is_null() => {}
+                _ => return Err(format!("插件 {id} 的 minVersion 格式无效，已拒绝加载")),
+            }
+        }
+
         if let Some(sha_val) = entry.get("sha256") {
             match sha_val.as_str() {
                 Some(s) if s.trim().is_empty() => {}

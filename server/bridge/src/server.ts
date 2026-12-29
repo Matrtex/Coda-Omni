@@ -8,6 +8,7 @@ import { readJson, sendCorsPreflight, sendJson } from './http/requestUtils.js';
 import { LxCustomSourceManager } from './lx/lxRuntime.js';
 import { NodeAuthSessionStore, restoreNodeSavedSessions, tryHandleAuthRoutes } from './routes/authRoutes.js';
 import { tryHandleBootstrapRoutes } from './routes/bootstrapRoutes.js';
+import { NodePluginForceUpdater } from './routes/pluginForceUpdate.js';
 import { tryHandleMediaRoutes } from './routes/mediaRoutes.js';
 import { tryHandlePluginRoutes } from './routes/pluginRoutes.js';
 import { tryHandleProxySyncRoutes } from './routes/proxySyncRoutes.js';
@@ -29,6 +30,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
   });
   const lxManager = new LxCustomSourceManager(dataDir);
   const authStore = new NodeAuthSessionStore(dataDir);
+  const forceUpdater = new NodePluginForceUpdater();
 
   await pluginManager.initialize();
   await lxManager.initialize();
@@ -51,6 +53,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
           name: 'Coda-Omni Bridge',
           version: '0.1.20',
           pluginOnlyMode: true,
+          pluginForceUpdateV1: true,
           builtinPlatformCount: 0,
           pluginCount: pluginManager.listPlugins().length,
           sourceCount: pluginManager.listSources().length,
@@ -70,7 +73,8 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
           pluginManager,
           authStore,
           readJson,
-          sendJson
+          sendJson,
+          forceUpdater
         )
       ) {
         return;

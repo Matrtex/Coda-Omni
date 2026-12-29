@@ -1,5 +1,6 @@
-// 管理插件版本比对、可见期定时检查与更新角标汇总，仅在用户确认后安装。
+// 管理插件版本比对、可见期定时检查、强制更新状态同步与更新角标汇总。
 use super::{engine::Group, Online, Plugin};
+use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
@@ -8,12 +9,26 @@ use std::{
 pub(super) const CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
 pub(super) const RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
 pub(super) const STARTUP_CHECK_DELAY: Duration = Duration::from_secs(6);
+const STATUS_POLL_INTERVAL: Duration = Duration::from_millis(1200);
+
+#[derive(Default, Clone, PartialEq, Eq)]
+pub(super) struct ForceUpdateView {
+    pub(super) state: String,
+    pub(super) blocking: bool,
+    pub(super) revision: u64,
+    pub(super) message: String,
+    pub(super) failed_count: usize,
+    pub(super) updated_count: usize,
+}
 
 #[derive(Default)]
 pub(super) struct UpdateReminder {
     pub(super) catalog_stale: bool,
     pub(super) catalog_gen: u64,
     pub(super) next_check: Option<Instant>,
+    pub(super) next_status_poll: Option<Instant>,
+    pub(super) force_status: ForceUpdateView,
+    pub(super) last_synced_rev: u64,
     pub(super) count: usize,
     pub(super) details: String,
     pub(super) notice: Option<String>,
@@ -180,7 +195,43 @@ impl Online {
         self.updates.count
     }
 
+    pub fn force_update_banner(&self) -> Option<(&str, bool)> {
+        match self.updates.force_status.state.as_str() {
+            "updating" | "checking" if self.updates.force_status.blocking || self.updates.force_status.state == "updating" => {
+                let msg = if self.updates.force_status.message.is_empty() {
+                    "正在更新必要插件…"
+                } else {
+                    self.updates.force_status.message.as_str()
+                };
+                Some((msg, false))
+            }
+            "failed" => {
+                let msg = if self.updates.force_status.message.is_empty() {
+                    "插件更新失败，请重试"
+                } else {
+                    self.updates.force_status.message.as_str()
+                };
+                Some((msg, true))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn force_update_hash(&self) -> (&str, bool, u64, &str) {
+        (
+            &self.updates.force_status.state,
+            self.updates.force_status.blocking,
+            self.updates.force_status.revision,
+            &self.updates.force_status.message,
+        )
+    }
+
     pub fn update_badge(&self) -> String {
+        match self.updates.force_status.state.as_str() {
+            "updating" => return "更新插件…".into(),
+            "failed" => return "更新失败".into(),
+            _ => {}
+        }
         match self.updates.count {
             0 => String::new(),
             1..=99 => format!("插件更新 {}", self.updates.count),
@@ -189,11 +240,75 @@ impl Online {
     }
 
     pub fn update_details(&self) -> &str {
+        if let Some((msg, _)) = self.force_update_banner() {
+            return msg;
+        }
         &self.updates.details
     }
 
     pub fn take_update_notice(&mut self) -> Option<String> {
         self.updates.notice.take()
+    }
+
+    pub(super) fn apply_force_update_status(&mut self, val: &Value) {
+        let Some(state) = val["state"].as_str() else {
+            return;
+        };
+        let rev = val["revision"].as_u64().unwrap_or(0);
+        let prev_state = self.updates.force_status.state.clone();
+        let updated_count = val["updatedIds"].as_array().map(|a| a.len()).unwrap_or(0);
+        self.updates.force_status = ForceUpdateView {
+            state: state.to_string(),
+            blocking: val["blocking"] == true,
+            revision: rev,
+            message: val["message"].as_str().unwrap_or("").trim().to_string(),
+            failed_count: val["failedCount"].as_u64().unwrap_or(0) as usize,
+            updated_count,
+        };
+        if state == "updating" || state == "checking" {
+            self.updates.next_status_poll = Some(Instant::now() + STATUS_POLL_INTERVAL);
+        } else {
+            self.updates.next_status_poll = None;
+        }
+        if state == "up_to_date" && updated_count > 0 && rev > self.updates.last_synced_rev {
+            self.updates.last_synced_rev = rev;
+            let msg = if self.updates.force_status.message.is_empty() {
+                format!("已自动更新 {updated_count} 个插件至最新版本")
+            } else {
+                self.updates.force_status.message.clone()
+            };
+            self.status = msg.clone();
+            if prev_state == "updating" || prev_state == "failed" {
+                self.updates.notice = Some(msg);
+            }
+            self.sync_plugins();
+        } else if state == "failed" && prev_state != "failed" {
+            let msg = self.updates.force_status.message.clone();
+            if !msg.is_empty() {
+                self.status = msg.clone();
+                self.updates.notice = Some(msg);
+            }
+        }
+    }
+
+    /// 立即触发或重试失败的插件强制更新任务。
+    pub fn retry_force_update(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.updates.force_status.state = "updating".into();
+        self.updates.force_status.blocking = true;
+        self.updates.force_status.message = "正在更新必要插件…".into();
+        self.status = "正在更新必要插件…".into();
+        self.submit(Group::Mutation, |task| {
+            let status = task.http.post("/api/plugins/force-update", &json!({"refresh": true}))?;
+            task.deliver(move |o| {
+                o.apply_force_update_status(&status);
+                if o.updates.force_status.state != "failed" {
+                    o.sync_plugins();
+                }
+            })
+        });
     }
 
     /// 用户在「音乐平台」页面手动点击「检查更新」时触发，结束后给出明确副标题与 Toast 反馈。
@@ -240,12 +355,21 @@ impl Online {
         self.updates.notice = Some(msg);
     }
 
-    /// 仅在窗口可见且到达检查周期时静默拉取清单与目录，不自动安装插件。
+    /// 仅在窗口可见且到达检查周期时静默拉取清单与目录；若存在进行中的强制更新则短周期同步状态。
     pub fn check_updates_if_due(&mut self, visible: bool) -> bool {
         if !visible || !self.ready || self.plugins.is_empty() {
             return false;
         }
         let now = Instant::now();
+        if let Some(poll_at) = self.updates.next_status_poll {
+            if now >= poll_at {
+                self.updates.next_status_poll = Some(now + STATUS_POLL_INTERVAL);
+                return self.submit(Group::Hub, |task| {
+                    let status = task.http.get("/api/plugins/update-status")?;
+                    task.deliver(move |o| o.apply_force_update_status(&status))
+                });
+            }
+        }
         if self.updates.next_check.is_some_and(|next| now < next) {
             return false;
         }
@@ -449,5 +573,20 @@ mod tests {
             hub_failure_message(&generic_err, true),
             "检查更新失败，已保留已有列表"
         );
+    }
+
+    #[test]
+    fn force_update_status_exposes_updating_failed_and_clears_on_recovery() {
+        let mut o = Online::default();
+        o.apply_force_update_status(&json!({ "state": "updating", "blocking": true, "revision": 1, "message": "正在更新必要插件…" }));
+        assert_eq!(o.force_update_banner(), Some(("正在更新必要插件…", false)));
+        assert_eq!(o.update_badge(), "更新插件…");
+        o.apply_force_update_status(&json!({ "state": "failed", "blocking": true, "revision": 2, "failedCount": 1, "message": "插件更新失败，请重试" }));
+        assert_eq!(o.force_update_banner(), Some(("插件更新失败，请重试", true)));
+        assert_eq!(o.update_badge(), "更新失败");
+        assert_eq!(o.take_update_notice().as_deref(), Some("插件更新失败，请重试"));
+        o.apply_force_update_status(&json!({ "state": "up_to_date", "blocking": false, "revision": 3, "updatedIds": ["demo"], "message": "已自动更新 1 个插件" }));
+        assert_eq!(o.force_update_banner(), None);
+        assert_eq!(o.take_update_notice().as_deref(), Some("已自动更新 1 个插件"));
     }
 }

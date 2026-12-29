@@ -302,7 +302,16 @@ impl PluginManager {
         entry: &PluginMetadataEntry,
         allow_cached: bool,
     ) -> Result<InstalledPluginRecord, String> {
-        self.unload_plugin(&entry.id);
+        self.load_record_with_options(entry, allow_cached, true).await
+    }
+
+    pub(super) async fn load_record_with_options(
+        &self,
+        entry: &PluginMetadataEntry,
+        allow_cached: bool,
+        purge_blobs: bool,
+    ) -> Result<InstalledPluginRecord, String> {
+        self.unload_plugin_with_blobs(&entry.id, purge_blobs);
         let bytes = fs::read(PathBuf::from(&entry.directory).join("plugin.json"))
             .map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
         let parsed = parse_and_validate_manifest(serde_json::from_slice(&bytes).map_err(|_| "plugin.json 解析失败")?)?;

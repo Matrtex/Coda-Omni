@@ -222,18 +222,38 @@ internal object PluginZipInstaller {
         val pluginsRoot = storage.getPluginsDir()
             ?: File(System.getProperty("java.io.tmpdir"), "coda-omni-plugins").apply { mkdirs() }
         val pluginDir = File(pluginsRoot, pluginId)
-        if (pluginDir.exists()) pluginDir.deleteRecursively()
-        pluginDir.mkdirs()
+        val nonce = java.util.UUID.randomUUID().toString()
+        val stagingDir = File(pluginsRoot, ".staging-$pluginId-$nonce").apply { mkdirs() }
+        val backupDir = File(pluginsRoot, ".backup-$pluginId-$nonce")
 
-        val canonicalRoot = pluginDir.canonicalFile
-        for ((relPath, data) in entries) {
-            val target = File(pluginDir, relPath).canonicalFile
-            if (!target.path.startsWith(canonicalRoot.path + File.separator)) continue
-            target.parentFile?.mkdirs()
-            FileOutputStream(target).use { fos ->
-                fos.write(data)
-                fos.fd.sync()
+        try {
+            val canonicalStaging = stagingDir.canonicalFile
+            for ((relPath, data) in entries) {
+                val target = File(stagingDir, relPath).canonicalFile
+                if (!target.path.startsWith(canonicalStaging.path + File.separator)) continue
+                target.parentFile?.mkdirs()
+                FileOutputStream(target).use { fos ->
+                    fos.write(data)
+                    fos.fd.sync()
+                }
             }
+            val hadBackup = if (pluginDir.exists()) {
+                if (backupDir.exists()) backupDir.deleteRecursively()
+                if (!pluginDir.renameTo(backupDir)) {
+                    throw IllegalStateException("插件目录正被占用，已保留旧版插件")
+                }
+                true
+            } else {
+                false
+            }
+            if (!stagingDir.renameTo(pluginDir)) {
+                if (hadBackup) backupDir.renameTo(pluginDir)
+                throw IllegalStateException("原子替换新插件目录失败，已回滚旧版插件")
+            }
+            if (hadBackup) runCatching { backupDir.deleteRecursively() }
+        } catch (e: Throwable) {
+            runCatching { stagingDir.deleteRecursively() }
+            throw e
         }
 
         fun localizedText(raw: Any?, fallback: String = ""): String = when (raw) {
@@ -388,6 +408,11 @@ internal object PluginZipInstaller {
                 val safeIcon = resolvedIcon.takeIf {
                     it.isNotBlank() && CommunityPluginDiscovery.isSafeCatalogUrl(it, allowLoopback)
                 }
+                val minVer = row.optString("minVersion").trim()
+                val updateAvail = inst != null && compareSemver(ver, inst.version) > 0
+                val belowMin = inst != null && minVer.isNotEmpty() && compareSemver(minVer, inst.version) > 0
+                val forceUpd = updateAvail || belowMin
+                val reqFlag = forceUpd || row.optBoolean("required", false) || row.optBoolean("forceUpdate", false)
                 add(
                     PluginRepoEntryModel(
                         id = id,
@@ -404,8 +429,12 @@ internal object PluginZipInstaller {
                         sha256 = rawSha,
                         order = row.optInt("order", 100),
                         installed = inst != null,
-                        updateAvailable = inst != null && compareSemver(ver, inst.version) > 0,
+                        updateAvailable = updateAvail,
                         enabled = inst?.enabled ?: false,
+                        minVersion = minVer,
+                        required = reqFlag,
+                        forceUpdate = forceUpd,
+                        belowMinVersion = belowMin,
                     ),
                 )
             }

@@ -26,7 +26,12 @@ internal class CatalogSchedule {
 }
 
 @Composable
-internal fun ForegroundCatalogChecks(bridge: BridgeApiClient, state: AppFeedState, installed: Boolean) {
+internal fun ForegroundCatalogChecks(
+    bridge: BridgeApiClient,
+    state: AppFeedState,
+    installed: Boolean,
+    onPluginsUpdated: suspend () -> Unit = {},
+) {
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner, installed, bridge.baseUrl, bridge.remoteBridgeOnline) {
         if (!installed) return@LaunchedEffect
@@ -36,7 +41,10 @@ internal fun ForegroundCatalogChecks(bridge: BridgeApiClient, state: AppFeedStat
                 when {
                     remaining > 0 -> delay(remaining)
                     state.hubBusy != null -> delay(1_000)
-                    else -> state.loadCatalog(bridge, refresh = true)
+                    else -> {
+                        val model = state.loadCatalog(bridge, refresh = true)
+                        state.enforceCatalogUpdates(bridge, model, onPluginsUpdated)
+                    }
                 }
             }
         }

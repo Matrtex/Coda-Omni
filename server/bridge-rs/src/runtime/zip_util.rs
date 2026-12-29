@@ -83,18 +83,18 @@ pub fn extract_zip_entries(zip_bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
     Ok(entries)
 }
 
-/// 将条目按前缀安全释放到指定目标目录。
-pub fn write_entries_to_dir(
+/// 将条目按前缀安全释放到全新暂存目录（不触碰现有目录，便于前置校验与原子替换）。
+pub fn write_entries_to_staging_dir(
     entries: &[ZipEntry],
     prefix: &str,
-    target_dir: &Path,
+    staging_dir: &Path,
 ) -> Result<(), String> {
-    if target_dir.exists() {
-        fs::remove_dir_all(target_dir).map_err(|e| format!("清理旧插件目录失败: {e}"))?;
+    if staging_dir.exists() {
+        fs::remove_dir_all(staging_dir).map_err(|e| format!("清理暂存插件目录失败: {e}"))?;
     }
-    fs::create_dir_all(target_dir).map_err(|e| format!("创建插件目录失败: {e}"))?;
-    let canonical_root = fs::canonicalize(target_dir)
-        .unwrap_or_else(|_| target_dir.to_path_buf());
+    fs::create_dir_all(staging_dir).map_err(|e| format!("创建暂存插件目录失败: {e}"))?;
+    let canonical_root = fs::canonicalize(staging_dir)
+        .unwrap_or_else(|_| staging_dir.to_path_buf());
 
     for entry in entries {
         if !prefix.is_empty() && !entry.name.starts_with(prefix) {
@@ -112,7 +112,7 @@ pub fn write_entries_to_dir(
             return Err(format!("非法释放路径: {rel}"));
         }
 
-        let dest = target_dir.join(rel);
+        let dest = staging_dir.join(rel);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("创建子目录失败: {e}"))?;
             if let Ok(canon_parent) = fs::canonicalize(parent) {
@@ -122,6 +122,87 @@ pub fn write_entries_to_dir(
             }
         }
         fs::write(&dest, &entry.data).map_err(|e| format!("写入文件 {rel} 失败: {e}"))?;
+    }
+    Ok(())
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last_err = None;
+    for attempt in 0..6 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 5 {
+                    std::thread::sleep(std::time::Duration::from_millis(45));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("rename failed")))
+}
+
+/// 将已校验的暂存目录原子替换到目标目录，并在存在旧目录时保留备份以便异常回滚。
+pub fn swap_staging_dir_with_backup(
+    staging_dir: &Path,
+    target_dir: &Path,
+    backup_dir: &Path,
+) -> Result<bool, String> {
+    if backup_dir.exists() {
+        let _ = fs::remove_dir_all(backup_dir);
+    }
+    let had_backup = if target_dir.exists() {
+        rename_with_retry(target_dir, backup_dir).map_err(|e| {
+            let _ = fs::remove_dir_all(staging_dir);
+            format!("插件目录正被占用，暂无法切换新版本（已保留旧版）: {e}")
+        })?;
+        true
+    } else {
+        false
+    };
+    if let Err(e) = rename_with_retry(staging_dir, target_dir) {
+        if had_backup {
+            let _ = rename_with_retry(backup_dir, target_dir);
+        }
+        let _ = fs::remove_dir_all(staging_dir);
+        return Err(format!("原子切换新插件目录失败（已回滚旧版）: {e}"));
+    }
+    Ok(had_backup)
+}
+
+/// 当新版本激活失败时将备份目录回滚至目标目录，确保旧可用版本不被破坏。
+pub fn rollback_backup_dir(target_dir: &Path, backup_dir: &Path) {
+    if !backup_dir.exists() {
+        return;
+    }
+    if target_dir.exists() {
+        let _ = fs::remove_dir_all(target_dir);
+    }
+    let _ = rename_with_retry(backup_dir, target_dir);
+}
+
+/// 将条目按前缀安全释放到指定目标目录（兼容调用入口）。
+pub fn write_entries_to_dir(
+    entries: &[ZipEntry],
+    prefix: &str,
+    target_dir: &Path,
+) -> Result<(), String> {
+    let parent = target_dir.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("创建插件根目录失败: {e}"))?;
+    let name = target_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("plugin");
+    let token = uuid::Uuid::new_v4();
+    let staging = parent.join(format!(".staging-{name}-{token}"));
+    let backup = parent.join(format!(".backup-{name}-{token}"));
+    if let Err(e) = write_entries_to_staging_dir(entries, prefix, &staging) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    let had_backup = swap_staging_dir_with_backup(&staging, target_dir, &backup)?;
+    if had_backup {
+        let _ = fs::remove_dir_all(&backup);
     }
     Ok(())
 }

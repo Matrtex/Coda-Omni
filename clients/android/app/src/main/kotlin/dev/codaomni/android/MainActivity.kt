@@ -258,7 +258,9 @@ private fun CodaOmniAndroidApp(
         }
     }
 
-    ForegroundCatalogChecks(bridge, feedState, authPlatforms.isNotEmpty())
+    ForegroundCatalogChecks(bridge, feedState, authPlatforms.isNotEmpty()) {
+        refreshEngineData(forceRefresh = true)
+    }
 
     val notificationPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -569,6 +571,18 @@ private fun CodaOmniAndroidApp(
                         toastId = playback.toastId,
                         isLight = isLight,
                         modifier = Modifier.align(Alignment.Center),
+                    )
+                    PluginForceUpdateBanner(
+                        status = feedState.forceUpdateStatus,
+                        isLight = isLight,
+                        onRetry = {
+                            scope.launch {
+                                feedState.retryForceUpdate(bridge) { refreshEngineData(forceRefresh = true) }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                     )
                 }
 
