@@ -30,6 +30,37 @@ import org.junit.Test
 class PanelLayoutTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun pressedPlatformPillsKeepFeedbackInsideRoundedEdges() {
+        var clicks = 0
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(2f, 1f)) {
+                Column(Modifier.testTag("pills").background(Color(0xFFC5D0DE)).padding(12.dp)) {
+                    PlatformPill("登录", LiquidGlassSpec.Light) { clicks++ }
+                    PlatformPill("管理", LiquidGlassSpec.Dark, accent = false) { clicks++ }
+                }
+            }
+        }
+        listOf("登录", "管理").forEach { label ->
+            val pill = rule.onNodeWithText(label)
+            val root = rule.onNodeWithTag("pills")
+            val bounds = pill.fetchSemanticsNode().boundsInRoot.translate(-root.fetchSemanticsNode().boundsInRoot.topLeft)
+            val idle = root.captureToImage().toPixelMap()
+            assertTrue("触区不应缩小", bounds.height >= 96)
+            pill.performTouchInput { down(center) }
+            rule.mainClock.advanceTimeBy(450)
+            val pressed = root.captureToImage().toPixelMap()
+            // 触区四角必须保持原色，按钮外层不得绘制矩形水波纹。
+            val xs = listOf(bounds.left.toInt() + 5, bounds.right.toInt() - 6)
+            val ys = listOf(bounds.top.toInt() + 5, bounds.bottom.toInt() - 6)
+            for (x in xs) for (y in ys) {
+                assertEquals("胶囊外侧变色", idle[x, y].green, pressed[x, y].green, 0.02f)
+            }
+            pill.performTouchInput { up() }
+            rule.waitForIdle()
+        }
+        assertEquals(2, clicks)
+    }
+
     @Test fun lightMenuRespectsSafeArea() = checkDrawer(true)
     @Test fun darkMenuRespectsSafeArea() = checkDrawer(false)
 

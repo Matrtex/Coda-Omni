@@ -2,6 +2,8 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.animation.AnimatedVisibility
@@ -9,8 +11,6 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,7 +56,6 @@ import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
-import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.LyricParser
@@ -346,14 +344,8 @@ internal fun NowPlayingLyricsPanel(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .then(
-                                if (showTranslation) {
-                                    Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.90f))
-                                } else {
-                                    Modifier.iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.22f, elevation = 4.dp, isLight = false)
-                                },
-                            )
-                            .clickable { showTranslation = !showTranslation },
+                            .compactGlass(showTranslation)
+                            .iosTactileClickable { showTranslation = !showTranslation },
                         contentAlignment = Alignment.Center,
                     ) {
                         CodaSfIcon(
@@ -374,7 +366,7 @@ internal fun NowPlayingLyricsPanel(
                     AnimatedVisibility(visible = offsetControlsOpen, enter = fadeIn(), exit = fadeOut()) {
                         Row(
                             modifier = Modifier
-                                .iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.24f, elevation = 4.dp, isLight = false)
+                                .compactGlass(false)
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -388,7 +380,7 @@ internal fun NowPlayingLyricsPanel(
                                 softWrap = false,
                                 modifier = Modifier
                                     .clip(IosSquircleShape(99.dp))
-                                    .clickable { onAdjustLyricOffset(-500L) }
+                                    .iosTactileClickable { onAdjustLyricOffset(-500L) }
                                     .padding(horizontal = 5.dp, vertical = 2.dp),
                             )
                             Text(
@@ -407,7 +399,7 @@ internal fun NowPlayingLyricsPanel(
                                 softWrap = false,
                                 modifier = Modifier
                                     .clip(IosSquircleShape(99.dp))
-                                    .clickable { onAdjustLyricOffset(500L) }
+                                    .iosTactileClickable { onAdjustLyricOffset(500L) }
                                     .padding(horizontal = 5.dp, vertical = 2.dp),
                             )
                         }
@@ -416,8 +408,8 @@ internal fun NowPlayingLyricsPanel(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.22f, elevation = 4.dp, isLight = false)
-                            .clickable { alignOverride = !centerAligned },
+                            .compactGlass(false)
+                            .iosTactileClickable { alignOverride = !centerAligned },
                         contentAlignment = Alignment.Center,
                     ) {
                         CodaSfIcon(
@@ -431,14 +423,8 @@ internal fun NowPlayingLyricsPanel(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .then(
-                                if (offsetControlsOpen || lyricOffsetMs != 0L) {
-                                    Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.90f))
-                                } else {
-                                    Modifier.iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.22f, elevation = 4.dp, isLight = false)
-                                },
-                            )
-                            .clickable { offsetControlsOpen = !offsetControlsOpen },
+                            .compactGlass(offsetControlsOpen || lyricOffsetMs != 0L)
+                            .iosTactileClickable { offsetControlsOpen = !offsetControlsOpen },
                         contentAlignment = Alignment.Center,
                     ) {
                         CodaSfIcon(

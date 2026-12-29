@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -29,7 +30,6 @@ import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.android.ui.components.LiquidGlassOpticalParams
-import dev.codaomni.android.ui.components.iosLiquidGlass
 
 @Immutable
 internal data class NowPlayingAccentPalette(
@@ -76,7 +76,7 @@ internal fun NowPlayingGlassIconOrb(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
-        targetValue = if (pressed) 1.07f else 1f,
+        targetValue = if (pressed) 0.95f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         visibilityThreshold = 0.001f,
         label = "npGlassOrbScale",
@@ -97,14 +97,7 @@ internal fun NowPlayingGlassIconOrb(
                 scaleX = s
                 scaleY = s
             }
-            .iosLiquidGlass(
-                cornerRadius = 99.dp,
-                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
-                elevation = 10.dp,
-                isLight = false,
-                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
-                pressGlowProvider = { pressGlowState.value },
-            )
+            .compactGlass(false) { pressGlowState.value }
             .drawWithContent {
                 if (active) {
                     val glowTint = tintOverride ?: palette.textAccent

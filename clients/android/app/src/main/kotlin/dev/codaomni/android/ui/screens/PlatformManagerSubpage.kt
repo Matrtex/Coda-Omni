@@ -2,7 +2,7 @@
 
 package dev.codaomni.android.ui.screens
 
-import androidx.compose.foundation.clickable
+import dev.codaomni.android.ui.components.iosTactileClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -100,7 +100,7 @@ internal fun PlatformManagerSubpage(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     Modifier.fillMaxWidth().platformGlass(spec, 18.dp)
-                        .clickable(onClick = onToggleAdvanced).padding(15.dp),
+                        .iosTactileClickable(onClick = onToggleAdvanced).padding(15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

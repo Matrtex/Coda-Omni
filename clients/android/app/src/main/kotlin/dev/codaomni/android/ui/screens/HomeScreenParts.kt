@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.screens
 
+import dev.codaomni.android.ui.components.GlassAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,8 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -90,19 +89,18 @@ internal fun HomeEmptyStateCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
+                GlassAction(
                     onClick = onOpenPlatforms,
-                    shape = IosSquircleShape(99.dp),
+                    spec = spec,
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 42.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
                 ) { Text("下载平台插件", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
-                Button(
+                GlassAction(
                     onClick = onOpenLocal,
-                    shape = IosSquircleShape(99.dp),
+                    spec = spec,
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 42.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
+                    accent = false,
                 ) { Text("本地音乐", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false) }
             }
         } else {
@@ -127,19 +125,18 @@ internal fun HomeEmptyStateCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
+                GlassAction(
                     onClick = onRetry,
-                    shape = IosSquircleShape(99.dp),
+                    spec = spec,
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 42.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
                 ) { Text("重试加载", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
-                Button(
+                GlassAction(
                     onClick = onOpenLocal,
-                    shape = IosSquircleShape(99.dp),
+                    spec = spec,
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 42.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
+                    accent = false,
                 ) { Text("本地音乐", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false) }
             }
         }

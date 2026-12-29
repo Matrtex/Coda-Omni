@@ -5,8 +5,6 @@ package dev.codaomni.android.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,9 +66,8 @@ fun DiscoverHeaderMetaRow(
         Spacer(modifier = Modifier.width(10.dp))
         Row(
             modifier = Modifier
-                .clip(IosSquircleShape(99.dp))
-                .background(spec.surfaceCardBg)
-                .clickable(enabled = !loading, onClick = onShuffle)
+                .iosTactileClickable(enabled = !loading, onClick = onShuffle)
+                .compactGlass(spec.isLight)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -117,9 +114,9 @@ fun HotKeywordStrip(
             val selected = activeKeyword.isNotBlank() && activeKeyword.equals(kw, ignoreCase = true)
             Box(
                 modifier = Modifier
-                    .clip(IosSquircleShape(99.dp))
-                    .background(if (selected) spec.activePillBg else spec.surfaceCardBg)
-                    .clickable { onSelectKeyword(kw) }
+                    .iosTactileClickable { onSelectKeyword(kw) }
+                    .compactGlass(spec.isLight)
+                    .background(if (selected) spec.platformAccent.copy(alpha = 0.13f) else Color.Transparent)
                     .padding(horizontal = 13.dp, vertical = 6.5.dp),
             ) {
                 Text(
@@ -147,7 +144,10 @@ fun PlatformFilterChipRow(
     persistKey: String? = null,
     primarySource: String = "",
     onSetPrimary: ((String) -> Unit)? = null,
+    overArtwork: Boolean = false,
 ) {
+    // 亮色封面可能与文字同色，先为玻璃衬一层半透明画布。
+    val surface = if (overArtwork) Modifier.background(spec.surfaceCardBg, CircleShape) else Modifier
     val enabledPlatforms = remember(authPlatforms) { authPlatforms.filter { it.enabled } }
     if (enabledPlatforms.isEmpty() && onSetPrimary == null) return
     val rowState = rememberPersistentLazyListState(persistKey)
@@ -166,14 +166,14 @@ fun PlatformFilterChipRow(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(IosSquircleShape(99.dp))
-                    .background(if (active) spec.primaryCtaBg else spec.surfaceCardBg)
-                    .clickable { onSelectSource(id) }
+                    .iosTactileClickable { onSelectSource(id) }
+                    .then(surface).compactGlass(spec.isLight)
+                    .background(if (active) spec.platformAccent.copy(alpha = 0.13f) else Color.Transparent)
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
                 Text(
                     text = title,
-                    color = if (active) spec.primaryCtaFg else spec.foregroundInk,
+                    color = if (active) spec.platformAccent else spec.foregroundInk,
                     fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
@@ -188,13 +188,13 @@ fun PlatformFilterChipRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .clip(IosSquircleShape(99.dp))
-                    .background(if (active) spec.primaryCtaBg else spec.surfaceCardBg)
-                    .combinedClickable(
+                    .iosTactileClickable(
                         onClick = { onSelectSource(pf.sourceId) },
                         onLongClickLabel = "设为或取消搜索主源",
                         onLongClick = onSetPrimary?.let { change -> { change(pf.sourceId) } },
                     )
+                    .then(surface).compactGlass(spec.isLight)
+                    .background(if (active) spec.platformAccent.copy(alpha = 0.13f) else Color.Transparent)
                     .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
                 PlatformLogoIcon(
@@ -208,7 +208,7 @@ fun PlatformFilterChipRow(
                 )
                 Text(
                     text = if (primarySource == pf.sourceId) "$label · 主源" else label,
-                    color = if (active) spec.primaryCtaFg else spec.foregroundInk,
+                    color = if (active) spec.platformAccent else spec.foregroundInk,
                     fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
@@ -262,7 +262,7 @@ fun HorizontalArtistShelf(
                     ) {
                         if (avatarBmp != null) {
                             Image(
-                                bitmap = avatarBmp!!,
+                                bitmap = avatarBmp,
                                 contentDescription = artist.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),

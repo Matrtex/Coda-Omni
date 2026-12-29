@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -36,7 +37,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -430,7 +430,7 @@ private fun NowPlayingQueueRow(
                 )
             }
 
-            IconButton(onClick = onRemove, modifier = Modifier.size(44.dp)) {
+            LiquidGlassOrbButton(30.dp, onRemove, isLight = panel.isLight, touchSize = 44.dp) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Close,
                     tint = panel.mutedInk,

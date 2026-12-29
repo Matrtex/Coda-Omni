@@ -2,6 +2,8 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.compactGlass
 import dev.codaomni.android.ui.components.LocalRenderEffects
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -401,8 +403,8 @@ internal fun QualityPillTrigger(
     Text(
         qualityLabel.ifBlank { "当前音质" }, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp,
         modifier = modifier.then(
-            if (onClick == null) Modifier else Modifier.clickable(onClickLabel = "切换播放音质", onClick = onClick),
-        ).padding(vertical = 12.dp),
+            if (onClick == null) Modifier else Modifier.iosTactileClickable(onClickLabel = "切换播放音质", onClick = onClick),
+        ).padding(vertical = 6.dp).compactGlass(false).padding(horizontal = 9.dp, vertical = 6.dp),
         maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }

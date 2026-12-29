@@ -2,7 +2,6 @@
 package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -31,7 +30,7 @@ internal val LiquidGlassSpec.platformAccent: Color
     get() = if (isLight) Color(0xFFE52240) else IOS27_ACCENT_RED
 
 internal fun Modifier.platformGlass(spec: LiquidGlassSpec, radius: Dp = 22.dp, elevation: Dp = 4.dp) =
-    iosLiquidGlass(
+    if (radius >= 48.dp) compactGlass(spec.isLight) else iosLiquidGlass(
         cornerRadius = radius,
         isLight = spec.isLight,
         tintAlpha = 0.72f,
@@ -49,7 +48,7 @@ internal fun PlatformPill(
 ) {
     val ink = if (accent) spec.platformAccent else spec.foregroundInk
     Box(
-        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.iosTactileClickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
         contentAlignment = Alignment.Center,
     ) {

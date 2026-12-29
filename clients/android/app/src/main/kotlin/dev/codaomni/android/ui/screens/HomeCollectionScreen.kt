@@ -2,6 +2,11 @@
 
 package dev.codaomni.android.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import dev.codaomni.android.ui.components.GlassAction
+import dev.codaomni.android.ui.components.platformAccent
+import dev.codaomni.android.ui.components.GlassCoverBox
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,15 +27,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -146,16 +147,12 @@ fun HomeCollectionScreen(
                 )
                 if (inlineFilter) Box(Modifier.weight(1f)) { filters() }
                 if (!isPlaylists && tracks.isNotEmpty()) {
-                    Button(
+                    GlassAction(
                         onClick = { onPlayTrackIndex(0) },
-                        shape = IosSquircleShape(99.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = spec.primaryCtaBg,
-                            contentColor = spec.primaryCtaFg,
-                        ),
+                        spec = spec,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     ) {
-                        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.primaryCtaFg, size = 13.dp)
+                        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.platformAccent, size = 13.dp)
                         Spacer(modifier = Modifier.size(4.dp))
                         Text("播放全部", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -265,7 +262,8 @@ private fun CollectionPlaylistGridCard(
     Column(
         modifier = modifier.iosTactileClickable(pressedScale = 0.96f, onClick = onOpen),
     ) {
-        Box(
+        GlassCoverBox(
+            cover,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
@@ -273,13 +271,13 @@ private fun CollectionPlaylistGridCard(
                 .background(spec.surfaceCardBg)
                 .border(0.5.dp, coverStroke, cardShape),
             contentAlignment = Alignment.Center,
-        ) {
+        ) { capture ->
             if (cover != null) {
                 Image(
                     bitmap = cover,
                     contentDescription = playlist.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = capture.fillMaxSize(),
                 )
             } else {
                 CodaSfIcon(

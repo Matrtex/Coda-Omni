@@ -2,8 +2,12 @@
 
 package dev.codaomni.android.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.platformAccent
+import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,15 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -169,7 +170,7 @@ fun PlatformsScreen(
                 }
                 Text(
                     label,
-                    Modifier.fillMaxWidth().clickable(enabled = store.ready || store.corrupted) {
+                    Modifier.fillMaxWidth().iosTactileClickable(enabled = store.ready || store.corrupted) {
                         store.open = true
                     }.padding(vertical = 14.dp),
                     color = if (store.corrupted) MaterialTheme.colorScheme.error else spec.activeAccent,
@@ -212,10 +213,9 @@ fun PlatformsScreen(
                     Box(
                         modifier = Modifier
                             .size(30.dp)
-                            .clip(CircleShape)
-                            .background(spec.surfaceCardBg)
+                            .compactGlass(spec.isLight)
                             .semantics { contentDescription = "刷新歌单" }
-                            .clickable {
+                            .iosTactileClickable {
                                 onRefreshAll()
                             },
                         contentAlignment = Alignment.Center,
@@ -252,7 +252,7 @@ fun PlatformsScreen(
                         .fillMaxWidth()
                         .clip(IosSquircleShape(16.dp))
                         .background(spec.surfaceCardBg)
-                        .clickable { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) }
+                        .iosTactileClickable { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) }
                         .padding(horizontal = 16.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -264,11 +264,10 @@ fun PlatformsScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Box(
                         modifier = Modifier
-                            .clip(IosSquircleShape(99.dp))
-                            .background(spec.primaryCtaBg)
+                            .compactGlass(spec.isLight)
                             .padding(horizontal = 13.dp, vertical = 7.dp),
                     ) {
-                        Text("去登录", color = spec.primaryCtaFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text("去登录", color = spec.platformAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
             }

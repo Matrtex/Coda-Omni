@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -70,20 +69,21 @@ fun HorizontalAlbumRow(
                     .width(card)
                     .iosTactileClickable(pressedScale = 0.96f) { onOpenAlbum(album) },
             ) {
-                Box(
+                GlassCoverBox(
+                    thumb,
                     modifier = Modifier
                         .size(card)
                         .clip(shape)
                         .background(spec.surfaceCardBg)
                         .border(0.5.dp, coverStroke, shape),
                     contentAlignment = Alignment.Center,
-                ) {
+                ) { capture ->
                     if (thumb != null) {
                         Image(
                             bitmap = thumb,
                             contentDescription = album.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = capture.fillMaxSize(),
                         )
                     } else {
                         CodaSfIcon(

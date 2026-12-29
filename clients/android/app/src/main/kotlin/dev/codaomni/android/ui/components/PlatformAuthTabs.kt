@@ -2,9 +2,10 @@
 
 package dev.codaomni.android.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,15 +25,12 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -176,7 +174,7 @@ internal fun PasswordLoginTabContent(
             singleLine = true,
             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
-                IconButton(onClick = onTogglePasswordVisible) {
+                LiquidGlassOrbButton(32.dp, onTogglePasswordVisible, isLight = spec.isLight, touchSize = 48.dp) {
                     Icon(
                         imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = "显示密码",
@@ -318,13 +316,13 @@ internal fun AuthSegmentedBar(
                         val active = selectedId == opt.id
                         Box(
                             Modifier.weight(1f).heightIn(min = 48.dp)
-                                .clip(IosSquircleShape(11.dp))
-                                .background(if (active) spec.primaryCtaBg else Color.Transparent)
-                                .clickable { onSelect(opt.id) },
+                                .tactileSelectable(active, androidx.compose.ui.semantics.Role.Tab) { onSelect(opt.id) }
+                                .compactGlass(spec.isLight)
+                                .background(if (active) spec.platformAccent.copy(alpha = 0.13f) else Color.Transparent),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                opt.label, color = if (active) spec.primaryCtaFg else spec.secondaryInk,
+                                opt.label, color = if (active) spec.platformAccent else spec.secondaryInk,
                                 fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 textAlign = TextAlign.Center,
                             )
@@ -349,20 +347,20 @@ internal fun PrimaryAuthActionPill(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(IosSquircleShape(99.dp))
-            .background(if (enabled) spec.primaryCtaBg else spec.primaryCtaBg.copy(alpha = 0.42f))
-            .clickable(enabled = enabled, onClick = onClick)
+            .iosTactileClickable(enabled = enabled, onClick = onClick)
+            .compactGlass(spec.isLight)
+            .background(spec.platformAccent.copy(alpha = if (enabled) 0.07f else 0f))
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = spec.primaryCtaFg, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = if (enabled) spec.platformAccent else spec.mutedInk, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
         }
         Text(
             text = text,
-            color = spec.primaryCtaFg,
+            color = if (enabled) spec.platformAccent else spec.mutedInk,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -383,20 +381,20 @@ internal fun SecondaryAuthActionPill(
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(IosSquircleShape(99.dp))
-            .background(if (enabled) spec.secondaryCtaBg else spec.secondaryCtaBg.copy(alpha = 0.45f))
-            .clickable(enabled = enabled, onClick = onClick)
+            .iosTactileClickable(enabled = enabled, onClick = onClick)
+            .compactGlass(spec.isLight)
+            .background(spec.platformAccent.copy(alpha = if (enabled) 0.07f else 0f))
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = spec.secondaryCtaFg, modifier = Modifier.size(15.dp))
+            Icon(icon, contentDescription = null, tint = if (enabled) spec.foregroundInk else spec.mutedInk, modifier = Modifier.size(15.dp))
             Spacer(modifier = Modifier.width(5.dp))
         }
         Text(
             text = text,
-            color = spec.secondaryCtaFg,
+            color = if (enabled) spec.foregroundInk else spec.mutedInk,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,

@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -41,9 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
-import dev.codaomni.android.ui.components.LiquidGlassOpticalParams
 import dev.codaomni.android.ui.components.drawSoftCapsuleAmbientShadow
-import dev.codaomni.android.ui.components.iosLiquidGlass
 
 /** 歌词页右下角横向错峰独立玻璃球布局规格（严格 3 颗高频核心球 + 1 颗触发球，确保窄屏与常规屏零重叠、零裁切）。 */
 internal data class LyricsOrbRowMetrics(
@@ -243,7 +242,7 @@ internal fun LyricsRadialGooeyMenu(
                 val triggerInteraction = remember { MutableInteractionSource() }
                 val triggerPressed by triggerInteraction.collectIsPressedAsState()
                 val triggerScaleState = animateFloatAsState(
-                    targetValue = if (triggerPressed) 1.07f else 1f,
+                    targetValue = if (triggerPressed) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
                     visibilityThreshold = 0.001f,
                     label = "lyricsTriggerScale",
@@ -274,14 +273,7 @@ internal fun LyricsRadialGooeyMenu(
                                 isLight = false,
                             )
                         }
-                        .iosLiquidGlass(
-                            cornerRadius = 99.dp,
-                            tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
-                            elevation = 10.dp,
-                            isLight = false,
-                            blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
-                            pressGlowProvider = { triggerGlowState.value },
-                        )
+                        .compactGlass(false) { triggerGlowState.value }
                         .drawWithContent {
                             if (menuOpen) {
                                 drawCircle(
@@ -337,7 +329,7 @@ private fun StandaloneLiquidGlassOrb(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 1.07f else 1f,
+        targetValue = if (pressed) 0.95f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         visibilityThreshold = 0.001f,
         label = "standaloneOrbScale_$contentDescription",
@@ -370,14 +362,7 @@ private fun StandaloneLiquidGlassOrb(
                     isLight = false,
                 )
             }
-            .iosLiquidGlass(
-                cornerRadius = 99.dp,
-                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
-                elevation = 10.dp,
-                isLight = false,
-                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
-                pressGlowProvider = { pressGlowState.value },
-            )
+            .compactGlass(false) { pressGlowState.value }
             .drawWithContent {
                 if (active) {
                     drawCircle(
@@ -446,14 +431,7 @@ private fun StandaloneLiquidMicroPill(
                     isLight = false,
                 )
             }
-            .iosLiquidGlass(
-                cornerRadius = 99.dp,
-                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
-                elevation = 10.dp,
-                isLight = false,
-                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
-                pressGlowProvider = { pressGlowState.value },
-            )
+            .compactGlass(false) { pressGlowState.value }
             .drawWithContent {
                 if (active) {
                     drawCircle(

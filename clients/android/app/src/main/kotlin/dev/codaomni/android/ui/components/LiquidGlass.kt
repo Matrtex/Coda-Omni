@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -180,6 +181,7 @@ fun Modifier.iosLiquidGlass(
     pressGlow: Float = 0f,
     blurRadius: Dp = LiquidGlassOpticalParams.blurRadiusDp(isLight),
     endFadeWidth: Dp = 0.dp,
+    compactControl: Boolean = false,
     pressGlowProvider: (() -> Float)? = null,
 ): Modifier = composed {
     val spec = LiquidGlassSpec.of(isLight)
@@ -256,7 +258,9 @@ fun Modifier.iosLiquidGlass(
                     blurCacheKey = blurCacheKey,
                 )
 
-            if (!renderedLive) {
+            if (compactControl) {
+                drawControlGlass(spec, renderedLive, tintAlpha, resolvedGlow)
+            } else if (!renderedLive) {
                 if (spec.isLight) {
                     drawRoundRect(
                         brush = Brush.verticalGradient(
@@ -311,19 +315,21 @@ fun Modifier.iosLiquidGlass(
         }
 }
 
-/** 带弹簧膨大与 OriginOS 7 点触弥散光反馈的圆形悬浮液态玻璃控制球。 */
+/** 带轻微缩放与 OriginOS 7 点触弥散光反馈的圆形悬浮液态玻璃控制球。 */
 @Composable
 fun LiquidGlassOrbButton(
     size: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isLight: Boolean = false,
+    enabled: Boolean = true,
+    touchSize: Dp = size,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
-        targetValue = if (pressed) 1.07f else 1f,
+        targetValue = if (pressed) 0.95f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         visibilityThreshold = 0.001f,
         label = "orbScale",
@@ -337,21 +343,18 @@ fun LiquidGlassOrbButton(
 
     Box(
         modifier = modifier
+            .clickable(
+                interactionSource = interaction, indication = null, enabled = enabled,
+                role = androidx.compose.ui.semantics.Role.Button, onClick = onClick,
+            )
+            .padding((touchSize - size).coerceAtLeast(0.dp) / 2)
             .size(size)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s
                 scaleY = s
             }
-            .iosLiquidGlass(
-                cornerRadius = 99.dp,
-                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight),
-                elevation = if (isLight) 11.dp else 12.dp,
-                isLight = isLight,
-                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight),
-                pressGlowProvider = { pressGlowState.value },
-            )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .compactGlass(isLight) { pressGlowState.value },
         contentAlignment = Alignment.Center,
         content = content,
     )

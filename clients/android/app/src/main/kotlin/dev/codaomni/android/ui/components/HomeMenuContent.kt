@@ -4,12 +4,10 @@ package dev.codaomni.android.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,18 +45,18 @@ internal fun HomeMenuComparison(spec: LiquidGlassSpec) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text("首页菜单方案对比", color = spec.secondaryInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 5.dp))
-        Row(Modifier.fillMaxWidth().selectableGroup().background(spec.foregroundInk.copy(alpha = 0.08f),
-            RoundedCornerShape(18.dp)).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().selectableGroup().compactGlass(spec.isLight).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
             HomeMenuPlan.entries.forEach { plan ->
                 val active = plan == menu.plan
                 Box(
-                    Modifier.weight(if (plan == HomeMenuPlan.C) 1.14f else 1f).clip(RoundedCornerShape(15.dp))
-                        .background(if (active) spec.platformAccent else Color.Transparent)
-                        .selectable(active, role = Role.RadioButton) { menu.select(plan) }
+                    Modifier.weight(if (plan == HomeMenuPlan.C) 1.14f else 1f)
+                        .tactileSelectable(active, role = Role.RadioButton) { menu.select(plan) }
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(if (active) spec.platformAccent.copy(alpha = 0.14f) else Color.Transparent)
                         .heightIn(min = 40.dp).padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(plan.label, color = if (active) Color.White else spec.foregroundInk,
+                    Text(plan.label, color = if (active) spec.platformAccent else spec.foregroundInk,
                         fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 }
             }
@@ -104,11 +102,8 @@ internal fun ColumnScope.AccountMenuContent(
         if (side) Text("Coda-Omni", Modifier.weight(1f), color = spec.foregroundInk,
             fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         else MenuIdentity(spec)
-        IconButton(onClick = close, modifier = Modifier.size(48.dp)) {
-            Box(Modifier.size(40.dp).background(spec.foregroundInk.copy(alpha = 0.09f), CircleShape),
-                contentAlignment = Alignment.Center) {
-                CodaSfIcon(CodaSfGlyph.Close, tint = spec.foregroundInk, size = 15.dp, contentDescription = "关闭菜单")
-            }
+        LiquidGlassOrbButton(40.dp, close, isLight = spec.isLight, touchSize = 48.dp) {
+            CodaSfIcon(CodaSfGlyph.Close, tint = spec.foregroundInk, size = 15.dp, contentDescription = "关闭菜单")
         }
     }
     Spacer(Modifier.height(16.dp))

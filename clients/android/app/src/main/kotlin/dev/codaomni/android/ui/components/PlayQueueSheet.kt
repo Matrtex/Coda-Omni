@@ -38,7 +38,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -194,9 +193,8 @@ fun PlayQueueSheet(
                             Spacer(modifier = Modifier.height(16.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(IosSquircleShape(99.dp))
-                                    .background(spec.primaryCtaBg)
-                                    .clickable {
+                                    .compactGlass(spec.isLight)
+                                    .iosTactileClickable {
                                         onDismiss()
                                         onGoHome()
                                     }
@@ -204,7 +202,7 @@ fun PlayQueueSheet(
                             ) {
                                 Text(
                                     text = "去主页发现音乐",
-                                    color = spec.primaryCtaFg,
+                                    color = spec.platformAccent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -311,21 +309,8 @@ internal fun QueueHeader(
                     Text("$count 首", color = spec.mutedInk, style = PanelTypography.value, maxLines = 1)
                 }
                 if (!stacked) actions()
-                IconButton(onClick = close) {
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .iosLiquidGlass(
-                                cornerRadius = 99.dp,
-                                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(spec.isLight),
-                                elevation = 6.dp,
-                                isLight = spec.isLight,
-                                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(spec.isLight),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CodaSfIcon(icon, tint = spec.foregroundInk, size = 15.dp, contentDescription = closeLabel)
-                    }
+                LiquidGlassOrbButton(32.dp, close, isLight = spec.isLight, touchSize = 48.dp) {
+                    CodaSfIcon(icon, tint = spec.foregroundInk, size = 15.dp, contentDescription = closeLabel)
                 }
             }
             if (stacked) Row { actions() }
@@ -342,15 +327,9 @@ private fun QueueActionPill(
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
+            .iosTactileClickable(onClick = onClick)
             .padding(horizontal = 3.dp, vertical = 7.dp)
-            .iosLiquidGlass(
-                cornerRadius = 99.dp,
-                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(spec.isLight),
-                elevation = 6.dp,
-                isLight = spec.isLight,
-                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(spec.isLight),
-            )
+            .compactGlass(spec.isLight)
             .padding(horizontal = 11.dp, vertical = 5.5.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -402,7 +381,7 @@ private fun QueueSheetRow(
                 .clip(rowShape)
                 .background(highlightBg)
                 .then(if (isDragged) Modifier.border(0.75.dp, spec.inputFocusBorder, rowShape) else Modifier)
-                .clickable(onClick = onClick)
+                .iosTactileClickable(onClick = onClick)
                 .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -481,7 +460,7 @@ private fun QueueSheetRow(
                     size = 15.dp,
                 )
             }
-            IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
+            LiquidGlassOrbButton(30.dp, onRemove, isLight = spec.isLight, touchSize = 48.dp) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Close,
                     tint = spec.mutedInk,

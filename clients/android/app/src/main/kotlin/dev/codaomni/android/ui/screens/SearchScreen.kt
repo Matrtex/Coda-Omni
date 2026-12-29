@@ -196,6 +196,7 @@ internal fun SearchScreen(
                 if (keyword.isNotBlank()) submit(sid)
             },
             persistKey = "search:platforms",
+            overArtwork = wallVisible,
             primarySource = feedState.primarySearchSource,
             onSetPrimary = { id ->
                 feedState.setSearchPriority(id)

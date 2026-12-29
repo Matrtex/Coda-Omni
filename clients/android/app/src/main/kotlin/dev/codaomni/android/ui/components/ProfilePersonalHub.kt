@@ -5,7 +5,6 @@ package dev.codaomni.android.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -320,9 +319,8 @@ fun ProfileTrackCollectionSubpage(
                     if (onImportLocal != null) {
                         Box(
                             modifier = Modifier
-                                .clip(IosSquircleShape(99.dp))
-                                .background(spec.secondaryCtaBg)
-                                .clickable(onClick = onImportLocal)
+                                .iosTactileClickable(onClick = onImportLocal)
+                                .compactGlass(spec.isLight)
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
                             Text(
@@ -338,17 +336,16 @@ fun ProfileTrackCollectionSubpage(
                     if (tracks.isNotEmpty()) {
                         Row(
                             modifier = Modifier
-                                .clip(IosSquircleShape(99.dp))
-                                .background(spec.primaryCtaBg)
-                                .clickable { onPlayTrack(0) }
+                                .iosTactileClickable { onPlayTrack(0) }
+                                .compactGlass(spec.isLight)
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.primaryCtaFg, size = 11.dp)
+                            CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.platformAccent, size = 11.dp)
                             Text(
                                 text = "播放",
-                                color = spec.primaryCtaFg,
+                                color = spec.platformAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -378,14 +375,13 @@ fun ProfileTrackCollectionSubpage(
                     Spacer(modifier = Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
-                            .clip(IosSquircleShape(99.dp))
-                            .background(spec.primaryCtaBg)
-                            .clickable(onClick = onImportLocal)
+                            .iosTactileClickable(onClick = onImportLocal)
+                            .compactGlass(spec.isLight)
                             .padding(horizontal = 18.dp, vertical = 9.dp),
                     ) {
                         Text(
                             text = "选择本机音频文件",
-                            color = spec.primaryCtaFg,
+                            color = spec.platformAccent,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                         )

@@ -340,13 +340,8 @@ private fun HeaderPlatformGlassPill(
     Row(
         modifier = modifier
             .height(44.dp)
-            .iosLiquidGlass(
-                cornerRadius = 99.dp,
-                tintAlpha = if (isLight) 0.72f else 0.60f,
-                elevation = if (isLight) 9.dp else 12.dp,
-                isLight = isLight,
-            )
             .iosTactileClickable(pressedScale = 0.96f, onClick = onClick)
+            .compactGlass(isLight)
             .semantics { contentDescription = "切换音乐平台：${option.label}" }
             .padding(horizontal = if (compact) 10.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,

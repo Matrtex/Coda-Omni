@@ -104,9 +104,9 @@ private fun CoverStory(
     val fontScale = LocalDensity.current.fontScale
     val frame = if (compact) Modifier.height((pane.height - 142.dp).coerceIn(168.dp, 306.dp))
         else Modifier.heightIn(max = 390.dp).aspectRatio(362f / 242f)
-    Box(Modifier.fillMaxWidth().then(frame).clip(IosSquircleShape(23.dp))
-        .iosTactileClickable(pressedScale = 0.986f, onClick = requireNotNull(onOpen ?: onPlay))) {
-        if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    GlassCoverBox(art, Modifier.fillMaxWidth().then(frame).clip(IosSquircleShape(23.dp))
+        .iosTactileClickable(pressedScale = 0.986f, onClick = requireNotNull(onOpen ?: onPlay))) { capture ->
+        if (art != null) Image(art, null, capture.fillMaxSize(), contentScale = ContentScale.Crop)
         else RecordArtwork(0, hero = true)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = 0.38f), 0.32f to Color.Transparent,
@@ -203,12 +203,12 @@ private fun GalleryCard(
     open: () -> Unit,
 ) {
     Column(Modifier.width(width).iosTactileClickable(onClick = open)) {
-        Box(Modifier.size(width).clip(IosSquircleShape(16.dp))) {
-            if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        GlassCoverBox(art.takeIf { active }, Modifier.size(width).clip(IosSquircleShape(16.dp))) { capture ->
+            if (art != null) Image(art, null, capture.fillMaxSize(), contentScale = ContentScale.Crop)
             else RecordArtwork(index)
             if (active) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(30.dp)
-                .background(spec.platformAccent, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
-                AnimatedEqualizerWave(Color.White)
+                .compactGlass(spec.isLight), contentAlignment = Alignment.Center) {
+                AnimatedEqualizerWave(spec.foregroundInk)
             }
         }
         Spacer(Modifier.height(7.dp))

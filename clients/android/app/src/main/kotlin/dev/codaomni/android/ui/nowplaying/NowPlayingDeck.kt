@@ -2,6 +2,9 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.LiquidGlassOrbButton
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -30,13 +33,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -49,7 +50,6 @@ import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
-import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassOpticalParams
 import dev.codaomni.android.ui.components.drawSoftCapsuleAmbientShadow
 import dev.codaomni.android.ui.components.iosLiquidGlass
@@ -110,9 +110,9 @@ internal fun NowPlayingDeck(
             )
             Row(
                 modifier = Modifier.weight(1f, fill = false)
-                    .clip(IosSquircleShape(99.dp))
+                    .compactGlass(false)
                     .then(
-                        if (onQuality == null) Modifier else Modifier.clickable(onClickLabel = "切换播放音质", onClick = onQuality),
+                        if (onQuality == null) Modifier else Modifier.iosTactileClickable(onClickLabel = "切换播放音质", onClick = onQuality),
                     )
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -143,7 +143,7 @@ internal fun NowPlayingDeck(
 
         Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
 
-        // 3. 主三键播控（零胶囊底板，通透纯色/微染液态光泽）
+        // 3. 主三键播控共享玻璃圆钮
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -153,10 +153,10 @@ internal fun NowPlayingDeck(
             if (compact && (!pane.landscapePlayer || pane.width >= 540.dp)) {
                 Spacer(Modifier.size(40.dp))
             }
-            IconButton(onClick = onPrev, modifier = Modifier.size(if (compact) 44.dp else 56.dp)) {
+            LiquidGlassOrbButton(if (compact) 44.dp else 56.dp, onPrev) {
                 CodaSfIcon(CodaSfGlyph.Backward, contentDescription = "上一首", tint = accentPalette.iconTint, size = if (compact) 25.dp else 30.dp)
             }
-            IconButton(onClick = onPlay, modifier = Modifier.size(if (compact) 52.dp else 68.dp)) {
+            LiquidGlassOrbButton(if (compact) 52.dp else 68.dp, onPlay) {
                 CodaSfIcon(
                     if (playing) CodaSfGlyph.Pause else CodaSfGlyph.Play,
                     contentDescription = if (playing) "暂停" else "播放",
@@ -164,11 +164,11 @@ internal fun NowPlayingDeck(
                     size = if (compact) 32.dp else 40.dp,
                 )
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(if (compact) 44.dp else 56.dp)) {
+            LiquidGlassOrbButton(if (compact) 44.dp else 56.dp, onNext) {
                 CodaSfIcon(CodaSfGlyph.Forward, contentDescription = "下一首", tint = accentPalette.iconTint, size = if (compact) 25.dp else 30.dp)
             }
             if (compact) {
-                IconButton(onClick = onMore, modifier = Modifier.size(40.dp)) {
+                LiquidGlassOrbButton(40.dp, onMore) {
                     CodaSfIcon(CodaSfGlyph.More, contentDescription = "更多", tint = accentPalette.iconTint, size = 18.dp)
                 }
             }
@@ -253,7 +253,7 @@ internal fun NowPlayingDeck(
         } else if (!compact) {
             // 独立单测直接调用 NowPlayingDeck 时仍保留“更多”入口可达
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                IconButton(onClick = onMore) {
+                LiquidGlassOrbButton(44.dp, onMore) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.More,
                         tint = accentPalette.iconTint,

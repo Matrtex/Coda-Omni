@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -182,7 +181,7 @@ internal fun LiquidGlassDock(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CompactShortDockActions(activeTab, onSelectTab, spec, Modifier.weight(1f))
-            IconButton(onClick = onCompactPlayer) {
+            LiquidGlassOrbButton(38.dp, onCompactPlayer, isLight = spec.isLight, touchSize = 48.dp) {
                 CodaSfIcon(CodaSfGlyph.MusicNote, contentDescription = "打开播放台", tint = spec.foregroundInk, size = 22.dp)
             }
         }

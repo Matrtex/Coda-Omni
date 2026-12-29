@@ -2,6 +2,9 @@
 
 package dev.codaomni.android.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import dev.codaomni.android.ui.components.GlassAction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,16 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -39,7 +38,6 @@ import dev.codaomni.android.ui.components.HomeSectionHeader
 import dev.codaomni.android.ui.components.HorizontalAlbumRow
 import dev.codaomni.android.ui.components.HorizontalArtistShelf
 import dev.codaomni.android.ui.components.HotKeywordStrip
-import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformFilterChipRow
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
@@ -165,10 +163,9 @@ fun DiscoverScreen(
                     Text("下载音乐平台插件即可探索新发现", color = spec.foregroundInk, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
                     Text("前往平台中心按需安装任意音乐平台扩展后，此处将自动呈现热门主题单曲、歌手与专辑。", color = spec.secondaryInk, fontSize = 12.5.sp)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Button(
+                    GlassAction(
                         onClick = onOpenPlatforms,
-                        shape = IosSquircleShape(99.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
+                        spec = spec,
                     ) {
                         Text("前往平台中心", fontWeight = FontWeight.SemiBold)
                     }
@@ -186,10 +183,9 @@ fun DiscoverScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("暂未拉取到探索内容", color = spec.secondaryInk, fontSize = 13.sp)
-                    Button(
+                    GlassAction(
                         onClick = { scope.launch { feedState.loadDiscover(bridge, authPlatforms, forceShuffle = true) } },
-                        shape = IosSquircleShape(99.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
+                        spec = spec,
                     ) { Text("重试探索", fontWeight = FontWeight.SemiBold) }
                 }
             }

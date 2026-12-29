@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -98,20 +97,21 @@ fun HorizontalPlaylistRow(
                     .width(card)
                     .iosTactileClickable(pressedScale = 0.96f) { onOpenPlaylist(pl) },
             ) {
-                Box(
+                GlassCoverBox(
+                    thumb,
                     modifier = Modifier
                         .size(card)
                         .clip(shape)
                         .background(Brush.linearGradient(palettes[idx % palettes.size]))
                         .border(0.5.dp, coverStroke, shape),
                     contentAlignment = Alignment.Center,
-                ) {
+                ) { capture ->
                     if (thumb != null) {
                         Image(
                             bitmap = thumb,
                             contentDescription = pl.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = capture.fillMaxSize(),
                         )
                     } else {
                         CodaSfIcon(
@@ -205,20 +205,21 @@ fun AppleMusicEditorialRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Box(
+                GlassCoverBox(
+                    thumb,
                     modifier = Modifier
                         .width(172.dp)
                         .height(212.dp)
                         .clip(shape)
                         .background(Brush.linearGradient(palettes[idx % palettes.size]))
                         .border(0.5.dp, coverStroke, shape),
-                ) {
+                ) { capture ->
                     if (thumb != null) {
                         Image(
                             bitmap = thumb,
                             contentDescription = song.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = capture.fillMaxSize(),
                         )
                     }
                     Box(
@@ -300,20 +301,21 @@ fun AppleMusicSquareDiscoveryRow(
                     .width(144.dp)
                     .iosTactileClickable(pressedScale = 0.96f) { onPlay(idx) },
             ) {
-                Box(
+                GlassCoverBox(
+                    thumb,
                     modifier = Modifier
                         .size(144.dp)
                         .clip(shape)
                         .background(Brush.linearGradient(palettes[idx % palettes.size]))
                         .border(0.5.dp, coverStroke, shape),
                     contentAlignment = Alignment.Center,
-                ) {
+                ) { capture ->
                     if (thumb != null) {
                         Image(
                             bitmap = thumb,
                             contentDescription = song.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = capture.fillMaxSize(),
                         )
                     } else {
                         CodaSfIcon(
@@ -525,7 +527,7 @@ fun TrackItemRow(
                 }
             }
             if (onEnqueueNext != null) {
-                IconButton(onClick = onEnqueueNext, modifier = Modifier.size(40.dp)) {
+                LiquidGlassOrbButton(30.dp, onEnqueueNext, isLight = isLight, touchSize = 40.dp) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.PlaylistAdd,
                         tint = inkSecondary,
@@ -537,9 +539,10 @@ fun TrackItemRow(
             val actions = dev.codaomni.android.LocalActions.current
             if (actions != null) {
                 val liked = song.songKey in actions.library.cloudKeys
-                IconButton(
+                LiquidGlassOrbButton(
+                    size = 30.dp, isLight = isLight,
                     onClick = { actions.store.actions = song },
-                    modifier = Modifier.size(40.dp).semantics { contentDescription = "曲目操作" },
+                    touchSize = 40.dp, modifier = Modifier.semantics { contentDescription = "曲目操作" },
                 ) {
                     CodaSfIcon(
                         glyph = if (liked) CodaSfGlyph.HeartFill else CodaSfGlyph.More,

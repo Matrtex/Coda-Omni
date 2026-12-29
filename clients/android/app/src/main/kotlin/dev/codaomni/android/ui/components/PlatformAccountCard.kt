@@ -18,13 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,8 +49,6 @@ internal fun resolvePlatformLoginLabel(pf: PlatformAccountModel): String {
 fun PlatformAccountCard(
     pf: PlatformAccountModel,
     spec: LiquidGlassSpec,
-    primaryBtnColors: ButtonColors,
-    secondaryBtnColors: ButtonColors,
     onLoginClick: () -> Unit,
     onSyncLikedClick: () -> Unit,
     onLogoutClick: () -> Unit,
@@ -148,10 +141,9 @@ fun PlatformAccountCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (pf.supported && !pf.loggedIn) {
-                Button(
+                GlassAction(
                     onClick = onLoginClick,
-                    shape = IosSquircleShape(99.dp),
-                    colors = primaryBtnColors,
+                    spec = spec,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                     modifier = Modifier.height(34.dp),
                 ) {
@@ -165,27 +157,27 @@ fun PlatformAccountCard(
                 }
             }
             if (pf.loggedIn && pf.hasLibrary) {
-                Button(
+                GlassAction(
                     onClick = onSyncLikedClick,
-                    shape = IosSquircleShape(99.dp),
-                    colors = secondaryBtnColors,
+                    spec = spec,
+                    accent = false,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.height(34.dp),
                 ) { Text("同步喜欢", fontSize = 11.5.sp, maxLines = 1, softWrap = false) }
             }
             if (pf.loggedIn) {
-                Button(
+                GlassAction(
                     onClick = onLogoutClick,
-                    shape = IosSquircleShape(99.dp),
-                    colors = secondaryBtnColors,
+                    spec = spec,
+                    accent = false,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.height(34.dp),
                 ) { Text("退出", fontSize = 11.5.sp, maxLines = 1, softWrap = false) }
             }
-            Button(
+            GlassAction(
                 onClick = onUninstallClick,
-                shape = IosSquircleShape(99.dp),
-                colors = secondaryBtnColors,
+                spec = spec,
+                accent = false,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier.height(34.dp),
             ) { Text("卸载", fontSize = 11.5.sp, maxLines = 1, softWrap = false) }

@@ -2,18 +2,15 @@
 
 package dev.codaomni.android.ui.screens
 
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.compactGlass
 import android.content.Context
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -64,7 +60,6 @@ import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
 import dev.codaomni.android.ui.components.LocalMotion
-import dev.codaomni.android.ui.components.iosLiquidGlass
 
 internal val ArtistPortraitHeight = 452.dp
 
@@ -258,12 +253,7 @@ internal fun CinematicDetailHero(
                     .statusBarsPadding()
                     .padding(end = 18.dp, top = 12.dp)
                     .height(38.dp)
-                    .iosLiquidGlass(
-                        cornerRadius = 99.dp,
-                        tintAlpha = if (topLight) 0.64f else 0.50f,
-                        elevation = 10.dp,
-                        isLight = topLight,
-                    )
+                    .compactGlass(topLight)
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -275,7 +265,7 @@ internal fun CinematicDetailHero(
                             .size(32.dp)
                             .clip(CircleShape)
                             .semantics { contentDescription = "切换艺术字体" }
-                            .clickable(onClick = onToggleArtisticTitle),
+                            .iosTactileClickable(onClick = onToggleArtisticTitle),
                         contentAlignment = Alignment.Center,
                     ) {
                         CodaSfIcon(
@@ -294,7 +284,7 @@ internal fun CinematicDetailHero(
                         .size(32.dp)
                         .clip(CircleShape)
                         .semantics { contentDescription = infoDescription }
-                        .clickable(onClick = onToggleInfo),
+                        .iosTactileClickable(onClick = onToggleInfo),
                     contentAlignment = Alignment.Center,
                 ) {
                     CodaSfIcon(
@@ -390,47 +380,13 @@ private fun HeroActionOrbsRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        if (infoExpanded) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .shadow(10.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.36f))
-                    .clip(CircleShape)
-                    .background(tone.primaryButtonBg)
-                    .clickable(onClick = onToggleInfo),
-                contentAlignment = Alignment.Center,
-            ) {
-                CodaSfIcon(glyph = CodaSfGlyph.Info, tint = tone.primaryButtonFg, size = 16.dp, contentDescription = infoDescription)
-            }
-        } else {
-            LiquidGlassOrbButton(size = 38.dp, isLight = canvasLight, onClick = onToggleInfo) {
-                CodaSfIcon(glyph = CodaSfGlyph.Info, tint = sideTint, size = 16.dp, contentDescription = infoDescription)
-            }
+        LiquidGlassOrbButton(38.dp, onToggleInfo, isLight = canvasLight) {
+            CodaSfIcon(glyph = CodaSfGlyph.Info, tint = if (infoExpanded) tone.accentColor else sideTint,
+                size = 16.dp, contentDescription = infoDescription)
         }
-
-        val playInteraction = remember { MutableInteractionSource() }
-        val playPressed by playInteraction.collectIsPressedAsState()
-        val playScale by animateFloatAsState(
-            targetValue = if (playPressed) 0.92f else 1f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            label = "heroPlayScale",
-        )
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .graphicsLayer(scaleX = playScale, scaleY = playScale)
-                .shadow(16.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.42f))
-                .clip(CircleShape)
-                .background(tone.primaryButtonBg.copy(alpha = if (canPlay) 0.98f else 0.56f))
-                .clickable(
-                    interactionSource = playInteraction,
-                    indication = null,
-                    enabled = canPlay,
-                    onClick = onPlayAll,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            CodaSfIcon(glyph = CodaSfGlyph.Play, tint = tone.primaryButtonFg, size = 23.dp, contentDescription = playDescription)
+        LiquidGlassOrbButton(56.dp, onPlayAll, isLight = canvasLight, enabled = canPlay) {
+            CodaSfIcon(glyph = CodaSfGlyph.Play, tint = sideTint.copy(alpha = if (canPlay) 1f else 0.46f),
+                size = 23.dp, contentDescription = playDescription)
         }
 
         LiquidGlassOrbButton(size = 38.dp, isLight = canvasLight, onClick = { if (rightOrbEnabled) onRightOrbClick() }) {

@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.screens
 
+import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.animation.AnimatedVisibility
 import androidx.core.text.HtmlCompat
 import androidx.compose.animation.expandVertically
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -286,8 +286,7 @@ internal fun ArtistLatestReleaseCard(
             Box(
                 modifier = Modifier
                     .size(32.dp)
-                    .clip(CircleShape)
-                    .background(cardSpec.activePillBg),
+                    .compactGlass(cardSpec.isLight),
                 contentAlignment = Alignment.Center,
             ) {
                 CodaSfIcon(glyph = CodaSfGlyph.Plus, tint = cardSpec.foregroundInk, size = 14.dp)

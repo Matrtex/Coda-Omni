@@ -2,9 +2,14 @@
 
 package dev.codaomni.android.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import dev.codaomni.android.ui.components.LiquidGlassOrbButton
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.platformAccent
+import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -14,13 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,7 +108,7 @@ internal fun AlbumSearchBar(
                 },
             )
             if (keyword.isNotEmpty() || hasResults) {
-                IconButton(onClick = onClearSearch) {
+                LiquidGlassOrbButton(32.dp, onClearSearch, isLight = spec.isLight, touchSize = 48.dp) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.Close,
                         tint = spec.mutedInk,
@@ -115,7 +117,7 @@ internal fun AlbumSearchBar(
                     )
                 }
             } else if (showRefresh) {
-                IconButton(onClick = onRefresh) {
+                LiquidGlassOrbButton(32.dp, onRefresh, isLight = spec.isLight, touchSize = 48.dp) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.Refresh,
                         contentDescription = "唱片墙换一批",
@@ -129,13 +131,12 @@ internal fun AlbumSearchBar(
             Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .clip(inputShape)
-                    .background(spec.primaryCtaBg)
-                    .clickable(onClick = onSearch)
+                    .iosTactileClickable(onClick = onSearch)
+                    .compactGlass(spec.isLight)
                     .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text = "搜索", color = spec.primaryCtaFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(text = "搜索", color = spec.platformAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

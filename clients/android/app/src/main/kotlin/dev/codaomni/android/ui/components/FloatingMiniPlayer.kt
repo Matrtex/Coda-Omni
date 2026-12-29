@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -386,7 +385,7 @@ fun FloatingMiniPlayer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!emptyCompact || mergedCompact) {
-                    IconButton(onClick = onTogglePlay, enabled = expanded, modifier = Modifier.size(buttonSize)) {
+                    LiquidGlassOrbButton(buttonSize - 8.dp, onTogglePlay, enabled = expanded, isLight = isLight, touchSize = buttonSize) {
                         if (isLoading && song != null) {
                             CircularProgressIndicator(
                                 color = spec.foregroundInk,
@@ -402,10 +401,10 @@ fun FloatingMiniPlayer(
                             )
                         }
                     }
-                    IconButton(
+                    LiquidGlassOrbButton(
+                        size = buttonSize - 8.dp, touchSize = buttonSize, isLight = isLight,
                         onClick = onNext,
                         enabled = expanded,
-                        modifier = Modifier.size(buttonSize),
                     ) {
                         CodaSfIcon(
                             glyph = CodaSfGlyph.Forward,
@@ -416,10 +415,11 @@ fun FloatingMiniPlayer(
                     }
                 }
                 if (!mergedCompact && extraButtonsAlpha > 0.05f) {
-                    IconButton(
+                    LiquidGlassOrbButton(
+                        size = buttonSize - 8.dp, touchSize = buttonSize, isLight = isLight,
                         onClick = onOpenQueue,
                         enabled = expanded,
-                        modifier = Modifier.size(buttonSize).graphicsLayer { alpha = extraButtonsAlpha },
+                        modifier = Modifier.graphicsLayer { alpha = extraButtonsAlpha },
                     ) {
                         CodaSfIcon(
                             glyph = CodaSfGlyph.Queue,
@@ -428,10 +428,11 @@ fun FloatingMiniPlayer(
                             size = 16.dp,
                         )
                     }
-                    IconButton(
+                    LiquidGlassOrbButton(
+                        size = buttonSize - 8.dp, touchSize = buttonSize, isLight = isLight,
                         onClick = onToggleExpanded,
                         enabled = expanded,
-                        modifier = Modifier.size(buttonSize).graphicsLayer { alpha = extraButtonsAlpha },
+                        modifier = Modifier.graphicsLayer { alpha = extraButtonsAlpha },
                     ) {
                         CodaSfIcon(
                             glyph = CodaSfGlyph.ChevronRight,
