@@ -48,12 +48,19 @@ export const EXTRA_QUALITY_DISPLAY_NAME: Record<string, string> = {
   preview: '试听',
 };
 
+/** 返回可识别标准或扩展音质键的规范中文名，未知键返回 null */
+export function getKnownQualityDisplayName(quality?: string): string | null {
+  const key = quality?.trim() ?? '';
+  if (!key) return null;
+  const lower = key.toLowerCase();
+  return QUALITY_DISPLAY_NAME[lower as Quality] ?? EXTRA_QUALITY_DISPLAY_NAME[lower] ?? null;
+}
+
 /** 将标准或扩展音质键解析为用户可读展示名 */
 export function getQualityDisplayName(quality: string): string {
   const key = quality.trim();
   if (!key) return quality;
-  const lower = key.toLowerCase();
-  return QUALITY_DISPLAY_NAME[lower as Quality] ?? EXTRA_QUALITY_DISPLAY_NAME[lower] ?? key;
+  return getKnownQualityDisplayName(key) ?? key;
 }
 
 export interface ArtistCredit {
@@ -142,6 +149,13 @@ export interface PageResult<T> {
 export interface AudioSource {
   url: string;
   quality?: Quality | string;
+  /** 实际下发的音频档位（如请求 alac 但实际降档返回 aac-256） */
+  actualQuality?: Quality | string;
+  /** 是否为试听片段 */
+  isTrial?: boolean;
+  trial?: boolean;
+  isPreview?: boolean;
+  trialDurationMs?: number;
   title?: string;
   format?: string;
   /** 码率（单位可为 bps 或 kbps） */
@@ -419,14 +433,25 @@ export function formatKbps(rawBitrate?: number): string | null {
   return `${text} kbps`;
 }
 
-/** 生成统一音质展示标签（名称 · 码率） */
+/** 生成统一音质展示标签（优先试听标志，其次可识别 actualQuality，再回退回执档与目录名称） */
 export function formatQualityLabel(
   quality: Quality | string,
-  options?: { bitrate?: number; sizeBytes?: number; durationMs?: number; brandName?: string }
+  options?: {
+    actualQuality?: Quality | string;
+    isTrial?: boolean;
+    bitrate?: number;
+    sizeBytes?: number;
+    durationMs?: number;
+    brandName?: string;
+  }
 ): string {
-  const baseName = getQualityDisplayName(quality);
+  if (options?.isTrial) {
+    return '试听';
+  }
+  const knownActual = getKnownQualityDisplayName(options?.actualQuality);
+  const baseName = knownActual ?? getQualityDisplayName(quality);
   const displayName =
-    options?.brandName && options.brandName !== baseName
+    !knownActual && options?.brandName && options.brandName !== baseName
       ? `${baseName}（${options.brandName}）`
       : baseName;
 

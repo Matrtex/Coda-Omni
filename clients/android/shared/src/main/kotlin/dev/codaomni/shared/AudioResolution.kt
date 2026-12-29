@@ -77,6 +77,7 @@ internal fun parseAudioResponse(
         sequenceOf(it.optLong("trialDurationMs"), it.optLong("previewDurationMs"), it.optLong("trialSeconds") * 1000)
     }.firstOrNull { it >= 1000 } ?: audio.optLong("durationMs").takeIf { trial && it in 1000..90_000 }
     val quality = audio.resolvedQualityId(requested)
+    val actualQuality = audio.optCleanString("actualQuality").ifBlank { audio.optCleanString("actual_quality") }
     val bitrate = audio.optDouble("bitrate", audio.optDouble("bitrateKbps", 0.0))
     val tiers = if (root.has("availableQualities") || root.has("qualities") || root.has("profile")) {
         parseTrackQualitiesJson(root, sourceId, sourceName)
@@ -85,6 +86,10 @@ internal fun parseAudioResponse(
     val label = when {
         trial && ms != null -> "试听 · ${ms / 1000}s"
         trial -> "试听"
+        actualQuality.isNotBlank() && MusicFormatters.knownQualityName(actualQuality) != null ->
+            MusicFormatters.formatQualityLabel(actualQuality, bitrate)
+        actualQuality.isNotBlank() ->
+            tiers?.currentLabel(quality, formatted, actualQuality) ?: formatted
         else -> tiers?.currentLabel(quality, formatted) ?: formatted
     }
     return ResolvedAudioModel(url, label, headers, trial, quality, sourceName = sourceName,
@@ -92,5 +97,6 @@ internal fun parseAudioResponse(
         cacheAllowed = audio.permitsAudioCache() && !trial &&
             listOf("cacheAllowed", "allowCache", "cacheable").none { root.opt(it) == false },
         cacheAccountScope = audio.optCleanString("cacheAccountScope").ifBlank { root.optCleanString("cacheAccountScope") },
+        actualQualityId = actualQuality,
     )
 }

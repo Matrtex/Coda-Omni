@@ -39,6 +39,7 @@ impl Model {
         let Some((cache_key, quality, path)) = cache.lookup(&song.source, &song.id, preferred) else {
             return false;
         };
+        let actual_quality = cache.lookup_actual_quality(&cache_key);
         let identity = super::key(song);
         if self
             .media
@@ -48,7 +49,7 @@ impl Model {
             return false;
         }
         self.shell.resolve = None;
-        self.online.bind_cached_song(song, quality);
+        self.online.bind_cached_song(song, quality, actual_quality);
         self.shell.current = Some((i, song.clone()));
         self.shell.pending_cache = None;
         self.online.ensure_lyrics(song);
@@ -89,12 +90,13 @@ impl Model {
             dirty = true;
         }
         if self.shell.pending_cache.is_some() && self.media.is_playback_started() {
-            if let Some((idx, source, id, quality, is_preview, url)) =
+            if let Some((idx, source, id, quality, actual_quality, is_preview, url)) =
                 self.shell.pending_cache.take()
             {
                 if idx == self.index() {
                     if let Some(cache) = &self.shell.audio_cache {
                         cache.record_quality(&source, &id, &quality);
+                        cache.record_actual_quality(&source, &id, &quality, &actual_quality);
                         cache.schedule_download(&source, &id, &quality, is_preview, &url);
                     }
                 }

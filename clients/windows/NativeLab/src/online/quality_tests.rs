@@ -142,7 +142,7 @@ fn preview_status_survives_catalog_refresh_until_an_actual_replacement() {
     assert!(o.quality_options[0].requires_vip && o.qualities.is_empty());
     assert_eq!(o.current_quality_id, "higher");
     assert!(o.current_preview);
-    o.bind_cached_song(&song, "basic".into());
+    o.bind_cached_song(&song, "basic".into(), String::new());
     assert!(!o.current_preview && o.quality_options.is_empty());
     assert_eq!(o.current_quality_id, "basic");
     assert_eq!(o.playing_source, "unit");

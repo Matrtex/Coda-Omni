@@ -12,6 +12,8 @@ pub(super) struct QualitySwitch {
     player: Output,
     track: usize,
     quality: String,
+    actual_quality: String,
+    is_preview: bool,
     deadline: Instant,
     pub(super) target: Option<u64>,
     reseek_attempts: u8,
@@ -32,6 +34,16 @@ pub(super) fn should_reseek_candidate(
 
 impl Media {
     pub fn switch_quality(&mut self, url: &str, quality: String) {
+        self.switch_quality_with_actual(url, quality, String::new(), false);
+    }
+
+    pub fn switch_quality_with_actual(
+        &mut self,
+        url: &str,
+        quality: String,
+        actual_quality: String,
+        is_preview: bool,
+    ) {
         self.cancel_quality();
         if self.player.is_none()
             || !self.queue.contains(&self.current)
@@ -48,13 +60,27 @@ impl Media {
             player,
             track: self.current,
             quality,
+            actual_quality,
+            is_preview,
             deadline: Instant::now() + TIMEOUT,
             target: None,
             reseek_attempts: 0,
         });
     }
 
+    pub fn switching_quality(&self, track: usize) -> bool {
+        self.quality_switch.as_ref().is_some_and(|q| q.track == track)
+    }
+
+    pub fn has_pending_quality_switch(&self) -> bool {
+        self.quality_switch.is_some()
+    }
+
     pub fn take_quality(&mut self) -> Option<String> {
+        self.switched_quality.take().map(|(quality, _, _)| quality)
+    }
+
+    pub fn take_quality_with_actual(&mut self) -> Option<(String, String, bool)> {
         self.switched_quality.take()
     }
 
@@ -137,7 +163,7 @@ impl Media {
             self.duration = sample.duration_ms as f64 / 1000.;
         }
         // 保留同一首歌的收听计时和歌词，不再走选曲、记历史或自动播放流程。
-        self.switched_quality = Some(next.quality);
+        self.switched_quality = Some((next.quality, next.actual_quality, next.is_preview));
         self.status = if self.playing {
             "正在播放"
         } else {

@@ -530,6 +530,7 @@ public sealed class AudioResolveOutcome
     public string Status { get; set; } = "unavailable";
     public string? Url { get; set; }
     public string QualityId { get; set; } = "standard";
+    public string ActualQualityId { get; set; } = string.Empty;
     public string QualityLabel { get; set; } = "暂不可播";
     public bool IsTrial { get; set; }
     public string Reason { get; set; } = "unavailable";
@@ -569,9 +570,17 @@ public static class FormatHelpers
         return hours > 0 ? $"{hours}:{minutes:D2}:{seconds:D2}" : $"{minutes}:{seconds:D2}";
     }
 
+    public static string? TryGetKnownQualityName(string? quality)
+    {
+        var key = quality?.Trim();
+        if (string.IsNullOrEmpty(key)) return null;
+        return QualityNames.TryGetValue(key, out var label) ? label : null;
+    }
+
     public static string FormatQualityLabel(string quality, double? bitrate = null)
     {
-        var name = QualityNames.TryGetValue(quality, out var label) ? label : quality;
+        var key = quality.Trim();
+        var name = QualityNames.TryGetValue(key, out var label) ? label : key;
         if (bitrate is > 0)
         {
             var kbps = bitrate.Value > 10000 ? bitrate.Value / 1000.0 : bitrate.Value;
@@ -582,5 +591,55 @@ public static class FormatHelpers
             return $"{name} · {numText} kbps";
         }
         return name;
+    }
+
+    public static string ResolveDisplayQualityLabel(
+        string? qualityId,
+        string? actualQualityId,
+        bool isTrial,
+        double? bitrate,
+        IReadOnlyList<TrackQualityOptionItem>? qualities,
+        string? sourceName = null)
+    {
+        if (isTrial)
+        {
+            return string.IsNullOrWhiteSpace(sourceName) ? "试听" : $"{sourceName} · 试听";
+        }
+
+        var actual = actualQualityId?.Trim() ?? string.Empty;
+        if (!string.IsNullOrEmpty(actual))
+        {
+            if (TryGetKnownQualityName(actual) is not null)
+            {
+                return FormatQualityLabel(actual, bitrate);
+            }
+            var actualOption = qualities?.FirstOrDefault(x => string.Equals(x.Id, actual, StringComparison.OrdinalIgnoreCase));
+            if (actualOption is not null && !string.IsNullOrWhiteSpace(actualOption.Label))
+            {
+                return bitrate is > 0
+                    ? $"{actualOption.Label} · {FormatQualityLabel(actual, bitrate).Split('·').Last().Trim()}"
+                    : actualOption.Label;
+            }
+        }
+
+        var logical = qualityId?.Trim() ?? string.Empty;
+        var matchedOption = !string.IsNullOrEmpty(logical)
+            ? qualities?.FirstOrDefault(x => string.Equals(x.Id, logical, StringComparison.OrdinalIgnoreCase))
+            : null;
+        if (matchedOption is not null && !string.IsNullOrWhiteSpace(matchedOption.Label))
+        {
+            return bitrate is > 0
+                ? $"{matchedOption.Label} · {FormatQualityLabel(logical, bitrate).Split('·').Last().Trim()}"
+                : matchedOption.Label;
+        }
+        if (!string.IsNullOrEmpty(logical))
+        {
+            return FormatQualityLabel(logical, bitrate);
+        }
+        if (qualities is { Count: 1 } && !string.IsNullOrWhiteSpace(qualities[0].Label))
+        {
+            return qualities[0].Label;
+        }
+        return "音质未知";
     }
 }

@@ -57,7 +57,7 @@ impl Model {
         };
         if let Some(requested) = quality {
             self.online.status.clear();
-            self.media.switch_quality(&p.url, requested);
+            self.media.switch_quality_with_actual(&p.url, requested, p.actual_quality, p.is_preview);
             return;
         }
         let identity = key(&p.song);
@@ -87,6 +87,7 @@ impl Model {
             song.source.clone(),
             song.id.clone(),
             p.quality,
+            p.actual_quality,
             p.is_preview,
             p.url,
         ));

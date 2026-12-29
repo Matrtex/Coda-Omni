@@ -61,6 +61,7 @@ pub(crate) struct CacheEntry {
 pub(crate) struct CacheIndex {
     pub(crate) entries: HashMap<String, CacheEntry>,
     pub(crate) last_quality: HashMap<(String, String), String>,
+    pub(crate) actual_quality: HashMap<String, String>,
     pub(crate) total_bytes: u64,
     pub(crate) enabled: bool,
     pub(crate) max_bytes: u64,
@@ -71,6 +72,7 @@ impl CacheIndex {
         Self {
             entries: HashMap::new(),
             last_quality: HashMap::new(),
+            actual_quality: HashMap::new(),
             total_bytes: 0,
             enabled,
             max_bytes: u64::from(normalize_cap_mb(max_mb)) * 1024 * 1024,
@@ -106,6 +108,7 @@ impl CacheIndex {
     }
 
     pub(crate) fn evict(&mut self, key: &str) -> Option<String> {
+        self.actual_quality.remove(key);
         let old = self.entries.remove(key)?;
         self.total_bytes = self.total_bytes.saturating_sub(old.size);
         Some(old.filename)
@@ -145,6 +148,7 @@ enum CacheCmd {
         cancel: Arc<AtomicBool>,
     },
     Touch(PathBuf),
+    SaveActualMeta(HashMap<String, String>),
     Delete(PathBuf),
     EnforceCap,
     Clear,
@@ -213,6 +217,7 @@ impl AudioCache {
         if let Ok(mut idx) = self.index.lock() {
             idx.clear();
             idx.last_quality.clear();
+            idx.actual_quality.clear();
         }
         self.total_bytes.store(0, Ordering::Relaxed);
         self.entry_count.store(0, Ordering::Relaxed);
@@ -235,6 +240,36 @@ impl AudioCache {
             idx.last_quality
                 .insert((source.to_owned(), track_id.to_owned()), quality.to_owned());
         }
+    }
+
+    pub fn record_actual_quality(
+        &self,
+        source: &str,
+        track_id: &str,
+        quality: &str,
+        actual_quality: &str,
+    ) {
+        if source.is_empty() || track_id.is_empty() || quality.is_empty() {
+            return;
+        }
+        let key = cache_key(source, track_id, quality);
+        if let Ok(mut idx) = self.index.lock() {
+            let trimmed = actual_quality.trim();
+            if trimmed.is_empty() {
+                idx.actual_quality.remove(&key);
+            } else {
+                idx.actual_quality.insert(key, trimmed.to_owned());
+            }
+            let _ = self.tx.try_send(CacheCmd::SaveActualMeta(idx.actual_quality.clone()));
+        }
+    }
+
+    pub fn lookup_actual_quality(&self, key: &str) -> String {
+        self.index
+            .lock()
+            .ok()
+            .and_then(|idx| idx.actual_quality.get(key).cloned())
+            .unwrap_or_default()
     }
 
     /// 纯内存查表（零 UI 线程磁盘 I/O）：命中后返回 `(cache_key, quality, local_path)` 并异步刷新 LRU 时间戳。
@@ -367,6 +402,11 @@ fn scan_existing(
             .map_or(0, |d| d.as_millis() as u64);
         found.push((stem.to_owned(), name.to_owned(), meta.len(), accessed_ms));
     }
+    let meta_path = dir.join("actual_quality.json");
+    let persisted_actual: HashMap<String, String> = fs::read_to_string(&meta_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
     let evicted = if let Ok(mut idx) = index.lock() {
         for (key, filename, size, accessed_ms) in found {
             idx.total_bytes = idx.total_bytes.saturating_add(size);
@@ -378,6 +418,11 @@ fn scan_existing(
                     accessed_ms,
                 },
             );
+        }
+        for (key, actual) in persisted_actual {
+            if idx.entries.contains_key(&key) && !actual.trim().is_empty() {
+                idx.actual_quality.insert(key, actual.trim().to_owned());
+            }
         }
         let removed = idx.evict_to_cap();
         sync_atomics(&idx, total_bytes, entry_count);
@@ -401,6 +446,17 @@ fn handle_cmd(
         CacheCmd::Touch(path) => {
             if let Ok(file) = fs::OpenOptions::new().write(true).open(&path) {
                 let _ = file.set_modified(SystemTime::now());
+            }
+        }
+        CacheCmd::SaveActualMeta(meta) => {
+            let path = dir.join("actual_quality.json");
+            if meta.is_empty() {
+                let _ = fs::remove_file(&path);
+            } else if let Ok(json) = serde_json::to_vec(&meta) {
+                let tmp = dir.join("actual_quality.json.part");
+                if fs::write(&tmp, &json).is_ok() {
+                    let _ = fs::rename(&tmp, &path);
+                }
             }
         }
         CacheCmd::Delete(path) => {

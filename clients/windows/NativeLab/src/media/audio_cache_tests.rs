@@ -11,6 +11,7 @@ fn lru_eviction_removes_oldest_accessed_entries_first() {
     let mut idx = CacheIndex {
         entries: HashMap::new(),
         last_quality: HashMap::new(),
+        actual_quality: HashMap::new(),
         total_bytes: 0,
         enabled: true,
         max_bytes: 200,
@@ -100,4 +101,32 @@ fn prefs_audio_cache_fields_are_backward_compatible() {
         serde_json::from_str(r#"{"audio_cache_enabled":false,"audio_cache_max_mb":1024}"#).unwrap();
     assert!(!custom.audio_cache_enabled);
     assert_eq!(custom.audio_cache_max_mb, 1024);
+}
+
+#[test]
+fn actual_quality_metadata_persists_across_cache_restart() {
+    let dir = std::env::temp_dir().join(format!("coda-acache-meta-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let key = cache_key("itunes", "song-42", "alac");
+    fs::write(dir.join(format!("{key}.m4a")), vec![0x11u8; 512]).unwrap();
+
+    let cache = AudioCache::start(dir.clone(), true, 256);
+    cache.record_actual_quality("itunes", "song-42", "alac", "aac-256");
+    assert_eq!(cache.lookup_actual_quality(&key), "aac-256");
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline && !dir.join("actual_quality.json").exists() {
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(dir.join("actual_quality.json").exists());
+    drop(cache);
+
+    // 模拟重开应用：scan_existing 应在后台线程恢复磁盘上的 actual_quality 映射。
+    let reopened = AudioCache::start(dir.clone(), true, 256);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline && reopened.lookup_actual_quality(&key).is_empty() {
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(reopened.lookup_actual_quality(&key), "aac-256");
+    let _ = fs::remove_dir_all(&dir);
 }

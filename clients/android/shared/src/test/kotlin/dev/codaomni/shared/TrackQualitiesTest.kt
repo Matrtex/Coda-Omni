@@ -198,4 +198,45 @@ class TrackQualitiesTest {
             resolveAudioTimeoutMs(overseas = false, profile = JSONObject("""{"playback":{"resolveTimeoutMs":999999}}""")),
         )
     }
+
+    @Test
+    fun parseAudioResponsePrioritizesTrialAndActualQualityOverLogicalCatalog() {
+        val catalog = parseTrackQualitiesJson(
+            JSONObject(
+                """
+                {
+                  "supportsQualitySwitch": true,
+                  "qualities": [
+                    {"id": "alac", "label": "无损", "available": true, "selectable": true},
+                    {"id": "aac-256", "label": "高质量", "available": true, "selectable": true},
+                    {"id": "higher", "label": "较高", "available": true, "selectable": true}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+            "itunes",
+        )
+        val downgraded = parseAudioResponse(
+            JSONObject("""{"status":"playable","audio":{"url":"mock:hq","quality":"alac","actualQuality":"aac-256","bitrate":256000}}"""),
+            "itunes", "Apple Music", "alac", true, catalog = catalog,
+        )
+        assertEquals("alac", downgraded.qualityId)
+        assertEquals("aac-256", downgraded.actualQualityId)
+        assertEquals("高质量 · 256 kbps", downgraded.qualityLabel)
+        assertEquals("高质量 · 256 kbps", catalog.currentLabel(downgraded.qualityId, downgraded.qualityLabel, downgraded.actualQualityId))
+
+        val trialHigher = parseAudioResponse(
+            JSONObject("""{"status":"trial_only","audio":{"url":"mock:trial","quality":"higher","actualQuality":"alac","isTrial":true}}"""),
+            "itunes", "Apple Music", "alac", true, catalog = catalog,
+        )
+        assertTrue(trialHigher.isTrial)
+        assertEquals("试听", trialHigher.qualityLabel)
+
+        val fullHigher = parseAudioResponse(
+            JSONObject("""{"status":"playable","audio":{"url":"mock:higher","quality":"higher","isTrial":false}}"""),
+            "itunes", "Apple Music", "higher", true, catalog = catalog,
+        )
+        assertFalse(fullHigher.isTrial)
+        assertEquals("较高", fullHigher.qualityLabel)
+    }
 }

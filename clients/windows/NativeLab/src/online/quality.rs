@@ -460,12 +460,13 @@ impl Online {
         };
     }
 
-    pub(crate) fn bind_cached_song(&mut self, song: &Song, quality: String) {
+    pub(crate) fn bind_cached_song(&mut self, song: &Song, quality: String, actual_quality: String) {
         self.cancel_playback();
         self.playing_source.clone_from(&song.source);
         self.quality_state.song_key = song_key(song);
         self.current_quality_id = quality;
-        self.current_actual_quality_id.clear();
+        self.current_actual_quality_id = actual_quality;
+        self.current_preview = false;
         self.resolved = true;
         self.status.clear();
     }

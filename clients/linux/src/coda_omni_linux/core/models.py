@@ -122,6 +122,13 @@ def format_duration(ms: int) -> str:
     return f'{hours}:{minutes:02d}:{seconds:02d}' if hours > 0 else f'{minutes}:{seconds:02d}'
 
 
+def known_quality_name(quality: str) -> str | None:
+    key = quality.strip().lower()
+    if not key:
+        return None
+    return QUALITY_NAMES.get(key)
+
+
 def format_quality_label(quality: str, bitrate: float | None = None, label: str = '') -> str:
     name = label or QUALITY_NAMES.get(quality.strip().lower(), quality)
     if bitrate and bitrate > 0:

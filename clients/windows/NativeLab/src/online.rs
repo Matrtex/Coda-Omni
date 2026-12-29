@@ -190,7 +190,7 @@ pub struct Song {
     pub popularity: Option<u8>,
     artist_id: String,
     album_id: String,
-    data: Value,
+    pub(crate) data: Value,
 }
 #[derive(Clone, Default)]
 pub struct Shelf {

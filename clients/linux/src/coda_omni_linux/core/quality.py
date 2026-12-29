@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .models import format_quality_label
+from .models import format_quality_label, known_quality_name
 
 
 @dataclass(frozen=True)
@@ -13,6 +13,8 @@ class ResolvedAudio:
     url: str
     quality: str
     bitrate: float | None = None
+    actual_quality: str = ''
+    is_trial: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,14 @@ class TrackQualities:
         return self.find(audio.quality) or next((q for q in self.options if q.actual_quality == audio.quality), None)
 
     def label(self, audio: ResolvedAudio | None) -> str:
+        if audio and audio.is_trial:
+            return '试听'
+        if audio and audio.actual_quality:
+            if known_quality_name(audio.actual_quality) is not None:
+                return format_quality_label(audio.actual_quality, audio.bitrate)
+            actual_opt = self.find(audio.actual_quality)
+            if actual_opt is not None:
+                return format_quality_label(audio.actual_quality, audio.bitrate, actual_opt.label)
         option = self.current(audio)
         if audio and audio.quality:
             return format_quality_label(audio.quality, audio.bitrate, option.label if option else '')

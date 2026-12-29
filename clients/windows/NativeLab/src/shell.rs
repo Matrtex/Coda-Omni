@@ -258,7 +258,7 @@ pub struct Shell {
     pub ui_rev: u64,
     pub prefs_rev: u64,
     pub audio_cache: Option<crate::media::AudioCache>,
-    pub pending_cache: Option<(usize, String, String, String, bool, String)>,
+    pub pending_cache: Option<(usize, String, String, String, String, bool, String)>,
 }
 impl Shell {
     pub fn bump_ui_rev(&mut self) { self.ui_rev = self.ui_rev.wrapping_add(1); }

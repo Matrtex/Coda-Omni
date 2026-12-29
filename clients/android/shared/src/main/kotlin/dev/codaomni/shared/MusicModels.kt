@@ -54,6 +54,7 @@ data class ResolvedAudioModel(
     val catalog: TrackQualitiesModel? = null,
     val cacheAllowed: Boolean = false,
     val cacheAccountScope: String = "",
+    val actualQualityId: String = "",
 ) {
     /** 手动切换只接受所选档位的完整流，旧插件可省略实际档位。 */
     fun qualitySwitchIssue(target: QualityTierOption): String? = when {
@@ -265,8 +266,18 @@ data class TrackQualitiesModel(
     val menuQualities: List<QualityTierOption>
         get() = if (supportsQualitySwitch && qualities.size > 1 && qualities.any { it.available && it.selectable }) qualities else emptyList()
 
-    fun currentLabel(id: String, fallback: String): String {
+    fun currentLabel(id: String, fallback: String, actualId: String = ""): String {
         if (fallback.startsWith("试听")) return fallback
+        val actual = actualId.trim()
+        if (actual.isNotEmpty()) {
+            if (MusicFormatters.knownQualityName(actual) != null) return fallback
+            val actualTier = qualities.firstOrNull { it.id == actual }
+                ?: qualities.firstOrNull { it.id.equals(actual, true) }
+            if (actualTier != null) {
+                val suffix = if (fallback.endsWith(" kbps")) fallback.substringAfterLast(" · ", "") else ""
+                return if (suffix.isBlank()) actualTier.label else "${actualTier.label} · $suffix"
+            }
+        }
         val tier = qualities.firstOrNull { it.id == id }
             ?: qualities.firstOrNull { it.id.equals(id, true) } ?: return fallback
         val suffix = if (fallback.endsWith(" kbps")) fallback.substringAfterLast(" · ", "") else ""
@@ -343,6 +354,9 @@ object MusicFormatters {
         names("全景声", "sky", "atmos", "dolby", "spatial", "immersive")
         names("母带", "jymaster", "master")
     }
+
+    fun knownQualityName(id: String): String? =
+        qualityNames[id.trim().lowercase(Locale.US)]
 
     /** 仅转换显示名，插件请求和偏好仍使用原始标识。 */
     fun qualityName(id: String, vararg labels: String?): String {

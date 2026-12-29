@@ -196,3 +196,41 @@ class QualityPickerTest(unittest.TestCase):
         self.app.bridge.fetch_track_qualities.return_value = catalog
         self._load()
         self.gtk.Button.return_value.set_tooltip_text.assert_called_with('暂不可用')
+
+    def test_resolved_audio_preserves_actual_quality_and_trial_priority(self) -> None:
+        catalog = parse_track_qualities({
+            'sourceId': 'src',
+            'supportsQualitySwitch': True,
+            'qualities': [
+                {'id': 'alac', 'label': '无损'},
+                {'id': 'aac-256', 'label': '高质量'},
+                {'id': 'higher', 'label': '较高'},
+            ],
+        }, 'src')
+        # 实际降档：逻辑档 alac，实际档 aac-256 -> 显示「高质量」而非「无损」
+        downgraded = ResolvedAudio('http://a', 'alac', 256_000, actual_quality='aac-256', is_trial=False)
+        self.assertEqual(catalog.label(downgraded), '高质量 · 256 kbps')
+        # 试听冲突：即使质量标为 alac 或 higher，带 is_trial 必须显示「试听」
+        trial_alac = ResolvedAudio('http://b', 'alac', actual_quality='alac', is_trial=True)
+        self.assertEqual(catalog.label(trial_alac), '试听')
+        trial_higher = ResolvedAudio('http://c', 'higher', is_trial=True)
+        self.assertEqual(catalog.label(trial_higher), '试听')
+        # higher 单独不带试听标志时显示「较高」
+        full_higher = ResolvedAudio('http://d', 'higher', is_trial=False)
+        self.assertEqual(catalog.label(full_higher), '较高')
+
+        # bridge_client.resolve_audio 完整保留 actualQuality 与 isTrial
+        from coda_omni_linux.core.bridge_client import BridgeClient
+        client = BridgeClient('http://127.0.0.1:1')
+        client._request_json = lambda *_args, **_kwargs: {
+            'status': 'trial_only',
+            'sourceId': 'src',
+            'audio': {'url': 'http://t', 'quality': 'alac', 'actualQuality': 'aac-256', 'bitrate': 256000},
+        }
+        resolved = client.resolve_audio(self.song, 'alac', allow_downgrade=True)
+        self.assertIsNotNone(resolved)
+        assert resolved is not None
+        self.assertEqual(resolved.quality, 'alac')
+        self.assertEqual(resolved.actual_quality, 'aac-256')
+        self.assertTrue(resolved.is_trial)
+        self.assertEqual(catalog.label(resolved), '试听')

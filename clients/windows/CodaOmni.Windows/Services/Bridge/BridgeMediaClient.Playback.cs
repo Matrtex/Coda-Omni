@@ -186,12 +186,16 @@ public sealed partial class BridgeMediaClient
             }
             var q = audio.TryGetProperty("quality", out var qEl) && qEl.ValueKind == JsonValueKind.String
                 ? qEl.GetString()?.Trim() ?? string.Empty : string.Empty;
+            var actualQ = audio.TryGetProperty("actualQuality", out var aqEl) && aqEl.ValueKind == JsonValueKind.String
+                ? aqEl.GetString()?.Trim() ?? string.Empty
+                : (audio.TryGetProperty("actual_quality", out var aq2El) && aq2El.ValueKind == JsonValueKind.String
+                    ? aq2El.GetString()?.Trim() ?? string.Empty : string.Empty);
             double? br = audio.TryGetProperty("bitrate", out var bEl) && bEl.ValueKind == JsonValueKind.Number ? bEl.GetDouble() : null;
-            var isTrial = status == "trial_only" || (audio.TryGetProperty("isTrial", out var tEl) && tEl.ValueKind == JsonValueKind.True);
-            var matchedOption = qualities.FirstOrDefault(x => string.Equals(x.Id, q, StringComparison.Ordinal));
-            var baseLabel = matchedOption is not null
-                ? (br is > 0 ? $"{matchedOption.Label} · {FormatHelpers.FormatQualityLabel(q, br).Split('·').Last().Trim()}" : matchedOption.Label)
-                : FormatHelpers.FormatQualityLabel(q.Length > 0 ? q : "音质未知", br);
+            var isTrial = status == "trial_only"
+                || (audio.TryGetProperty("isTrial", out var tEl) && tEl.ValueKind == JsonValueKind.True)
+                || (audio.TryGetProperty("trial", out var t2El) && t2El.ValueKind == JsonValueKind.True)
+                || (audio.TryGetProperty("isPreview", out var t3El) && t3El.ValueKind == JsonValueKind.True);
+            var baseLabel = FormatHelpers.ResolveDisplayQualityLabel(q, actualQ, isTrial: false, br, qualities);
             // 手动切换要求平台确认目标档位，不让试听片段或自动降档的结果替换原流。
             if (!allowQualityDowngrade && (isTrial || !string.Equals(q, quality, StringComparison.Ordinal)))
             {
@@ -204,12 +208,13 @@ public sealed partial class BridgeMediaClient
                     AvailableQualities = qualities,
                 };
             }
-            var label = isTrial ? $"{sourceName} · 试听片段" : baseLabel;
+            var label = FormatHelpers.ResolveDisplayQualityLabel(q, actualQ, isTrial, br, qualities, sourceName);
             return new AudioResolveOutcome
             {
                 Status = isTrial ? "trial_only" : "playable",
                 Url = url,
                 QualityId = q,
+                ActualQualityId = actualQ,
                 QualityLabel = label,
                 IsTrial = isTrial,
                 Reason = isTrial ? "trial_only" : string.Empty,

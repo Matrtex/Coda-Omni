@@ -169,7 +169,13 @@ class BridgeClient:
             audio = res.get('audio') or {}
             if res.get('sourceId', song.source_id) != song.source_id or res.get('status') == 'unavailable':
                 return None
-            if not allow_downgrade and (res.get('status') == 'trial_only' or audio.get('isTrial')):
+            is_trial = bool(
+                res.get('status') == 'trial_only'
+                or audio.get('isTrial')
+                or audio.get('trial')
+                or audio.get('isPreview')
+            )
+            if not allow_downgrade and is_trial:
                 return None
             proxied = audio.get('proxiedUrl')
             if isinstance(proxied, str) and proxied:
@@ -179,8 +185,15 @@ class BridgeClient:
             if not url:
                 return None
             bitrate = audio.get('bitrate')
-            actual = str(audio.get('quality') or '').strip()
-            return ResolvedAudio(str(url), actual, bitrate if isinstance(bitrate, (float, int)) else None)
+            logical = str(audio.get('quality') or '').strip()
+            actual = str(audio.get('actualQuality') or audio.get('actual_quality') or '').strip()
+            return ResolvedAudio(
+                str(url),
+                logical,
+                bitrate if isinstance(bitrate, (float, int)) else None,
+                actual_quality=actual,
+                is_trial=is_trial,
+            )
         except Exception:
             return None
 

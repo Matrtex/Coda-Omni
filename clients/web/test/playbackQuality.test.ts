@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   findQualityOption,
+  formatResolvedAudioQualityLabel,
   qualityOptionsForTrack,
   resolveQualityDisplayLabel,
 } from '../src/state/playbackQuality.js';
@@ -37,4 +38,38 @@ test('关闭切换时仅允许查看，不修改插件返回的原始对象', ()
   assert.ok(options.every((option) => option.selectable === false));
   assert.equal(options[1]?.reason, '未授权');
   assert.equal('selectable' in song.qualities[0]!, false);
+});
+
+test('统一音质文案优先试听标志，其次可识别 actualQuality，再回退回执档与目录', () => {
+  const catalog = [
+    { id: 'alac', label: '无损', available: true },
+    { id: 'aac-256', label: '高质量', available: true },
+    { id: 'higher', label: '较高', available: true },
+  ];
+  assert.equal(
+    formatResolvedAudioQualityLabel(
+      { url: 'http://x', quality: 'alac', actualQuality: 'aac-256', bitrate: 256_000 },
+      catalog
+    ),
+    '高质量 · 256 kbps'
+  );
+  assert.equal(
+    formatResolvedAudioQualityLabel(
+      { url: 'http://x', quality: 'alac', actualQuality: 'alac', isTrial: true },
+      catalog
+    ),
+    '试听'
+  );
+  assert.equal(
+    formatResolvedAudioQualityLabel({ url: 'http://x', quality: 'higher', isTrial: true }, catalog),
+    '试听'
+  );
+  assert.equal(
+    formatResolvedAudioQualityLabel({ url: 'http://x', quality: 'higher', isTrial: false }, catalog),
+    '较高'
+  );
+  assert.equal(
+    formatResolvedAudioQualityLabel({ url: 'http://x', quality: 'alac', actualQuality: 'alac' }, catalog),
+    '无损'
+  );
 });

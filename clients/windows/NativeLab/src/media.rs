@@ -93,7 +93,7 @@ pub struct Media {
     mode_from_prefs: bool,
     player: Option<Output>,
     quality_switch: Option<quality::QualitySwitch>,
-    switched_quality: Option<String>,
+    switched_quality: Option<(String, String, bool)>,
     terminal_failure: Option<(usize, String)>,
     playback_ready: bool,
     pub(super) started: bool,
