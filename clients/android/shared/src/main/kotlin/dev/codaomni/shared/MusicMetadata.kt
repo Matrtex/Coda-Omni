@@ -12,6 +12,8 @@ data class DetailMusicInfo(
     val subtitle: String = "",
     val trackTags: List<String> = emptyList(),
     val releaseYears: List<Int> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val trackGenres: Map<String, List<String>> = emptyMap(),
 )
 
 internal fun JSONObject.summaryMusicInfo() = DetailMusicInfo(
@@ -37,6 +39,8 @@ internal fun JSONObject.musicLabels(vararg keys: String): List<String> = buildLi
         }
     }
 }
+
+internal fun JSONObject.genres() = musicLabels("genre", "genres", "style", "styles", "theme", "themes")
 
 internal fun JSONObject.musicTags() = musicLabels("genre", "genres", "tags", "tag", "style", "styles", "mood")
 

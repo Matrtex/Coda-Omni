@@ -49,7 +49,6 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean, frame: Modifier
     val name = m?.name ?: t.name
     val active = playback.currentSong?.songKey
     val playing = playback.isPlaying
-    var fillingArtist by remember(entry) { mutableStateOf(albums != null && rows.next == 0) }
     val loading = rows.next == 0 && !rows.error
     val scope = rememberCoroutineScope()
     val retry: () -> Unit = {
@@ -63,9 +62,8 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean, frame: Modifier
         LaunchedEffect(rows) {
             if (rows.next == 0 && !rows.error) {
                 rows.load(0)
-                if (albums != null) rows.fillArtist()
-                fillingArtist = false
             }
+            if (albums != null) rows.fillArtist()
         }
         LaunchedEffect(albums) { if (albums?.next == 0 && !albums.error) albums.load(0) }
         val fullBleedDetail = !entry.expanded
@@ -100,15 +98,21 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean, frame: Modifier
                                 briefDesc = meta?.description.orEmpty().ifBlank { albums.meta?.description.orEmpty() },
                                 aliases = (m?.aliases.orEmpty() + albums.meta?.aliases.orEmpty()).distinct(),
                                 music = (meta?.music ?: DetailMusicInfo()).copy(
+                                    genres = (m?.music?.genres.orEmpty() + albums.meta?.music?.genres.orEmpty()).distinct(),
                                     tags = (m?.music?.tags.orEmpty() + albums.meta?.music?.tags.orEmpty()).distinct(),
                                     subtitle = meta?.music?.subtitle.orEmpty().ifBlank { albums.meta?.music?.subtitle.orEmpty() },
                                 ),
                                 musicSize = rows.total, albumSize = albums.total, hotSongs = rows.songs, albums = albums.albums),
-                            loading || fillingArtist, active, playing, isLight, nav::back, retry, nav::album,
+                            loading && albums.albums.isEmpty(), active, playing, isLight, nav::back, retry, nav::album,
                             { _, i -> nav.play(rows, i) }, playback::enqueueNext,
-                            { nav.expand(rows) }, { nav.expand(albums) }, meta?.referer,
+                            { nav.expand(rows) }, { nav.expand(albums) }, meta?.referer ?: albums.meta?.referer,
                             { if (rows.error && rows.songs.isNotEmpty()) DetailTail(rows, spec) },
                             { if (albums.error || albums.next == 0) DetailTail(albums, spec) },
+                            checkNotNull(entry.titleEntry), rows.artistReady && (albums.meta != null || albums.error),
+                            !rows.error && !albums.error && !rows.supplementFailed,
+                            m?.songs.orEmpty().take(50).map { it.title } +
+                                albums.meta?.albums.orEmpty().take(30).map { it.name } + meta?.aliases.orEmpty(),
+                            listOfNotNull(m?.description, albums.meta?.description).distinct().joinToString("。"),
                         )
                     }
                     t.kind == DetailKind.ALBUM -> AlbumDetailScreen(

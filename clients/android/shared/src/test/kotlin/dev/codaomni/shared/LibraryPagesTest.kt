@@ -100,6 +100,25 @@ class LibraryPagesTest {
     }
 
     @Test
+    fun firstArtistPagePreservesIndependentGenreProvenance() {
+        val target = DetailTarget("a", "artist", "Demo", DetailKind.ARTIST_SONGS)
+        val artist = JSONObject().put("genre", "glitch").put("mood", "noise").put("tags", "chiptune")
+        val songs = JSONArray()
+        repeat(6) { index ->
+            val song = JSONObject().put("id", maxOf(1, index).toString()).put("title", "song")
+                .put("album", JSONObject().put("genre", "metal"))
+            if (index < 3) song.put("style", "glitch")
+            songs.put(song)
+        }
+        val page = parseDetailPage(JSONObject().put("artist", artist).put("items", songs), target, 0, true)
+        assertEquals(listOf("glitch"), page.music.genres)
+        assertEquals(5, page.music.trackGenres.size)
+        assertEquals(2, page.music.trackGenres.values.count { "glitch" in it })
+        assertTrue(page.music.trackGenres.values.none { "metal" in it })
+        assertNull(page.cover)
+    }
+
+    @Test
     fun independentDetailRoutesAndLegacySlices() {
         val target = DetailTarget("a", "012x", "同名", DetailKind.ARTIST_SONGS)
         val row = JSONObject("""{"id":"t","title":"歌","popularity":0,"album":{"id":"ab","name":"专辑"},

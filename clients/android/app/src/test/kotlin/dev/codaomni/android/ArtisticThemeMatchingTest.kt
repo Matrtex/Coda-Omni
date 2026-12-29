@@ -1,4 +1,4 @@
-// 验证真实页面模型到主题决策的全链路，覆盖跨语种、冲突证据、缺图与分页稳定性。
+// 验证标题两阶段选择、保护票、图像质量、时间边界与配色约束。
 package dev.codaomni.android
 
 import androidx.compose.ui.graphics.Color
@@ -6,266 +6,177 @@ import androidx.compose.ui.graphics.toArgb
 import dev.codaomni.android.ui.screens.*
 import dev.codaomni.android.ui.screens.ArtisticWordmarkId.*
 import dev.codaomni.android.ui.screens.DetailEntityKind.*
-import dev.codaomni.shared.AlbumDetailModel
-import dev.codaomni.shared.AlbumItemModel
-import dev.codaomni.shared.ArtistDetailModel
 import dev.codaomni.shared.DetailMusicInfo
-import dev.codaomni.shared.PlaylistItemModel
-import dev.codaomni.shared.SongModel
+import dev.codaomni.shared.musicReleaseYear
 import org.junit.Assert.*
 import org.junit.Test
 
 class ArtisticThemeMatchingTest {
-    private fun cover(top: Long, bottom: Long) = analyzeCoverPixels(
-        IntArray(576) { Color(if (it < 288) top else bottom).toArgb() }, 24, 24, "cover", false,
-    )
-
-    private val mono = cover(0xFFEEEEEE, 0xFF121212)
-    private val cyan = cover(0xFF1389CC, 0xFF120928)
-    private val jade = cover(0xFFA5C59B, 0xFF214128)
-    private val warm = cover(0xFFC79A66, 0xFF503720)
-    private val ice = cover(0xFFC3E6FF, 0xFF4489AD)
-
-    private fun expect(context: ArtisticThemeContext, vararg ids: ArtisticWordmarkId) {
-        val plan = resolveArtisticWordmark(context)
-        val scores = scoreArtisticThemes(context).sortedByDescending { it.total }
-        val top = scores.take(3).joinToString { "${it.template.id} ${it.total}" }
-        assertTrue("${context.title} 命中 ${plan.template.id}，前三名 $top", plan.template.id in ids)
-        assertTrue(scores.first().total - scores.single { it.template == plan.template }.total <= 8.5f)
-        assertEquals(plan, resolveArtisticWordmark(context.copy()))
+    private val grid = IntArray(576) { if (it < 288) 0xffeeeeee.toInt() else 0xff121212.toInt() }
+    private fun cover(px: IntArray = grid, d: Int = 320) = analyzeCoverPixels(px, 24, 24, false, d)
+    private val input = ArtisticThemeContext("Mira", "demo", ARTIST, cover(), CoverOrigin.ARTIST)
+    private val slot = WordmarkSlot(320, 96, 1f, 1f)
+    private fun reject(context: ArtisticThemeContext, area: WordmarkSlot = slot): Reject {
+        val decision = resolveArtisticWordmark(context, area, Color.Black) { _, _, _, _, _ -> error("不应进入绘制") }
+        return (decision as TitleDecision.Plain).reason
     }
 
     @Test
-    fun profilesCoverEveryRenderableTemplateAndEveryMood() {
-        assertEquals(41, THEME_PROFILES.size)
-        assertEquals(ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet(), THEME_PROFILES.keys)
-        assertEquals(CoverVisualMood.entries.toSet(), ARTISTIC_WORDMARK_CATALOG.flatMap { it.preferredMoods }.toSet())
-        assertTrue(THEME_PROFILES.values.all { it.era.weights.size == ReleaseEra.entries.size })
-        val eligible = listOf("Frost", "Another Day", "雪夜", "山海星河", "夜光 City").flatMap { title ->
-            scoreArtisticThemes(ArtisticThemeContext(title, "id", ARTIST, mono)).map { it.template.id }
-        }.toSet()
-        assertEquals(THEME_PROFILES.keys, eligible)
+    fun exactRosterAndRisk() {
+        val ids = ArtisticWordmarkId.entries
+        assertEquals(listOf(1,2,3,4,5,6,7,10,11,17,18,19,20,21,23,24,32,33,36,37,38,40,41), ids.map { it.number })
+        assertEquals(listOf(5, 10), ids.filter { it.tier == Tier.A }.map { it.number })
+        assertEquals(listOf(1,2,3,17,18,19,20,32,33,36,37,38,41), ids.filter { it.tier == Tier.C }.map { it.number })
+        assertTrue(ids.all { it.displayName.isNotEmpty() && it.anchors.isNotEmpty() })
     }
 
     @Test
-    fun sameIdentityAndCoverRespondToDistinctPageEvidence() {
-        val base = ArtisticThemeContext("无界", "a:102", ALBUM, mono)
-        val cases = listOf(
-            "暗黑恐怖，血腥与吸血鬼的噩梦" to BLOOD_DRIP_HORROR,
-            "科幻数字噪点，颗粒与星尘组成点云" to TECH_STIPPLE_NOISE,
-            "青花瓷器的釉色与汝窑釉裂" to CJK_CALLIGRAPHY_SONG,
-            "水墨、禅意、山水与古琴" to CJK_STAGGERED_POETIC,
-            "森林里的自然之声，草木与溪流" to BOTANICAL_LEAF_VINE,
-            "美漫二次元，漫画与波普" to COMIC_POP_ACTION,
-            "复古街机，8-bit 像素与红白机" to RETRO_8BIT_ARCADE,
-            "冬日冰雪与霜" to FROST_ICE_CRYSTAL,
-            "古典交响乐，巴洛克协奏曲" to BAROQUE_GOLD_LEAF,
-            "炽热摇滚，烈焰与余烬" to INFERNO_EMBER_FLAME,
-            "迷幻熔融与液态水银" to MOLTEN_LIQUID_BLOB,
-            "爵士乐与老电影的 35mm 胶片" to VINTAGE_FILM_35MM,
-        )
-        for ((description, expected) in cases) {
-            expect(base.copy(page = ArtisticPageMetadata(description = description)), expected)
+    fun noRouteOrSeedCanBypassTheFunnel() {
+        assertTrue(input.cover.usable)
+        assertNull(input.cover.accentHue)
+        assertEquals(Reject.USER_OFF, reject(input.copy(enabled = false)))
+        val strong = input.copy(music = DetailMusicInfo(genres = listOf("indie")))
+        repeat(1000) { key ->
+            assertEquals(Reject.WEAK_EVIDENCE, reject(input.copy(entityKey = "demo:$key")))
+            for (kind in listOf(ALBUM, PLAYLIST)) {
+                assertEquals(Reject.PAGE_DISABLED, reject(strong.copy(entityKey = "$key", kind = kind)))
+                assertEquals(Reject.PAGE_DISABLED, reject(input.copy(title = "选择失忆（男声吉他）", kind = kind)))
+            }
+        }
+        assertEquals(Reject.NO_SPACE, reject(strong, slot.copy(height = 20)))
+    }
+
+    @Test
+    fun onlyTrustedAndDetailedCoverQualifies() {
+        for (origin in CoverOrigin.entries - CoverOrigin.ARTIST) {
+            assertEquals(Reject.COVER_ABSENT, reject(input.copy(origin = origin)))
+        }
+        val missing = analyzeCoverMood(null, false)
+        assertEquals(Reject.COVER_ABSENT, reject(input.copy(cover = missing)))
+        assertFalse(cover(IntArray(576)).usable)
+        val low = listOf(cover(d = 96), cover(IntArray(576) { 0xff999999.toInt() }),
+            cover(grid.copyOf().also { it.fill(0, 0, 61) }), cover().copy(quality = .6499f))
+        low.forEach { assertEquals(Reject.COVER_LOW_QUALITY, reject(input.copy(cover = it))) }
+        assertEquals(1f, cover().quality, .0001f)
+    }
+
+    @Test
+    fun noScriptGuessingOrNameTruncation() {
+        for (title in listOf("阳光彩虹小白马(Jersey Club Remix)", "夜光 City", "东京の夜", "김", "𠮷", "🧑‍🎤",
+            "Billy (Live)", "Ada feat. Tom", "Alpha(B", "B((x))", "e".repeat(19), "1234", "αβ")) {
+            assertNotNull(title, analyzeTitleText(title).error)
+        }
+        assertEquals(analyzeTitleText("Café"), analyzeTitleText("Cafe\u0301"))
+        assertNull(analyzeTitleText("Straße").display(NIRVANA_TALL_SERIF))
+        assertEquals("AC/DC", analyzeTitleText("AC/DC").display(ACDC_WARM_BEVEL_3D))
+        assertEquals(2020, musicReleaseYear("20200901"))
+        assertEquals(2001, musicReleaseYear("2001-01-01"))
+    }
+
+    @Test
+    fun brightSkyAndCastleKeepNaturalChineseTitle() {
+        val sky = cover(IntArray(576) { Color(if (it < 350) 0xFF8AC7ED else 0xFFF8E1BB).toArgb() })
+        assertTrue(sky.usable)
+        val tone = baseTone(sky, true)
+        assertTrue(tone.canvasTop.blue > tone.canvasTop.red)
+        assertTrue(computeContrastRatio(tone.canvasTop, tone.contrast.inkPrimary) >= 4.5f)
+        assertEquals(Reject.UNSUPPORTED_SCRIPT, reject(input.copy(title = "周杰伦", cover = sky,
+            music = DetailMusicInfo(genres = listOf("流行", "国风")))))
+    }
+
+    @Test
+    fun strongEvidenceMustReferToSameThemeAndSurviveVeto() {
+        val metal = input.copy(title = "Iron Bay", music = DetailMusicInfo(genres = listOf("heavy metal")),
+            description = "Iron Bay is a heavy metal band")
+        assertNotNull(ArtistEvidence(metal).strength(ACDC_WARM_BEVEL_3D))
+        assertNull(ArtistEvidence(metal).strength(INFERNO_EMBER_FLAME))
+        for (text in listOf("", "heavy metal", "not a heavy metal act", "a hard rock band", "a heavy metal tribute band")) {
+            assertNull(ArtistEvidence(metal.copy(description = text)).strength(ACDC_WARM_BEVEL_3D))
+        }
+        val fire = metal.copy(music = DetailMusicInfo(genres = listOf("hard rock", "火焰主题")), description = "以火焰主题为主")
+        assertNotNull(ArtistEvidence(fire).strength(INFERNO_EMBER_FLAME))
+        for (conflict in listOf("民谣", "抒情", "acoustic", "男声吉他", "国风", "木吉他")) {
+            val shielded = ArtistEvidence(fire.copy(titles = listOf(conflict)))
+            assertTrue(ArtisticWordmarkId.entries.filter { it.tier == Tier.C }.all { shielded.strength(it) == null })
+        }
+        assertNull(ArtistEvidence(fire.copy(complete = false)).strength(INFERNO_EMBER_FLAME))
+        assertNull(ArtistEvidence(fire.copy(music = DetailMusicInfo(tags = fire.music.genres))).strength(INFERNO_EMBER_FLAME))
+    }
+
+    @Test
+    fun trackDenominatorAndIndependentSignalsAreEnforced() {
+        val tracks = (1..5).associate { "$it" to if (it < 4) listOf("chiptune") else emptyList() }
+        val tags = DetailMusicInfo(genres = listOf("chiptune"), trackGenres = tracks)
+        fun eligible(music: DetailMusicInfo) = ArtistEvidence(input.copy(music = music)).strength(RETRO_8BIT_ARCADE)
+        assertNotNull(eligible(tags))
+        assertNull(eligible(tags.copy(trackGenres = tracks - "1")))
+        assertNull(eligible(tags.copy(trackGenres = tracks + ("1" to emptyList()))))
+        assertNull(eligible(tags.copy(genres = listOf("Club", "POP", "retro", "notchiptune"))))
+        assertNull(eligible(tags.copy(trackGenres = tracks + (6..8).associate { "$it" to emptyList() })))
+    }
+
+    @Test
+    fun eachHighRiskThemeNeedsItsOwnDirectAndIndependentVotes() {
+        for (id in ArtisticWordmarkId.entries.filter { it.tier == Tier.C }) {
+            val primary = id.anchors.first().terms.first()
+            val genres = listOfNotNull(primary, id.context.firstOrNull()?.terms?.first())
+            val tracks = (1..5).associate { "$it" to listOf(primary) }
+            val music = DetailMusicInfo(genres = genres, trackGenres = tracks)
+            assertNotNull(id.name, ArtistEvidence(input.copy(music = music)).strength(id))
+            assertNull(id.name, ArtistEvidence(input.copy(music = music.copy(trackGenres = emptyMap()))).strength(id))
+            assertNull(id.name, ArtistEvidence(input.copy(music = music.copy(genres = emptyList()))).strength(id))
+            assertNull(id.name, ArtistEvidence(input.copy(music = music, description = "并非$primary")).strength(id))
+            assertNull(id.name, ArtistEvidence(input.copy(music = music.copy(tags = listOf("folk")))).strength(id))
         }
     }
 
     @Test
-    fun artistUsesBiographyAliasesHotSongsAndReleaseDistribution() {
-        val artist = ArtistDetailModel(
-            "170", "demo", "Korn", listOf("KoЯn"), briefDesc = "Alternative metal, dark industrial rock.",
-            musicSize = 271, albumSize = 17,
-            hotSongs = listOf(SongModel("1", title = "Freak on a Leash", albumName = "Follow the Leader")),
-            albums = listOf("1994", "1998-08-18", "2002", "2019").mapIndexed { i, date ->
-                AlbumItemModel("$i", name = "LP $i", publishDate = date)
-            },
-        )
-        val metadata = artistThemeMetadata(artist)
-        assertEquals(271, metadata.trackCount)
-        assertEquals(17, metadata.albumCount)
-        assertTrue("KoЯn" in metadata.artists)
-        assertTrue("Follow the Leader" in metadata.albumNames)
-        assertEquals(listOf("Freak on a Leash"), metadata.songTitles)
-        val context = ArtisticThemeContext(artist.name, artist.id, ARTIST, mono, metadata)
-        assertEquals(.5f, context.eraDistribution.getValue(ReleaseEra.NINETIES), .001f)
-        assertEquals(.25f, context.eraDistribution.getValue(ReleaseEra.MILLENNIUM), .001f)
-        expect(context, KORN_SCRATCH_DARK, ACDC_WARM_BEVEL_3D)
-        expect(context.copy(title = "Unknown"), KORN_SCRATCH_DARK, ACDC_WARM_BEVEL_3D)
+    fun exactScoresAndLayerMargins() {
+        val cyber = input.copy(music = DetailMusicInfo(genres = listOf("glitch", "electronic")),
+            description = "Neon Arc is a glitch duo")
+        val s = checkNotNull(ArtistEvidence(cyber).strength(CYBER_GLITCH_SPLIT))
+        assertNull(ArtistEvidence(cyber.copy(music = DetailMusicInfo(genres = listOf("glitch")))).strength(CYBER_GLITCH_SPLIT))
+        val c = Ranked(CYBER_GLITCH_SPLIT, score(s, .86, .90, .90f))
+        assertEquals(9300, c.score)
+        val a = Ranked(NIRVANA_TALL_SERIF, 8600)
+        assertEquals(c.id, winner(listOf(a, c)))
+        assertEquals(a.id, winner(listOf(c, a.copy(score = 9100))))
+        assertNull(winner(listOf(c, Ranked(CYBER_NEON_TUBE, 9100))))
+        assertEquals(a.id, winner(listOf(Ranked(VOGUE_HAIRLINE_SERIF, 8899), a)))
+        assertEquals(VOGUE_HAIRLINE_SERIF, winner(listOf(a, Ranked(VOGUE_HAIRLINE_SERIF, 8900))))
+        assertEquals(a.id, winner(listOf(Ranked(BOWIE_GEOMETRIC_STACK, 8600), a)))
     }
 
     @Test
-    fun electronicAlbumRetainsSubtitleLabelAndItsOwnReleaseDate() {
-        val album = AlbumDetailModel(
-            "a", "demo", "Discovery", "Daft Punk", publishDate = "2001-03-12", company = "Virgin",
-            description = "Electronic dance music with neon synth and house textures.",
-            tracks = listOf(SongModel("1", title = "Digital Love")),
-            music = DetailMusicInfo(listOf("Electronic", "House"), "Club edition", releaseYears = listOf(2024)),
-        )
-        val metadata = albumThemeMetadata(album, album.artistName, "French touch", 14)
-        assertEquals(listOf(2001), metadata.releaseYears)
-        assertTrue(metadata.subtitle.contains("Virgin") && metadata.subtitle.contains("Club edition"))
-        assertTrue("Daft Punk" in metadata.artists)
-        assertEquals(14, metadata.trackCount)
-        val context = ArtisticThemeContext(album.name, album.id, ALBUM, cyan, metadata)
-        expect(context, CYBER_NEON_TUBE, CYBER_GLITCH_SPLIT)
-        val tone = buildTonePaletteFromAnalysis(cyan, album.id, album.name, ALBUM, false, metadata)
-        assertNull(tone.wordmarkPlan)
-        assertFalse(tone.accentLinked)
-        assertNotEquals(tone.accentColor, tone.primaryButtonBg)
-        assertEquals(tone.contrast.inkPrimary, tone.sideOrbIconTint)
-    }
-
-    @Test
-    fun playlistMergesDescriptionGroupTrackTagsAndDecades() {
-        val playlist = PlaylistItemModel(
-            "p", sourceName = "本地", name = "放学以后", copywriter = "怀旧的磁带与卡带随身听",
-            groupName = "复古", trackCount = 90,
-            music = DetailMusicInfo(trackTags = listOf("Synthpop"), releaseYears = listOf(1982, 1988)),
-        )
-        val songs = listOf(
-            SongModel("1", title = "Side A", artistText = "One"),
-            SongModel("2", title = "Side B", artistText = "Two", albumName = "Analog Tape"),
-        )
-        val metadata = playlistThemeMetadata(playlist, songs)
-        assertEquals(listOf("One", "Two"), metadata.artists)
-        assertEquals(listOf("Synthpop"), metadata.trackTags)
-        assertEquals(90, metadata.trackCount)
-        val context = ArtisticThemeContext(playlist.name, playlist.playlistKey, PLAYLIST, warm, metadata)
-        assertEquals(mapOf(ReleaseEra.EIGHTIES to 1f), context.eraDistribution)
-        assertTrue(ThemeSignal.RETRO in context.semantics)
-        expect(context, RETRO_CASSETTE_LABEL)
-    }
-
-    @Test
-    fun sparseAndMultilingualPagesStillUseRelevantSignalSources() {
-        val base = ArtisticThemeContext("白日梦", "p", PLAYLIST, jade)
-        expect(base.copy(page = ArtisticPageMetadata(tags = listOf("古风", "国风", "琵琶"))), CJK_VERTICAL_SEAL)
-        expect(base.copy(page = ArtisticPageMetadata(songTitles = listOf("Forest", "Woodland", "Wildflower"))), BOTANICAL_LEAF_VINE)
-        expect(base.copy(title = "첫눈", cover = ice, page = ArtisticPageMetadata(albumNames = listOf("겨울", "눈꽃"))), FROST_ICE_CRYSTAL)
-        expect(base.copy(title = "アニメ夜行", page = ArtisticPageMetadata(subtitle = "漫画与二次元")), COMIC_POP_ACTION)
-        expect(base.copy(title = "City Break", cover = cyan, page = ArtisticPageMetadata(trackTags = listOf("Cyberpunk", "Glitch"))), CYBER_GLITCH_SPLIT)
-        expect(base.copy(title = "Fragments", cover = cyan, page = ArtisticPageMetadata(description = "Quantum decay, dissolve and disintegration")), TECH_PARTICLE_DISSOLVE)
-        expect(base.copy(title = "Stardust", cover = cyan, page = ArtisticPageMetadata(description = "Digital granular noise")), TECH_STIPPLE_NOISE)
-        expect(base.copy(title = "Royal Suite", cover = warm, page = ArtisticPageMetadata(description = "Couture, luxury, gold, velvet")), EDITORIAL_DROP_CAP)
-    }
-
-    @Test
-    fun languageEligibilityAndWordBoundariesAreEnforced() {
-        assertEquals(TitleLanguage.CHINESE, analyzeTitleText("冬日").language)
-        assertEquals(TitleLanguage.JAPANESE, analyzeTitleText("春の歌").language)
-        assertEquals(TitleLanguage.KOREAN, analyzeTitleText("겨울").language)
-        assertEquals(TitleLanguage.LATIN, analyzeTitleText("Björk").language)
-        assertEquals(TitleLanguage.MIXED, analyzeTitleText("冬の夜 Neon").language)
-        val text = "Rocket Spacetime Popular Noisegate Surface"
-        val context = ArtisticThemeContext(text, "x", ALBUM, ice)
-        assertTrue(context.semantics.isEmpty())
-        assertTrue(scoreArtisticThemes(context).none { it.template.cjkFocused || it.template.id == PUNK_CUTOUT_RANSOM })
-        val fullWidth = context.copy(title = "８－ＢＩＴ")
-        assertTrue(ThemeSignal.ARCADE in fullWidth.semantics)
-        val long = context.copy(title = "夜深人静慢慢听歌")
-        assertTrue(scoreArtisticThemes(long).none { it.template.layout == WordmarkLayout.CJK_STAMP_BLOCK })
-    }
-
-    @Test
-    fun explicitDecadesFallbackToTextWithoutTreatingBiographiesAsReleaseDates() {
-        val context = ArtisticThemeContext(
-            "80s Radio", "fm", PLAYLIST, warm,
-            ArtisticPageMetadata(description = "追溯八十年代与 90’s 的声音，主理人出生于 1975 年。"),
-        )
-        assertEquals(mapOf(ReleaseEra.EIGHTIES to .5f, ReleaseEra.NINETIES to .5f), context.eraDistribution)
-        val actual = context.copy(page = context.page.copy(releaseYears = listOf(1973, 1979, 2003, 2025)))
-        assertEquals(mapOf(ReleaseEra.SEVENTIES to .5f, ReleaseEra.MILLENNIUM to .25f, ReleaseEra.MODERN to .25f), actual.eraDistribution)
-        val modern = actual.copy(page = actual.page.copy(releaseYears = listOf(2025)))
-        val scores = scoreArtisticThemes(context).associateBy { it.template.id }
-        val updated = scoreArtisticThemes(modern).associateBy { it.template.id }
-        assertTrue(scores.getValue(RETRO_CASSETTE_LABEL).era > updated.getValue(RETRO_CASSETTE_LABEL).era)
-        assertTrue(scores.getValue(TECH_STIPPLE_NOISE).era < updated.getValue(TECH_STIPPLE_NOISE).era)
-    }
-
-    @Test
-    fun visualComponentsUseActualContrastHalfFrameLightAndHue() {
-        val gray = cover(0xFF171717, 0xFF151515)
-        val dark = cover(0xFF21181C, 0xFF21181C)
-        val vivid = cover(0xFF45CB59, 0xFF45CB59)
-        assertEquals(CoverVisualMood.entries.toSet(), listOf(mono, cyan, warm, ice, gray, dark, vivid).map { it.mood }.toSet())
-        val bands = analyzeCoverPixels(intArrayOf(-1, 0xFF000000.toInt(), -1, -1), 1, 4, "bands", false)
-        assertEquals(1f, bands.portraitTopLuminance, .001f)
-        assertEquals(.5f, bands.topLuminance, .001f)
-        assertEquals(1f, bands.lowerLuminance, .001f)
-        assertEquals(1f, bands.contrastSpread, .001f)
-        val base = ArtisticThemeContext("Echo", "test", ARTIST, gray)
-        assertFalse(scoreArtisticThemes(base).any { it.accentLinked })
-        assertTrue(scoreArtisticThemes(base.copy(cover = mono)).any { it.accentLinked })
-        fun natureFit(cover: CoverMoodAnalysis) = scoreArtisticThemes(base.copy(cover = cover))
-            .single { it.template.id == BOTANICAL_LEAF_VINE }.visual
-        assertTrue(natureFit(jade) > natureFit(jade.copy(dominantHue = 278f, accentHue = 278f)))
-    }
-
-    @Test
-    fun fallbackAndTiesAreStableAndDistributedAcrossUnrelatedIdentities() {
-        val pages = (1..160).map { ArtisticThemeContext("Echo", "artist:$it", ARTIST, mono) }
-        val selected = pages.map { resolveArtisticWordmark(it).template.id }
-        assertTrue("同分布覆盖过低 ${selected.toSet()}", selected.toSet().size >= 5)
-        assertTrue(selected.groupingBy { it }.eachCount().values.max() < 80)
-        val missing = pages.first().copy(cover = seededCoverMood("key", false))
-        assertTrue(scoreArtisticThemes(missing).all { it.visual == 0f && !it.accentLinked })
-        assertEquals(resolveArtisticWordmark(missing), resolveArtisticWordmark(missing.copy(cover = seededCoverMood("key", true))))
-        val playlist = PlaylistItemModel("p", name = "Echo", trackCount = 500)
-        val first = (1..50).map { SongModel("$it", title = "Track $it", albumName = "Only Album") }
-        val later = first + SongModel("51", title = "Horror")
-        assertEquals(playlistThemeMetadata(playlist, first), playlistThemeMetadata(playlist, later))
-    }
-
-    @Test
-    fun albumsAndPlaylistsAlwaysUsePlainTypographyAndSeparateEditions() {
-        val titles = listOf("选择失忆（男声吉他）", "阳光彩虹小白马（金坷拉）", "阳光彩虹小白马(Jersey Club Remix)", "Life Club, Vol. 17", "Korn")
-        for (kind in listOf(ALBUM, PLAYLIST)) for (title in titles) {
-            val tone = buildTonePaletteFromAnalysis(mono, "ink", title, kind, false, ArtisticPageMetadata(tags = listOf("民谣", "水墨")))
-            assertNull(tone.wordmarkPlan)
-            assertFalse(tone.accentLinked)
-        }
-        assertEquals("选择失忆" to "男声吉他", splitDetailTitle(titles[0]))
-        assertEquals("阳光彩虹小白马" to "Jersey Club Remix", splitDetailTitle(titles[2]))
-        assertEquals(titles[3] to "", splitDetailTitle(titles[3]))
-    }
-
-    @Test
-    fun artistPosterRequiresCoverReadableNameAndSupportedScript() {
-        val base = ArtisticThemeContext("林俊杰", "a", ARTIST, mono)
-        for (name in listOf("林俊杰", "Nirvana", "Korn", "周杰伦", "夜光 City")) {
-            val page = base.copy(title = name)
-            val plan = requireNotNull(eligibleArtistPlan(page)) { name }
-            assertTrue(plan.template.id.accepts(page))
-            assertEquals(plan, eligibleArtistPlan(page.copy()))
-        }
-        for (name in listOf("选择失忆（男声吉他）", "阳光彩虹小白马（金坷拉）", "A very long name for an anthology", "甲、乙、丙、丁")) {
-            assertNull(eligibleArtistPlan(base.copy(title = name)))
-        }
-        assertNull(eligibleArtistPlan(base.copy(cover = seededCoverMood("missing", false))))
-        for (name in listOf("中文", "林 JJ", "アニメ夜行")) {
-            val page = base.copy(title = name, page = ArtisticPageMetadata(tags = listOf("漫画", "美漫")))
-            assertFalse(COMIC_POP_ACTION.accepts(page))
-            assertFalse(BLOOD_DRIP_HORROR.accepts(page))
-            assertTrue(eligibleArtistPlan(page)?.template?.id?.accepts(page) != false)
+    fun hueAndContrastUseFinalTokens() {
+        assertEquals(2f, circularHueDistance(359f, 1f), 0f)
+        assertEquals(21f, computeContrastRatio(Color.White, Color.Black), .0001f)
+        val dark = Color(0xFF18171B)
+        assertEquals(Color.White, posterColors(InkMode.RED, dark, 281f).button)
+        assertEquals(Color.White, posterColors(InkMode.RED, dark, 26f).button)
+        val close = posterColors(InkMode.RED, dark, 11f)
+        assertEquals(close.ink, close.button)
+        for (bg in listOf(Color.White, Color.Gray, dark, Color.Black)) for (mode in InkMode.entries) {
+            val palette = posterColors(mode, bg, 281f)
+            assertTrue(computeContrastRatio(palette.ink, bg) >= 3f)
+            assertTrue(computeContrastRatio(palette.button, bg) >= 3f)
+            assertTrue(computeContrastRatio(neutralOn(palette.button), palette.button) >= 4.5f)
         }
     }
 
     @Test
-    fun strongDecorationsNeedExplicitEvidenceAndSharePlaybackColor() {
-        val base = ArtisticThemeContext("Echo", "ink", ARTIST, mono)
-        val signals = mapOf(
-            BLOOD_DRIP_HORROR to "恐怖 血腥 万圣节", INFERNO_EMBER_FLAME to "烈焰 余烬",
-            COMIC_POP_ACTION to "漫画 美漫", RETRO_8BIT_ARCADE to "红白机 像素",
-            CYBER_GLITCH_SPLIT to "赛博 故障", BOTANICAL_LEAF_VINE to "森林 自然",
-        )
-        for ((id, tag) in signals) {
-            assertFalse(id.accepts(base))
-            val page = base.copy(page = ArtisticPageMetadata(tags = listOf(tag)))
-            assertTrue(id.accepts(page))
-            val tone = buildTonePaletteFromAnalysis(mono, "ink", "Echo", ARTIST, false, page.page)
-            assertEquals(id, tone.wordmarkPlan?.template?.id)
-            val signature = id.signatureColor() ?: continue
-            assertEquals(tuneAccentForBackdrop(signature, tone.canvasTop, 3.6f), tone.primaryButtonBg)
-            assertEquals(tone.primaryButtonBg, tone.sideOrbIconTint)
+    fun lateResultsNeverOverwriteAnEntry() {
+        val tone = baseTone(cover(), false)
+        val snapshot = LockedTitle("A", tone, TitleDecision.Plain(Reject.WEAK_EVIDENCE))
+        for (time in 449L..451L) {
+            val a = ArtistTitleEntry(0)
+            val b = ArtistTitleEntry(0)
+            a.commit(time, snapshot)
+            a.commit(600, snapshot.copy(title = "B"))
+            assertEquals("A", a.locked?.title)
+            assertNull(b.locked)
+            assertEquals(if (time == 449L) Reject.WEAK_EVIDENCE else Reject.TIMEOUT,
+                (a.locked?.decision as TitleDecision.Plain).reason)
         }
     }
 }

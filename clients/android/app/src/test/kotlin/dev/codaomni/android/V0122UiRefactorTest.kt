@@ -10,10 +10,7 @@ import dev.codaomni.android.ui.components.DockMergeController
 import dev.codaomni.android.ui.components.DockMergePolicy
 import dev.codaomni.android.ui.components.DockScrollEvent
 import dev.codaomni.android.ui.components.DockVisualStyle
-import dev.codaomni.android.ui.screens.ArtisticTitleStyle
-import dev.codaomni.android.ui.screens.extractArtistTonePalette
-import dev.codaomni.android.ui.screens.resolveArtisticStyle
-import dev.codaomni.android.ui.screens.shouldEnableArtisticTitle
+import dev.codaomni.android.ui.screens.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -174,22 +171,23 @@ class V0122UiRefactorTest {
         val brightBmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color(0xFFF3ECAE).toArgb())
         }.asImageBitmap()
-        val brightTone = extractArtistTonePalette(brightBmp, "bright-artist", isLight = true)
+        val brightTone = baseTone(analyzeCoverMood(brightBmp, true), true)
         assertTrue(brightTone.contrast.isBrightBackdrop)
 
         val darkBmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color(0xFF18222B).toArgb())
         }.asImageBitmap()
-        val darkTone = extractArtistTonePalette(darkBmp, "dark-artist", isLight = false)
+        val darkTone = baseTone(analyzeCoverMood(darkBmp, false), false)
         assertFalse(darkTone.contrast.isBrightBackdrop)
     }
 
     @Test
-    fun artisticTitleMatchesStylesDeterministically() {
-        assertTrue(shouldEnableArtisticTitle("Taylor Swift"))
-        assertTrue(shouldEnableArtisticTitle("GIVEON"))
-        assertEquals(ArtisticTitleStyle.REGAL_WIDE_SERIF, resolveArtisticStyle("GIVEON"))
-        assertEquals(ArtisticTitleStyle.CJK_EDITORIAL, resolveArtisticStyle("周杰伦"))
+    fun artisticTitleRequiresCertifiedScriptAndFitsCompactPane() {
+        assertEquals(null, analyzeTitleText("Taylor Swift").error)
+        assertEquals(Reject.UNSUPPORTED_SCRIPT, analyzeTitleText("周杰伦").error)
+        assertTrue(heroLayout(855f, 381f, 1f).image >= 96)
+        assertTrue(heroLayout(320f, 360f, 2f).compact)
+        assertFalse(heroLayout(360f, 800f, 1f).compact)
     }
 
     @Test

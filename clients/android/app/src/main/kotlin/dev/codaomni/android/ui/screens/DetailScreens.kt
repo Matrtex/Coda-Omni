@@ -76,9 +76,7 @@ fun AlbumDetailScreen(
     val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
     val tracks = detail?.tracks.orEmpty()
     val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title, 360, referer)
-    val albumTone = rememberDetailTonePalette(
-        coverBmp, albumKey, displayTitle, DetailEntityKind.ALBUM, isLight, coverUrl, loading,
-    ) ?: return DetailPlaceholder(isLight, onBack)
+    val albumTone = rememberDetailTonePalette(coverBmp, isLight)
     var infoExpanded by remember(albumKey) { mutableStateOf(false) }
 
     val listState = rememberPersistentLazyListState("album:$albumKey:main")
@@ -102,7 +100,6 @@ fun AlbumDetailScreen(
                 coverBmp = coverBmp,
                 placeholderGlyph = CodaSfGlyph.MusicNote,
                 tone = albumTone,
-                artisticTitleEnabled = false,
                 canPlay = tracks.isNotEmpty(),
                 infoExpanded = infoExpanded,
                 rightOrbGlyph = CodaSfGlyph.PlaylistAdd,
@@ -194,7 +191,7 @@ fun AlbumDetailScreen(
 }
 
 @Composable
-fun ArtistDetailScreen(
+internal fun ArtistDetailScreen(
     artistName: String,
     detail: ArtistDetailModel?,
     loading: Boolean,
@@ -211,6 +208,11 @@ fun ArtistDetailScreen(
     referer: String?,
     songStatus: @Composable () -> Unit,
     albumStatus: @Composable () -> Unit,
+    titleEntry: ArtistTitleEntry,
+    ready: Boolean,
+    complete: Boolean,
+    firstTitles: List<String>,
+    biography: String,
 ) {
     val context = LocalContext.current
     val spec = LiquidGlassSpec.of(isLight)
@@ -220,18 +222,15 @@ fun ArtistDetailScreen(
     val hotSongs = detail?.hotSongs.orEmpty()
     val albums = detail?.albums.orEmpty()
     val latestAlbum = albums.firstOrNull()
-    val wide = dev.codaomni.android.LocalPane.current.landscape
 
-    val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-$followKey", 360, referer)
-    val metadata = remember(detail) { artistThemeMetadata(detail) }
-    val artistTone = rememberDetailTonePalette(
-        avatarBmp, followKey, displayName, DetailEntityKind.ARTIST, isLight,
-        detail?.avatarUrl, loading, metadata,
-    ) ?: return DetailPlaceholder(isLight, onBack)
+    val hero = rememberArtistHero(
+        titleEntry, displayName, followKey, detail, referer, ready, complete, firstTitles, biography, isLight,
+    )
+    val artistTone = hero.tone
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
-    var artisticTitleEnabled by remember(followKey) { mutableStateOf(artistTone.wordmarkPlan != null) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }
 
+    val wide = dev.codaomni.android.LocalPane.current.landscape
     val listState = rememberPersistentLazyListState("artist:$followKey:main")
     SyncLiquidGlassScroll(listState)
     val visibleSongs = hotSongs.take(8)
@@ -244,15 +243,11 @@ fun ArtistDetailScreen(
         onExpand = { infoExpanded = true },
         hero = {
             ArtistDetailHeroCard(
-                artistName = displayName,
-                avatarBmp = avatarBmp,
-                tone = artistTone,
-                artisticTitleEnabled = artisticTitleEnabled,
+                hero = hero,
                 canPlay = hotSongs.isNotEmpty(),
                 infoExpanded = infoExpanded,
                 followed = followed,
                 onBack = onBack,
-                onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
                 onToggleInfo = { infoExpanded = !infoExpanded },
                 onPlayAll = { onPlayTracks(hotSongs, 0) },
                 onToggleFollow = { followed = toggleArtistFollowed(context, followKey) },

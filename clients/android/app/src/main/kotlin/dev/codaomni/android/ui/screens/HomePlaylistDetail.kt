@@ -48,10 +48,7 @@ fun HomePlaylistDetail(
     tail: @Composable () -> Unit,
 ) {
     val coverBmp = rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, 360, referer)
-    val playlistTone = rememberDetailTonePalette(
-        coverBmp, playlist.playlistKey, playlist.name, DetailEntityKind.PLAYLIST, isLight,
-        playlist.coverUrl, loading,
-    ) ?: return DetailPlaceholder(isLight, onBack)
+    val playlistTone = rememberDetailTonePalette(coverBmp, isLight)
     var infoExpanded by remember(playlist.playlistKey) { mutableStateOf(false) }
 
     val listState = rememberPersistentLazyListState("playlist:${playlist.playlistKey}")
@@ -78,7 +75,6 @@ fun HomePlaylistDetail(
                 coverBmp = coverBmp,
                 placeholderGlyph = CodaSfGlyph.MusicNote,
                 tone = playlistTone,
-                artisticTitleEnabled = false,
                 canPlay = tracks.isNotEmpty(),
                 infoExpanded = infoExpanded,
                 rightOrbGlyph = CodaSfGlyph.PlaylistAdd,

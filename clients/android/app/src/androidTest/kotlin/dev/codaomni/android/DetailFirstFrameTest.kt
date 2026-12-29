@@ -1,13 +1,10 @@
-// 设备上验证封面首帧、超时与高清替换不会引起二次模板变更。
+// 设备上验证延迟、缓存与超时三种首帧只提交一次，迟到的封面不能替换标题。
 package dev.codaomni.android
 
-import android.graphics.Bitmap
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.codaomni.android.ui.screens.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -16,60 +13,37 @@ import org.junit.Test
 class DetailFirstFrameTest {
     @get:Rule val rule = createComposeRule()
 
-    private fun cover(color: Int) = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
-        .apply { eraseColor(color) }.asImageBitmap()
-
     @Test
     fun onlyOneDecisionForDelayedCachedAndTimedOutCovers() {
-        var identity by mutableStateOf("delayed")
-        var art by mutableStateOf<ImageBitmap?>(null)
-        var description by mutableStateOf("Alternative metal")
-        val committed = mutableListOf<ArtistTonePalette>()
-        rule.mainClock.autoAdvance = false
+        val tone = baseTone(analyzeCoverMood(null, false), false)
+        val renderer = WordmarkRenderer(ArtisticWordmarkFonts(InstrumentationRegistry.getInstrumentation().targetContext.assets))
+        val poster = renderer.render(
+            ArtisticWordmarkId.NIRVANA_TALL_SERIF, "MIRA", posterColors(InkMode.TINT, tone.canvasTop, 200f),
+            WordmarkSlot(320, 120, 1f, 1f), 5,
+        ) as TitleDecision.Poster
+        val candidate = LockedTitle("Mira", tone, poster)
+        var entry by mutableStateOf(ArtistTitleEntry(0))
         rule.setContent {
-            key(identity) {
-                val tone = rememberDetailTonePalette(
-                    art, identity, "Korn", DetailEntityKind.ARTIST, false, "fixture", false,
-                    ArtisticPageMetadata(description = description),
-                )
-                if (tone == null) Text("加载") else {
-                    SideEffect { committed.add(tone) }
-                    ArtistHeroTitleText("Korn", tone, tone.wordmarkPlan != null)
-                }
+            val active = entry.locked
+            val plan = (active?.decision as? TitleDecision.Poster)?.plan
+            ArtistHeroTitleText(active?.title ?: "加载", tone.withPoster(plan), true, false, active == null, plan)
+        }
+        rule.onNodeWithContentDescription("加载").assertExists()
+        rule.runOnIdle { entry.commit(449, candidate) }
+        rule.onNodeWithContentDescription("Mira").assertIsDisplayed()
+        rule.runOnIdle {
+            entry.commit(451, candidate.copy(title = "Late"))
+            assertSame(candidate, entry.locked)
+            entry = ArtistTitleEntry(0).apply { commit(0, candidate) }
+        }
+        rule.onNodeWithContentDescription("Mira").assertIsDisplayed()
+        rule.runOnIdle {
+            entry = ArtistTitleEntry(0).apply {
+                commit(450, candidate)
+                commit(451, candidate.copy(title = "Late"))
             }
+            assertEquals(TitleDecision.Plain(Reject.TIMEOUT), entry.locked?.decision)
         }
-        fun advance(ms: Long = 48) {
-            rule.mainClock.advanceTimeBy(ms)
-            rule.waitForIdle()
-        }
-        advance(120)
-        rule.onNodeWithText("加载").assertIsDisplayed()
-        assertTrue(committed.isEmpty())
-        rule.runOnIdle { art = cover(0xFF161718.toInt()) }
-        advance()
-        val first = committed.first()
-        assertNotNull(first.wordmarkPlan)
-        assertTrue(first.fadeIn)
-        rule.runOnIdle {
-            art = cover(0xFF61D5FA.toInt())
-            description = "8-bit pixel arcade"
-        }
-        advance(540)
-        assertTrue(committed.all { it == first })
-        rule.runOnIdle { identity = "cached" }
-        advance()
-        assertFalse(committed.last().fadeIn)
-        assertNotNull(committed.last().wordmarkPlan)
-        rule.runOnIdle {
-            identity = "timeout"
-            art = null
-        }
-        advance(540)
-        val fallback = committed.last()
-        assertNull(fallback.wordmarkPlan)
-        rule.runOnIdle { art = cover(0xFFF3EABA.toInt()) }
-        advance()
-        assertEquals(fallback, committed.last())
-        rule.onNodeWithText("Korn").assertIsDisplayed()
+        rule.onNodeWithText("Mira").assertIsDisplayed()
     }
 }
