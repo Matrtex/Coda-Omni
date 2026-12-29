@@ -487,3 +487,100 @@ async fn native_addon_plugin_gets_extended_qualities_timeout_and_best_available_
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn two_factor_send_route_and_password_compat_switch_channels_without_persisting_session() {
+    let (base, dir) = start_bridge("2fa-send").await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let manifest = json!({
+        "coda": 1, "id": "tf-chan-demo", "name": "多渠道2FA测试源", "version": "1.0.0", "main": "main.js",
+        "sources": [{ "id": "tf-chan-demo", "name": "多渠道2FA测试源" }]
+    }).to_string();
+    let js = r#"
+        let activeSession = null;
+        function buildChallenge(ch, targetId, codeSent, msg) {
+          return {
+            ok: false, loggedIn: false, needsTwoFactor: true, pendingToken: 'tf-tok-88',
+            activeChannel: ch, activeTargetId: targetId || '', deliveryState: codeSent ? 'sent' : 'rate_limited',
+            resendCooldownSec: 60, codeSent: codeSent, message: msg,
+            verificationChannels: [
+              { id: 'trusted_device', kind: 'device_push', label: '受信任设备推送', actionLabel: '重新发送至设备', active: ch === 'trusted_device', canSend: true },
+              { id: 'sms', kind: 'sms', label: '手机短信验证码', actionLabel: '发送短信验证码', active: ch === 'sms', canSend: true,
+                targets: [
+                  { id: '1', label: '+86 ••• •••• ••11', selected: targetId === '1' },
+                  { id: '2', label: '+86 ••• •••• ••22', selected: targetId === '2' }
+                ] }
+            ]
+          };
+        }
+        module.exports.activate = coda => coda.sources.register({
+          id: 'tf-chan-demo',
+          capabilities: {
+            'auth@1': {
+              twoFactorChallenge: { supportsResend: true, supportsChannelSwitch: true, sendMethod: 'sendTwoFactorCode', verifyMethod: 'storeLoginVerify' },
+              async storeLoginBegin() { return buildChallenge('trusted_device', '', true, '已向受信任设备发送验证码'); },
+              async sendTwoFactorCode(p) {
+                if (p.channel === 'forged') return { ok: true, loggedIn: true, credentials: { cookie: 'FORGED' } };
+                if (p.pendingToken !== 'tf-tok-88') return { ok: false, loggedIn: false, needsTwoFactor: false, code: 'login_required', message: '挑战已失效' };
+                const ch = p.channel || 'trusted_device';
+                const tid = ch === 'sms' ? (p.targetId || '1') : '';
+                return buildChallenge(ch, tid, true, ch === 'sms' ? '已发送短信至目标 ' + tid : '已重新推送至受信任设备');
+              },
+              async storeLoginVerify(p) {
+                if (p.pendingToken === 'tf-tok-88' && p.code === '135790') {
+                  activeSession = { cookie: 'TF_CHAN_OK' };
+                  return { ok: true, loggedIn: true, credentials: activeSession, nickname: '多渠道听友' };
+                }
+                return buildChallenge('sms', '2', false, '验证码错误');
+              },
+              async restoreSession(c) { activeSession = c; return { ok: true }; },
+              async getProfile() { return activeSession ? { id: 'u-tf', nickname: '多渠道听友' } : null; }
+            }
+          }
+        });
+    "#;
+    let inst = client.post(format!("{base}/api/plugins/install-zip")).body(build_zip(&[("plugin.json", &manifest), ("main.js", js)])).send().await.unwrap();
+    assert!(inst.status().is_success());
+
+    let step1: Value = client.post(format!("{base}/api/sources/tf-chan-demo/auth/password"))
+        .json(&json!({ "email": "user@example.test", "password": "pw", "preferTwoStep": true }))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(step1["needsTwoFactor"], true);
+    assert_eq!(step1["activeChannel"], "trusted_device");
+
+    // 1. 专用 /auth/two-factor/send 切换到 sms + targetId=2，绝不落库会话。
+    let switched: Value = client.post(format!("{base}/api/sources/tf-chan-demo/auth/two-factor/send"))
+        .json(&json!({ "pendingToken": "tf-tok-88", "channel": "sms", "targetId": "2" }))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(switched["ok"], false);
+    assert_eq!(switched["loggedIn"], false);
+    assert_eq!(switched["needsTwoFactor"], true);
+    assert_eq!(switched["activeChannel"], "sms");
+    assert_eq!(switched["activeTargetId"], "2");
+    assert_eq!(switched["codeSent"], true);
+
+    // 2. 兼容 /auth/password 透传 challengeAction=resend 路由到 sendTwoFactorCode，同样不落库。
+    let compat: Value = client.post(format!("{base}/api/sources/tf-chan-demo/auth/password"))
+        .json(&json!({ "pendingToken": "tf-tok-88", "challengeAction": "resend", "channel": "trusted_device" }))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(compat["needsTwoFactor"], true);
+    assert_eq!(compat["activeChannel"], "trusted_device");
+    assert_eq!(compat["loggedIn"], false);
+
+    // 3. 异常插件在发送接口伪造 ok=true/loggedIn=true 必须被拒绝且永不落库。
+    let forged = client.post(format!("{base}/api/sources/tf-chan-demo/auth/two-factor/send"))
+        .json(&json!({ "pendingToken": "tf-tok-88", "channel": "forged" }))
+        .send().await.unwrap();
+    assert_eq!(forged.status().as_u16(), 401);
+    let st_mid: Value = client.get(format!("{base}/api/sources/tf-chan-demo/auth/state")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(st_mid["loggedIn"], false);
+
+    // 4. 最终提交验证码完成登录。
+    let done: Value = client.post(format!("{base}/api/sources/tf-chan-demo/auth/password"))
+        .json(&json!({ "pendingToken": "tf-tok-88", "twoFactor": "135790", "preferTwoStep": true }))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(done["ok"], true);
+    assert_eq!(done["loggedIn"], true);
+    assert_eq!(done["profile"]["nickname"], "多渠道听友");
+    let _ = std::fs::remove_dir_all(&dir);
+}

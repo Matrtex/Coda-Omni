@@ -533,10 +533,15 @@ pub const CODA_SHIM_JS: &str = r#"
     }
     var auth = src.capabilities['auth@1'];
     var authorizeUrl = typeof auth.webLoginAuthorizeUrl === 'string' ? auth.webLoginAuthorizeUrl.trim() : '';
+    var tf = auth.twoFactorChallenge && typeof auth.twoFactorChallenge === 'object' ? auth.twoFactorChallenge : null;
     var twoStepBeginMethod = typeof auth.beginTwoStepLogin === 'function' ? 'beginTwoStepLogin'
       : (typeof auth.storeLoginBegin === 'function' ? 'storeLoginBegin' : null);
-    var twoStepVerifyMethod = typeof auth.verifyTwoStepLogin === 'function' ? 'verifyTwoStepLogin'
-      : (typeof auth.storeLoginVerify === 'function' ? 'storeLoginVerify' : null);
+    var twoStepVerifyMethod = (tf && typeof tf.verifyMethod === 'string' && typeof auth[tf.verifyMethod] === 'function') ? tf.verifyMethod
+      : (typeof auth.verifyTwoStepLogin === 'function' ? 'verifyTwoStepLogin'
+        : (typeof auth.storeLoginVerify === 'function' ? 'storeLoginVerify' : null));
+    var twoStepSendMethod = (tf && typeof tf.sendMethod === 'string' && typeof auth[tf.sendMethod] === 'function') ? tf.sendMethod
+      : (typeof auth.sendTwoFactorCode === 'function' ? 'sendTwoFactorCode'
+        : (typeof auth.storeLoginSendCode === 'function' ? 'storeLoginSendCode' : null));
     var hasTwoStep = !!(twoStepBeginMethod && twoStepVerifyMethod);
     var hasPasswordLogin = typeof auth.passwordLogin === 'function';
     var hasSms = typeof auth.sendSmsCode === 'function' && typeof auth.smsLogin === 'function';
@@ -566,6 +571,7 @@ pub const CODA_SHIM_JS: &str = r#"
         twoStep: hasTwoStep,
         twoStepBeginMethod: twoStepBeginMethod,
         twoStepVerifyMethod: twoStepVerifyMethod,
+        twoStepSendMethod: twoStepSendMethod,
         passwordAccountKind: passwordAccountKind,
         requiresCountryCode: requiresCountryCode,
         passwordRequiresNativeAddon: passwordRequiresNativeAddon,

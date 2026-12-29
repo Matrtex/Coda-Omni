@@ -31,6 +31,28 @@ pub(crate) struct PasswordLoginBody {
     pub(crate) prefer_two_step: Option<bool>,
     #[serde(default)]
     pub(crate) interactive: Option<bool>,
+    #[serde(rename = "challengeAction", default)]
+    pub(crate) challenge_action: Option<String>,
+    #[serde(default)]
+    pub(crate) channel: Option<String>,
+    #[serde(rename = "targetId", default)]
+    pub(crate) target_id: Option<String>,
+    #[serde(default)]
+    pub(crate) resend: Option<bool>,
+    #[serde(rename = "switchChannel", default)]
+    pub(crate) switch_channel: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub(crate) struct TwoFactorSendBody {
+    #[serde(rename = "pendingToken", default)]
+    pub(crate) pending_token: Option<String>,
+    #[serde(default)]
+    pub(crate) channel: Option<String>,
+    #[serde(rename = "targetId", default)]
+    pub(crate) target_id: Option<String>,
+    #[serde(rename = "challengeAction", default)]
+    pub(crate) challenge_action: Option<String>,
 }
 
 fn clean_opt(s: &Option<String>) -> Option<&str> {
@@ -80,11 +102,80 @@ pub(crate) fn build_password_login_payload(body: &PasswordLoginBody) -> Value {
     if let Some(interactive) = body.interactive {
         map.insert("interactive".to_string(), Value::Bool(interactive));
     }
+    if let Some(action) = clean_opt(&body.challenge_action) {
+        map.insert("challengeAction".to_string(), Value::String(action.to_string()));
+    }
+    let channel = clean_opt(&body.channel).or_else(|| clean_opt(&body.switch_channel));
+    if let Some(ch) = channel {
+        map.insert("channel".to_string(), Value::String(ch.to_string()));
+    }
+    if let Some(sw) = clean_opt(&body.switch_channel) {
+        map.insert("switchChannel".to_string(), Value::String(sw.to_string()));
+    }
+    if let Some(tid) = clean_opt(&body.target_id) {
+        map.insert("targetId".to_string(), Value::String(tid.to_string()));
+    }
+    if let Some(resend) = body.resend {
+        map.insert("resend".to_string(), Value::Bool(resend));
+    }
     Value::Object(map)
 }
 
-/// 按插件声明的 auth@1 能力选择调用方法：优先在两步模式下使用通用两步开始/校验方法，未声明时回退 passwordLogin。
+/// 判断密码登录兼容路由是否正在执行 2FA 重发或切换渠道操作（有挑战令牌、无验证码且显式带渠道动作）。
+pub(crate) fn is_two_factor_send_request(body: &PasswordLoginBody) -> bool {
+    let has_token = clean_opt(&body.pending_token).is_some();
+    let has_code = clean_opt(&body.two_factor).or_else(|| clean_opt(&body.code)).is_some();
+    if !has_token || has_code {
+        return false;
+    }
+    clean_opt(&body.challenge_action).is_some()
+        || body.resend == Some(true)
+        || clean_opt(&body.channel).is_some()
+        || clean_opt(&body.switch_channel).is_some()
+        || clean_opt(&body.target_id).is_some()
+}
+
+/// 构造透传给插件 2FA 发送/切换渠道方法的通用载荷。
+pub(crate) fn build_two_factor_send_payload(body: &TwoFactorSendBody) -> Value {
+    let mut map = Map::new();
+    if let Some(tok) = clean_opt(&body.pending_token) {
+        map.insert("pendingToken".to_string(), Value::String(tok.to_string()));
+    }
+    let channel = clean_opt(&body.channel);
+    let target_id = clean_opt(&body.target_id);
+    if let Some(ch) = channel {
+        map.insert("channel".to_string(), Value::String(ch.to_string()));
+    }
+    if let Some(tid) = target_id {
+        map.insert("targetId".to_string(), Value::String(tid.to_string()));
+    }
+    let action = clean_opt(&body.challenge_action).unwrap_or_else(|| {
+        if channel.is_some() || target_id.is_some() {
+            "switch_channel"
+        } else {
+            "resend"
+        }
+    });
+    map.insert("challengeAction".to_string(), Value::String(action.to_string()));
+    map.insert("preferTwoStep".to_string(), Value::Bool(true));
+    Value::Object(map)
+}
+
+pub(crate) fn select_two_factor_send_method(inspect: &Value) -> String {
+    inspect
+        .get("twoStepSendMethod")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("passwordLogin")
+        .to_string()
+}
+
+/// 按插件声明的 auth@1 能力选择调用方法：优先在两步模式下使用通用两步开始/校验/重发方法，未声明时回退 passwordLogin。
 pub(crate) fn select_password_auth_method(inspect: &Value, body: &PasswordLoginBody) -> String {
+    if is_two_factor_send_request(body) {
+        return select_two_factor_send_method(inspect);
+    }
     let has_password = inspect
         .get("hasPasswordLogin")
         .and_then(Value::as_bool)
@@ -206,48 +297,68 @@ pub(crate) fn evaluate_direct_auth(raw: &Value) -> DirectAuthDecision {
     }
 }
 
+fn failed_auth_resp(
+    code: Option<String>,
+    message: String,
+    needs_two_factor: Option<bool>,
+) -> Response {
+    let mut body = json!({
+        "ok": false,
+        "loggedIn": false,
+        "error": message,
+        "message": message,
+    });
+    if let Some(c) = code {
+        body["code"] = Value::String(c);
+    }
+    if let Some(ntf) = needs_two_factor {
+        body["needsTwoFactor"] = Value::Bool(ntf);
+    }
+    (StatusCode::UNAUTHORIZED, Json(body)).into_response()
+}
+
 pub(crate) async fn finish_direct_auth_resp(login: &LoginAttempt<'_>, raw: &Value) -> Response {
     match evaluate_direct_auth(raw) {
         DirectAuthDecision::TwoFactorChallenge(challenge) => {
             login.keep_challenge();
             ok(challenge)
         }
-        DirectAuthDecision::Failed {
-            code,
-            message,
-            needs_two_factor,
-        } => {
-            let mut body = json!({
-                "ok": false,
-                "loggedIn": false,
-                "error": message,
-                "message": message,
-            });
-            if let Some(c) = code {
-                body["code"] = Value::String(c);
-            }
-            if let Some(ntf) = needs_two_factor {
-                body["needsTwoFactor"] = Value::Bool(ntf);
-            }
-            (StatusCode::UNAUTHORIZED, Json(body)).into_response()
+        DirectAuthDecision::Failed { code, message, needs_two_factor } => {
+            failed_auth_resp(code, message, needs_two_factor)
         }
-        DirectAuthDecision::Authenticated {
-            creds,
-            nickname,
-            avatar,
-        } => {
+        DirectAuthDecision::Authenticated { creds, nickname, avatar } => {
             let (profile, membership) = match finalize_login_session(login, creds, nickname, avatar).await {
                 Ok(Some(info)) => info,
                 Ok(None) => return super::expired_session(),
                 Err(e) => return login_error(e),
             };
-            ok(json!({
-                "ok": true,
-                "loggedIn": true,
-                "profile": profile,
-                "membership": membership,
-            }))
+            ok(json!({ "ok": true, "loggedIn": true, "profile": profile, "membership": membership }))
         }
+    }
+}
+
+/// 2FA 验证码发送/切换渠道绝不允许直接落库或标记已登录。
+pub(crate) fn evaluate_two_factor_send(raw: &Value) -> DirectAuthDecision {
+    match evaluate_direct_auth(raw) {
+        DirectAuthDecision::Authenticated { .. } => DirectAuthDecision::Failed {
+            code: Some("invalid_two_factor_response".to_string()),
+            message: "验证码发送接口不可直接完成登录".to_string(),
+            needs_two_factor: None,
+        },
+        other => other,
+    }
+}
+
+pub(crate) fn finish_two_factor_send_resp(login: &LoginAttempt<'_>, raw: &Value) -> Response {
+    match evaluate_two_factor_send(raw) {
+        DirectAuthDecision::TwoFactorChallenge(challenge) => {
+            login.keep_challenge();
+            ok(challenge)
+        }
+        DirectAuthDecision::Failed { code, message, needs_two_factor } => {
+            failed_auth_resp(code, message, needs_two_factor)
+        }
+        DirectAuthDecision::Authenticated { .. } => unreachable!(),
     }
 }
 
@@ -256,7 +367,9 @@ pub(crate) async fn handle_password_login(
     id: &str,
     body: PasswordLoginBody,
 ) -> Response {
-    let continuing = clean_opt(&body.pending_token).is_some()
+    let is_send = is_two_factor_send_request(&body);
+    let continuing = is_send
+        || clean_opt(&body.pending_token).is_some()
         || clean_opt(&body.two_factor).is_some()
         || clean_opt(&body.code).is_some();
     let login = match if continuing {
@@ -270,14 +383,39 @@ pub(crate) async fn handle_password_login(
     let inspect = st.plugin_manager.inspect_auth(id).await;
     let method = select_password_auth_method(&inspect, &body);
     let payload = build_password_login_payload(&body);
-    let raw = match login.invoke(&method, &[payload])
-        .await
-    {
+    let raw = match login.invoke(&method, &[payload]).await {
         Ok(v) => v,
         Err(LoginFailure::Retry(e)) => return login_error(e),
         Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
-    finish_direct_auth_resp(&login, &raw).await
+    if is_send {
+        finish_two_factor_send_resp(&login, &raw)
+    } else {
+        finish_direct_auth_resp(&login, &raw).await
+    }
+}
+
+pub(crate) async fn handle_two_factor_send(
+    st: &BridgeState,
+    id: &str,
+    body: TwoFactorSendBody,
+) -> Response {
+    if clean_opt(&body.pending_token).is_none() {
+        return err_resp(StatusCode::BAD_REQUEST, "缺少双重认证挑战标识");
+    }
+    let login = match st.plugin_manager.resume_login(id) {
+        Ok(login) => login,
+        Err(e) => return login_error(e),
+    };
+    let inspect = st.plugin_manager.inspect_auth(id).await;
+    let method = select_two_factor_send_method(&inspect);
+    let payload = build_two_factor_send_payload(&body);
+    let raw = match login.invoke(&method, &[payload]).await {
+        Ok(v) => v,
+        Err(LoginFailure::Retry(e)) => return login_error(e),
+        Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
+    };
+    finish_two_factor_send_resp(&login, &raw)
 }
 
 #[cfg(test)]
@@ -398,5 +536,50 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(select_password_auth_method(&inspect, &default_mode), "passwordLogin");
+
+        let inspect_with_send = json!({
+            "hasPasswordLogin": true,
+            "twoStepBeginMethod": "storeLoginBegin",
+            "twoStepVerifyMethod": "storeLoginVerify",
+            "twoStepSendMethod": "sendTwoFactorCode"
+        });
+        let resend = PasswordLoginBody {
+            pending_token: Some("tok-1".into()),
+            challenge_action: Some("switch_channel".into()),
+            channel: Some("sms".into()),
+            target_id: Some("2".into()),
+            ..Default::default()
+        };
+        assert!(is_two_factor_send_request(&resend));
+        assert_eq!(select_password_auth_method(&inspect_with_send, &resend), "sendTwoFactorCode");
+        assert_eq!(select_password_auth_method(&inspect, &resend), "passwordLogin");
+        let payload = build_password_login_payload(&resend);
+        assert_eq!(payload["challengeAction"], "switch_channel");
+        assert_eq!(payload["channel"], "sms");
+        assert_eq!(payload["targetId"], "2");
+    }
+
+    #[test]
+    fn two_factor_send_never_marks_session_authenticated() {
+        let send_payload = build_two_factor_send_payload(&TwoFactorSendBody {
+            pending_token: Some(" tok-9 ".into()),
+            channel: Some("sms".into()),
+            target_id: Some("2".into()),
+            challenge_action: None,
+        });
+        assert_eq!(send_payload["pendingToken"], "tok-9");
+        assert_eq!(send_payload["channel"], "sms");
+        assert_eq!(send_payload["targetId"], "2");
+        assert_eq!(send_payload["challengeAction"], "switch_channel");
+
+        let forged_login = json!({
+            "ok": true,
+            "loggedIn": true,
+            "credentials": { "cookie": "SHOULD_NEVER_COMMIT" }
+        });
+        assert!(matches!(
+            evaluate_two_factor_send(&forged_login),
+            DirectAuthDecision::Failed { .. }
+        ));
     }
 }

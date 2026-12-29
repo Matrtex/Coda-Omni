@@ -119,6 +119,7 @@ fn disabled_methods_cannot_submit_and_sms_sender_excludes_code() {
         secret: "not-sent".into(),
         country: "86".into(),
         pending_token: String::new(),
+        two_factor_send: None,
     };
     assert!(request(&p, &input).is_err());
     assert!(account(
@@ -203,7 +204,10 @@ fn web_login_opens_in_panel_before_launching_and_preserves_manual_fallback() {
 
 #[test]
 fn password_request_and_reply_handle_email_and_two_factor_challenge() {
-    use crate::signin::{Input, SubmitOutcome};
+    use crate::signin::{
+        Input, SubmitOutcome, TwoFactorChallenge, TwoFactorSendRequest, VerificationChannel,
+        VerificationTarget,
+    };
 
     let mut p = plugin();
     assert!(account(
@@ -217,6 +221,7 @@ fn password_request_and_reply_handle_email_and_two_factor_challenge() {
         secret: "pw-secret".into(),
         country: "86".into(),
         pending_token: String::new(),
+        two_factor_send: None,
     };
     let (route1, body1) = request(&p, &step1).unwrap();
     assert_eq!(route1, "password");
@@ -233,19 +238,103 @@ fn password_request_and_reply_handle_email_and_two_factor_challenge() {
             "ok": false,
             "loggedIn": false,
             "needsTwoFactor": true,
-            "pendingToken": "tok-abc"
+            "pendingToken": "tok-abc",
+            "activeChannel": "trusted_device",
+            "deliveryState": "sent",
+            "resendCooldownSec": 60,
+            "verificationChannels": [
+                {
+                    "id": "trusted_device",
+                    "kind": "device_push",
+                    "label": "受信任设备推送",
+                    "actionLabel": "重新发送至设备",
+                    "active": true,
+                    "canSend": true
+                },
+                {
+                    "id": "sms",
+                    "kind": "sms",
+                    "label": "手机短信验证码",
+                    "actionLabel": "发送短信验证码",
+                    "active": false,
+                    "canSend": true,
+                    "targets": [
+                        { "id": "1", "label": "+86 ••• •••• ••11", "selected": false },
+                        { "id": "2", "label": "+86 ••• •••• ••22", "selected": false }
+                    ]
+                }
+            ]
         }),
         false,
     )
     .unwrap();
     assert_eq!(
         challenge,
-        SubmitOutcome::TwoFactorRequired {
+        SubmitOutcome::TwoFactorRequired(Box::new(TwoFactorChallenge {
             pending_token: "tok-abc".into(),
             message: crate::signin::TWO_FACTOR_DEFAULT_PROMPT.into(),
             is_retry_error: false,
-        }
+            active_channel: "trusted_device".into(),
+            active_target_id: String::new(),
+            delivery_state: "sent".into(),
+            resend_cooldown_sec: 60,
+            code_sent: None,
+            verification_channels: vec![
+                VerificationChannel {
+                    id: "trusted_device".into(),
+                    kind: "device_push".into(),
+                    label: "受信任设备推送".into(),
+                    action_label: "重新发送至设备".into(),
+                    active: true,
+                    can_send: true,
+                    targets: vec![],
+                },
+                VerificationChannel {
+                    id: "sms".into(),
+                    kind: "sms".into(),
+                    label: "手机短信验证码".into(),
+                    action_label: "发送短信验证码".into(),
+                    active: false,
+                    can_send: true,
+                    targets: vec![
+                        VerificationTarget {
+                            id: "1".into(),
+                            label: "+86 ••• •••• ••11".into(),
+                            selected: false,
+                        },
+                        VerificationTarget {
+                            id: "2".into(),
+                            label: "+86 ••• •••• ••22".into(),
+                            selected: false,
+                        },
+                    ],
+                },
+            ],
+        }))
     );
+
+    // 切换渠道发送请求走 two-factor/send，且永不将发送响应误判为 Done。
+    let send_in = Input {
+        method: Method::Password,
+        send_sms: false,
+        account: "user@example.test".into(),
+        secret: String::new(),
+        country: String::new(),
+        pending_token: "tok-abc".into(),
+        two_factor_send: Some(TwoFactorSendRequest {
+            action: "switch_channel".into(),
+            channel: "sms".into(),
+            target_id: "2".into(),
+        }),
+    };
+    let (route_send, body_send) = request(&p, &send_in).unwrap();
+    assert_eq!(route_send, "two-factor/send");
+    let vs = serde_json::to_value(body_send).unwrap();
+    assert_eq!(vs["pendingToken"], "tok-abc");
+    assert_eq!(vs["channel"], "sms");
+    assert_eq!(vs["targetId"], "2");
+    assert_eq!(vs["challengeAction"], "switch_channel");
+    assert!(interpret_reply("two-factor/send", &json!({"ok": true, "loggedIn": true}), true).is_err());
 
     let retry = interpret_reply(
         "password",
@@ -261,11 +350,12 @@ fn password_request_and_reply_handle_email_and_two_factor_challenge() {
     .unwrap();
     assert_eq!(
         retry,
-        SubmitOutcome::TwoFactorRequired {
+        SubmitOutcome::TwoFactorRequired(Box::new(TwoFactorChallenge {
             pending_token: "tok-abc-2".into(),
             message: "验证码错误，请重试".into(),
             is_retry_error: true,
-        }
+            ..Default::default()
+        }))
     );
 
     let step2 = Input {
@@ -275,6 +365,7 @@ fn password_request_and_reply_handle_email_and_two_factor_challenge() {
         secret: "123456".into(),
         country: "86".into(),
         pending_token: "tok-abc".into(),
+        two_factor_send: None,
     };
     let (route2, body2) = request(&p, &step2).unwrap();
     assert_eq!(route2, "password");
@@ -345,6 +436,7 @@ fn password_mode_and_native_addon_guard_follow_generic_auth_metadata() {
         secret: "pw-1234".into(),
         country: String::new(),
         pending_token: String::new(),
+        two_factor_send: None,
     };
     assert_eq!(request(&email_plugin, &email_input).err(), Some(NATIVE_ADDON_LOGIN_NOTICE));
 

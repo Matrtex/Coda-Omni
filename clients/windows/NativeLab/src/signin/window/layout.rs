@@ -11,8 +11,8 @@ pub(super) const PREFIX: i32 = 205;
 pub(super) const PASSWORD_WARNING: i32 = 206;
 const SS_OWNERDRAW: u32 = 13;
 const BODY: i32 = 100;
-const MARGIN: i32 = 24;
-const INNER: i32 = WIDTH - MARGIN * 2;
+pub(super) const MARGIN: i32 = 24;
+pub(super) const INNER: i32 = WIDTH - MARGIN * 2;
 pub(super) const CLOSE_RECT: [i32; 4] = [WIDTH - MARGIN - 30, 17, 30, 30];
 
 #[derive(Clone)]
@@ -282,6 +282,10 @@ impl View {
         }
     }
 
+    pub(super) fn total_height(&self) -> i32 {
+        self.layout.height + self.tf_panel.borrow().extra_height
+    }
+
     pub(super) fn effective_area(&self, c: &Control) -> Option<[i32; 4]> {
         if self.country_hidden.get() && self.layout.password_mode == PasswordAccountMode::Phone {
             if c.id == COUNTRY || c.id == LABEL {
@@ -291,7 +295,11 @@ impl View {
                 return Some([MARGIN, c.area[1], INNER, c.area[3]]);
             }
         }
-        Some(c.area)
+        let mut area = c.area;
+        if matches!(c.id, NOTICE | PASSWORD_WARNING | CANCEL | SUBMIT) {
+            area[1] += self.tf_panel.borrow().extra_height;
+        }
+        Some(area)
     }
 
     unsafe fn place_control(&self, hwnd: HWND, c: &Control, dpi: u32, line_h: i32, font: Option<HFONT>) {
@@ -431,7 +439,7 @@ impl View {
         let px = |d| px(d, dpi);
         let inset = self.inset();
         let w = px(WIDTH + inset * 2);
-        let h = px(self.layout.height + inset * 2);
+        let h = px(self.total_height() + inset * 2);
         let (mut x, mut y) = (anchor.left, anchor.top);
         if center {
             x += (anchor.right - x - w).max(0) / 2;
@@ -482,6 +490,7 @@ impl View {
         for c in &self.layout.controls {
             self.place_control(hwnd, c, dpi, line_h, Some(font));
         }
+        self.place_tf_slots(hwnd, dpi, Some(font));
         if !previous.is_invalid() {
             let _ = DeleteObject(previous.into());
         }
@@ -498,6 +507,19 @@ impl View {
     pub(super) unsafe fn redraw_children(&self, hwnd: HWND) {
         for c in &self.layout.controls {
             if let Ok(child) = GetDlgItem(Some(hwnd), c.id) {
+                if self.framed.get() {
+                    let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
+                }
+                let _ = RedrawWindow(
+                    Some(child),
+                    None,
+                    None,
+                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW,
+                );
+            }
+        }
+        for slot in &self.tf_panel.borrow().slots {
+            if let Ok(child) = GetDlgItem(Some(hwnd), slot.id) {
                 if self.framed.get() {
                     let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
                 }

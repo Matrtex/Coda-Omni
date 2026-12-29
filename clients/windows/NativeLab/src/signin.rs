@@ -66,103 +66,11 @@ impl PasswordAccountMode {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum SubmitOutcome {
-    Done,
-    TwoFactorRequired {
-        pending_token: String,
-        message: String,
-        is_retry_error: bool,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SubmitError {
-    pub message: String,
-    pub reset_two_factor: bool,
-}
-
-impl From<&'static str> for SubmitError {
-    fn from(message: &'static str) -> Self {
-        Self {
-            message: message.to_owned(),
-            reset_two_factor: false,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TwoFactorState {
-    pub pending_token: Option<String>,
-    pub account: String,
-    pub country: String,
-    pub prompt: String,
-}
-
-impl TwoFactorState {
-    pub fn is_active(&self) -> bool {
-        self.pending_token
-            .as_deref()
-            .is_some_and(|t| !t.trim().is_empty())
-    }
-
-    pub fn enter(&mut self, pending_token: String, account: String, country: String, prompt: String) {
-        self.pending_token = Some(pending_token);
-        if !account.is_empty() {
-            self.account = account;
-        }
-        if !country.is_empty() {
-            self.country = country;
-        }
-        self.prompt = prompt;
-    }
-
-    pub fn reset(&mut self) {
-        if let Some(mut tok) = self.pending_token.take() {
-            let mut bytes = std::mem::take(&mut tok).into_bytes();
-            bytes.fill(0);
-            std::hint::black_box(bytes);
-        }
-        self.prompt.clear();
-    }
-
-    pub fn apply_outcome(&mut self, account: &str, country: &str, outcome: &SubmitOutcome) -> bool {
-        match outcome {
-            SubmitOutcome::Done => {
-                self.reset();
-                false
-            }
-            SubmitOutcome::TwoFactorRequired {
-                pending_token,
-                message,
-                ..
-            } => {
-                self.enter(
-                    pending_token.clone(),
-                    account.to_owned(),
-                    country.to_owned(),
-                    message.clone(),
-                );
-                true
-            }
-        }
-    }
-
-    pub fn apply_error(&mut self, err: &SubmitError) -> bool {
-        if self.is_active() && err.reset_two_factor {
-            self.reset();
-            true
-        } else {
-            false
-        }
-    }
-}
-
-impl Drop for TwoFactorState {
-    fn drop(&mut self) {
-        self.reset();
-    }
-}
+mod two_factor;
+pub(crate) use two_factor::{
+    SubmitError, SubmitOutcome, TwoFactorChallenge, TwoFactorSendRequest, TwoFactorState,
+    VerificationChannel, VerificationTarget,
+};
 
 pub(crate) struct Input {
     pub method: Method,
@@ -171,6 +79,7 @@ pub(crate) struct Input {
     pub secret: String,
     pub country: String,
     pub pending_token: String,
+    pub two_factor_send: Option<TwoFactorSendRequest>,
 }
 
 fn number(s: &str) -> Result<String> {
@@ -220,6 +129,10 @@ impl Input {
         self.method == Method::Password && !self.pending_token.trim().is_empty()
     }
 
+    pub fn is_two_factor_send(&self) -> bool {
+        self.is_two_factor_step() && self.two_factor_send.is_some()
+    }
+
     #[cfg(test)]
     pub fn validate(&mut self) -> Result<()> {
         self.validate_for(PasswordAccountMode::Phone)
@@ -244,6 +157,10 @@ impl Input {
                 }
             }
             Method::Password if !self.pending_token.trim().is_empty() => {
+                if self.two_factor_send.is_some() {
+                    self.secret.clear();
+                    return Ok(());
+                }
                 let code = self.secret.trim();
                 if !(4..=8).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(TWO_FACTOR_CODE_ERR);
@@ -376,6 +293,7 @@ mod tests {
             secret: "123x".into(),
             send_sms: false,
             pending_token: String::new(),
+            two_factor_send: None,
         };
         assert!(input.validate().is_err());
         input.secret = "1234".into();
@@ -399,6 +317,7 @@ mod tests {
             secret: "secret-pass".into(),
             country: String::new(),
             pending_token: String::new(),
+            two_factor_send: None,
         };
         assert!(email_in.validate().is_ok());
         assert_eq!(email_in.country, "86");
@@ -410,6 +329,7 @@ mod tests {
             secret: "secret-pass".into(),
             country: String::new(),
             pending_token: String::new(),
+            two_factor_send: None,
         };
         assert!(bad_email.validate().is_err());
 
@@ -418,11 +338,11 @@ mod tests {
         let entered = tf.apply_outcome(
             "listener@example.test",
             "86",
-            &SubmitOutcome::TwoFactorRequired {
+            &SubmitOutcome::TwoFactorRequired(Box::new(TwoFactorChallenge {
                 pending_token: "tok-123".into(),
                 message: "请输入 6 位验证码".into(),
-                is_retry_error: false,
-            },
+                ..Default::default()
+            })),
         );
         assert!(entered && tf.is_active());
         assert_eq!(tf.pending_token.as_deref(), Some("tok-123"));
@@ -435,6 +355,7 @@ mod tests {
                 secret: bad.into(),
                 country: tf.country.clone(),
                 pending_token: tf.pending_token.clone().unwrap(),
+                two_factor_send: None,
             };
             assert_eq!(otp_bad.validate().unwrap_err(), TWO_FACTOR_CODE_ERR);
         }
@@ -447,20 +368,39 @@ mod tests {
                 secret: good.into(),
                 country: tf.country.clone(),
                 pending_token: tf.pending_token.clone().unwrap(),
+                two_factor_send: None,
             };
             assert!(otp_ok.validate().is_ok());
             assert_eq!(otp_ok.secret, good.trim());
         }
 
+        // 2FA 渠道重发/切换请求不要求填写验证码，仅需有效 pending_token。
+        let mut send_req = Input {
+            method: Method::Password,
+            send_sms: false,
+            account: tf.account.clone(),
+            secret: String::new(),
+            country: tf.country.clone(),
+            pending_token: tf.pending_token.clone().unwrap(),
+            two_factor_send: Some(TwoFactorSendRequest {
+                action: "switch_channel".into(),
+                channel: "sms".into(),
+                target_id: "1".into(),
+            }),
+        };
+        assert!(send_req.is_two_factor_send());
+        assert!(send_req.validate().is_ok());
+
         // 重试返回刷新后的 pending_token 时保持 2FA 状态并更新令牌；普通错误保持 2FA 状态；挑战失效时退回密码态。
         assert!(tf.apply_outcome(
             "listener@example.test",
             "86",
-            &SubmitOutcome::TwoFactorRequired {
+            &SubmitOutcome::TwoFactorRequired(Box::new(TwoFactorChallenge {
                 pending_token: "tok-retry-2".into(),
                 message: "验证码错误，请重试".into(),
                 is_retry_error: true,
-            },
+                ..Default::default()
+            })),
         ));
         assert_eq!(tf.pending_token.as_deref(), Some("tok-retry-2"));
         assert!(!tf.apply_error(&SubmitError {

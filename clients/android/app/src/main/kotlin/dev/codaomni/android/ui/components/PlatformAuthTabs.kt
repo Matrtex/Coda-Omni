@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginWebAuthorization
+import dev.codaomni.shared.TwoFactorChallengeModel
 
 internal data class AuthModeOption(val id: String, val label: String)
 
@@ -59,6 +60,7 @@ private val unsupportedLoginHint = Regex(
 
 private val domesticSmsNumber = Regex("1[3-9][0-9]{9}")
 private val smsCodePattern = Regex("[0-9]{4,6}")
+private val twoFactorCodePattern = Regex("[0-9]{4,8}")
 
 internal fun normalizeSmsPhone(input: String): String {
     val cleaned = input.filterNot { it.isWhitespace() || it == '-' || it == '(' || it == ')' }
@@ -139,14 +141,35 @@ internal fun PasswordLoginTabContent(
     onPasswordChange: (String) -> Unit,
     passwordVisible: Boolean,
     onTogglePasswordVisible: () -> Unit,
+    twoFactorChallenge: TwoFactorChallengeModel? = null,
+    twoFactorCode: String = "",
+    onTwoFactorCodeChange: (String) -> Unit = {},
+    twoFactorCooldown: Int = 0,
+    onSendTwoFactorCode: (channel: String?, targetId: String?, action: String) -> Unit = { _, _, _ -> },
+    onResetTwoFactor: () -> Unit = {},
     busy: Boolean,
     spec: LiquidGlassSpec,
     fieldColors: TextFieldColors,
     onSubmit: () -> Unit,
 ) {
+    val inTwoFactor = twoFactorChallenge != null
+    val accountKind = platform.passwordAccountKind?.lowercase()
+    val showCountryCode = !inTwoFactor && !accountInput.contains('@') && when {
+        platform.requiresCountryCode == false -> false
+        accountKind == "email" || accountKind == "account" -> false
+        platform.requiresCountryCode == true || accountKind == "phone" -> true
+        platform.supportsTwoStep && !platform.supportsSms -> false
+        else -> true
+    }
+    val accountPlaceholder = when (accountKind) {
+        "email" -> "邮箱"
+        "account" -> "邮箱 / 账号"
+        else -> if (!showCountryCode && !inTwoFactor) "邮箱 / 账号" else "手机号 / 邮箱"
+    }
+    val validTwoFactorCode = twoFactorCodePattern.matches(twoFactorCode.trim())
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!accountInput.contains('@')) {
+            if (showCountryCode) {
                 OutlinedTextField(
                     value = countryCode,
                     onValueChange = { onCountryCodeChange(it.filter(Char::isDigit).take(4)) },
@@ -161,7 +184,8 @@ internal fun PasswordLoginTabContent(
             OutlinedTextField(
                 value = accountInput,
                 onValueChange = onAccountChange,
-                placeholder = { Text("手机号 / 账号") },
+                enabled = !inTwoFactor && !busy,
+                placeholder = { Text(accountPlaceholder) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
                 shape = IosSquircleShape(14.dp),
@@ -169,39 +193,70 @@ internal fun PasswordLoginTabContent(
             )
         }
 
-        OutlinedTextField(
-            value = passwordInput,
-            onValueChange = onPasswordChange,
-            placeholder = { Text("输入账号密码") },
-            singleLine = true,
-            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                LiquidGlassOrbButton(32.dp, onTogglePasswordVisible, isLight = spec.isLight, touchSize = 48.dp) {
-                    Icon(
-                        imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = "显示密码",
-                        tint = spec.mutedInk,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            shape = IosSquircleShape(14.dp),
-            colors = fieldColors,
-        )
+        if (inTwoFactor) {
+            OutlinedTextField(
+                value = twoFactorCode,
+                onValueChange = { onTwoFactorCodeChange(it.filter(Char::isDigit).take(8)) },
+                enabled = !busy,
+                placeholder = { Text("输入 4 至 8 位双重认证验证码") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+                shape = IosSquircleShape(14.dp),
+                colors = fieldColors,
+            )
 
-        Text(
-            text = "仅在信任当前验证来源时提交账号密码。",
-            color = spec.mutedInk,
-            fontSize = 11.sp,
-        )
+            TwoFactorChannelControls(
+                challenge = twoFactorChallenge,
+                cooldownSec = twoFactorCooldown,
+                busy = busy,
+                spec = spec,
+                onSendCode = onSendTwoFactorCode,
+                onResetTwoFactor = onResetTwoFactor,
+            )
 
-        PrimaryAuthActionPill(
-            text = if (busy) "正在登录…" else "账号密码登录",
-            enabled = !busy && accountInput.isNotBlank() && passwordInput.isNotEmpty(),
-            spec = spec,
-            onClick = onSubmit,
-        )
+            PrimaryAuthActionPill(
+                text = if (busy) "正在验证…" else "验证并登录",
+                enabled = !busy && validTwoFactorCode,
+                spec = spec,
+                onClick = onSubmit,
+            )
+        } else {
+            OutlinedTextField(
+                value = passwordInput,
+                onValueChange = onPasswordChange,
+                enabled = !busy,
+                placeholder = { Text("输入账号密码") },
+                singleLine = true,
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    LiquidGlassOrbButton(32.dp, onTogglePasswordVisible, isLight = spec.isLight, touchSize = 48.dp) {
+                        Icon(
+                            imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = "显示密码",
+                            tint = spec.mutedInk,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = IosSquircleShape(14.dp),
+                colors = fieldColors,
+            )
+
+            Text(
+                text = "仅在信任当前验证来源时提交账号密码。",
+                color = spec.mutedInk,
+                fontSize = 11.sp,
+            )
+
+            PrimaryAuthActionPill(
+                text = if (busy) "正在登录…" else "账号密码登录",
+                enabled = !busy && accountInput.isNotBlank() && passwordInput.isNotEmpty(),
+                spec = spec,
+                onClick = onSubmit,
+            )
+        }
     }
 }
 

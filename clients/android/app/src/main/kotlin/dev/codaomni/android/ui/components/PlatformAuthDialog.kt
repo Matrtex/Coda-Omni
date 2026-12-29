@@ -58,12 +58,14 @@ import dev.codaomni.android.LocalPane
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginWebAuthorization
+import dev.codaomni.shared.TwoFactorChallengeModel
 import dev.codaomni.shared.cancelQrLogin
 import dev.codaomni.shared.cookieLogin
 import dev.codaomni.shared.createQrLogin
 import dev.codaomni.shared.passwordLogin
 import dev.codaomni.shared.pollQrLogin
 import dev.codaomni.shared.sendSmsCodeDetailed
+import dev.codaomni.shared.sendTwoFactorCode
 import dev.codaomni.shared.smsLoginDetailed
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -120,6 +122,9 @@ internal fun PlatformAuthContent(
     var accountInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var twoFactorChallenge by remember(platform.sourceId) { mutableStateOf<TwoFactorChallengeModel?>(null) }
+    var twoFactorCode by remember(platform.sourceId) { mutableStateOf("") }
+    var twoFactorCooldown by remember(platform.sourceId) { mutableIntStateOf(0) }
     var cookieInput by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var noticeMsg by remember { mutableStateOf("") }
@@ -152,6 +157,13 @@ internal fun PlatformAuthContent(
         if (smsCooldown > 0) {
             delay(1000L)
             smsCooldown -= 1
+        }
+    }
+
+    LaunchedEffect(twoFactorCooldown) {
+        if (twoFactorCooldown > 0) {
+            delay(1000L)
+            twoFactorCooldown -= 1
         }
     }
 
@@ -261,6 +273,9 @@ internal fun PlatformAuthContent(
                 spec = spec,
                 onSelect = { next ->
                     mode = next
+                    twoFactorChallenge = null
+                    twoFactorCode = ""
+                    twoFactorCooldown = 0
                     noticeMsg = ""
                     noticeIsError = false
                 },
@@ -419,18 +434,48 @@ internal fun PlatformAuthContent(
                 onPasswordChange = { passwordInput = it },
                 passwordVisible = passwordVisible,
                 onTogglePasswordVisible = { passwordVisible = !passwordVisible },
+                twoFactorChallenge = twoFactorChallenge,
+                twoFactorCode = twoFactorCode,
+                onTwoFactorCodeChange = { twoFactorCode = it },
+                twoFactorCooldown = twoFactorCooldown,
+                onSendTwoFactorCode = { channel, targetId, action ->
+                    val ch = twoFactorChallenge ?: return@PasswordLoginTabContent
+                    scope.launch {
+                        busy = true
+                        val res = bridge.sendTwoFactorCode(platform.sourceId, ch.pendingToken, channel, targetId, action)
+                        busy = false
+                        val upd = reduceTwoFactorResult(twoFactorChallenge, twoFactorCode, twoFactorCooldown, res, false)
+                        twoFactorChallenge = upd.challenge
+                        twoFactorCode = upd.code
+                        twoFactorCooldown = upd.cooldownSec
+                        noticeMsg = upd.noticeMsg
+                        noticeIsError = upd.noticeIsError
+                    }
+                },
+                onResetTwoFactor = {
+                    twoFactorChallenge = null; twoFactorCode = ""; twoFactorCooldown = 0
+                    noticeMsg = ""; noticeIsError = false
+                },
                 busy = busy,
                 spec = spec,
                 fieldColors = fieldColors,
                 onSubmit = {
                     scope.launch {
                         busy = true
-                        val res = bridge.passwordLogin(platform.sourceId, accountInput, passwordInput, countryCode)
+                        val active = twoFactorChallenge
+                        val res = bridge.passwordLogin(
+                            platform.sourceId, accountInput, passwordInput, countryCode,
+                            pendingToken = active?.pendingToken, twoFactorCode = if (active != null) twoFactorCode else null,
+                        )
                         busy = false
-                        if (res.ok) onLoggedIn(res.nickname ?: "已认证听友")
+                        val upd = reduceTwoFactorResult(twoFactorChallenge, twoFactorCode, twoFactorCooldown, res, true)
+                        if (upd.loggedInNickname != null) onLoggedIn(upd.loggedInNickname)
                         else {
-                            noticeMsg = res.message
-                            noticeIsError = true
+                            twoFactorChallenge = upd.challenge
+                            twoFactorCode = upd.code
+                            twoFactorCooldown = upd.cooldownSec
+                            noticeMsg = upd.noticeMsg
+                            noticeIsError = upd.noticeIsError
                         }
                     }
                 },

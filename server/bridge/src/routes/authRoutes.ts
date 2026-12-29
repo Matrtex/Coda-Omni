@@ -4,6 +4,13 @@ import type http from 'node:http';
 import QRCode from 'qrcode';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 import { LoginRequired, NodeAuthSessionStore, readProfileField, rejectedLogin, SessionConflict } from './authSessions.js';
+import {
+  handleNodePasswordLogin,
+  handleNodeTwoFactorSend,
+  inspectTwoStepMethods,
+  type PasswordLoginPayload,
+  type TwoFactorSendPayload,
+} from './authDirect.js';
 export { NodeAuthSessionStore };
 
 function toStringMap(raw: unknown): Record<string, string> {
@@ -134,7 +141,9 @@ async function buildAuthState(
     loggedIn: Boolean(saved),
     qr: typeof auth?.createQr === 'function' && typeof auth?.checkLogin === 'function',
     sms: typeof auth?.sendSmsCode === 'function' && typeof auth?.smsLogin === 'function',
-    password: typeof auth?.passwordLogin === 'function',
+    password: inspectTwoStepMethods(auth).hasPasswordLogin || inspectTwoStepMethods(auth).twoStep,
+    twoStep: inspectTwoStepMethods(auth).twoStep,
+    twoStepSendMethod: inspectTwoStepMethods(auth).twoStepSendMethod,
     localQuick: typeof auth?.detectLocalAccounts === 'function' && typeof auth?.localQuickLogin === 'function',
     cookie: typeof auth?.restoreSession === 'function' || typeof auth?.credentialLogin === 'function',
     webLogin: Boolean(authorizeUrl || auth?.webLoginUrl),
@@ -188,7 +197,7 @@ export async function tryHandleAuthRoutes(
     return true;
   }
 
-  const changeMatch = /^\/api\/sources\/([^/]+)\/auth\/(qr\/poll|sms\/login|password|local-quick|cookie|logout)$/.exec(pathname);
+  const changeMatch = /^\/api\/sources\/([^/]+)\/auth\/(qr\/poll|sms\/login|local-quick|cookie|logout)$/.exec(pathname);
   if (method === 'POST' && changeMatch) {
     const id = decodeURIComponent(changeMatch[1]!);
     const action = changeMatch[2]!;
@@ -262,6 +271,30 @@ export async function tryHandleAuthRoutes(
     return true;
   }
 
+  const pwdMatch = /^\/api\/sources\/([^/]+)\/auth\/password$/.exec(pathname);
+  if (method === 'POST' && pwdMatch) {
+    const id = decodeURIComponent(pwdMatch[1]!);
+    const body = await readJson<PasswordLoginPayload>(req);
+    try {
+      await handleNodePasswordLogin(id, body, res, pluginManager, authStore, toStringMap, sendJson);
+    } catch (error) {
+      if (error instanceof LoginRequired) {
+        sendJson(res, 401, { code: 'login_required', error: '账号授权已失效，请重新登录' });
+        return true;
+      }
+      if (!(error instanceof SessionConflict)) throw error;
+      sendJson(res, 409, { code: 'account_changed', error: '账号或插件已变化，请刷新后重试' });
+    }
+    return true;
+  }
+
+  const tfSendMatch = /^\/api\/sources\/([^/]+)\/auth\/two-factor\/send$/.exec(pathname);
+  if (method === 'POST' && tfSendMatch) {
+    const id = decodeURIComponent(tfSendMatch[1]!);
+    const body = await readJson<TwoFactorSendPayload>(req);
+    await handleNodeTwoFactorSend(id, body, res, pluginManager, sendJson);
+    return true;
+  }
   const localAccMatch = /^\/api\/sources\/([^/]+)\/auth\/local-accounts$/.exec(pathname);
   if (method === 'GET' && localAccMatch) {
     const id = decodeURIComponent(localAccMatch[1]!);

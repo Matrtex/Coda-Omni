@@ -553,42 +553,7 @@ internal object PluginShimJs {
     return JSON.stringify({ ok: result === undefined ? null : result });
   };
 
-  globalThis.__codaInspectAuth = async function (sourceId) {
-    var src = sources[sourceId];
-    if (!src || !src.capabilities || !src.capabilities['auth@1']) {
-      return JSON.stringify({ ok: { supported: false } });
-    }
-    var auth = src.capabilities['auth@1'];
-    var authorizeUrl = typeof auth.webLoginAuthorizeUrl === 'string' ? auth.webLoginAuthorizeUrl.trim() : '';
-    return JSON.stringify({
-      ok: {
-        supported: true,
-        qr: typeof auth.createQr === 'function' && typeof auth.checkLogin === 'function',
-        sms: typeof auth.sendSmsCode === 'function' && typeof auth.smsLogin === 'function',
-        password: typeof auth.passwordLogin === 'function',
-        localQuick: typeof auth.detectLocalAccounts === 'function' && typeof auth.localQuickLogin === 'function',
-        cookie: typeof auth.restoreSession === 'function' || typeof auth.credentialLogin === 'function',
-        webLogin: !!(authorizeUrl || auth.webLoginUrl),
-        webLoginAuthorizeUrl: authorizeUrl || null,
-        webLoginUrl: auth.webLoginUrl || null,
-        webLoginTitle: auth.webLoginTitle || null,
-        webLoginHint: auth.webLoginHint || null,
-        webLoginExtractScript: auth.webLoginExtractScript || null,
-        webLoginTokenLabel: auth.webLoginTokenLabel || null,
-        loginButtonLabel: auth.loginButtonLabel || null,
-        qrChannels: Array.isArray(auth.qrChannels) ? auth.qrChannels : [],
-        hasProfile: typeof auth.getProfile === 'function',
-        hasMembership: typeof auth.getMembership === 'function',
-        hasValidate: typeof auth.validate === 'function',
-        hasRestoreSession: typeof auth.restoreSession === 'function',
-        hasCredentialLogin: typeof auth.credentialLogin === 'function',
-        hasLogout: typeof auth.logout === 'function',
-        hasRevoke: typeof auth.revoke === 'function',
-        hasLibrary: !!(src.capabilities['library@1']),
-        supportsSetLiked: typeof (src.capabilities['library@1'] || {}).setLiked === 'function'
-      }
-    });
-  };
+${PluginShimAuthJs.INSPECT_AUTH_JS}
 })();
 """.trimIndent()
 }

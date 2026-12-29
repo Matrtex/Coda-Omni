@@ -134,6 +134,70 @@ const auth = {
 5. 结果仅消费一次。`credential` 是至多 8192 字节的 UTF-8 字符串，不含控制字符、首尾空白。沿用现有 `auth/cookie` 接口的 `cookie` 字段传递不透明授权结果，插件必须实现 `validate` 和 `restoreSession`。校验须明确返回布尔值 `true`。验证失败或恢复异常时不保存登录状态。
 6. 在验证身份、同步资料库与播放时分别检查服务权限。某个平台只有网页登录页或不允许内嵌认证时，继续使用它支持的官方扫码、系统认证或手动方式，不应通过登录页提取用户会话。
 
+### 4.1 通用两步 2FA 挑战、渠道切换与重发契约（`auth@1`）
+
+当外部插件通过账号密码登录并需要双重认证（2FA）时，宿主采用完全平台无关的通用两步契约，仅依赖插件声明的能力方法与标准挑战字段，不在宿主内硬编码任何商业平台逻辑或文案。
+
+1. **能力方法与元信息声明（`auth@1`）**：
+   - 开始与校验：`beginTwoStepLogin` / `verifyTwoStepLogin`（兼容 `storeLoginBegin` / `storeLoginVerify`），或由 `passwordLogin(params)` 统一承接。
+   - 2FA 验证码重发与渠道切换：插件可声明 `sendTwoFactorCode(params)`（兼容 `storeLoginSendCode`），并可选在 `auth.twoFactorChallenge` 中声明：
+     ```js
+     twoFactorChallenge: {
+       supportsResend: true,
+       supportsChannelSwitch: true,
+       sendMethod: 'sendTwoFactorCode',
+       verifyMethod: 'verifyTwoStepLogin',
+     }
+     ```
+   - 宿主探测能力时自动识别 `twoStepSendMethod`；未单独声明发送方法时，重发/切渠道请求回退调用 `passwordLogin` 并透传通用控制字段 `challengeAction`、`channel`、`targetId`。
+
+2. **通用 2FA 挑战响应结构**：
+   ```json
+   {
+     "ok": false,
+     "loggedIn": false,
+     "needsTwoFactor": true,
+     "pendingToken": "<opaque-token>",
+     "sendMethod": "sendTwoFactorCode",
+     "activeChannel": "trusted_device",
+     "activeTargetId": "",
+     "deliveryState": "sent",
+     "resendCooldownSec": 60,
+     "codeSent": true,
+     "message": "已向当前验证渠道发送 6 位验证码；如未收到可重新发送或切换验证渠道。",
+     "verificationChannels": [
+       {
+         "id": "trusted_device",
+         "kind": "device_push",
+         "label": "受信任设备推送",
+         "actionLabel": "重新发送至设备",
+         "active": true,
+         "canSend": true
+       },
+       {
+         "id": "sms",
+         "kind": "sms",
+         "label": "手机短信验证码",
+         "actionLabel": "发送短信验证码",
+         "active": false,
+         "canSend": true,
+         "targets": [
+           { "id": "1", "label": "+86 ••• •••• ••11", "selected": false }
+         ]
+       }
+     ]
+   }
+   ```
+   - `verificationChannels[]` 仅在存在 `canSend === true` 的渠道时由客户端渲染重发与切渠道操作；当活跃渠道包含多个 `targets` 时，客户端展示脱敏号码/目标选择器并在点击时携带 `targetId` 触发发送。
+   - `deliveryState` 描述当前投递状态（如 `"sent"`、`"pending"`、`"rate_limited"`、`"failed"`）；`resendCooldownSec` 为重发冷却秒数（`0..=600`）；`codeSent` 标记本次发送调用是否实际下发成功（频控或发送失败时保持 `needsTwoFactor: true` 且不丢弃当前挑战）。
+
+3. **重发与切换渠道请求路由**：
+   - **推荐通用路由**：`POST /api/sources/{id}/auth/two-factor/send`
+     - 请求体：`{ "pendingToken": "...", "channel": "sms", "targetId": "1", "challengeAction": "switch_channel" }`（`channel` 与 `targetId` 缺省时按当前活跃渠道重发）。
+     - 桥接层调用插件声明的 `twoStepSendMethod`（未声明时回退 `passwordLogin` 并附带 `challengeAction`），返回同上 2FA 挑战 JSON。
+   - **兼容透传路由**：`POST /api/sources/{id}/auth/password` 支持可选字段 `challengeAction`（`"resend"` | `"switch_channel"` | `"send_code"`）、`channel`、`targetId`、`resend`、`switchChannel`。当携带 `pendingToken`、未携带验证码且指定上述重发/切渠道字段时，自动路由至 `twoStepSendMethod` 或透传给 `passwordLogin`。
+   - **严格无脏会话红线**：无论调用 `/auth/two-factor/send` 还是带重发/切渠道参数的 `/auth/password`，桥接层与端上引擎都**绝不落库会话，也绝不标记 `loggedIn: true`**；只有携带有效验证码并由插件明确返回 `ok: true` 且非 `loggedIn: false`、非 `needsTwoFactor: true` 时，宿主才执行会话恢复与持久化。
+
 ## 5. 插件自带原生动态库隔离加载契约（v1：`coda.native`）
 
 > 状态：**桌面端 `bridge-rs` 已落地 v1（Windows `.dll` / Unix `.so`/`.dylib` 隔离子进程加载）；Android 端保持同一 JS 契约对齐（未开放动态库执行时 `info()` 返回 `null`、`invoke*()` 返回标准错误码）。** 宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
