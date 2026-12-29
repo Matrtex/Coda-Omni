@@ -62,6 +62,8 @@ pub struct PluginManager {
     shutdown_timeout_ms: AtomicU64,
     before_swap_hook: RwLock<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
     rollback_hook: RwLock<Option<Arc<dyn Fn(&Path, &Path) -> Result<(), String> + Send + Sync>>>,
+    registry_write_hook: RwLock<Option<Arc<dyn Fn(&PluginMetadataFile) -> Result<(), String> + Send + Sync>>>,
+    registry_load_error: RwLock<Option<String>>,
 }
 
 fn sort_summaries(list: &mut [ActiveSourceSummary]) {
@@ -78,10 +80,7 @@ impl PluginManager {
         for dir in [data_dir, &plugins_dir, &storage_dir, &secrets_dir, &cookies_dir] {
             fs::create_dir_all(dir).map_err(|e| format!("初始化数据目录失败: {e}"))?;
         }
-        let meta: PluginMetadataFile = fs::read_to_string(&meta_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let (meta, load_error) = Self::read_registry_from_disk(&meta_path);
         let approvals = Self::initial_native_approvals(&meta);
         Ok(Self {
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
@@ -95,6 +94,8 @@ impl PluginManager {
             shutdown_timeout_ms: AtomicU64::new(4_000),
             before_swap_hook: RwLock::new(None),
             rollback_hook: RwLock::new(None),
+            registry_write_hook: RwLock::new(None),
+            registry_load_error: RwLock::new(load_error),
         })
     }
 
@@ -119,33 +120,6 @@ impl PluginManager {
             && crate::http::network::is_loopback_url_for_catalog(raw_url)
     }
 
-    pub(super) fn write_registry_atomic(&self, snapshot: &PluginMetadataFile) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(snapshot)
-            .map_err(|e| format!("序列化插件注册表失败: {e}"))?;
-        let parent = self.meta_path.parent().unwrap_or_else(|| Path::new("."));
-        let tmp = parent.join(format!(".plugins-registry-{}.tmp", uuid::Uuid::new_v4()));
-        fs::write(&tmp, text.as_bytes())
-            .map_err(|e| format!("写入插件注册表临时文件失败: {e}"))?;
-        if let Err(e) = fs::rename(&tmp, &self.meta_path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("原子落盘插件注册表失败: {e}"));
-        }
-        Ok(())
-    }
-
-    /// 先在副本变更并原子落盘，确认写盘成功后再提交内存注册表状态，绝不吞错。
-    pub(super) fn mutate_meta_atomic<F>(&self, mutate: F) -> Result<(), String>
-    where
-        F: FnOnce(&mut PluginMetadataFile),
-    {
-        let mut meta = self.meta.write().map_err(|_| "插件注册表锁失败".to_string())?;
-        let mut next = meta.clone();
-        mutate(&mut next);
-        self.write_registry_atomic(&next)?;
-        *meta = next;
-        Ok(())
-    }
-
     fn push_log(&self, plugin_id: &str, level: &str, msg: String) {
         let clean = crate::runtime::log_sanitize::sanitize_log_message(&msg);
         if let Ok(mut logs) = self.logs.lock() {
@@ -165,6 +139,14 @@ impl PluginManager {
     }
 
     pub async fn initialize(&self) {
+        if self.is_registry_read_only() {
+            if let Ok(guard) = self.registry_load_error.read() {
+                if let Some(ref reason) = *guard {
+                    self.push_log("system", "error", reason.clone());
+                }
+            }
+            return;
+        }
         self.reconcile_pending_recoveries_and_cleanup();
         let entries = self.meta.read().map(|m| m.plugins.clone()).unwrap_or_default();
         for entry in entries {
@@ -252,7 +234,8 @@ impl PluginManager {
         let (Ok(records), Ok(sources)) = (self.records.read(), self.sources.read()) else { return Vec::new() };
         let mut out: Vec<ActiveSourceSummary> = sources.values().filter_map(|s| {
             let mode = records.get(&s.plugin_id).map(|r| r.mode).unwrap_or(PluginEnableMode::Disabled);
-            (mode != PluginEnableMode::Disabled).then(|| ActiveSourceSummary {
+            let isolated = crate::runtime::native_addon_pool::plugin_quarantine_reason(&s.plugin_id).is_some();
+            (mode != PluginEnableMode::Disabled && !isolated).then(|| ActiveSourceSummary {
                 id: s.source_id.clone(), plugin_id: s.plugin_id.clone(), name: s.name.clone(), short_name: s.short_name.clone(),
                 mode, capabilities: s.capabilities.clone(), palette: s.palette.clone(), glyph: s.glyph.clone(),
                 icon_url: s.icon_url.clone(), brand_color: s.brand_color.clone(),
@@ -354,6 +337,9 @@ impl PluginManager {
 
     pub fn get_source_runtime(&self, source_id: &str) -> Option<SourceRuntimeEntry> {
         let src = self.sources.read().ok()?.get(source_id)?.clone();
+        if crate::runtime::native_addon_pool::plugin_quarantine_reason(&src.plugin_id).is_some() {
+            return None;
+        }
         let mode = self.records.read().ok()?.get(&src.plugin_id)?.mode;
         if mode == PluginEnableMode::Disabled {
             return None;
@@ -459,6 +445,7 @@ impl PluginManager {
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
         let lock = self.plugin_lifecycle_lock(&parsed.id);
         let _guard = lock.lock().await;
+        self.ensure_registry_writable()?;
         if self.is_plugin_pending_recovery(&parsed.id)
             || crate::runtime::native_addon_pool::plugin_quarantine_reason(&parsed.id).is_some()
         {
@@ -537,6 +524,9 @@ impl PluginManager {
 
     pub async fn invoke_capability(&self, source_id: &str, capability: &str, method: &str, args: &[Value]) -> Result<Value, String> {
         let rt = self.get_source_runtime(source_id).ok_or_else(|| format!("音源未启用或不存在: {source_id}"))?;
+        if let Some(reason) = crate::runtime::native_addon_pool::plugin_quarantine_reason(&rt.plugin_id) {
+            return Err(format!("插件处于故障隔离保护态，禁止调用: {reason}"));
+        }
         if !rt.capabilities.iter().any(|c| c == capability) {
             return Err(format!("音源 {source_id} 不支持能力 {capability}"));
         }

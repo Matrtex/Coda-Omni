@@ -51,6 +51,16 @@ impl PluginManager {
         }
     }
 
+    #[doc(hidden)]
+    pub fn set_registry_write_hook_for_test(
+        &self,
+        hook: Option<Arc<dyn Fn(&crate::domain::models::PluginMetadataFile) -> Result<(), String> + Send + Sync>>,
+    ) {
+        if let Ok(mut guard) = self.registry_write_hook.write() {
+            *guard = hook;
+        }
+    }
+
     pub(super) fn run_rollback_backup(&self, target_dir: &Path, backup_dir: &Path) -> Result<(), String> {
         if let Some(hook) = self.rollback_hook.read().ok().and_then(|h| h.clone()) {
             return hook(target_dir, backup_dir);
@@ -211,10 +221,14 @@ impl PluginManager {
             return Err("新版本原生扩展缺失，已保留旧版插件".to_string());
         }
 
-        // 进入按 plugin_id 隔离的生命周期临界区：先拒绝处于待恢复/故障隔离态插件的普通覆盖，再二次复核安装态、授权态与版本单调性。
+        // 进入按 plugin_id 隔离的生命周期临界区：先拒绝只读保护态与待恢复/隔离态的覆盖，再二次复核安装态、授权态与版本单调性。
         let lock = self.plugin_lifecycle_lock(&parsed.id);
         let _lifecycle_guard = lock.lock().await;
 
+        if let Err(ro_err) = self.ensure_registry_writable() {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(ro_err);
+        }
         if self.is_plugin_pending_recovery(&parsed.id)
             || crate::runtime::native_addon_pool::plugin_quarantine_reason(&parsed.id).is_some()
         {
@@ -466,11 +480,13 @@ impl PluginManager {
             return load_res;
         }
 
-        // 新版本已激活成功：先原子清除 WAL 待恢复记录，确认提交后再删除旧备份目录。
+        // 新版本已激活成功：先原子清除 WAL 待恢复记录，确认提交后再删除旧备份目录；清除失败则立即停止实例、撤销来源、隔离并拒绝后续调用。
         if wal_entry.is_some() {
             if let Err(clear_err) = self.clear_pending_recovery_strict(&parsed.id) {
-                let msg = format!("新版本已激活但清除待恢复记录失败（已保留备份并维持隔离）: {clear_err}");
+                let msg = format!("新版本已激活但清除待恢复记录失败（已停止实例、撤销来源、保留备份并维持隔离）: {clear_err}");
                 crate::runtime::native_addon_pool::quarantine_plugin(&parsed.id, msg.clone());
+                let _ = self.stop_and_wait_plugin_runtime(&parsed.id, false).await;
+                self.mark_record_inactive(&parsed.id, msg.clone());
                 return Err(msg);
             }
         }

@@ -88,6 +88,9 @@ impl PluginSlot {
         method: &str,
     ) -> Result<Arc<PluginActorHandle>, String> {
         let mut running = self.running.lock().await;
+        if let Some(reason) = crate::runtime::native_addon_pool::plugin_quarantine_reason(&self.entry.id) {
+            return Err(format!("插件处于故障隔离保护态，禁止调用: {reason}"));
+        }
         if !self.current(manager) {
             return Err("插件已停用或更新".into());
         }

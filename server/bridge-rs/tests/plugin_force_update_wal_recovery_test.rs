@@ -309,3 +309,213 @@ async fn similar_plugin_id_backup_ownership_and_uncommitted_target_preserve_back
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn final_wal_clear_write_failure_revokes_sources_stops_actor_and_rejects_real_calls() {
+    let dir = std::env::temp_dir().join(format!("coda-final-wal-{}", uuid::Uuid::new_v4()));
+    let make_ok_js = |title: &str| {
+        format!(
+            "module.exports.activate = coda => coda.sources.register({{ id: 'final-wal', capabilities: {{ 'recommendations@1': {{ async getRecommendations() {{ return {{ songs: [{{ id: '1', title: '{title}', artists: ['测'] }}] }}; }} }} }} }});"
+        )
+    };
+    let (v1, sha1) = make_zip("final-wal", "1.0.0", &make_ok_js("旧版"));
+    let (v2, sha2) = make_zip("final-wal", "1.2.0", &make_ok_js("未提交新版"));
+    let mut map = std::collections::HashMap::new();
+    map.insert("final-wal".to_string(), v1);
+    let (hub_base, hub) = start_multi_hub(
+        json!({ "name": "目录", "plugins": [{ "id": "final-wal", "version": "1.0.0", "url": "pkg/final-wal", "sha256": sha1 }] }),
+        map,
+    )
+    .await;
+
+    let state = BridgeState::new(dir.clone()).unwrap();
+    state.plugin_manager.allow_loopback_catalog_for_test();
+    let st = state.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { let _ = axum::serve(listener, create_router(state)).await; });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{hub_base}/catalog.json") })).send().await.unwrap();
+    client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["final-wal"] })).send().await.unwrap();
+
+    // 仅拦截最后一次清除 WAL 的写表（pending_recoveries 为空时报错），前两次写表正常放行
+    st.plugin_manager.set_registry_write_hook_for_test(Some(Arc::new(|snapshot| {
+        if snapshot.pending_recoveries.is_empty() {
+            return Err("模拟最终清除 WAL 写表失败".to_string());
+        }
+        Ok(())
+    })));
+    hub.pkgs.write().unwrap().insert("final-wal".to_string(), v2);
+    *hub.catalog.write().unwrap() = json!({
+        "name": "目录",
+        "plugins": [{ "id": "final-wal", "version": "1.2.0", "url": "pkg/final-wal", "sha256": sha2 }]
+    });
+    let res: Value = client.post(format!("{base}/api/plugins/force-update")).json(&json!({ "refresh": true })).send().await.unwrap().json().await.unwrap();
+    assert_eq!(res["state"], "failed");
+    assert!(res["items"][0]["error"].as_str().unwrap_or("").contains("清除待恢复记录失败"));
+    assert!(plugin_quarantine_reason("final-wal").is_some(), "最终写表失败必须标记隔离");
+    assert_eq!(st.plugin_manager.active_actor_count_for_test("final-wal"), 0, "最终写表失败必须停止新版 Actor");
+    assert!(st.plugin_manager.list_sources().is_empty(), "最终写表失败必须撤销来源注册");
+
+    // 真实调用接口（直调与 HTTP 路由）均必须拒绝请求，绝不可继续调用未提交新版
+    assert!(
+        st.plugin_manager.invoke_capability("final-wal", "recommendations@1", "getRecommendations", &[]).await.is_err(),
+        "最终写表失败后直调能力接口必须被拒绝"
+    );
+    let http_invoke = client
+        .post(format!("{base}/api/sources/final-wal/invoke"))
+        .json(&json!({ "capability": "recommendations@1", "method": "getRecommendations", "args": [] }))
+        .send()
+        .await
+        .unwrap();
+    assert!(!http_invoke.status().is_success(), "最终写表失败后 HTTP 真实调用接口必须被拒绝");
+
+    clear_plugin_quarantine("final-wal");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn cold_start_registry_read_failure_enters_readonly_mode_and_preserves_wal_and_backup_on_reinstall() {
+    let dir = std::env::temp_dir().join(format!("coda-ro-cold-{}", uuid::Uuid::new_v4()));
+    let js_v1 = r#"module.exports.activate = coda => coda.sources.register({
+        id: 'ro-wal',
+        capabilities: { 'recommendations@1': { async getRecommendations() { return { songs: [{ id: '1', title: '旧版只读保护', artists: ['测'] }] }; } } }
+    });"#;
+    let js_v2_bad = "module.exports.activate = () => { throw new Error('v2 失败'); };";
+    let (v1, sha1) = make_zip("ro-wal", "1.0.0", js_v1);
+    let (v2_bad, sha2_bad) = make_zip("ro-wal", "1.2.0", js_v2_bad);
+    let mut map = std::collections::HashMap::new();
+    map.insert("ro-wal".to_string(), v1.clone());
+    let (hub_base, hub) = start_multi_hub(
+        json!({ "name": "目录", "plugins": [{ "id": "ro-wal", "version": "1.0.0", "url": "pkg/ro-wal", "sha256": sha1 }] }),
+        map,
+    )
+    .await;
+
+    let state1 = BridgeState::new(dir.clone()).unwrap();
+    state1.plugin_manager.allow_loopback_catalog_for_test();
+    let st1 = state1.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let srv = tokio::spawn(async move { let _ = axum::serve(listener, create_router(state1)).await; });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{hub_base}/catalog.json") })).send().await.unwrap();
+    client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["ro-wal"] })).send().await.unwrap();
+
+    // 制造带待恢复 WAL 与备份目录的状态
+    st1.plugin_manager.set_rollback_hook_for_test(Some(Arc::new(|_, _| Err("回滚锁死".to_string()))));
+    hub.pkgs.write().unwrap().insert("ro-wal".to_string(), v2_bad);
+    *hub.catalog.write().unwrap() = json!({
+        "name": "目录",
+        "plugins": [{ "id": "ro-wal", "version": "1.2.0", "url": "pkg/ro-wal", "sha256": sha2_bad }]
+    });
+    let _: Value = client.post(format!("{base}/api/plugins/force-update")).json(&json!({ "refresh": true })).send().await.unwrap().json().await.unwrap();
+    srv.abort();
+    drop(st1);
+    clear_plugin_quarantine("ro-wal");
+
+    let reg_path = dir.join("plugins-registry.json");
+    let orig_reg_bytes = std::fs::read(&reg_path).unwrap();
+    let orig_backup = std::fs::read_dir(dir.join("plugins"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(".backup-ro-wal-"))
+        .expect("应存在旧版备份目录");
+
+    // 独占锁定 plugins-registry.json 触发冷启动读表失败，解除占用后尝试重装必须被只读保护态拦截且原表与备份完好无损
+    #[cfg(windows)]
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&reg_path).unwrap()
+    };
+    #[cfg(not(windows))]
+    let held = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&reg_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        ()
+    };
+
+    let state2 = BridgeState::new(dir.clone()).unwrap();
+    state2.plugin_manager.initialize().await;
+
+    #[cfg(windows)]
+    drop(held);
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = held;
+        std::fs::set_permissions(&reg_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    let reinstall_err = state2.plugin_manager.install_from_zip(&v1, Some(&sha1)).await;
+    assert!(reinstall_err.is_err(), "冷启动读表失败进入只读保护态后，重装必须被阻止");
+    assert!(reinstall_err.unwrap_err().contains("只读保护态"));
+    assert_eq!(std::fs::read(&reg_path).unwrap(), orig_reg_bytes, "原注册表与 WAL 绝不可被空表覆盖");
+    assert!(orig_backup.exists(), "冷启动读表失败时绝不可删除旧版备份");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn disable_during_pending_recovery_stays_disabled_and_uninvocable_after_restart() {
+    let dir = std::env::temp_dir().join(format!("coda-dis-wal-{}", uuid::Uuid::new_v4()));
+    let js_v1 = r#"module.exports.activate = coda => coda.sources.register({
+        id: 'dis-wal',
+        capabilities: { 'recommendations@1': { async getRecommendations() { return { songs: [{ id: '1', title: '不应重新启用', artists: ['测'] }] }; } } }
+    });"#;
+    let js_v2_bad = "module.exports.activate = () => { throw new Error('v2 失败'); };";
+    let (v1, sha1) = make_zip("dis-wal", "1.0.0", js_v1);
+    let (v2_bad, sha2_bad) = make_zip("dis-wal", "1.2.0", js_v2_bad);
+    let mut map = std::collections::HashMap::new();
+    map.insert("dis-wal".to_string(), v1);
+    let (hub_base, hub) = start_multi_hub(
+        json!({ "name": "目录", "plugins": [{ "id": "dis-wal", "version": "1.0.0", "url": "pkg/dis-wal", "sha256": sha1 }] }),
+        map,
+    )
+    .await;
+
+    let state1 = BridgeState::new(dir.clone()).unwrap();
+    state1.plugin_manager.allow_loopback_catalog_for_test();
+    let st1 = state1.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let srv = tokio::spawn(async move { let _ = axum::serve(listener, create_router(state1)).await; });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{hub_base}/catalog.json") })).send().await.unwrap();
+    client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["dis-wal"] })).send().await.unwrap();
+
+    // 1. 回滚失败进入待恢复态，随后用户显式停用该插件成功
+    st1.plugin_manager.set_rollback_hook_for_test(Some(Arc::new(|_, _| Err("回滚锁死".to_string()))));
+    hub.pkgs.write().unwrap().insert("dis-wal".to_string(), v2_bad);
+    *hub.catalog.write().unwrap() = json!({
+        "name": "目录",
+        "plugins": [{ "id": "dis-wal", "version": "1.2.0", "url": "pkg/dis-wal", "sha256": sha2_bad }]
+    });
+    let fail_res: Value = client.post(format!("{base}/api/plugins/force-update")).json(&json!({ "refresh": true })).send().await.unwrap().json().await.unwrap();
+    assert_eq!(fail_res["state"], "failed");
+
+    let dis_rec = st1.plugin_manager.set_plugin_mode("dis-wal", PluginEnableMode::Disabled).await.unwrap();
+    assert_eq!(dis_rec.mode, PluginEnableMode::Disabled);
+    srv.abort();
+    drop(st1);
+
+    // 2. 独立冷重启并自动完成旧版备份恢复：必须保持 Disabled 且不可调用
+    clear_plugin_quarantine("dis-wal");
+    let state2 = BridgeState::new(dir.clone()).unwrap();
+    state2.plugin_manager.initialize().await;
+    let list = state2.plugin_manager.list_plugins();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].mode, PluginEnableMode::Disabled, "重启恢复旧目录后必须保持已停用状态");
+    assert_eq!(list[0].active, false);
+    assert!(state2.plugin_manager.list_sources().is_empty());
+    assert!(
+        state2.plugin_manager.invoke_capability("dis-wal", "recommendations@1", "getRecommendations", &[]).await.is_err(),
+        "重启恢复后的已停用插件绝不可调用"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

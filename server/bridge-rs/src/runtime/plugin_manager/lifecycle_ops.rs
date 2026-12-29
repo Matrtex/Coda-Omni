@@ -28,6 +28,10 @@ impl PluginManager {
                 if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
                     item.mode = PluginEnableMode::Disabled;
                 }
+                // 同步更新该插件待恢复 WAL 中的旧版目标模式，避免重启恢复旧目录后重新启用用户已停用的插件。
+                for pending in meta.pending_recoveries.iter_mut().filter(|r| r.plugin_id == plugin_id) {
+                    pending.previous_entry.mode = PluginEnableMode::Disabled;
+                }
             })?;
             self.media_blobs.purge_plugin(plugin_id);
             if let Ok(mut recs) = self.records.write() {
@@ -40,6 +44,9 @@ impl PluginManager {
             let mut next_entry = existing;
             next_entry.mode = PluginEnableMode::Disabled;
             return self.load_plugin_from_entry(&next_entry).await;
+        }
+        if self.is_plugin_pending_recovery(plugin_id) {
+            return Err(format!("插件 {plugin_id} 处于待恢复保护态，禁止重新启用，请先完成恢复"));
         }
         if self.actors.read().ok().is_some_and(|m| m.contains_key(plugin_id)) {
             let drain = self.stop_and_wait_plugin_runtime(plugin_id, false).await?;

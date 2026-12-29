@@ -1,7 +1,7 @@
 // 插件回滚待恢复记录（WAL）与启动恢复协调器：按阶段恢复备份或重提交注册表，并仅按精确归属与已提交摘要清理备份。
 
 use super::PluginManager;
-use crate::domain::models::{PendingRecoveryEntry, RecoveryStage};
+use crate::domain::models::{PendingRecoveryEntry, PluginMetadataFile, RecoveryStage};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -25,6 +25,73 @@ pub(super) fn parse_backup_owner(dir_name: &str) -> Option<&str> {
 }
 
 impl PluginManager {
+    pub(super) fn read_registry_from_disk(meta_path: &Path) -> (PluginMetadataFile, Option<String>) {
+        match fs::read_to_string(meta_path) {
+            Ok(raw) => match serde_json::from_str::<PluginMetadataFile>(&raw) {
+                Ok(parsed) => (parsed, None),
+                Err(e) => (
+                    PluginMetadataFile::default(),
+                    Some(format!("解析插件注册表失败，已进入只读保护态: {e}")),
+                ),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (PluginMetadataFile::default(), None)
+            }
+            Err(e) => (
+                PluginMetadataFile::default(),
+                Some(format!("读取插件注册表失败，已进入只读保护态: {e}")),
+            ),
+        }
+    }
+
+    pub(super) fn ensure_registry_writable(&self) -> Result<(), String> {
+        if let Ok(guard) = self.registry_load_error.read() {
+            if let Some(ref reason) = *guard {
+                return Err(format!("插件注册表处于启动只读保护态，禁止变更或覆写直至成功重读: {reason}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_registry_read_only(&self) -> bool {
+        self.registry_load_error
+            .read()
+            .ok()
+            .is_some_and(|g| g.is_some())
+    }
+
+    pub(super) fn write_registry_atomic(&self, snapshot: &PluginMetadataFile) -> Result<(), String> {
+        self.ensure_registry_writable()?;
+        if let Some(hook) = self.registry_write_hook.read().ok().and_then(|h| h.clone()) {
+            hook(snapshot)?;
+        }
+        let text = serde_json::to_string_pretty(snapshot)
+            .map_err(|e| format!("序列化插件注册表失败: {e}"))?;
+        let parent = self.meta_path.parent().unwrap_or_else(|| Path::new("."));
+        let tmp = parent.join(format!(".plugins-registry-{}.tmp", uuid::Uuid::new_v4()));
+        fs::write(&tmp, text.as_bytes())
+            .map_err(|e| format!("写入插件注册表临时文件失败: {e}"))?;
+        if let Err(e) = fs::rename(&tmp, &self.meta_path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("原子落盘插件注册表失败: {e}"));
+        }
+        Ok(())
+    }
+
+    /// 先校验未处于只读保护态，再在副本变更并原子落盘，确认写盘成功后再提交内存注册表状态，绝不吞错。
+    pub(super) fn mutate_meta_atomic<F>(&self, mutate: F) -> Result<(), String>
+    where
+        F: FnOnce(&mut PluginMetadataFile),
+    {
+        self.ensure_registry_writable()?;
+        let mut meta = self.meta.write().map_err(|_| "插件注册表锁失败".to_string())?;
+        let mut next = meta.clone();
+        mutate(&mut next);
+        self.write_registry_atomic(&next)?;
+        *meta = next;
+        Ok(())
+    }
+
     /// 切换前严格原子持久化待恢复记录；落盘失败直接返回 Err，绝不吞错。
     pub(super) fn persist_pending_recovery_strict(
         &self,
@@ -129,6 +196,9 @@ impl PluginManager {
 
     /// 启动时先处理所有待恢复条目，再仅按精确 plugin_id 归属与已确认已提交的磁盘摘要清理冗余备份。
     pub(crate) fn reconcile_pending_recoveries_and_cleanup(&self) {
+        if self.is_registry_read_only() {
+            return;
+        }
         let pending = self
             .meta
             .read()
