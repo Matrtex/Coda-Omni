@@ -44,10 +44,23 @@ impl PluginManager {
         }
         // 卸载意图可能早于会话表落盘。只接受预写时已存在且身份未变化的共享者。
         let mut restricted = saved.owners.is_some();
-        for id in meta.pending_uninstalls.keys() {
-            let Some(plan) = meta.uninstall_cleanup.get(id) else {
-                return false;
-            };
+        if meta
+            .pending_uninstalls
+            .keys()
+            .any(|id| !meta.uninstall_cleanup.contains_key(id))
+        {
+            return false;
+        }
+        for plan in meta
+            .uninstall_cleanup
+            .values()
+            .chain(meta.retired_sources.iter())
+            .chain(
+                meta.pending_recoveries
+                    .iter()
+                    .filter_map(|wal| wal.previous_sources.as_ref()),
+            )
+        {
             if plan.sources.contains(source) {
                 restricted = true;
                 if !plan
@@ -137,6 +150,9 @@ impl PluginManager {
             .filter(|r| &r.plugin_id == id)
         {
             manifest_sources(Path::new(&item.backup_dir), id, &mut ids);
+            if let Some(plan) = &item.previous_sources {
+                ids.extend(plan.sources.iter().cloned());
+            }
         }
         if let Some(name) = meta.pending_uninstalls.get(id) {
             if let Some(plan) = meta.uninstall_cleanup.get(id) {
@@ -148,13 +164,16 @@ impl PluginManager {
         Ok(ids)
     }
 
-    pub(super) fn uninstall_plan(
+    pub(super) fn source_plan(
         &self,
         meta: &PluginMetadataFile,
         entry: &PluginMetadataEntry,
+        uninstall: bool,
     ) -> Result<UninstallCleanup, String> {
         let mut sources = self.source_ids(meta, entry)?;
-        sources.insert(entry.id.clone());
+        if uninstall {
+            sources.insert(entry.id.clone());
+        }
         let backups = meta
             .pending_recoveries
             .iter()
@@ -189,13 +208,95 @@ impl PluginManager {
                 shared_owners: Default::default(),
             }
         });
+        self.clean_source_sessions(&meta, &mut plan)?;
+        drop(meta);
+        self.cleanup_backups(id, &plan)
+    }
+
+    // 清除换包日志和提交已消失的来源必须是同一次原子写入。回滚只丢弃日志。
+    pub(super) fn commit_upgrade_sources(
+        &self,
+        id: &str,
+        current: &BTreeSet<String>,
+    ) -> Result<(), String> {
+        self.try_mutate_meta_atomic(|meta| {
+            let index = meta
+                .pending_recoveries
+                .iter()
+                .position(|wal| wal.plugin_id == id)
+                .ok_or("换包恢复记录丢失")?;
+            let plan = meta
+                .pending_recoveries
+                .remove(index)
+                .previous_sources
+                .ok_or("旧版来源快照丢失")?;
+            Self::retire_missing(meta, plan, current);
+            Ok(())
+        })
+    }
+
+    // 开发目录没有 ZIP 换包日志，在替换注册表条目的同一次写入中保存差集。
+    pub(super) fn retire_directory_sources(
+        &self,
+        meta: &mut PluginMetadataFile,
+        parsed: &crate::domain::models::ParsedManifest,
+    ) -> Result<(), String> {
+        if let Some(old) = meta.plugins.iter().find(|entry| entry.id == parsed.id) {
+            let plan = self.source_plan(meta, old, false)?;
+            let declared = parsed
+                .declared_sources
+                .iter()
+                .map(|s| s.id.clone())
+                .collect();
+            Self::retire_missing(meta, plan, &declared);
+        }
+        Ok(())
+    }
+
+    fn retire_missing(
+        meta: &mut PluginMetadataFile,
+        mut plan: UninstallCleanup,
+        current: &BTreeSet<String>,
+    ) {
+        plan.sources.retain(|source| !current.contains(source));
+        plan.shared_owners
+            .retain(|source, _| plan.sources.contains(source));
+        if !plan.sources.is_empty() {
+            meta.retired_sources.push(plan);
+        }
+    }
+
+    pub(super) fn retry_retired_sources(&self) {
+        let result = self.update_registry(|meta| {
+            if meta.retired_sources.is_empty() {
+                return Ok((false, ()));
+            }
+            for mut plan in std::mem::take(&mut meta.retired_sources) {
+                self.clean_source_sessions(meta, &mut plan)?;
+            }
+            Ok((true, ()))
+        });
+        if let Err(e) = result {
+            self.push_log(
+                "system",
+                "error",
+                format!("升级移除的来源会话保持隔离，清理待重试: {e}"),
+            );
+        }
+    }
+
+    fn clean_source_sessions(
+        &self,
+        meta: &PluginMetadataFile,
+        plan: &mut UninstallCleanup,
+    ) -> Result<(), String> {
         // 重试只能收窄卸载前的共享者集合。晚到的同名来源不能继承会话。
         for (source, owners) in &mut plan.shared_owners {
             let mut surviving = Vec::new();
             for owner in owners.iter() {
                 if let Some(entry) = meta.plugins.iter().find(|p| p.id == owner.plugin_id) {
                     if *owner == SessionOwner::from(entry)
-                        && self.source_ids(&meta, entry)?.contains(source)
+                        && self.source_ids(meta, entry)?.contains(source)
                     {
                         surviving.push(owner.clone());
                     }
@@ -203,8 +304,10 @@ impl PluginManager {
             }
             *owners = surviving;
         }
-        self.auth_store.remove_uninstalled(&plan)?;
-        drop(meta);
+        self.auth_store.remove_uninstalled(plan)
+    }
+
+    fn cleanup_backups(&self, id: &str, plan: &UninstallCleanup) -> Result<(), String> {
         for path in &plan.backups {
             let path = Path::new(path);
             if path.parent() != Some(self.plugins_dir.as_path())

@@ -310,16 +310,21 @@ impl PluginManager {
         };
 
         // 切换目录前先将精确备份归属与恢复阶段（WAL）原子持久化至注册表；写失败立即中止，绝不进入目录改名。
-        let wal_entry = previous_entry.as_ref().map(|prev| PendingRecoveryEntry {
+        let mut wal_entry = previous_entry.as_ref().map(|prev| PendingRecoveryEntry {
             plugin_id: parsed.id.clone(),
             backup_dir: backup_dir.to_string_lossy().into_owned(),
             target_dir: target_dir.to_string_lossy().into_owned(),
             previous_entry: prev.clone(),
+            previous_sources: None,
             reason: "插件目录原子切换进行中".to_string(),
             stage: RecoveryStage::PendingBackupRestore,
         });
-        if let Some(ref wal) = wal_entry {
-            if let Err(wal_err) = self.persist_pending_recovery_strict(wal.clone()) {
+        if let Some(wal) = &mut wal_entry {
+            if let Err(wal_err) = self.try_mutate_meta_atomic(|meta| {
+                wal.previous_sources = Some(self.source_plan(meta, &wal.previous_entry, false)?);
+                meta.pending_recoveries.push(wal.clone());
+                Ok(())
+            }) {
                 let _ = fs::remove_dir_all(&staging_dir);
                 drop(drain_guard);
                 if let Some(ref prev) = previous_entry {
@@ -483,7 +488,10 @@ impl PluginManager {
                 }
             }
             if wal_entry.is_some() {
-                let _ = self.clear_pending_recovery_strict(&parsed.id);
+                // 没有可回滚的目录时新版记录已经落盘，不能丢弃旧来源快照。
+                let current = parsed.declared_sources.iter().map(|s| s.id.clone()).collect();
+                self.commit_upgrade_sources(&parsed.id, &current)?;
+                self.retry_retired_sources();
             }
             if had_backup {
                 let _ = fs::remove_dir_all(&backup_dir);
@@ -493,7 +501,10 @@ impl PluginManager {
 
         // 新版本已激活成功：先原子清除 WAL 待恢复记录，确认提交后再删除旧备份目录；清除失败则立即停止实例、撤销来源、隔离并拒绝后续调用。
         if wal_entry.is_some() {
-            if let Err(clear_err) = self.clear_pending_recovery_strict(&parsed.id) {
+            let current = parsed.declared_sources.iter().map(|s| s.id.clone())
+                .chain(load_res.iter().flat_map(|rec| rec.registered_sources.iter().map(|s| s.id.clone())))
+                .collect();
+            if let Err(clear_err) = self.commit_upgrade_sources(&parsed.id, &current) {
                 let msg = format!("新版本已激活但清除待恢复记录失败（已停止实例、撤销来源、保留备份并维持隔离）: {clear_err}");
                 crate::runtime::native_addon_pool::quarantine_plugin(&parsed.id, msg.clone());
                 let _ = self.stop_and_wait_plugin_runtime(&parsed.id, false).await;
@@ -501,6 +512,7 @@ impl PluginManager {
                 return Err(msg);
             }
         }
+        self.retry_retired_sources();
         if had_backup {
             let _ = fs::remove_dir_all(&backup_dir);
         }

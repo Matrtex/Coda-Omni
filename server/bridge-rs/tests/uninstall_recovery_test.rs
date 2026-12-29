@@ -393,3 +393,80 @@ async fn logout_while_session_file_is_unreadable_survives_merge_and_restart() {
     assert!(!root.join("auth-pending-logouts.json").exists());
     let _ = fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn upgraded_away_source_is_never_restored_to_next_package() {
+    use coda_bridge::routes::auth::restore_saved_sessions;
+    for fault in [false, true] {
+        let root = std::env::temp_dir().join(format!("coda-retired-{}", uuid::Uuid::new_v4()));
+        let st = BridgeState::new(root.clone()).unwrap();
+        install_probe(&st, "evolving", "removed-source", "1.0.0").await;
+        save_cookie(&st, "removed-source", "old-secret");
+        if fault {
+            block_sessions(&root);
+        }
+        install_probe(&st, "evolving", "new-source", "2.0.0").await;
+        let registry = || {
+            serde_json::from_slice::<Value>(&fs::read(root.join("plugins-registry.json")).unwrap())
+                .unwrap()
+        };
+        if fault {
+            let pending = registry();
+            assert!(pending["retiredSources"][0]["sources"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("removed-source")));
+            assert!(st
+                .plugin_manager
+                .uninstall_plugin("evolving")
+                .await
+                .is_err());
+            assert!(registry()["pendingUninstalls"]["evolving"].is_string());
+            unblock_sessions(&root);
+        }
+        st.plugin_manager
+            .uninstall_plugin("evolving")
+            .await
+            .unwrap();
+        assert!(registry().get("retiredSources").is_none());
+        install_probe(&st, "new-owner", "removed-source", "1.0.0").await;
+        restore_saved_sessions(&st).await;
+        assert_eq!(received(&st, "removed-source").await, json!([]));
+        let cold = BridgeState::new(root.clone()).unwrap();
+        cold.plugin_manager.initialize().await;
+        restore_saved_sessions(&cold).await;
+        assert_eq!(received(&cold, "removed-source").await, json!([]));
+        assert!(cold.auth_store.get("removed-source").is_none());
+        save_cookie(&cold, "removed-source", "new-secret");
+        restore_saved_sessions(&cold).await;
+        assert_eq!(
+            received(&cold, "removed-source").await,
+            json!(["new-secret"])
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[tokio::test]
+async fn failed_upgrade_keeps_original_source_and_session() {
+    use coda_bridge::routes::auth::restore_saved_sessions;
+    let root = std::env::temp_dir().join(format!("coda-source-rollback-{}", uuid::Uuid::new_v4()));
+    let st = BridgeState::new(root.clone()).unwrap();
+    install_probe(&st, "rollback-owner", "retained", "1.0.0").await;
+    save_cookie(&st, "retained", "still-mine");
+    let (bad, _) = make_zip(
+        "rollback-owner",
+        "2.0.0",
+        "throw new Error('activation failed')",
+    );
+    assert!(st
+        .plugin_manager
+        .install_from_zip(&bad, None)
+        .await
+        .is_err());
+    let cold = BridgeState::new(root.clone()).unwrap();
+    cold.plugin_manager.initialize().await;
+    restore_saved_sessions(&cold).await;
+    assert_eq!(received(&cold, "retained").await, json!(["still-mine"]));
+    let _ = fs::remove_dir_all(root);
+}

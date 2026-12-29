@@ -82,6 +82,7 @@ impl PluginManager {
         let lock = self.plugin_lifecycle_lock(plugin_id);
         let _guard = lock.lock().await;
         self.ensure_registry_writable()?;
+        self.retry_retired_sources();
         let pending = self.meta.read().map_err(|_| "注册表锁失败")?.pending_uninstalls.get(plugin_id).cloned();
         if let Some(name) = pending {
             self.resolve_uninstall(plugin_id, &name)?;
@@ -93,7 +94,7 @@ impl PluginManager {
         let trash = self.plugins_dir.join(&name);
         // 先落盘意图；插件记录是否仍存在是唯一提交标记。
         self.try_mutate_meta_atomic(|m| {
-            let cleanup = self.uninstall_plan(m, &entry)?;
+            let cleanup = self.source_plan(m, &entry, true)?;
             m.uninstall_cleanup.insert(plugin_id.to_string(), cleanup);
             m.pending_uninstalls.insert(plugin_id.to_string(), name.clone());
             Ok(())

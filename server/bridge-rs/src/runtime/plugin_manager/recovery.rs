@@ -209,6 +209,7 @@ impl PluginManager {
         if self.is_registry_read_only() {
             return;
         }
+        self.retry_retired_sources();
         let intents = self.meta.read().map(|m| m.pending_uninstalls.clone()).unwrap_or_default();
         for (id, name) in &intents {
             let lock = self.plugin_lifecycle_lock(id);

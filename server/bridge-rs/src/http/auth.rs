@@ -1,6 +1,7 @@
 // 纯插件平台账号鉴权、会话持久化恢复与全方式登录路由（统一驱动 .codaplugin auth@1 能力）。
 
 use super::{err_resp, ok, BridgeState};
+use crate::runtime::plugin_manager::LoginAttempt;
 use crate::domain::auth_store::{render_qr_png_base64, render_qr_svg};
 use crate::domain::models::{ActiveSourceSummary, PluginEnableMode};
 use axum::extract::{Path, State};
@@ -76,19 +77,18 @@ async fn fetch_profile_and_membership(
     (p, m)
 }
 
+fn login_changed() -> Response {
+    err_resp(StatusCode::CONFLICT, "账号或插件已变更，请重新登录")
+}
+
 async fn finalize_login_session(
-    st: &BridgeState,
-    source_id: &str,
+    login: &LoginAttempt<'_>,
     creds: HashMap<String, String>,
     fallback_nickname: Option<String>,
     fallback_avatar: Option<String>,
-) -> (Option<Value>, Option<Value>) {
-    let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
-    let _ = st
-        .plugin_manager
-        .invoke_capability(source_id, "auth@1", "restoreSession", &[creds_val])
-        .await;
-    let (mut profile, membership) = fetch_profile_and_membership(st, source_id, &creds).await;
+) -> Option<(Option<Value>, Option<Value>)> {
+    let _ = login.invoke("restoreSession", &[json!(creds)]).await;
+    let (mut profile, membership) = login.profile(&creds).await;
     let fb_nick = fallback_nickname.filter(|s| !s.trim().is_empty());
     let fb_av = fallback_avatar.filter(|s| !s.trim().is_empty());
     match profile.as_mut() {
@@ -104,11 +104,12 @@ async fn finalize_login_session(
         }
         _ => {}
     }
-    st.auth_store
-        .save(source_id, creds, profile.clone(), membership.clone());
-    (profile, membership)
+    login.commit(creds, profile.clone(), membership.clone()).then_some((profile, membership))
 }
 
+#[cfg(test)]
+#[path = "login_race.rs"]
+mod login_race;
 #[path = "auth_direct.rs"]
 mod direct;
 #[path = "restore.rs"]
@@ -308,9 +309,8 @@ pub(crate) async fn poll_qr_login(
     Path(id): Path<String>,
     Json(body): Json<QrKeyBody>,
 ) -> Response {
-    let raw = match st
-        .plugin_manager
-        .invoke_capability(&id, "auth@1", "checkLogin", &[Value::String(body.key)])
+    let Some(login) = st.plugin_manager.begin_login(&id) else { return login_changed() };
+    let raw = match login.invoke("checkLogin", &[Value::String(body.key)])
         .await
     {
         Ok(v) => v,
@@ -324,8 +324,8 @@ pub(crate) async fn poll_qr_login(
 
     if status == "confirmed" || status == "success" {
         let creds = raw.get("credentials").map(extract_string_map).unwrap_or_default();
-        let (profile, membership) =
-            finalize_login_session(&st, &id, creds, nickname.clone(), avatar).await;
+        let Some((profile, membership)) =
+            finalize_login_session(&login, creds, nickname.clone(), avatar).await else { return login_changed() };
         let resolved_nick = profile
             .as_ref()
             .and_then(|p| p.get("nickname"))
@@ -400,15 +400,14 @@ pub(crate) async fn sms_login(
         "countryCode": body.country_code.unwrap_or_else(|| "86".to_string()),
         "code": body.code.trim(),
     });
-    let raw = match st
-        .plugin_manager
-        .invoke_capability(&id, "auth@1", "smsLogin", &[payload])
+    let Some(login) = st.plugin_manager.begin_login(&id) else { return login_changed() };
+    let raw = match login.invoke("smsLogin", &[payload])
         .await
     {
         Ok(v) => v,
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
-    direct::finish_direct_auth_resp(&st, &id, &raw).await
+    direct::finish_direct_auth_resp(&login, &raw).await
 }
 
 pub(crate) async fn password_login(
@@ -449,15 +448,14 @@ pub(crate) async fn local_quick_login(
         "uin": body.uin.trim(),
         "sessionToken": body.session_token.trim(),
     });
-    let raw = match st
-        .plugin_manager
-        .invoke_capability(&id, "auth@1", "localQuickLogin", &[payload])
+    let Some(login) = st.plugin_manager.begin_login(&id) else { return login_changed() };
+    let raw = match login.invoke("localQuickLogin", &[payload])
         .await
     {
         Ok(v) => v,
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
-    direct::finish_direct_auth_resp(&st, &id, &raw).await
+    direct::finish_direct_auth_resp(&login, &raw).await
 }
 
 #[derive(Deserialize)]
@@ -480,6 +478,7 @@ pub(crate) async fn cookie_login(
     if body.authorization_url.is_some() {
         return web_grant::complete(&st, &id, body).await;
     }
+    let Some(login) = st.plugin_manager.begin_login(&id) else { return login_changed() };
     let mut creds = body.credentials.as_ref().map(extract_string_map).unwrap_or_default();
     if let Some(ref c) = body.cookie {
         let trimmed = c.trim();
@@ -502,9 +501,7 @@ pub(crate) async fn cookie_login(
         return err_resp(StatusCode::BAD_REQUEST, "插件缺少网页授权校验或会话恢复方法");
     }
     if has_validate {
-        match st
-            .plugin_manager
-            .invoke_capability(&id, "auth@1", "validate", std::slice::from_ref(&creds_val))
+        match login.invoke("validate", std::slice::from_ref(&creds_val))
             .await
         {
             Ok(Value::Bool(true)) => {}
@@ -523,7 +520,7 @@ pub(crate) async fn cookie_login(
         return err_resp(StatusCode::BAD_REQUEST, "请填写有效的 Cookie 或凭据内容");
     }
     if !raw_cookie.is_empty() {
-        match st.plugin_manager.invoke_capability(&id, "auth@1", "credentialLogin", &[Value::String(raw_cookie), method_val]).await {
+        match login.invoke("credentialLogin", &[Value::String(raw_cookie), method_val]).await {
             Ok(v) if v == false || v["ok"] == false => return err_resp(StatusCode::UNAUTHORIZED, "凭据校验未通过或已失效"),
             Ok(v) => {
                 if let Some(extra) = v.get("credentials").map(extract_string_map) {
@@ -538,12 +535,12 @@ pub(crate) async fn cookie_login(
     }
 
     let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
-    match st.plugin_manager.invoke_capability(&id, "auth@1", "restoreSession", &[creds_val]).await {
+    match login.invoke("restoreSession", &[creds_val]).await {
         Ok(value) if value != false && value["ok"] != false => {}
         _ => return err_resp(StatusCode::UNAUTHORIZED, "恢复登录会话失败"),
     }
 
-    let (mut profile, membership) = fetch_profile_and_membership(&st, &id, &creds).await;
+    let (mut profile, membership) = login.profile(&creds).await;
     if profile.is_none() {
         let fallback_name = st
             .plugin_manager
@@ -552,8 +549,9 @@ pub(crate) async fn cookie_login(
             .unwrap_or_else(|| "已认证听友".to_string());
         profile = Some(json!({ "nickname": fallback_name }));
     }
-    st.auth_store
-        .save(&id, creds, profile.clone(), membership.clone());
+    if !login.commit(creds, profile.clone(), membership.clone()) {
+        return login_changed();
+    }
     ok(json!({
         "ok": true,
         "loggedIn": true,

@@ -185,11 +185,12 @@ pub struct PendingRecoveryEntry {
     pub backup_dir: String,
     pub target_dir: String,
     pub previous_entry: PluginMetadataEntry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_sources: Option<super::UninstallCleanup>,
     pub reason: String,
     #[serde(default = "default_recovery_stage")]
     pub stage: RecoveryStage,
 }
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PluginMetadataFile {
     #[serde(default)]
@@ -202,6 +203,8 @@ pub struct PluginMetadataFile {
     pub pending_uninstalls: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", rename = "uninstallCleanup")]
     pub uninstall_cleanup: std::collections::BTreeMap<String, super::UninstallCleanup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "retiredSources")]
+    pub retired_sources: Vec<super::UninstallCleanup>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

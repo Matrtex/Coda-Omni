@@ -203,8 +203,23 @@ impl AuthSessionStore {
         membership: Option<Value>,
         grant: Option<(&Scope, (String, String))>,
     ) -> bool {
+        let (scope, binding) = grant.unzip();
+        self.save_checked(source_id, credentials, profile, membership, binding, || {
+            scope.is_none_or(Scope::current)
+        })
+    }
+
+    pub(crate) fn save_checked(
+        &self,
+        source_id: &str,
+        credentials: HashMap<String, String>,
+        profile: Option<Value>,
+        membership: Option<Value>,
+        web_binding: Option<(String, String)>,
+        current: impl FnOnce() -> bool,
+    ) -> bool {
         if let Ok(mut map) = self.sessions.write() {
-            if grant.as_ref().is_some_and(|(scope, _)| !scope.current()) {
+            if !current() {
                 return false;
             }
             self.invalidate(source_id);
@@ -216,7 +231,7 @@ impl AuthSessionStore {
                     profile,
                     membership,
                     updated_at: now_ms(),
-                    web_binding: grant.map(|(_, binding)| binding),
+                    web_binding,
                     restore_failed: false,
                     profile_checked: false,
                     membership_checked: false,

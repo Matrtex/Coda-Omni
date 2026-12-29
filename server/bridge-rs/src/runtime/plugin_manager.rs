@@ -3,6 +3,8 @@
 mod atomic_install;
 mod lifecycle;
 mod lifecycle_ops;
+mod login;
+pub(crate) use login::LoginAttempt;
 mod native_approval;
 mod recovery;
 mod uninstall_cleanup;
@@ -487,6 +489,7 @@ impl PluginManager {
         }
         // 本地目录安装一律不继承既有授权，且不静默清除已持久化的 revoked 标记。
         let entry_meta = self.update_registry(|meta| {
+            self.retire_directory_sources(meta, &parsed)?;
             let prev_revoked = meta.plugins.iter().find(|p| p.id == parsed.id).is_some_and(|p| p.native_addon_revoked);
             let entry = PluginMetadataEntry {
                 id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
@@ -498,6 +501,7 @@ impl PluginManager {
             meta.plugins.push(entry.clone());
             Ok((true, entry))
         })?;
+        self.retry_retired_sources();
         self.sync_memory_native_approval(&parsed.id, None);
         self.load_plugin_from_entry(&entry_meta).await
     }
