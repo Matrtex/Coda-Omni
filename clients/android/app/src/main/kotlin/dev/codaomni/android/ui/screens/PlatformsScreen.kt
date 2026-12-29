@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,6 +65,7 @@ fun PlatformsScreen(
     isLight: Boolean,
     onRefreshAll: () -> Unit,
 ) {
+    val twoColumns = useTwoColumns()
     val spec = LiquidGlassSpec.of(isLight)
     val platforms = initialPlatforms
     val library = feedState.library
@@ -87,39 +87,50 @@ fun PlatformsScreen(
     SyncLiquidGlassScroll(listState)
     val scrollPadding = rememberPageScrollPadding()
 
+    val identity: @Composable () -> Unit = {
+        ProfileIdentityStrip(
+            loggedInAccount = loggedInAccount,
+            loggedInPlatforms = loggedInPlatforms,
+            headerAvatarBmp = headerAvatarBmp,
+            playlistCount = userPlaylists.size,
+            installedPlatformCount = platforms.size,
+            spec = spec,
+            onOpenPlatformManager = { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+        )
+    }
+    val assets: @Composable () -> Unit = {
+        ProfileQuickAssetStrip(
+            likedCount = when {
+                library.syncing -> "同步中"
+                library.failed -> "部分同步"
+                else -> "${listing.total} 首"
+            },
+            recentCount = recentTracks.size,
+            localCount = localTracks.size,
+            isLight = isLight,
+            spec = spec,
+            onOpenLiked = { onOpenSubpage(ProfileSubpage.LIKED) },
+            onOpenRecent = { onOpenSubpage(ProfileSubpage.RECENT) },
+            onOpenLocal = { onOpenSubpage(ProfileSubpage.LOCAL) },
+        )
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = scrollPadding,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (twoColumns) 8.dp else 16.dp),
     ) {
         item(key = "profile-identity-strip") {
-            ProfileIdentityStrip(
-                loggedInAccount = loggedInAccount,
-                loggedInPlatforms = loggedInPlatforms,
-                headerAvatarBmp = headerAvatarBmp,
-                playlistCount = userPlaylists.size,
-                installedPlatformCount = platforms.size,
-                spec = spec,
-                onOpenPlatformManager = { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
-            )
+            if (twoColumns) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Box(Modifier.weight(1f)) { identity() }
+                    Box(Modifier.weight(1f)) { assets() }
+                }
+            } else identity()
         }
 
-        item(key = "profile-quick-assets") {
-            ProfileQuickAssetStrip(
-                likedCount = when {
-                    library.syncing -> "同步中"
-                    library.failed -> "部分同步"
-                    else -> "${listing.total} 首"
-                },
-                recentCount = recentTracks.size,
-                localCount = localTracks.size,
-                isLight = isLight,
-                spec = spec,
-                onOpenLiked = { onOpenSubpage(ProfileSubpage.LIKED) },
-                onOpenRecent = { onOpenSubpage(ProfileSubpage.RECENT) },
-                onOpenLocal = { onOpenSubpage(ProfileSubpage.LOCAL) },
-            )
+        if (!twoColumns) item(key = "profile-quick-assets") {
+            assets()
         }
 
         item(key = "local-playlists") {
@@ -236,7 +247,7 @@ fun PlatformsScreen(
                 }
             }
         } else {
-            itemsIndexed(visiblePlaylists, key = { idx, pl -> "prof-pl-${pl.playlistKey}-$idx" }) { idx, pl ->
+            adaptiveRows(visiblePlaylists, twoColumns, key = { idx, pl -> "prof-pl-${pl.playlistKey}-$idx" }) { idx, pl ->
                 ProfilePlaylistListRow(
                     playlist = pl,
                     isActive = activePlaylistKey == pl.playlistKey,

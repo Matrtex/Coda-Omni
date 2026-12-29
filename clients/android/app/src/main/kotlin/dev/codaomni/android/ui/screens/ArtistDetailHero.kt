@@ -112,16 +112,40 @@ internal fun CinematicDetailHero(
     subtitleClickable: (() -> Unit)? = null,
     metaLine: String = "",
     onBack: () -> Unit,
-    onToggleArtisticTitle: () -> Unit,
+    onToggleArtisticTitle: () -> Unit = {},
     onToggleInfo: () -> Unit,
     onPlayAll: () -> Unit,
     onRightOrbClick: () -> Unit,
 ) {
+    val canvasLight = tone.contrast.isBrightBackdrop
+    val controls: @Composable () -> Unit = {
+        HeroActionOrbsRow(
+            tone = tone,
+            canvasLight = canvasLight,
+            canPlay = canPlay,
+            infoExpanded = infoExpanded,
+            infoDescription = infoDescription,
+            playDescription = playDescription,
+            rightOrbGlyph = rightOrbGlyph,
+            rightOrbDescription = rightOrbDescription,
+            rightOrbTintOverride = rightOrbTintOverride,
+            rightOrbEnabled = rightOrbEnabled,
+            onToggleInfo = onToggleInfo,
+            onPlayAll = onPlayAll,
+            onRightOrbClick = onRightOrbClick,
+        )
+    }
+    if (dev.codaomni.android.LocalPane.current.landscape) {
+        LandscapeDetailHero(
+            title, coverBmp, placeholderGlyph, tone, artisticTitleEnabled, subtitleText, subtitleClickable,
+            onBack, onToggleArtisticTitle, controls,
+        )
+        return
+    }
     val allowBlur = LocalMotion.current
     val heroBgLayer = rememberGraphicsLayer()
     val heroBackdropHost = remember(heroBgLayer) { LiquidGlassBackdropHost(heroBgLayer) }
     val topLight = tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
-    val canvasLight = tone.contrast.isBrightBackdrop
 
     LaunchedEffect(coverBmp, title, tone) {
         heroBackdropHost.notifyChanged()
@@ -245,23 +269,25 @@ internal fun CinematicDetailHero(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 val topInk = if (topLight) Color(0xE8141518) else Color(0xF6FFFFFF)
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .semantics { contentDescription = "切换艺术字体" }
-                        .clickable(onClick = onToggleArtisticTitle),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.Sparkles,
-                        tint = if (artisticTitleEnabled) {
-                            if (tone.accentLinked) tone.accentColor else topInk
-                        } else {
-                            topInk.copy(alpha = 0.52f)
-                        },
-                        size = 16.dp,
-                    )
+                if (tone.wordmarkPlan != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .semantics { contentDescription = "切换艺术字体" }
+                            .clickable(onClick = onToggleArtisticTitle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.Sparkles,
+                            tint = if (artisticTitleEnabled) {
+                                if (tone.accentLinked) tone.accentColor else topInk
+                            } else {
+                                topInk.copy(alpha = 0.52f)
+                            },
+                            size = 16.dp,
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -283,10 +309,9 @@ internal fun CinematicDetailHero(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 18.dp),
+                    .padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 ArtistHeroTitleText(
                     artistName = title,
@@ -338,21 +363,7 @@ internal fun CinematicDetailHero(
                     }
                 }
 
-                HeroActionOrbsRow(
-                    tone = tone,
-                    canvasLight = canvasLight,
-                    canPlay = canPlay,
-                    infoExpanded = infoExpanded,
-                    infoDescription = infoDescription,
-                    playDescription = playDescription,
-                    rightOrbGlyph = rightOrbGlyph,
-                    rightOrbDescription = rightOrbDescription,
-                    rightOrbTintOverride = rightOrbTintOverride,
-                    rightOrbEnabled = rightOrbEnabled,
-                    onToggleInfo = onToggleInfo,
-                    onPlayAll = onPlayAll,
-                    onRightOrbClick = onRightOrbClick,
-                )
+                controls()
             }
         }
     }

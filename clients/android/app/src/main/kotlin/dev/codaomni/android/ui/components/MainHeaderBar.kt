@@ -60,6 +60,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.LocalPane
+import dev.codaomni.android.hidePageHeader
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import dev.codaomni.shared.PlatformAccountModel
 
 @Immutable
@@ -94,6 +99,9 @@ fun rememberHomeHeaderCollapse(listState: LazyListState): Float {
     return progress
 }
 
+internal typealias PageHeader = @Composable ((@Composable () -> Unit)?) -> Unit
+internal val LocalLandscapeHeader = compositionLocalOf<PageHeader?> { null }
+
 @Composable
 fun MainHeaderBar(
     activeTab: String,
@@ -109,8 +117,12 @@ fun MainHeaderBar(
     onSelectSource: ((String) -> Unit)? = null,
     onTitleClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    innerFrame: Modifier = Modifier,
+    inlineContent: (@Composable () -> Unit)? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val compact = LocalPane.current.landscape
+    val chrome = !compact || !hidePageHeader()
     val narrow = LocalPane.current.width < 360.dp
     val isHomeCollapsible = activeTab == "home"
     val clampedCollapse = if (isHomeCollapsible) collapseProgress.coerceIn(0f, 1f) else 1f
@@ -122,6 +134,7 @@ fun MainHeaderBar(
     }
     var platformMenuOpen by remember { mutableStateOf(false) }
 
+    BackHandler(platformMenuOpen) { platformMenuOpen = false }
     LaunchedEffect(activeTab, canSwitchPlatformInHeader, sourcePillAlpha < 0.08f) {
         if (!canSwitchPlatformInHeader || sourcePillAlpha < 0.08f) {
             platformMenuOpen = false
@@ -153,24 +166,24 @@ fun MainHeaderBar(
                     verticalMask(
                         0f, size.height,
                         0f to peak,
-                        0.60f to peak,
-                        0.76f to peak * 0.82f,
-                        0.89f to peak * 0.36f,
+                        (if (compact) 0.86f else 0.60f) to peak,
+                        (if (compact) 0.90f else 0.76f) to peak * 0.82f,
+                        (if (compact) 0.96f else 0.89f) to peak * 0.36f,
                         1f to 0f,
                     )
                 }
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                .padding(bottom = if (isHomeCollapsible) 12.dp else 16.dp),
+                .padding(bottom = if (compact) 6.dp else if (isHomeCollapsible) 12.dp else 16.dp),
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxWidth().then(innerFrame)
                     .padding(horizontal = if (narrow) 12.dp else 18.dp)
-                    .padding(top = 10.dp, bottom = 4.dp),
+                    .then(if (compact) Modifier.heightIn(min = 48.dp) else Modifier.padding(top = 10.dp, bottom = 4.dp)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                LiquidGlassOrbButton(
+                if (chrome) LiquidGlassOrbButton(
                     size = 40.dp,
                     isLight = isLight,
                     onClick = {
@@ -186,9 +199,8 @@ fun MainHeaderBar(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
+                if (chrome) Box(
+                    modifier = (if (inlineContent == null) Modifier.weight(1f) else Modifier)
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -209,7 +221,7 @@ fun MainHeaderBar(
                             },
                             text = pageTitle,
                             color = spec.foregroundInk,
-                            fontSize = if (isHomeCollapsible) {
+                            fontSize = if (isHomeCollapsible || compact) {
                                 minOf(19f, 22f / LocalDensity.current.fontScale).sp
                             } else {
                                 minOf(26f, 30f / LocalDensity.current.fontScale).sp
@@ -223,7 +235,10 @@ fun MainHeaderBar(
                     }
                 }
 
-                Row(
+                if (inlineContent != null) {
+                    Box(Modifier.weight(1f).padding(end = if (chrome) 10.dp else 0.dp)) { inlineContent() }
+                }
+                if (chrome) Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -231,7 +246,7 @@ fun MainHeaderBar(
                         HeaderPlatformGlassPill(
                             option = activePlatform,
                             expanded = platformMenuOpen,
-                            compact = narrow,
+                            compact = narrow || (compact && LocalPane.current.pageWidth < 600.dp),
                             isLight = isLight,
                             spec = spec,
                             modifier = Modifier.graphicsLayer {
@@ -402,6 +417,7 @@ private fun HeaderPlatformPopover(
                 elevation = if (isLight) 14.dp else 16.dp,
                 isLight = isLight,
             )
+            .verticalScroll(rememberScrollState())
             .padding(vertical = 8.dp, horizontal = 8.dp),
     ) {
         Text(

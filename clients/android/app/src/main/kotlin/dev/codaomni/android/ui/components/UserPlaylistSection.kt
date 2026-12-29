@@ -2,7 +2,9 @@
 
 package dev.codaomni.android.ui.components
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -96,16 +98,14 @@ private fun EditorialGroupTab(
     spec: LiquidGlassSpec,
     onClick: () -> Unit,
 ) {
-    val labelColor by animateColorAsState(
-        targetValue = if (selected) spec.foregroundInk else spec.mutedInk.copy(alpha = 0.72f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "groupTabInk",
+    // 只插值选中程度，切换主题的第一帧直接使用新色板，避免波纹截到旧前景色。
+    val selection by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(180),
+        label = "selection",
     )
-    val countColor by animateColorAsState(
-        targetValue = if (selected) spec.secondaryInk else spec.mutedInk.copy(alpha = 0.62f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "groupTabCountInk",
-    )
+    val labelColor = lerp(spec.mutedInk.copy(alpha = 0.72f), spec.foregroundInk, selection)
+    val countColor = lerp(spec.mutedInk.copy(alpha = 0.62f), spec.secondaryInk, selection)
     val indicatorWidth by animateDpAsState(
         targetValue = if (selected) 20.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
@@ -182,23 +182,35 @@ fun HomeUserPlaylistsSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        HomeSectionHeader(
-            title = "我的歌单",
-            countBadge = playlists.size.toString(),
-            spec = spec,
-            modifier = Modifier.padding(end = headerEndPadding),
-            onClick = onOpenAll,
-        )
-
-        if (groups.size > 1) {
-            PlaylistGroupFilterBar(
-                groups = groups,
-                totalCount = playlists.size,
-                selectedGroupKey = selectedGroupKey,
+        val title: @Composable () -> Unit = {
+            HomeSectionHeader(
+                title = "我的歌单",
+                countBadge = playlists.size.toString(),
                 spec = spec,
-                onSelectGroup = { selectedGroupKey = it },
-                persistKey = "home:my-playlists-groups",
+                modifier = Modifier.padding(end = headerEndPadding),
+                onClick = onOpenAll,
             )
+        }
+        val filters: @Composable () -> Unit = {
+            if (groups.size > 1) {
+                PlaylistGroupFilterBar(
+                    groups = groups,
+                    totalCount = playlists.size,
+                    selectedGroupKey = selectedGroupKey,
+                    spec = spec,
+                    onSelectGroup = { selectedGroupKey = it },
+                    persistKey = "home:my-playlists-groups",
+                )
+            }
+        }
+        if (dev.codaomni.android.LocalPane.current.landscape) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(164.dp)) { title() }
+                Box(Modifier.weight(1f)) { filters() }
+            }
+        } else {
+            title()
+            filters()
         }
 
         HorizontalPlaylistRow(

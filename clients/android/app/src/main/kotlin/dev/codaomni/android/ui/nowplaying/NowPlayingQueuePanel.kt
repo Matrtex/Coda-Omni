@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,6 +39,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -48,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,13 +70,18 @@ import dev.codaomni.android.LocalPane
 import dev.codaomni.android.ui.components.AnimatedEqualizerWave
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
+import dev.codaomni.android.ui.components.IOS27_ACCENT_RED
 import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.LiquidGlassOpticalParams
+import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.LocalGlassSpec
 import dev.codaomni.android.ui.components.QueueHeader
+import dev.codaomni.android.ui.components.drawSoftCapsuleAmbientShadow
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
 
-/** 待播队列独立上浮液态玻璃浮层（仅关闭队列，不退出播放大屏）。 */
+/** 待播队列独立上浮清透液态玻璃浮层：严格复用播放胶囊同套液态玻璃材质（无死黑遮底、无灰框割裂），仅关闭队列不退出播放大屏。 */
 @Composable
 internal fun BoxScope.NowPlayingQueueOverlay(
     visible: Boolean,
@@ -88,12 +96,12 @@ internal fun BoxScope.NowPlayingQueueOverlay(
     onRemoveQueueIndex: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
-    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
-    AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+    val split = LocalPane.current.landscapePlayer
+    AnimatedVisibility(visible = visible && !split, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.56f))
+                .background(Color.Black.copy(alpha = 0.16f))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
         )
     }
@@ -104,30 +112,48 @@ internal fun BoxScope.NowPlayingQueueOverlay(
         enter = slideInVertically(spring(dampingRatio = 0.84f, stiffness = 360f)) { it / 2 } + fadeIn(tween(180)),
         exit = slideOutVertically(tween(210)) { it / 2 } + fadeOut(tween(150)),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxSize(if (LocalPane.current.short) 1f else 0.82f)
-                .safeDrawingPadding()
-                .padding(horizontal = 10.dp, vertical = 10.dp)
-                .iosLiquidGlass(cornerRadius = 26.dp, tintAlpha = 0.94f, elevation = 24.dp, isLight = panel.isLight)
-                .background(if (panel.isLight) panel.pageCanvas.copy(alpha = 0.80f) else Color(0xCC13151C), IosSquircleShape(26.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                NowPlayingQueuePanel(
-                    queue = queue,
-                    currentQueueIndex = currentQueueIndex,
-                    isPlaying = isPlaying,
-                    loopModeLabel = loopModeLabel,
-                    onCycleLoopMode = onCycleLoopMode,
-                    onClearQueue = onClearQueue,
-                    onSelectQueueIndex = onSelectQueueIndex,
-                    onMoveQueueIndex = onMoveQueueIndex,
-                    onRemoveQueueIndex = onRemoveQueueIndex,
-                    onClose = onClose,
-                )
+        CompositionLocalProvider(LocalGlassSpec provides LiquidGlassSpec.Dark) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxSize(if (split || LocalPane.current.short) 1f else 0.78f)
+                    .safeDrawingPadding()
+                    .then(if (split) Modifier.wrapContentWidth(Alignment.End).fillMaxWidth(0.54f) else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .drawBehind {
+                        drawSoftCapsuleAmbientShadow(
+                            left = 0f,
+                            top = 0f,
+                            width = size.width,
+                            height = size.height,
+                            cornerRadius = 28.dp.toPx(),
+                            isLight = false,
+                        )
+                    }
+                    .iosLiquidGlass(
+                        cornerRadius = 28.dp,
+                        tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
+                        elevation = 18.dp,
+                        isLight = false,
+                        blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
+                    )
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    NowPlayingQueuePanel(
+                        queue = queue,
+                        currentQueueIndex = currentQueueIndex,
+                        isPlaying = isPlaying,
+                        loopModeLabel = loopModeLabel,
+                        onCycleLoopMode = onCycleLoopMode,
+                        onClearQueue = onClearQueue,
+                        onSelectQueueIndex = onSelectQueueIndex,
+                        onMoveQueueIndex = onMoveQueueIndex,
+                        onRemoveQueueIndex = onRemoveQueueIndex,
+                        onClose = onClose,
+                    )
+                }
             }
         }
     }
@@ -201,7 +227,7 @@ internal fun ColumnScope.NowPlayingQueuePanel(
                 .weight(1f)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(top = 4.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             itemsIndexed(queue, key = { _, item -> item.songKey }) { idx, item ->
                 val isCurrent = idx == currentQueueIndex
@@ -282,167 +308,141 @@ private fun NowPlayingQueueRow(
     val thumb = dev.codaomni.android.ui.components.rememberCachedArtwork(
         song.coverUrl, song.songKey, referer = song.coverReferer,
     )
+    val accentRed = if (panel.isLight) Color(0xFFE52240) else IOS27_ACCENT_RED
 
-    val rowShape = IosSquircleShape(14.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                translationY = dragOffsetY
-                val s = if (isDragged) 1.028f else 1f
-                scaleX = s
-                scaleY = s
-            }
-            .then(
-                if (isDragged) {
-                    Modifier.shadow(16.dp, rowShape, clip = false, spotColor = Color.Black.copy(alpha = 0.65f))
-                } else {
-                    Modifier
-                },
-            )
-            .clip(rowShape)
-            .background(
-                when {
-                    isDragged -> if (panel.isLight) panel.surfaceCardBg else Color(0xE6252836)
-                    isCurrent -> panel.activeAccent.copy(alpha = 0.18f)
-                    else -> panel.activeAccent.copy(alpha = 0.06f)
-                },
-            )
-            .then(
-                if (isDragged || isCurrent) {
-                    Modifier.border(0.9.dp, panel.activeAccent.copy(alpha = if (isDragged) 0.44f else 0.28f), rowShape)
-                } else {
-                    Modifier
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(start = 8.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
+    // 彻底去掉当前播放行的孤立灰底框：整表通透统一，仅靠珊瑚红歌名 + 封面白色动态三柱音浪标识当前播放
+    val rowShape = IosSquircleShape(12.dp)
+    val rowBg = if (isDragged) {
+        if (panel.isLight) Color(0xE8F4F6FA) else Color(0xB8202430)
+    } else {
+        Color.Transparent
+    }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .size(46.dp)
-                .clip(IosSquircleShape(10.dp))
-                .background(panel.activeAccent.copy(alpha = 0.10f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (thumb != null) {
-                Image(
-                    bitmap = thumb,
-                    contentDescription = song.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.MusicNote,
-                    tint = panel.activeAccent.copy(alpha = 0.42f),
-                    size = 18.dp,
-                )
-            }
-            if (isCurrent) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.44f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isPlaying) {
-                        AnimatedEqualizerWave(color = panel.activeAccent, size = 16.dp)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = dragOffsetY
+                    val s = if (isDragged) 1.024f else 1f
+                    scaleX = s
+                    scaleY = s
+                }
+                .then(
+                    if (isDragged) {
+                        Modifier.shadow(14.dp, rowShape, clip = false, spotColor = Color.Black.copy(alpha = 0.55f))
                     } else {
-                        Text(
-                            text = "${index + 1}",
-                            color = panel.activeAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.width(11.dp))
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = song.title,
-                    color = panel.activeAccent,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                        Modifier
+                    },
                 )
-                if (isCurrent && LocalPane.current.width >= 360.dp * LocalDensity.current.fontScale) {
-                    Box(
-                        modifier = Modifier
-                            .clip(IosSquircleShape(99.dp))
-                            .background(panel.activeAccent.copy(alpha = 0.22f))
-                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            text = "播放中",
-                            color = panel.activeAccent,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-            }
-            Text(
-                text = song.artistText,
-                color = panel.secondaryInk,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        if (song.durationMs > 0L && LocalPane.current.width >= 360.dp * LocalDensity.current.fontScale) {
-            Text(
-                text = MusicFormatters.formatDuration(song.durationMs),
-                color = panel.secondaryInk,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-        }
-
-        // 拖动排序手柄（按住即刻上下拖动重排队列）
-        Box(
-            modifier = dragHandleModifier
-                .semantics { contentDescription = "按住拖动排序" }
-                .size(48.dp)
-                .clip(CircleShape),
-            contentAlignment = Alignment.Center,
+                .clip(rowShape)
+                .background(rowBg)
+                .then(
+                    if (isDragged) {
+                        Modifier.border(0.75.dp, panel.inputFocusBorder, rowShape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable(onClick = onClick)
+                .padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            CodaSfIcon(
-                glyph = CodaSfGlyph.DragHandle,
-                tint = panel.activeAccent.copy(alpha = if (isDragged) 0.96f else 0.50f),
-                size = 16.dp,
-            )
-        }
-
-        IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
             Box(
                 modifier = Modifier
-                    .size(21.dp)
-                    .clip(CircleShape)
-                    .background(panel.activeAccent.copy(alpha = 0.10f)),
+                    .size(44.dp)
+                    .clip(IosSquircleShape(9.dp))
+                    .background(panel.inputBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb,
+                        contentDescription = song.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.MusicNote,
+                        tint = panel.mutedInk,
+                        size = 18.dp,
+                    )
+                }
+                if (isCurrent) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.42f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AnimatedEqualizerWave(
+                            color = Color.White,
+                            size = 15.dp,
+                            animated = isPlaying,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = song.title,
+                    color = if (isCurrent) accentRed else panel.foregroundInk,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 14.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = song.artistText,
+                    color = panel.secondaryInk,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (song.durationMs > 0L && LocalPane.current.width >= 360.dp * LocalDensity.current.fontScale) {
+                Text(
+                    text = MusicFormatters.formatDuration(song.durationMs),
+                    color = panel.mutedInk,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+
+            // 拖动排序手柄（按住即刻上下拖动重排队列）
+            Box(
+                modifier = dragHandleModifier
+                    .semantics { contentDescription = "按住拖动排序" }
+                    .size(44.dp)
+                    .clip(CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 CodaSfIcon(
+                    glyph = CodaSfGlyph.DragHandle,
+                    tint = panel.mutedInk.copy(alpha = if (isDragged) 0.96f else 0.72f),
+                    size = 15.dp,
+                )
+            }
+
+            IconButton(onClick = onRemove, modifier = Modifier.size(44.dp)) {
+                CodaSfIcon(
                     glyph = CodaSfGlyph.Close,
-                    tint = panel.secondaryInk,
-                    size = 11.dp,
+                    tint = panel.mutedInk,
+                    size = 13.dp,
                     contentDescription = "从队列移除",
                 )
             }
+        }
+        if (!isDragged) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 64.dp, end = 8.dp),
+                color = panel.dividerColor.copy(alpha = 0.60f),
+                thickness = 0.5.dp,
+            )
         }
     }
 }

@@ -1,4 +1,4 @@
-// Android Apple Music 风格单行 GPU 零重排歌词组件：等字号弹性缩放、水波级联弹簧、触控即清光学景深与 60fps 严格单调逐字光效。
+// Android Apple Music 风格单行 GPU 零重排歌词组件：统一左对齐、和声 85% 字号与柔和亮度且保留独立逐字高亮、单行清晰聚焦无双行同亮。
 
 package dev.codaomni.android.ui.nowplaying
 
@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,9 @@ import dev.codaomni.shared.LyricLineModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
+internal const val LYRIC_BACKING_FONT_RATIO = 0.85f
+internal const val LYRIC_BACKING_BRIGHTNESS = 0.84f
+
 // 按字符簇分色，避免样式边界切开代理对、组合字与连字表情。
 internal fun lyricBoundaries(text: String): List<Pair<Int, Int>> {
     val iterator = java.text.BreakIterator.getCharacterInstance()
@@ -59,14 +63,14 @@ internal fun lyricBoundaries(text: String): List<Pair<Int, Int>> {
 
 /** 严格单调递增的逐字软边亮度函数：与 Windows 端 1:1 对齐，彻底消除切字边界闪暗。 */
 internal fun computeMonotonicCharAlpha(charIndex: Int, cursorPos: Float, totalChars: Int): Float {
-    if (totalChars <= 0 || cursorPos <= 0.005f) return 0.38f
+    if (totalChars <= 0 || cursorPos <= 0.005f) return 0.36f
     if (cursorPos >= totalChars.toFloat()) return 1.0f
     val t = if (charIndex <= 0) {
         cursorPos.coerceIn(0f, 1f)
     } else {
         ((cursorPos - (charIndex - 0.35f)) / 1.35f).coerceIn(0f, 1f)
     }
-    return 0.38f + 0.62f * t
+    return 0.36f + 0.64f * t
 }
 
 /** 计算给定播放时刻在歌词行内的浮点字符游标（支持逐字 YRC/TTML 与智能时长限幅纯 LRC）。 */
@@ -120,13 +124,54 @@ internal fun computeLineCharCursor(
     return (cursor.wordProgress.coerceIn(0f, 1f) * totalChars).coerceIn(0f, totalChars.toFloat())
 }
 
-/** 单行 Apple Music 级 GPU 零重排歌词行：所有缩放/透明度/景深虚化与水波级联偏移均只读于 graphicsLayer，绝不触发布局重测。 */
+/** 计算单行歌词聚焦透明度：严格区分主句单行高光、活跃伴唱柔和亮度与渐进可读的非聚焦层次，避免相邻两行同时全亮。 */
+internal fun computeLyricRowTargetAlpha(
+    isFocused: Boolean,
+    isBackingActive: Boolean,
+    isBackingLine: Boolean,
+    isBrowsingClear: Boolean,
+    dist: Int,
+): Float {
+    val base = when {
+        isFocused -> 1.0f
+        isBackingActive -> 1.0f
+        isBrowsingClear -> when (dist) {
+            1 -> 0.62f
+            2 -> 0.46f
+            else -> 0.34f
+        }
+        else -> when (dist) {
+            1 -> 0.42f
+            2 -> 0.28f
+            3 -> 0.19f
+            else -> 0.12f
+        }
+    }
+    return if (isBackingLine) base * LYRIC_BACKING_BRIGHTNESS else base
+}
+
+/** 渐进失焦模糊梯度：紧邻当前句的上下 1~2 行柔和可读，远行平滑雾化，对齐 iOS Apple Music 景深层次。 */
+internal fun computeLyricRowTargetBlurDp(
+    motion: Boolean,
+    isActiveRow: Boolean,
+    isBrowsingClear: Boolean,
+    dist: Int,
+): Float = when {
+    !motion || isActiveRow || isBrowsingClear || dist <= 0 -> 0f
+    dist == 1 -> 0.7f
+    dist == 2 -> 1.55f
+    dist == 3 -> 2.45f
+    else -> (2.45f + (dist - 3) * 0.65f).coerceAtMost(3.8f)
+}
+
+/** 单行 Apple Music 级 GPU 零重排歌词行：所有声部与和声严格共用同一左缘，和声采用 85% 字号并降低亮度、保留逐字扫光。 */
 @Composable
 internal fun AppleMusicLyricRow(
     idx: Int,
     line: LyricLineModel,
     focusIndex: Int,
     isSingingActive: Boolean,
+    isBackingActive: Boolean = false,
     isBrowsingClear: Boolean,
     isPlaying: Boolean,
     cursor: LyricCursorModel,
@@ -143,50 +188,46 @@ internal fun AppleMusicLyricRow(
     onTap: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val isFocused = idx == focusIndex
-    val dist = if (focusIndex >= 0) abs(idx - focusIndex) else idx
+    val isFocused = focusIndex >= 0 && idx == focusIndex
+    val isActiveRow = isFocused || isBackingActive
+    val dist = if (focusIndex >= 0) abs(idx - focusIndex) else (idx + 1)
 
     val targetScale = when {
-        isFocused -> 1f
-        dist == 1 -> 0.96f
-        else -> 0.93f
+        isActiveRow -> 1f
+        dist == 1 -> 0.97f
+        else -> 0.945f
     }
-    val targetAlpha = when {
-        isFocused -> 1.0f
-        isBrowsingClear -> when (dist) {
-            1 -> 0.68f
-            2 -> 0.54f
-            else -> 0.44f
-        }
-        else -> when (dist) {
-            1 -> 0.50f
-            2 -> 0.30f
-            3 -> 0.18f
-            else -> 0.10f
-        }
-    }
+    val targetAlpha = computeLyricRowTargetAlpha(
+        isFocused = isFocused,
+        isBackingActive = isBackingActive,
+        isBackingLine = line.isBacking,
+        isBrowsingClear = isBrowsingClear,
+        dist = dist,
+    )
     val motion = dev.codaomni.android.ui.components.LocalMotion.current
-    val targetBlurDp = when {
-        !motion -> 0f
-        isFocused || isBrowsingClear -> 0f
-        else -> (dist * 1.35f).coerceAtMost(5.0f)
-    }
+    val targetBlurDp = computeLyricRowTargetBlurDp(
+        motion = motion,
+        isActiveRow = isActiveRow,
+        isBrowsingClear = isBrowsingClear,
+        dist = dist,
+    )
 
     val scaleState = animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 230f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 300f),
         visibilityThreshold = 0.0005f,
         label = "lyricScale",
     )
+    // 离焦收暗采用干脆短时过渡，避免快速片头署名/短句切行时上一行滞留全亮导致两行同时高亮
     val alphaState = animateFloatAsState(
         targetValue = targetAlpha,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 210f),
+        animationSpec = tween(durationMillis = if (isActiveRow) 170 else 130),
         visibilityThreshold = 0.002f,
         label = "lyricAlpha",
     )
     val blurDpState = animateFloatAsState(
         targetValue = targetBlurDp,
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 220f),
+        animationSpec = tween(durationMillis = if (isActiveRow) 170 else 150),
         visibilityThreshold = 0.05f,
         label = "lyricBlur",
     )
@@ -198,17 +239,17 @@ internal fun AppleMusicLyricRow(
         if (waveNonce == 0 || waveTargetIndex < 0 || isBrowsingClear) return@LaunchedEffect
         val rel = idx - waveTargetIndex
         if (rel in 0..6) {
-            val lagDp = (if (rel == 0) 4f else (10f + rel * 5.5f)).coerceAtMost(36f) * waveStepDelta.coerceIn(1, 2)
+            val lagDp = (if (rel == 0) 4f else (10f + rel * 5.0f)).coerceAtMost(34f) * waveStepDelta.coerceIn(1, 2)
             val lagPx = with(density) { lagDp.dp.toPx() }
             waveOffsetY.snapTo(lagPx)
-            if (rel > 0) delay((rel * 28L).coerceAtMost(165L))
-            waveOffsetY.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 200f))
+            if (rel > 0) delay((rel * 26L).coerceAtMost(155L))
+            waveOffsetY.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 220f))
         }
     }
 
-    // 仅当前演唱行内部启用 60fps 本地时钟平滑插值，零影响父页面重组频率
+    // 当前演唱行与叠唱伴唱行均支持 60fps 本地时钟平滑逐字扫光
     var smoothCharCursor by remember(line.startMs, line.text) { mutableFloatStateOf(0f) }
-    val timed = isSingingActive && line.words.isNotEmpty()
+    val timed = (isSingingActive || isBackingActive) && line.words.isNotEmpty()
     if (timed) LaunchedEffect(line, motion, isPlaying, positionMs, lyricOffsetMs, cursor) {
         val basePos = positionMs
         smoothCharCursor = computeLineCharCursor(line, cursor, basePos, lyricOffsetMs)
@@ -222,16 +263,15 @@ internal fun AppleMusicLyricRow(
         }
     }
 
-    val align = when {
-        line.isSecondaryAgent -> TextAlign.End
-        centerAligned -> TextAlign.Center
-        else -> TextAlign.Start
-    }
-    val pivot = when {
-        line.isSecondaryAgent -> TransformOrigin(1f, 0.5f)
-        centerAligned -> TransformOrigin(0.5f, 0.5f)
-        else -> TransformOrigin(0f, 0.5f)
-    }
+    // 统一对齐基准（默认统一左对齐，绝不对第二声部或和声做右对齐偏置）
+    val align = if (centerAligned) TextAlign.Center else TextAlign.Start
+    val pivot = if (centerAligned) TransformOrigin(0.5f, 0.5f) else TransformOrigin(0f, 0.5f)
+
+    // 和声严格使用主唱歌词 85% 字号并紧凑依附；不同歌词句之间拉开约 26dp 呼吸间距（与紧凑句内折行 1.2x 行高形成鲜明节奏）
+    val effectiveFontSp = if (line.isBacking) (baseFontSp.value * LYRIC_BACKING_FONT_RATIO).sp else baseFontSp
+    val effectiveLineHeightSp = if (line.isBacking) (baseLineHeightSp.value * LYRIC_BACKING_FONT_RATIO).sp else baseLineHeightSp
+    val topPad = if (line.isBacking) 2.dp else 13.dp
+    val bottomPad = if (line.isBacking) 10.dp else 13.dp
 
     Column(
         modifier = Modifier
@@ -255,7 +295,7 @@ internal fun AppleMusicLyricRow(
                 indication = null,
                 onClick = onTap,
             )
-            .padding(vertical = 3.dp),
+            .padding(top = topPad, bottom = bottomPad),
     ) {
         if (timed) {
             val fullText = line.text
@@ -271,21 +311,29 @@ internal fun AppleMusicLyricRow(
             }
             Text(
                 text = annotated,
-                fontSize = baseFontSp,
-                lineHeight = baseLineHeightSp,
+                fontSize = effectiveFontSp,
+                lineHeight = effectiveLineHeightSp,
                 letterSpacing = trackingSp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = if (line.isBacking) FontWeight.Bold else FontWeight.ExtraBold,
                 textAlign = align,
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
+            val cleanText = remember(line.text) {
+                line.text.trimStart { ch ->
+                    ch.isWhitespace() ||
+                        ch == '\u200B' || ch == '\uFEFF' || ch == '\u3000' || ch == '\u00A0' ||
+                        ch == '\u180E' || ch == '\u3164' ||
+                        Character.getType(ch) == Character.FORMAT.toInt()
+                }
+            }
             Text(
-                text = line.text,
+                text = cleanText,
                 color = Color.White,
-                fontSize = baseFontSp,
-                lineHeight = baseLineHeightSp,
+                fontSize = effectiveFontSp,
+                lineHeight = effectiveLineHeightSp,
                 letterSpacing = trackingSp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = if (line.isBacking) FontWeight.Bold else FontWeight.ExtraBold,
                 textAlign = align,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -294,20 +342,21 @@ internal fun AppleMusicLyricRow(
             Text(
                 text = line.romanization!!,
                 color = Color.White.copy(alpha = 0.72f),
-                fontSize = 12.sp,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
                 textAlign = align,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
             )
         }
         if (showTranslation && !line.translation.isNullOrBlank()) {
             Text(
                 text = line.translation!!,
-                color = Color.White.copy(alpha = if (isFocused) 0.86f else 0.64f),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = if (isFocused) 0.84f else 0.62f),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
                 lineHeight = 21.sp,
                 textAlign = align,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
             )
         }
     }

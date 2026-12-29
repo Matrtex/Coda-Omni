@@ -21,6 +21,36 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
+/** 底部导航胶囊对比方案（默认启用方案 A，可在设置页顶部一键即时切换对比）。 */
+enum class DockVisualStyle(
+    val id: String,
+    val shortLabel: String,
+    val label: String,
+    val summary: String,
+) {
+    PLAN_A(
+        id = "plan_a",
+        shortLabel = "方案 A · 深色随景",
+        label = "方案 A · 随色深内胶囊",
+        summary = "清透随色玻璃 + 随底色自然加深的半透内凹胶囊；轻按 0.95× 微缩、干脆稳重弹簧滑移。",
+    ),
+    PLAN_C(
+        id = "plan_c",
+        shortLabel = "方案 C · 柔和渐变",
+        label = "方案 C · 柔和渐变悬浮块",
+        summary = "丝绒通透玻璃 + 珊瑚微晕双色渐变悬浮选垫；轻按 0.96× 缓压柔光、零过冲丝滑平推。",
+    ),
+    ;
+
+    companion object {
+        fun fromId(id: String?): DockVisualStyle =
+            entries.firstOrNull { it.id == id } ?: PLAN_A
+    }
+}
+
+/** 当前启用的底栏胶囊视觉与动效方案（默认方案 A）。 */
+val LocalDockVisualStyle = compositionLocalOf { DockVisualStyle.PLAN_A }
+
 /** 共享底栏融合进度提供器（0f = 顶部两行分离态，1f = 下滑单行融合态）。 */
 internal val LocalDockMergeProgress = compositionLocalOf<() -> Float> { { 0f } }
 
@@ -74,38 +104,28 @@ internal class DockMergeController(
         val nowMs = clockMs()
         val distanceFromTop = event.distanceFromTopDp.coerceAtLeast(0f)
 
-        // 真正回到页面极顶部（<= 8dp）时，无论冷却或滚动来源均立即恢复两行分离态，避免顶部卡在收起态。
-        if (distanceFromTop <= DockMergePolicy.TOP_HARD_RESTORE_DP) {
-            if (merged) transitionTo(false, nowMs)
-            clearAccumulators()
-            return
-        }
-
-        // 忽略非主动滚动期间的布局重测/图片加载位移抖动。
-        if (!event.isScrolling) {
-            return
-        }
-
+        // 新页面的初始测量、触摸起始帧和正向首滑都不表示用户主动回到了顶部。
+        val deltaDp = event.deltaDp
+        if (!event.isScrolling || abs(deltaDp) < DockMergePolicy.NOISE_DEAD_ZONE_DP) return
         val cooldownElapsed = (nowMs - lastTransitionMs) >= DockMergePolicy.MIN_STATE_DWELL_MS
-
-        // 回到顶部恢复带（<= 24dp）且冷却结束时平滑展开，同时清零下滑累积，与 48dp 安全区形成 24dp 空间滞回带。
         if (distanceFromTop <= DockMergePolicy.TOP_RESTORE_ZONE_DP) {
-            clearAccumulators()
-            if (merged && cooldownElapsed) {
+            if (!merged || deltaDp > 0f) {
+                clearAccumulators()
+                return
+            }
+            upwardAccumDp -= deltaDp
+            reverseNoiseDp = 0f
+            if (upwardAccumDp >= DockMergePolicy.REVERSE_GRACE_DP &&
+                (cooldownElapsed || distanceFromTop <= DockMergePolicy.TOP_HARD_RESTORE_DP)
+            ) {
                 transitionTo(false, nowMs)
+                clearAccumulators()
             }
             return
         }
 
-        // 冷却期内不累积也不切换，彻底避免惯性尾段或快速来回滑动打断过渡动画（防鬼畜）。
         if (!cooldownElapsed) {
             clearAccumulators()
-            return
-        }
-
-        val deltaDp = event.deltaDp
-        // 过滤抬手瞬间微抖与亚像素噪声。
-        if (abs(deltaDp) < DockMergePolicy.NOISE_DEAD_ZONE_DP) {
             return
         }
 
@@ -169,6 +189,11 @@ internal class DockMergeController(
 
     fun reset() {
         merged = false
+        onTabChanged()
+    }
+
+    // 页签间只继承合并状态，位移、方向和驻留时间各自重新起算。
+    fun onTabChanged() {
         lastTransitionMs = Long.MIN_VALUE / 4
         clearAccumulators()
     }

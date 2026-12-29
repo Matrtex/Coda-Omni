@@ -3,6 +3,7 @@
 package dev.codaomni.android.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.core.text.HtmlCompat
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,6 +54,13 @@ import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.ArtistDetailModel
 
+// 仅解码数据源返回的字符实体，保留简介中的换行和字面尖括号。
+private val detailEntity = Regex("""&(?:#[0-9]{1,7}|#[xX][a-fA-F0-9]{1,6}|[a-zA-Z]{2,10});""")
+
+internal fun detailDescription(text: String): String = detailEntity.replace(text) {
+    HtmlCompat.fromHtml(it.value, HtmlCompat.FROM_HTML_MODE_COMPACT).toString()
+}
+
 /** 详情页统一系统状态栏明暗上报（歌手/专辑/歌单共用）。 */
 @Composable
 internal fun rememberImmersivePortraitState(
@@ -62,10 +70,12 @@ internal fun rememberImmersivePortraitState(
     val setImmersiveHero = LocalImmersiveHeroSetter.current
     val bars = WindowInsets.statusBars
     val density = LocalDensity.current
-    val threshold = with(density) { (ArtistPortraitHeight * 0.84f).roundToPx() } - bars.getTop(density)
-    val portrait by remember(listState, threshold) {
+    val heroHeight = ArtistPortraitHeight
+    val threshold = with(density) { (heroHeight * 0.84f).roundToPx() } - bars.getTop(density)
+    val showingCover by remember(listState, threshold) {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < threshold }
     }
+    val portrait = !dev.codaomni.android.LocalPane.current.landscape && showingCover
     val portraitIsLight = tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
     val canvasIsLight = tone.contrast.isBrightBackdrop
     DisposableEffect(setImmersiveHero, portrait, portraitIsLight, canvasIsLight) {
@@ -169,7 +179,7 @@ internal fun DetailInfoCollapsibleCard(
                 }
             }
             Text(
-                text = bodyText,
+                text = remember(bodyText) { detailDescription(bodyText) },
                 color = glassSpec.secondaryInk,
                 fontSize = 13.sp,
                 lineHeight = 20.sp,

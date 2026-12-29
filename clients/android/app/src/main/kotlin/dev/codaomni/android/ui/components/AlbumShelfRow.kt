@@ -49,6 +49,8 @@ fun HorizontalAlbumRow(
     val spec = LiquidGlassSpec.of(isLight)
     val coverStroke = if (isLight) Color(0x12141518) else Color(0x18FFFFFF)
     val subtitleColor = if (isLight) spec.mutedInk else spec.mutedInk.copy(alpha = 0.80f)
+    val pane = dev.codaomni.android.LocalPane.current
+    val card = if (pane.landscape) (pane.height - 218.dp).coerceIn(108.dp, 160.dp) else 144.dp
     val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
         state = rowState,
@@ -65,12 +67,12 @@ fun HorizontalAlbumRow(
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
-                    .width(144.dp)
+                    .width(card)
                     .iosTactileClickable(pressedScale = 0.96f) { onOpenAlbum(album) },
             ) {
                 Box(
                     modifier = Modifier
-                        .size(144.dp)
+                        .size(card)
                         .clip(shape)
                         .background(spec.surfaceCardBg)
                         .border(0.5.dp, coverStroke, shape),

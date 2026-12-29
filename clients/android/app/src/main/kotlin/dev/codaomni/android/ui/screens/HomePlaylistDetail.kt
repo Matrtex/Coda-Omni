@@ -1,18 +1,13 @@
-// Android 歌单详情视图，按封面、歌单介绍与曲目共同决定整页主题。
+// Android 歌单详情视图，按封面反色，标题使用常规排版。
 
 package dev.codaomni.android.ui.screens
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +25,6 @@ import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.TrackListSkeleton
 import dev.codaomni.android.ui.components.rememberCachedArtwork
-import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
@@ -55,20 +49,13 @@ fun HomePlaylistDetail(
 ) {
     val coverBmp = rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, 360, referer)
     val playlistTone = rememberDetailTonePalette(
-        coverBmp = coverBmp,
-        entityKey = playlist.playlistKey,
-        title = playlist.name,
-        kind = DetailEntityKind.PLAYLIST,
-        isLight = isLight,
-        metadata = remember(playlist, tracks) { playlistThemeMetadata(playlist, tracks) },
-    )
+        coverBmp, playlist.playlistKey, playlist.name, DetailEntityKind.PLAYLIST, isLight,
+        playlist.coverUrl, loading,
+    ) ?: return DetailPlaceholder(isLight, onBack)
     var infoExpanded by remember(playlist.playlistKey) { mutableStateOf(false) }
-    var artisticTitleEnabled by remember(playlist.playlistKey) { mutableStateOf(shouldEnableArtisticTitle(playlist.name)) }
 
     val listState = rememberPersistentLazyListState("playlist:${playlist.playlistKey}")
     SyncLiquidGlassScroll(listState)
-    val bottomInset = rememberPageBottomInset()
-    val (portrait, portraitIsLight) = rememberImmersivePortraitState(listState, playlistTone)
 
     val resolvedCount = playlist.trackCount.takeIf { it > 0 } ?: tracks.size
     val metaLine = buildString {
@@ -79,48 +66,44 @@ fun HomePlaylistDetail(
         }
     }
 
-    LazyColumn(
+    AdaptiveDetailLayout(
         state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .immersiveDetailBackdrop(playlistTone, portrait, portraitIsLight)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
-        contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        tone = playlistTone,
+        summary = playlist.copywriter.ifBlank { metaLine },
+        expanded = infoExpanded,
+        onExpand = { infoExpanded = true },
+        hero = {
+            CinematicDetailHero(
+                title = playlist.name,
+                coverBmp = coverBmp,
+                placeholderGlyph = CodaSfGlyph.MusicNote,
+                tone = playlistTone,
+                artisticTitleEnabled = false,
+                canPlay = tracks.isNotEmpty(),
+                infoExpanded = infoExpanded,
+                rightOrbGlyph = CodaSfGlyph.PlaylistAdd,
+                rightOrbDescription = "加入播放队列",
+                rightOrbEnabled = tracks.isNotEmpty(),
+                infoDescription = "歌单简介",
+                playDescription = "播放歌单",
+                metaLine = metaLine,
+                onBack = onBack,
+                onToggleInfo = { infoExpanded = !infoExpanded },
+                onPlayAll = onPlayAll,
+                onRightOrbClick = onAddAllToQueue,
+            )
+        },
+        info = {
+            DetailInfoCollapsibleCard(
+                visible = infoExpanded,
+                heading = "歌单简介",
+                badgeText = metaLine,
+                bodyText = playlist.copywriter.ifBlank { "暂未收录该歌单的简介说明。" },
+                tone = playlistTone,
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
+        },
     ) {
-        item(key = "playlist-cinematic-hero") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                CinematicDetailHero(
-                    title = playlist.name,
-                    coverBmp = coverBmp,
-                    placeholderGlyph = CodaSfGlyph.MusicNote,
-                    tone = playlistTone,
-                    artisticTitleEnabled = artisticTitleEnabled,
-                    canPlay = tracks.isNotEmpty(),
-                    infoExpanded = infoExpanded,
-                    rightOrbGlyph = CodaSfGlyph.PlaylistAdd,
-                    rightOrbDescription = "加入播放队列",
-                    rightOrbEnabled = tracks.isNotEmpty(),
-                    infoDescription = "歌单简介",
-                    playDescription = "播放歌单",
-                    metaLine = metaLine,
-                    onBack = onBack,
-                    onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
-                    onToggleInfo = { infoExpanded = !infoExpanded },
-                    onPlayAll = onPlayAll,
-                    onRightOrbClick = onAddAllToQueue,
-                )
-                DetailInfoCollapsibleCard(
-                    visible = infoExpanded,
-                    heading = "歌单简介",
-                    badgeText = metaLine,
-                    bodyText = playlist.copywriter.ifBlank { "暂未收录该歌单的简介说明。" },
-                    tone = playlistTone,
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                )
-            }
-        }
-
         if (loading && tracks.isEmpty()) {
             item(key = "playlist-loading") {
                 TrackListSkeleton(

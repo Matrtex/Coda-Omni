@@ -32,8 +32,11 @@ internal fun resolveArtisticWordmark(
 ): ResolvedWordmarkPlan = resolveArtisticWordmark(ArtisticThemeContext(title, entityKey, kind, moodAnalysis))
 
 internal fun resolveArtisticWordmark(context: ArtisticThemeContext): ResolvedWordmarkPlan {
+    return chooseWordmark(context, scoreArtisticThemes(context))
+}
+
+private fun chooseWordmark(context: ArtisticThemeContext, scores: List<ThemeScore>): ResolvedWordmarkPlan {
     val seed = "${context.kind.name}:${context.entityKey.trim().lowercase()}:${context.text.normalized.lowercase()}"
-    val scores = scoreArtisticThemes(context)
     val best = scores.maxBy { it.total }
     // 语义越明确，允许的分差越小。逐模板哈希避免候选顺序或新增无关模板造成大范围重排。
     val tolerance = when {
@@ -152,4 +155,18 @@ private fun ThemeProfile.pageScore(context: ArtisticThemeContext): Float {
         else -> null
     }
     return (if (context.kind == kind) 3f else 0f) + (if (scope == kind) 1.5f else 0f)
+}
+
+// 通用评分保留用于模板对比与样张。线上仅通过此入口选用通过语种、语义和置信度校验的歌手海报。
+internal fun eligibleArtistPlan(context: ArtisticThemeContext): ResolvedWordmarkPlan? {
+    if (context.kind != DetailEntityKind.ARTIST || !context.cover.fromArtwork ||
+        !shouldEnableArtisticTitle(context.title)
+    ) return null
+    val threshold = if (context.text.visualLength <= 12f || context.page.trackCount >= 40) 16f else 27f
+    val candidates = scoreArtisticThemes(context).filter {
+        it.total >= threshold && it.template.id.accepts(context)
+    }
+    if (candidates.isEmpty()) return null
+    val plan = chooseWordmark(context, candidates)
+    return plan.copy(accentLinked = plan.template.id.signatureColor() != null || plan.accentLinked)
 }

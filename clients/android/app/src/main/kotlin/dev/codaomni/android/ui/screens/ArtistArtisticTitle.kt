@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -44,13 +47,14 @@ internal data class ArtistTonePalette(
     val accentColor: Color,
     val accentLinked: Boolean,
     val mood: CoverVisualMood,
-    val wordmarkPlan: ResolvedWordmarkPlan,
+    val wordmarkPlan: ResolvedWordmarkPlan?,
+    val fadeIn: Boolean = false,
     val portraitTopLuminance: Float,
     val canvasLuminance: Float,
     val contrast: AdaptiveContrastPalette,
 )
 
-/** 通用详情页（歌手/专辑/歌单）封面情绪、调色板与艺术字方案实时计算入口。 */
+// 外层以详情栈条目为键。内存命中直接提交，否则只等待首张图，超时后固定素排，高清替换与分页不能重选。
 @Composable
 internal fun rememberDetailTonePalette(
     coverBmp: ImageBitmap?,
@@ -58,30 +62,30 @@ internal fun rememberDetailTonePalette(
     title: String,
     kind: DetailEntityKind,
     isLight: Boolean,
+    coverUrl: String?,
+    loading: Boolean,
     metadata: ArtisticPageMetadata = ArtisticPageMetadata(),
-): ArtistTonePalette {
-    val cover = remember(coverBmp, entityKey, kind, isLight) {
-        analyzeCoverMood(coverBmp, "$kind:$entityKey", isLight)
+): ArtistTonePalette? {
+    val awaitingUrl = coverUrl.isNullOrBlank() && loading
+    val waiting = coverBmp == null && (awaitingUrl || !coverUrl.isNullOrBlank())
+    val initialWait = remember(kind, isLight) { waiting }
+    var expired by remember(kind, isLight) { mutableStateOf(false) }
+    var committed by remember(kind, isLight) { mutableStateOf<ArtistTonePalette?>(null) }
+    committed?.let { return it }
+    if (waiting && !expired) {
+        LaunchedEffect(kind, isLight, awaitingUrl) {
+            // 首次取元数据期间可能尚无图片地址。地址返回后再独立计算解码等待时间。
+            delay(if (awaitingUrl) 1800L else 420L)
+            expired = true
+        }
+        return null
     }
-    return remember(cover, entityKey, title, kind, metadata, isLight) {
-        buildTonePaletteFromAnalysis(cover, entityKey, title, kind, isLight, metadata)
+    val tone = remember(kind, isLight) {
+        extractDetailTonePalette(coverBmp, entityKey, title, kind, isLight, metadata).copy(fadeIn = initialWait)
     }
+    SideEffect { committed = tone }
+    return tone
 }
-
-/** 歌手详情页快捷入口（委托给统一详情页调色板引擎）。 */
-@Composable
-internal fun rememberArtistTonePalette(
-    avatarBmp: ImageBitmap?,
-    artistKey: String,
-    isLight: Boolean,
-    artistName: String = artistKey,
-): ArtistTonePalette = rememberDetailTonePalette(
-    coverBmp = avatarBmp,
-    entityKey = artistKey,
-    title = artistName,
-    kind = DetailEntityKind.ARTIST,
-    isLight = isLight,
-)
 
 internal fun extractArtistTonePalette(
     avatarBmp: ImageBitmap?,
@@ -103,9 +107,10 @@ internal fun extractDetailTonePalette(
     title: String,
     kind: DetailEntityKind,
     isLight: Boolean,
+    metadata: ArtisticPageMetadata = ArtisticPageMetadata(),
 ): ArtistTonePalette {
     val analysis = analyzeCoverMood(coverBmp, "$kind:$entityKey", isLight)
-    return buildTonePaletteFromAnalysis(analysis, entityKey, title, kind, isLight)
+    return buildTonePaletteFromAnalysis(analysis, entityKey, title, kind, isLight, metadata)
 }
 
 internal fun buildTonePaletteFromAnalysis(
@@ -117,8 +122,8 @@ internal fun buildTonePaletteFromAnalysis(
     metadata: ArtisticPageMetadata = ArtisticPageMetadata(),
 ): ArtistTonePalette {
     val baseH = analysis.dominantHue
-    val baseS = analysis.dominantSat
-    val baseL = analysis.dominantLight
+    val baseS = if (analysis.fromArtwork) analysis.dominantSat else 0f
+    val baseL = if (analysis.fromArtwork) analysis.dominantLight else if (isLight) .74f else .15f
 
     // 黑白低饱和封面呈现电影级石墨灰/黑曜石底色（对齐 Korn / Nirvana / RHCP）；彩色封面呈现饱满通透主色铺底（对齐 Bowie / Green Day）。
     val canvasTop = when {
@@ -148,11 +153,13 @@ internal fun buildTonePaletteFromAnalysis(
     )
     val contrast = AdaptiveContrast.resolve(canvasLum)
 
-    val wordmarkPlan = resolveArtisticWordmark(ArtisticThemeContext(title, entityKey, kind, analysis, metadata))
-    val tunedAccent = tuneAccentForBackdrop(analysis.accentColor, canvasTop, minContrast = 3.6f)
-    val accentLinked = wordmarkPlan.accentLinked
+    val wordmarkPlan = if (kind == DetailEntityKind.ARTIST) {
+        eligibleArtistPlan(ArtisticThemeContext(title, entityKey, kind, analysis, metadata))
+    } else null
+    val signature = wordmarkPlan?.template?.id?.signatureColor()
+    val tunedAccent = tuneAccentForBackdrop(signature ?: analysis.accentColor, canvasTop, minContrast = 3.6f)
+    val accentLinked = wordmarkPlan?.accentLinked == true
 
-    // 点缀色联动原则：仅满足黑白高反差或赛博精选模板时联动「艺术字 + 播放大圆键 + i/★ 图标」，其余一律克制保持纯净反色大圆播放键。
     val neutralPlayBg = if (contrast.isBrightBackdrop) Color(0xF5141620) else Color(0xFAFFFFFF)
     val neutralPlayFg = if (contrast.isBrightBackdrop) {
         Color.White
@@ -205,9 +212,10 @@ internal fun buildTonePaletteFromAnalysis(
 /** 判定当前标题是否默认启用海报级艺术字（支持英文、中文及混合名称，过长标题自动切换清晰正文体）。 */
 internal fun shouldEnableArtisticTitle(title: String): Boolean {
     val trimmed = title.trim()
-    if (trimmed.length < 2 || trimmed.length > 34) return false
+    if (trimmed.length !in 2..22 || trimmed.count { !it.isLetterOrDigit() && !it.isWhitespace() } > 2) return false
+    if (trimmed.any { it in "()（）[]【】{}《》" || it.isSurrogate() }) return false
     val profile = analyzeTitleText(trimmed)
-    return profile.visualLength in 2f..32f
+    return profile.visualLength in 2f..21f && profile.wordCount <= 4
 }
 
 /** 兼容既有单测的粗粒度风格归类函数。 */
@@ -231,7 +239,7 @@ internal fun ArtistHeroTitleText(
     tone: ArtistTonePalette,
     artisticEnabled: Boolean,
     modifier: Modifier = Modifier,
-    overrideTemplate: ArtisticWordmarkId? = null,
+    compact: Boolean = false,
 ) {
     val shadowColor = if (tone.contrast.isBrightBackdrop) {
         Color.White.copy(alpha = 0.42f)
@@ -239,33 +247,36 @@ internal fun ArtistHeroTitleText(
         Color.Black.copy(alpha = 0.46f)
     }
 
-    if (!artisticEnabled) {
-        Text(
-            text = artistName,
-            style = TextStyle(
-                color = tone.contrast.inkPrimary,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                shadow = Shadow(color = shadowColor, offset = Offset(0f, 2.5f), blurRadius = 14f),
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = modifier.fillMaxWidth(),
-        )
-        return
-    }
-
-    val activePlan = remember(tone.wordmarkPlan, overrideTemplate) {
-        if (overrideTemplate == null) {
-            tone.wordmarkPlan
-        } else {
-            val spec = wordmarkSpecOf(overrideTemplate)
-            tone.wordmarkPlan.copy(
-                template = spec,
-                accentLinked = shouldTriggerAccentLinkage(spec.linkage, tone.mood),
+    val activePlan = tone.wordmarkPlan
+    if (!artisticEnabled || activePlan == null || activePlan.textProfile.normalized != artistName.trim()) {
+        val (name, edition) = remember(artistName) { splitDetailTitle(artistName) }
+        Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            val size = when {
+                compact -> 21
+                analyzeTitleText(name).visualLength > 18 -> 24
+                else -> 29
+            }
+            Text(
+                text = name,
+                style = TextStyle(
+                    color = tone.contrast.inkPrimary,
+                    fontSize = size.sp,
+                    lineHeight = (size + 5).sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    shadow = Shadow(color = shadowColor, offset = Offset(0f, 2.5f), blurRadius = 14f),
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (edition.isNotBlank()) {
+                Text(
+                    edition, color = tone.contrast.inkSecondary, fontSize = if (compact) 13.sp else 15.sp,
+                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+        return
     }
     val renderPalette = remember(tone, activePlan) {
         WordmarkRenderPalette(
@@ -283,4 +294,11 @@ internal fun ArtistHeroTitleText(
         palette = renderPalette,
         modifier = modifier,
     )
+}
+
+private val editionSuffix = Regex("""^(.+?)\s*[（(【\[]([^()（）【】\[\]]+)[)）】\]]$""")
+
+internal fun splitDetailTitle(title: String): Pair<String, String> {
+    val match = editionSuffix.matchEntire(title.trim()) ?: return title.trim() to ""
+    return match.groupValues[1].trim() to match.groupValues[2].trim()
 }

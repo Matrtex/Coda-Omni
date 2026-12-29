@@ -84,7 +84,9 @@ fun HomeCollectionScreen(
     val spec = LiquidGlassSpec.of(isLight)
     val listState = rememberLazyListState()
     SyncLiquidGlassScroll(listState)
-    val scrollPadding = rememberPageScrollPadding()
+    val pane = dev.codaomni.android.LocalPane.current
+    val columns = pane.playlistColumns
+    val scrollPadding = rememberPageScrollPadding(if (pane.landscape) 4.dp else 68.dp)
     val isPlaylists = section == HomeCollectionSection.MY_PLAYLISTS ||
         section == HomeCollectionSection.RECOMMEND_PLAYLISTS
     val groupedSections = remember(section, playlists) {
@@ -98,6 +100,17 @@ fun HomeCollectionScreen(
         }
     }
 
+    val filters: @Composable () -> Unit = {
+        PlaylistGroupFilterBar(
+            groups = groupedSections,
+            totalCount = playlists.size,
+            selectedGroupKey = selectedGroupKey,
+            spec = spec,
+            onSelectGroup = { selectedGroupKey = it },
+        )
+    }
+    val inlineFilter = pane.landscape && groupedSections.isNotEmpty()
+    val twoColumns = useTwoColumns()
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -106,7 +119,7 @@ fun HomeCollectionScreen(
             .padding(horizontal = HomeGutter)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         contentPadding = scrollPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (pane.landscape) 5.dp else 12.dp),
     ) {
         item(key = "collection-header") {
             Row(
@@ -129,8 +142,9 @@ fun HomeCollectionScreen(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = if (inlineFilter) Modifier else Modifier.weight(1f),
                 )
+                if (inlineFilter) Box(Modifier.weight(1f)) { filters() }
                 if (!isPlaylists && tracks.isNotEmpty()) {
                     Button(
                         onClick = { onPlayTrackIndex(0) },
@@ -150,14 +164,8 @@ fun HomeCollectionScreen(
         }
 
         if (section == HomeCollectionSection.MY_PLAYLISTS && groupedSections.isNotEmpty()) {
-            item(key = "my-playlists-group-filter") {
-                PlaylistGroupFilterBar(
-                    groups = groupedSections,
-                    totalCount = playlists.size,
-                    selectedGroupKey = selectedGroupKey,
-                    spec = spec,
-                    onSelectGroup = { selectedGroupKey = it },
-                )
+            if (!pane.landscape) item(key = "my-playlists-group-filter") {
+                filters()
             }
 
             val visibleGroups = if (selectedGroupKey == "all") {
@@ -170,10 +178,10 @@ fun HomeCollectionScreen(
                 item(key = "pl-group-hdr-${group.key}") {
                     PlaylistGroupSectionHeader(section = group, spec = spec)
                 }
-                val rows = group.playlists.chunked(2)
+                val rows = group.playlists.chunked(columns)
                 itemsIndexed(rows, key = { idx, _ -> "pl-g-${group.key}-row-$idx" }) { _, pair ->
-                    PlaylistGridPairRow(
-                        pair = pair,
+                    PlaylistGridRow(
+                        playlists = pair, columns = columns,
                         activePlaylistKey = activePlaylistKey,
                         isPlaying = isPlaying,
                         isLight = isLight,
@@ -183,10 +191,10 @@ fun HomeCollectionScreen(
                 }
             }
         } else if (isPlaylists) {
-            val rows = playlists.chunked(2)
+            val rows = playlists.chunked(columns)
             itemsIndexed(rows, key = { idx, _ -> "pl-row-$idx" }) { _, pair ->
-                PlaylistGridPairRow(
-                    pair = pair,
+                PlaylistGridRow(
+                    playlists = pair, columns = columns,
                     activePlaylistKey = activePlaylistKey,
                     isPlaying = isPlaying,
                     isLight = isLight,
@@ -195,7 +203,7 @@ fun HomeCollectionScreen(
                 )
             }
         } else {
-            itemsIndexed(tracks, key = { idx, song -> "col-track-${song.songKey}-$idx" }) { idx, song ->
+            adaptiveRows(tracks, twoColumns, key = { idx, song -> "col-track-${song.songKey}-$idx" }) { idx, song ->
                 TrackItemRow(
                     song = song,
                     isActive = activeSongKey == song.songKey,
@@ -211,8 +219,9 @@ fun HomeCollectionScreen(
 }
 
 @Composable
-private fun PlaylistGridPairRow(
-    pair: List<PlaylistItemModel>,
+private fun PlaylistGridRow(
+    playlists: List<PlaylistItemModel>,
+    columns: Int,
     activePlaylistKey: String?,
     isPlaying: Boolean,
     isLight: Boolean,
@@ -223,7 +232,7 @@ private fun PlaylistGridPairRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        pair.forEach { playlist ->
+        playlists.forEach { playlist ->
             CollectionPlaylistGridCard(
                 playlist = playlist,
                 isPlayingThis = isPlaying && activePlaylistKey == playlist.playlistKey,
@@ -233,7 +242,7 @@ private fun PlaylistGridPairRow(
                 modifier = Modifier.weight(1f),
             )
         }
-        if (pair.size == 1) {
+        repeat(columns - playlists.size) {
             Spacer(modifier = Modifier.weight(1f))
         }
     }
@@ -295,7 +304,7 @@ private fun CollectionPlaylistGridCard(
             color = spec.foregroundInk,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
+            maxLines = if (dev.codaomni.android.LocalPane.current.landscape) 1 else 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (playlist.copywriter.isNotBlank() || playlist.trackCount > 0) {

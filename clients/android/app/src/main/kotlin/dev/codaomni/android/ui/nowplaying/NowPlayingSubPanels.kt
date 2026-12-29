@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +60,7 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
+import dev.codaomni.shared.LyricParser
 import dev.codaomni.shared.LyricStatus
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -65,24 +68,8 @@ import kotlinx.coroutines.delay
 
 private val AppleScrollEase = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
-/** 计算歌词视觉长度以智能区分短诗意中文行与多词长行（中文字符按 1.45 宽计，英文按 1.0 计）。 */
-private fun shouldDefaultCenterLyrics(lyrics: List<LyricLineModel>): Boolean {
-    if (lyrics.isEmpty()) return true
-    if (lyrics.any { it.isSecondaryAgent }) return false
-    var sum = 0f
-    var count = 0
-    for (line in lyrics) {
-        val text = line.text.trim()
-        if (text.isEmpty()) continue
-        var visualLen = 0f
-        for (ch in text) {
-            visualLen += if (ch.code > 0x2E80) 1.45f else 1.0f
-        }
-        sum += visualLen
-        count++
-    }
-    return count > 0 && (sum / count) <= 17.5f
-}
+// 规范定稿：歌词默认严格采用统一左对齐（Apple Music 风格），仅在用户手动切换时才切居中。
+internal const val DEFAULT_LYRICS_CENTER_ALIGNED = false
 
 // 横竖舞台切换会更换组合位置，手动浏览进度和行对齐选择随歌曲保留。
 internal class LyricViewport {
@@ -107,6 +94,7 @@ internal fun NowPlayingLyricsPanel(
     onAdjustLyricOffset: (Long) -> Unit,
     onSeek: (Long) -> Unit,
     showInlineTools: Boolean = true,
+    onExitLyrics: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val viewport = LocalLyricViewport.current ?: remember(lyrics) { LyricViewport() }
@@ -124,10 +112,12 @@ internal fun NowPlayingLyricsPanel(
     var showTranslation by viewport.translation
     var offsetControlsOpen by remember { mutableStateOf(false) }
 
-    val autoCentered = remember(lyrics) { shouldDefaultCenterLyrics(lyrics) }
     var alignOverride by viewport.alignment
-    val centerAligned = alignOverride ?: autoCentered
+    val centerAligned = alignOverride ?: DEFAULT_LYRICS_CENTER_ALIGNED
     val hasAnyTranslation = remember(lyrics) { lyrics.any { !it.translation.isNullOrBlank() } }
+    val resolvedPlaybackFocus = remember(lyrics, cursor.lineIndex, positionMs, lyricOffsetMs) {
+        LyricParser.resolveFocusIndex(lyrics, cursor.lineIndex, positionMs, lyricOffsetMs)
+    }
 
     // 黄金聚焦带：位于视口顶部 27% 处（严格按真实屏幕高度比例适配所有 DPI，告别硬编码像素偏移）
     val focalOffsetPx = remember(viewportHeightPx, density) {
@@ -198,7 +188,7 @@ internal fun NowPlayingLyricsPanel(
     }
 
     // 停止手动滑动 2.8 秒后丝滑弹回正在演唱行并重新合拢光学景深
-    val currentIndex by rememberUpdatedState(cursor.lineIndex)
+    val currentIndex by rememberUpdatedState(resolvedPlaybackFocus)
     LaunchedEffect(listState.isScrollInProgress, isUserDragging, userScrollActive, manualFocusIndex, isPlaying) {
         if (!listState.isScrollInProgress && !isUserDragging && userScrollActive && isPlaying && lyrics.firstOrNull()?.synced == true) {
             delay(2_800L)
@@ -214,12 +204,12 @@ internal fun NowPlayingLyricsPanel(
     // 首次进入歌词页或切换曲目时立即精准落位，切句时触发 Apple Music 水波级联与丝滑缓出滚动
     val geometry = remember(viewportHeightPx, lyricOffsetMs, showTranslation, centerAligned) { Any() }
     var layoutKey by remember { mutableStateOf<Any?>(null) }
-    LaunchedEffect(cursor.lineIndex, lyrics, geometry) {
+    LaunchedEffect(resolvedPlaybackFocus, lyrics, geometry) {
         if (layoutKey != geometry) {
             layoutKey = geometry
             hasInitialPositioned = false
         }
-        val targetIdx = cursor.lineIndex.takeIf { it in lyrics.indices } ?: if (lyrics.isNotEmpty()) 0 else -1
+        val targetIdx = resolvedPlaybackFocus.takeIf { it in lyrics.indices } ?: if (lyrics.isNotEmpty()) 0 else -1
         if (targetIdx < 0 || viewportHeightPx <= 0) return@LaunchedEffect
         if (manualFocusIndex != null || userScrollActive) return@LaunchedEffect
 
@@ -242,17 +232,34 @@ internal fun NowPlayingLyricsPanel(
         scrollLineToFocal(targetIdx, instant = !isPlaying || step !in 1..3)
     }
 
-    val focusIndex = manualFocusIndex ?: cursor.lineIndex
+    val focusIndex = manualFocusIndex ?: resolvedPlaybackFocus
     val isBrowsingClear = userScrollActive || isUserDragging
-    val baseFontSp = if (centerAligned) 27.5.sp else 25.5.sp
-    val baseLineHeightSp = if (centerAligned) 37.5.sp else 34.5.sp
-    val trackingSp = if (centerAligned) 0.4.sp else 0.sp
+    // 严格对齐 iOS Apple Music 歌词排版：主字号 29sp（约 28~30sp）、句内紧凑行高 35sp（~1.21x），配合行间 26dp 充足呼吸感
+    val baseFontSp = if (centerAligned) 28.5.sp else 29.sp
+    val baseLineHeightSp = if (centerAligned) 34.5.sp else 35.sp
+    val trackingSp = 0.sp
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val reserveTools = showInlineTools && lyrics.firstOrNull()?.synced == true &&
+        dev.codaomni.android.LocalPane.current.landscapePlayer
+    val exitLyrics by rememberUpdatedState(onExitLyrics)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (onExitLyrics != null) {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures(onTap = { exitLyrics?.invoke() })
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .padding(bottom = if (reserveTools) 44.dp else 0.dp)
                 .onSizeChanged { viewportHeightPx = it.height }
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
@@ -260,15 +267,16 @@ internal fun NowPlayingLyricsPanel(
                     drawRect(
                         brush = Brush.verticalGradient(
                             0.0f to Color.Transparent,
-                            0.09f to Color.Black,
+                            0.08f to Color.Black,
                             0.84f to Color.Black,
                             1.0f to Color.Transparent,
                         ),
                         blendMode = BlendMode.DstIn,
                     )
                 },
-            contentPadding = PaddingValues(top = topPadDp, bottom = bottomPadDp, start = 12.dp, end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            // 左缘与上方小封面严丝合缝对齐（外层已有 24dp 安全边距），右侧预留额外 22dp 缩放安全余量，确保长英文绝不贴边
+            contentPadding = PaddingValues(top = topPadDp, bottom = bottomPadDp, start = 0.dp, end = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             if (lyrics.isEmpty()) {
                 item {
@@ -277,17 +285,20 @@ internal fun NowPlayingLyricsPanel(
                         color = Color.White.copy(alpha = 0.60f),
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
+                        textAlign = if (centerAligned) TextAlign.Center else TextAlign.Start,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             } else {
                 itemsIndexed(lyrics, key = { i, item -> "${i}_${item.startMs}" }) { idx, line ->
+                    val isBackingActive = manualFocusIndex == null &&
+                        LyricParser.isBackingActive(line, positionMs, lyricOffsetMs)
                     AppleMusicLyricRow(
                         idx = idx,
                         line = line,
                         focusIndex = focusIndex,
-                        isSingingActive = idx == cursor.lineIndex && manualFocusIndex == null,
+                        isSingingActive = idx == resolvedPlaybackFocus && manualFocusIndex == null,
+                        isBackingActive = isBackingActive,
                         isBrowsingClear = isBrowsingClear,
                         isPlaying = isPlaying,
                         cursor = cursor,
@@ -302,9 +313,14 @@ internal fun NowPlayingLyricsPanel(
                         waveTargetIndex = waveTargetIndex,
                         waveStepDelta = waveStepDelta,
                         onTap = {
-                            userScrollActive = false
-                            manualFocusIndex = null
-                            if (line.synced) onSeek((line.startMs - lyricOffsetMs).coerceAtLeast(0L))
+                            // 主动滚动浏览态点击任意同步句跳转进度；正常听歌态单击歌词页任意处顺滑退回封面大屏（与点封面进歌词对称）
+                            if (exitLyrics != null && !isBrowsingClear) {
+                                exitLyrics?.invoke()
+                            } else {
+                                userScrollActive = false
+                                manualFocusIndex = null
+                                if (line.synced) onSeek((line.startMs - lyricOffsetMs).coerceAtLeast(0L))
+                            }
                         },
                     )
                 }
@@ -347,7 +363,7 @@ internal fun NowPlayingLyricsPanel(
                             size = 16.dp,
                         )
                     }
-                } else {
+                } else if (!reserveTools) {
                     Spacer(modifier = Modifier.size(34.dp))
                 }
 

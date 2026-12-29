@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.toArgb
 import dev.codaomni.android.ui.components.DockMergeController
 import dev.codaomni.android.ui.components.DockMergePolicy
 import dev.codaomni.android.ui.components.DockScrollEvent
+import dev.codaomni.android.ui.components.DockVisualStyle
 import dev.codaomni.android.ui.screens.ArtisticTitleStyle
 import dev.codaomni.android.ui.screens.extractArtistTonePalette
 import dev.codaomni.android.ui.screens.resolveArtisticStyle
@@ -24,6 +25,38 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class V0122UiRefactorTest {
+    @Test
+    fun mergedDockSurvivesTabSwitchAndEveryFrameOfFirstDownScroll() {
+        var now = 1000L
+        val dock = DockMergeController { now }
+        fun scroll(offset: Float, delta: Float, moving: Boolean = true) {
+            dock.onScroll(DockScrollEvent(offset, delta, moving), playerExpanded = true)
+        }
+        scroll(420f, 80f)
+        now += 400
+        scroll(330f, -90f)
+        dock.onTabChanged()
+        scroll(300f, -18f)
+        assertTrue(dock.merged)
+        dock.onTabChanged()
+        scroll(0f, -300f, false)
+        assertTrue(dock.merged)
+        for ((offset, delta) in listOf(0f to 0f, 0f to -1f, 3f to 3f, 8f to 5f, 18f to 10f, 24f to 6f, 90f to 66f)) {
+            now += 48
+            scroll(offset, delta)
+            assertTrue("首滑在 $offset 意外展开", dock.merged)
+        }
+        scroll(12f, -78f)
+        assertFalse(dock.merged)
+        now += 400
+        scroll(68f, 56f)
+        dock.onTabChanged()
+        scroll(90f, 20f)
+        assertFalse(dock.merged)
+        scroll(140f, 50f)
+        assertTrue(dock.merged)
+    }
+
     @Test
     fun dockMergeRequiresSustainedDownwardScrollPastTopSafeZone() {
         var nowMs = 1_000L
@@ -101,10 +134,17 @@ class V0122UiRefactorTest {
         controller.onScroll(DockScrollEvent(distanceFromTopDp = 300f, deltaDp = 90f), playerExpanded = true)
         assertFalse(controller.merged)
 
-        // 冷却后再次收起，滑回页面顶部（<= 8dp）立即恢复双行分离态
+        // 冷却后再次收起，切入新页面（如搜索页）首次挂载于顶部且静止零位移时不强制展开底栏
         nowMs += 400L
         controller.onScroll(DockScrollEvent(distanceFromTopDp = 300f, deltaDp = 80f), playerExpanded = true)
         assertTrue(controller.merged)
+        controller.onScroll(
+            DockScrollEvent(distanceFromTopDp = 0f, deltaDp = 0f, isScrolling = false),
+            playerExpanded = true,
+        )
+        assertTrue(controller.merged)
+
+        // 主动滑回页面顶部（<= 8dp）立即恢复双行分离态
         controller.onScroll(DockScrollEvent(distanceFromTopDp = 4f, deltaDp = -12f), playerExpanded = true)
         assertFalse(controller.merged)
     }
@@ -150,5 +190,14 @@ class V0122UiRefactorTest {
         assertTrue(shouldEnableArtisticTitle("GIVEON"))
         assertEquals(ArtisticTitleStyle.REGAL_WIDE_SERIF, resolveArtisticStyle("GIVEON"))
         assertEquals(ArtisticTitleStyle.CJK_EDITORIAL, resolveArtisticStyle("周杰伦"))
+    }
+
+    @Test
+    fun dockVisualStyleDefaultsToPlanAAndResolvesPlanC() {
+        assertEquals(DockVisualStyle.PLAN_A, DockVisualStyle.fromId(null))
+        assertEquals(DockVisualStyle.PLAN_A, DockVisualStyle.fromId(""))
+        assertEquals(DockVisualStyle.PLAN_A, DockVisualStyle.fromId("unknown"))
+        assertEquals(DockVisualStyle.PLAN_A, DockVisualStyle.fromId("plan_a"))
+        assertEquals(DockVisualStyle.PLAN_C, DockVisualStyle.fromId("plan_c"))
     }
 }

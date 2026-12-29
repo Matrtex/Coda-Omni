@@ -134,7 +134,9 @@ class AdaptivePanelsTest {
                                 onPlayList = { _, _, _ -> }, onEnqueueNext = {})
                             if (height == 268) Box(Modifier.fillMaxSize()) {
                                 LiquidGlassDock(true, "search", {}, Modifier.align(Alignment.BottomCenter),
-                                    safeInsets = WindowInsets(0), onCompactPlayer = { opened = true }) {}
+                                    safeInsets = WindowInsets(0)) {
+                                    TextButton(onClick = { opened = true }) { Text("打开播放台") }
+                                }
                             }
                         }
                     }
@@ -142,7 +144,7 @@ class AdaptivePanelsTest {
             }
         }
         val filter = rule.onNodeWithText("你的资料库").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val player = rule.onNodeWithContentDescription("打开播放台").assertIsDisplayed()
+        val player = rule.onNodeWithText("打开播放台").assertIsDisplayed()
         assertTrue(filter.bottom <= player.fetchSemanticsNode().boundsInRoot.top)
         player.performClick()
         assertTrue(opened)
@@ -178,6 +180,7 @@ class AdaptivePanelsTest {
                 }
             }
         }
+        rule.onNodeWithText("导入本地").assertDoesNotExist()
         for (label in listOf("导入本地音频", "前往平台中心", "选择本机音频文件")) {
             if (page < 2) rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
             rule.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
@@ -246,12 +249,23 @@ class AdaptivePanelsTest {
                 height = h
                 folds = if (w == 800) listOf(IntRect(380, 0, 420, h)) else emptyList()
             }
+            if (w == 890 || w == 640) {
+                val play = rule.onNodeWithContentDescription("暂停").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val heading = rule.onNodeWithText("歌词").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("$play $heading", play.right < heading.left && play.bottom <= h)
+                rule.onNodeWithContentDescription("打开待播队列").performClick()
+                val close = rule.onNodeWithContentDescription("收起队列").assertIsDisplayed()
+                assertTrue(close.fetchSemanticsNode().boundsInRoot.left > play.right)
+                rule.onNodeWithContentDescription("暂停").assertIsDisplayed()
+                close.performClick()
+                continue
+            }
             val trigger = rule.onNodeWithContentDescription("歌词更多菜单").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$w x $h $trigger", trigger.right <= if (w == 800) 380f else w.toFloat())
         }
         rule.onNodeWithContentDescription("歌词更多菜单").performClick()
+        rule.onNodeWithContentDescription("下一首").assertIsDisplayed()
         rule.onNodeWithContentDescription("歌词").assertIsDisplayed().performClick()
-        rule.onNodeWithContentDescription("偏移").assertIsDisplayed().performClick()
         rule.onNodeWithContentDescription("+0.5s").assertIsDisplayed()
     }
 }

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -93,6 +92,8 @@ fun HomeScreen(
     onOpenPlatforms: () -> Unit,
     onImportLocalAudio: () -> Unit,
 ) {
+    val header = dev.codaomni.android.ui.components.LocalLandscapeHeader.current
+    val twoColumns = useTwoColumns()
     val spec = LiquidGlassSpec.of(isLight)
     val selectedSourceId = feedState.homeSourceId
     val bundle = feedState.homeBundle
@@ -148,7 +149,12 @@ fun HomeScreen(
             contentPadding = scrollPadding,
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
+            // 保留首项锚点，避免同步后的歌单插入推荐区前面时把首页推离顶部。
             item(key = "home-large-header") {
+                if (header != null) {
+                    Box(Modifier.height(1.dp))
+                    return@item
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -173,9 +179,6 @@ fun HomeScreen(
                                 maxLines = 1,
                                 modifier = Modifier.graphicsLayer { alpha = titleAlpha },
                             )
-                            if (selectedSourceId == "aggregate") {
-                                HomeImportPill(spec = spec, onClick = onImportLocalAudio)
-                            }
                         }
                     }
 
@@ -215,7 +218,7 @@ fun HomeScreen(
                 }
             }
 
-            if (feedState.library.syncing || loadingFeed) {
+            if ((header == null || !hasAnyContent) && (feedState.library.syncing || loadingFeed)) {
                 insetItem(key = "home-library-sync") {
                     Box(modifier = Modifier.padding(bottom = 12.dp)) {
                         LibrarySyncStatus(
@@ -382,7 +385,7 @@ fun HomeScreen(
                         }
                     }
 
-                    itemsIndexed(previewPicks, key = { idx, song -> "pick-${song.songKey}-$idx" }) { idx, song ->
+                    adaptiveRows(previewPicks, twoColumns, key = { idx, song -> "pick-${song.songKey}-$idx" }) { idx, song ->
                         Box(Modifier.padding(end = HomeGutter)) {
                             TrackItemRow(
                                 song = song,
@@ -414,6 +417,13 @@ fun HomeScreen(
             }
         }
 
+        if (header != null) header {
+            if (railSpecs.size > 1 && collapseProgress < 0.5f) {
+                HomePlatformRail(railSpecs, selectedSourceId, spec, onSelectSource)
+            } else if (feedState.homeRefreshing || feedState.library.syncing) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = spec.activeAccent)
+            }
+        }
         openedSection?.let { activeSection ->
             val sectionTitle = when (activeSection) {
                 HomeCollectionSection.MY_PLAYLISTS -> "我的歌单"
@@ -443,34 +453,6 @@ fun HomeScreen(
                 onEnqueueNext = onEnqueueNext,
             )
         }
-    }
-}
-
-@Composable
-private fun HomeImportPill(spec: LiquidGlassSpec, onClick: () -> Unit) {
-    val shape = IosSquircleShape(99.dp)
-    val fill = if (spec.isLight) Color(0x0A141518) else Color(0x14FFFFFF)
-    val stroke = if (spec.isLight) Color(0x12141518) else Color(0x18FFFFFF)
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(fill)
-            .border(0.5.dp, stroke, shape)
-            .iosTactileClickable(pressedScale = 0.96f, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        CodaSfIcon(glyph = CodaSfGlyph.Plus, tint = spec.secondaryInk, size = 11.dp)
-        Text(
-            text = "导入本地",
-            color = spec.secondaryInk,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = (-0.1).sp,
-            maxLines = 1,
-            softWrap = false,
-        )
     }
 }
 

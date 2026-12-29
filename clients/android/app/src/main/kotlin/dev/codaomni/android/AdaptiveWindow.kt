@@ -3,6 +3,12 @@ package dev.codaomni.android
 
 import androidx.compose.foundation.layout.ime
 import android.app.Activity
+import android.os.Build
+import android.view.RoundedCorner
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -30,9 +36,15 @@ internal data class WindowPane(
     val width: Dp,
     val height: Dp,
     val margins: WindowInsets,
+    val windowHeight: Dp = height,
 ) {
     val short get() = height < 360.dp
-    val landscapePlayer get() = width >= 480.dp && width > height * 1.1f
+    val landscape get() = width >= 480.dp && width > windowHeight
+    val useRail get() = landscape && height >= 208.dp
+    val railSpace get() = if (useRail) 80.dp else 0.dp
+    val landscapePlayer get() = landscape && height >= 184.dp
+    val pageWidth get() = minOf(width - railSpace, if (landscape) 1080.dp else width)
+    val playlistColumns get() = if (landscape) ((pageWidth - 24.dp) / (if (short) 126.dp else 144.dp)).toInt().coerceIn(2, 7) else 2
 }
 
 internal val LocalPane = compositionLocalOf { WindowPane(360.dp, 640.dp, WindowInsets(0)) }
@@ -82,13 +94,29 @@ internal fun ActivityWindow(activity: Activity, content: @Composable () -> Unit)
         }
     }
     val hinges by features.collectAsState(emptyList())
-    WindowContent(hinges, content = content)
+    // 圆角内接矩形的边距为半径的 1 - 1/√2，和打孔、状态栏取并集，不重复累加。
+    val config = LocalConfiguration.current
+    val view = LocalView.current
+    val safe = WindowInsets.safeDrawing.union(WindowInsets.displayCutout)
+    val density = LocalDensity.current
+    val corners = if (Build.VERSION.SDK_INT >= 31 && config.screenWidthDp > config.screenHeightDp) {
+        val insets = view.rootWindowInsets
+        fun radius(position: Int) = insets?.getRoundedCorner(position)?.radius ?: 0
+        val top = maxOf(radius(RoundedCorner.POSITION_TOP_LEFT), radius(RoundedCorner.POSITION_TOP_RIGHT))
+        val bottom = maxOf(radius(RoundedCorner.POSITION_BOTTOM_LEFT), radius(RoundedCorner.POSITION_BOTTOM_RIGHT))
+        WindowInsets(
+            top = (top * 0.30f).toInt().takeIf { it > safe.getTop(density) } ?: 0,
+            bottom = (bottom * 0.30f).toInt().takeIf { it > safe.getBottom(density) } ?: 0,
+        )
+    } else WindowInsets(0)
+    WindowContent(hinges, safe.union(corners), corners, content)
 }
 
 @Composable
 internal fun WindowContent(
     hinges: List<IntRect>,
     safe: WindowInsets = WindowInsets.safeDrawing,
+    corners: WindowInsets = WindowInsets(0),
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -101,10 +129,17 @@ internal fun WindowContent(
             w - safe.getRight(density, direction), h - safe.getBottom(density),
         )
         val rect = remember(w, h, hinges, visible) { contiguousPane(w, h, hinges, visible) }
-        val margins = remember(rect, w, h) { WindowInsets(rect.left, rect.top, w - rect.right, h - rect.bottom) }
+        val margins = remember(rect, w, h, corners) {
+            WindowInsets(rect.left, rect.top, w - rect.right, h - rect.bottom).union(corners)
+        }
         val width = minOf(rect.right, visible.right) - maxOf(rect.left, visible.left)
         val height = minOf(rect.bottom, visible.bottom) - maxOf(rect.top, visible.top)
-        val pane = with(density) { WindowPane(width.coerceAtLeast(0).toDp(), height.coerceAtLeast(0).toDp(), margins) }
+        // 键盘只压缩内容高度，避免输入中因宽高比变化重建搜索框。
+        val imeOpen = WindowInsets.ime.getBottom(density) > 0
+        val pane = with(density) {
+            val usableHeight = height.coerceAtLeast(0).toDp()
+            WindowPane(width.coerceAtLeast(0).toDp(), usableHeight, margins, if (imeOpen) rect.height.toDp() else usableHeight)
+        }
         CompositionLocalProvider(LocalPane provides pane) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(margins).clipToBounds()) { content() }
         }

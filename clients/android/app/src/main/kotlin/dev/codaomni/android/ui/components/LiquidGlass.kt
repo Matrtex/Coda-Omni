@@ -81,12 +81,12 @@ data class LiquidGlassSpec(
     internal val pageTile by lazy { createPageTile() }
 
     companion object {
-        /** 深色模式唯一参数：黑曜石画布 #0B0B0D、iOS 27 重磨砂液态黑曜水晶、360° 零生硬白边。 */
+        /** 深色模式唯一参数：黑曜石画布 #0B0B0D、通透液态黑曜水晶、360° 零生硬白边。 */
         val Dark = LiquidGlassSpec(
             isLight = false,
             pageCanvas = Color(0xFF0B0B0D),
-            fallbackFillTop = Color(0xEB1A1D26),
-            fallbackFillBottom = Color(0xE812141C),
+            fallbackFillTop = Color(0xCC191B22),
+            fallbackFillBottom = Color(0xC4111319),
             sheenTop = Color(0x0BFFFFFF),
             sheenMid = Color.Transparent,
             sheenBottom = Color(0x0A000000),
@@ -115,12 +115,12 @@ data class LiquidGlassSpec(
             trackFill = Color(0xFFF2F3F6),
         )
 
-        /** 浅色模式唯一参数（1:1 同步 Windows LightSpec：瓷白画布 #FAFAFB、iOS 27 重磨砂中性银白霜雾、零顶面白带与零黑边）。 */
+        /** 浅色模式唯一参数（1:1 同步 Windows LightSpec：瓷白画布 #FAFAFB、中性银白霜雾 #F5F6F9/#ECEDF2、零顶面白带与零黑边）。 */
         val Light = LiquidGlassSpec(
             isLight = true,
             pageCanvas = Color(0xFFFAFAFB),
-            fallbackFillTop = Color(0xF8F5F6F9),
-            fallbackFillBottom = Color(0xF4ECEDF2),
+            fallbackFillTop = Color(0xF5F5F6F9),
+            fallbackFillBottom = Color(0xF0ECEDF2),
             sheenTop = Color.Transparent,
             sheenMid = Color.Transparent,
             sheenBottom = Color.Transparent,
@@ -128,7 +128,7 @@ data class LiquidGlassSpec(
             borderMid = Color.Transparent,
             borderBottom = Color.Transparent,
             borderWidth = 0.dp,
-            shadowColor = Color.Black.copy(alpha = 0.13f),
+            shadowColor = Color.Black.copy(alpha = 0.17f),
             foregroundInk = Color(0xE8141518),
             secondaryInk = Color(0xFF30323A),
             mutedInk = Color(0xFF454852),
@@ -345,9 +345,10 @@ fun LiquidGlassOrbButton(
             }
             .iosLiquidGlass(
                 cornerRadius = 99.dp,
-                tintAlpha = if (isLight) 0.56f else 0.48f,
-                elevation = if (isLight) 9.dp else 12.dp,
+                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight),
+                elevation = if (isLight) 11.dp else 12.dp,
                 isLight = isLight,
+                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight),
                 pressGlowProvider = { pressGlowState.value },
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),

@@ -80,6 +80,8 @@ fun HorizontalPlaylistRow(
     val coverStroke = if (isLight) Color(0x12141518) else Color(0x18FFFFFF)
     val subtitleColor = if (isLight) spec.mutedInk else spec.mutedInk.copy(alpha = 0.80f)
     val rowState = rememberPersistentLazyListState(persistKey)
+    val pane = dev.codaomni.android.LocalPane.current
+    val card = if (pane.landscape) (pane.height - 218.dp).coerceIn(108.dp, 160.dp) else 148.dp
     LazyRow(
         state = rowState,
         modifier = Modifier
@@ -93,12 +95,12 @@ fun HorizontalPlaylistRow(
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
-                    .width(148.dp)
+                    .width(card)
                     .iosTactileClickable(pressedScale = 0.96f) { onOpenPlaylist(pl) },
             ) {
                 Box(
                     modifier = Modifier
-                        .size(148.dp)
+                        .size(card)
                         .clip(shape)
                         .background(Brush.linearGradient(palettes[idx % palettes.size]))
                         .border(0.5.dp, coverStroke, shape),

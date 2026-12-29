@@ -43,16 +43,18 @@ import kotlin.math.roundToInt
 /** iOS 27 标志性点缀红（用于导航激活态、搜索图标与喜欢红心）。 */
 internal val IOS27_ACCENT_RED = Color(0xFFFA2D48)
 
-/** 深浅双模式与播放胶囊同步的统一液态玻璃光学参数基准（v0.1.22 iOS 27 加重磨砂、降透增强层次）。 */
+/** 深浅双模式与播放胶囊同步的统一液态玻璃光学参数基准（全局唯一材质真源，定稿方案 A 清透折射体系）。 */
 internal object LiquidGlassOpticalParams {
-    fun blurRadiusDp(isLight: Boolean): Dp = if (isLight) 15.dp else 19.dp
-    fun tintAlpha(isLight: Boolean, requested: Float = 0.62f): Float =
-        if (isLight) (0.62f + requested * 0.24f).coerceIn(0.72f, 0.91f)
-        else (0.42f + requested * 0.18f).coerceIn(0.46f, 0.64f)
-    const val saturation: Float = 1.28f
-    val bevelDp: Dp = 8.dp
-    fun refractDp(isLight: Boolean): Dp = if (isLight) 8.0.dp else 6.8.dp
-    val dispersionDp: Dp = 0.72.dp
+    fun blurRadiusDp(isLight: Boolean): Dp = if (isLight) 7.5.dp else 12.dp
+    fun unifiedBlurRadiusDp(isLight: Boolean): Dp = blurRadiusDp(isLight)
+    fun unifiedRequestedTint(isLight: Boolean): Float = if (isLight) 0.42f else 0.24f
+    fun tintAlpha(isLight: Boolean, requested: Float = 0.52f): Float =
+        if (isLight) (0.44f + requested * 0.28f).coerceIn(0.58f, 0.78f)
+        else (0.14f + requested * 0.48f).coerceIn(0.20f, 0.62f)
+    const val saturation: Float = 1.35f
+    val bevelDp: Dp = 7.5.dp
+    fun refractDp(isLight: Boolean): Dp = if (isLight) 8.dp else 6.5.dp
+    val dispersionDp: Dp = 0.75.dp
 }
 
 /** 实时液态玻璃背景取景宿主：由主壳页面层或播放页背景层录制，供悬浮胶囊与控制球实时取景折射（零自递归、零空闲重绘）。 */
@@ -163,6 +165,19 @@ fun SyncLiquidGlassScroll(listState: LazyListState) {
 internal val LocalPageDockHeight = compositionLocalOf { 0.dp }
 
 @Composable
+internal fun pageBottomSpace(keyboard: Boolean, dockHeightPx: Int): Dp {
+    if (keyboard) return 0.dp
+    val pane = LocalPane.current
+    val density = LocalDensity.current
+    if (pane.useRail) {
+        val bottom = WindowInsets.safeDrawing.getBottom(density) - pane.margins.getBottom(density)
+        return with(density) { bottom.coerceAtLeast(0).toDp() } + DockCapsuleHeight + 12.dp
+    }
+    val overlap = if (pane.short) 0.dp else DockCapsuleEmbed
+    return (with(density) { dockHeightPx.toDp() } - overlap).coerceAtLeast(0.dp)
+}
+
+@Composable
 fun rememberPageScrollPadding(extraTop: Dp = 68.dp, extraBottom: Dp = 12.dp): PaddingValues =
     PaddingValues(top = rememberPageTopInset(extraTop), bottom = rememberPageBottomInset(extraBottom))
 
@@ -170,7 +185,11 @@ fun rememberPageScrollPadding(extraTop: Dp = 68.dp, extraBottom: Dp = 12.dp): Pa
 fun rememberPageTopInset(extraTop: Dp = 68.dp): Dp {
     val density = LocalDensity.current
     val top = (WindowInsets.safeDrawing.getTop(density) - LocalPane.current.margins.getTop(density)).coerceAtLeast(0)
-    return with(density) { top.toDp() } + if (hidePageHeader()) 4.dp else extraTop
+    return with(density) { top.toDp() } + when {
+        hidePageHeader() -> 4.dp
+        LocalPane.current.landscape -> minOf(extraTop, 56.dp)
+        else -> extraTop
+    }
 }
 
 @Composable
@@ -209,13 +228,13 @@ fun SyncLiquidGlassScroll(scrollState: ScrollState) {
     }
 }
 
-// 抽屉和胶囊共用同一套亮度补偿与边缘阴影（iOS 27 加重磨砂与低透明护字）。
+// 抽屉和胶囊共用同一套亮度补偿与边缘阴影。
 internal const val LIGHT_GLASS_AGSL = """
     float3 lightGlass(float3 rgb, float luma, float tint, float edgeDp) {
-        // 深色封面上加重遮光，亮部维持丝滑磨砂透色；窄边缘微压暗以衬托斜角高光。
-        float veil = clamp(tint + 0.18 * (1.0 - luma), 0.72, 0.92);
-        float shade = (1.0 - smoothstep(0.0, 1.5, edgeDp)) * 0.075;
-        return mix(rgb, float3(0.962, 0.968, 0.982), veil) - float3(shade);
+        // 深色封面上增加遮光，亮部保留透色。只在窄边缘极轻压暗以自然收边。
+        float veil = clamp(tint + 0.18 * (1.0 - luma), 0.58, 0.84);
+        float shade = (1.0 - smoothstep(0.0, 1.8, edgeDp)) * 0.042;
+        return mix(rgb, float3(0.960, 0.968, 0.980), veil) - float3(shade);
     }
 """
 
@@ -276,20 +295,20 @@ internal const val ORIGIN_LIQUID_GLASS_AGSL = """
         if (uIsLight > 0.5) {
             rgb = lightGlass(rgb, luma, uTintAlpha, edgeDistPx / uPxPerDp);
         } else {
-            // 深色 iOS 27 重磨砂液态水晶：降低通透度、增强文字层次与银盐质感
-            float adaptiveShade = clamp(0.68 + uTintAlpha * 0.50 + 0.08 * smoothstep(0.32, 0.88, luma), 0.84, 0.94);
-            float3 obsidianTint = float3(0.062, 0.068, 0.086);
+            // 深色通透液态水晶：按请求透光度随底色冷暖透彩，高亮封面柔和护字
+            float adaptiveShade = clamp(0.26 + uTintAlpha * 0.92 + 0.14 * smoothstep(0.32, 0.88, luma), 0.46, 0.88);
+            float3 obsidianTint = float3(0.050, 0.055, 0.070);
             rgb = mix(rgb, obsidianTint, adaptiveShade);
-            rgb += float3(0.024, 0.028, 0.038) * (1.0 - bevelSlope * 0.5);
+            rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
         }
 
-        // 统一柔和边缘光（深浅双模式与播放胶囊同步，无孤立亮斑）
-        float crispRim = smoothstep(1.35 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);
+        // 极柔和随色微光过渡（大幅弱化白边，顺应背景色调，去掉生硬发白描边感）
+        float softRim = smoothstep(2.4 * uPxPerDp, 0.55 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.45 * uPxPerDp, edgeDistPx);
         float2 lightDir = normalize(float2(-0.74, -0.67));
-        float specularMask = 0.16 + pow(max(dot(n, lightDir), 0.0), 3.4) * 0.52 + pow(max(dot(n, -lightDir), 0.0), 4.0) * 0.22;
-        float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.30 + 0.18, 0.0, 1.0), 0.45);
-        float rimPower = (uIsLight > 0.5 ? 0.36 : 0.22);
-        rgb += envLight * (crispRim * specularMask * rimPower);
+        float specularMask = 0.04 + pow(max(dot(n, lightDir), 0.0), 3.0) * 0.40 + pow(max(dot(n, -lightDir), 0.0), 3.6) * 0.14;
+        float3 envLight = mix(float3(0.88, 0.91, 0.96), clamp(rgb * 1.45 + 0.10, 0.0, 1.0), 0.78);
+        float rimPower = (uIsLight > 0.5 ? 0.15 : 0.10);
+        rgb += envLight * (softRim * specularMask * rimPower);
 
         // OriginOS 7 点触弥散光反馈
         if (uPressGlow > 0.005) {
@@ -390,12 +409,12 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
         return true
     }
 
-    // API 31–32 回退：重磨砂空间模糊 + 低透明护字遮罩，彻底零死白边
+    // API 31–32 回退：轻透空间模糊 + 动态透彩半透，彻底零死白边
     translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
         drawLayer(blurLayer)
     }
     drawRoundRect(
-        color = if (spec.isLight) Color(0xE8F6F8FC) else Color(0xEE10121A),
+        color = if (spec.isLight) Color(0xC2F6F8FC) else Color(0xD80E1016),
         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
     )
     drawRoundRect(

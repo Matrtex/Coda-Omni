@@ -83,6 +83,7 @@ internal fun AppNavigationDrawer(
     localTrackCount: Int = 0,
     content: @Composable (open: () -> Unit, visible: Boolean) -> Unit,
 ) {
+    val pane = dev.codaomni.android.LocalPane.current
     val state = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -105,7 +106,7 @@ internal fun AppNavigationDrawer(
             BoxWithConstraints(
                 modifier = Modifier
                     .windowInsetsPadding(safeInsets)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(start = pane.railSpace + 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             ) {
                 val targetWidth = if (settings) minOf(336.dp, maxWidth) else minOf(288.dp, maxWidth)
                 val animatedWidth by animateDpAsState(
@@ -294,11 +295,10 @@ private fun DrawerMenuBody(
     onOpenLocal: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val gap = if (dev.codaomni.android.LocalPane.current.landscape) 4.dp else 14.dp
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = gap),
+        verticalArrangement = Arrangement.spacedBy(gap),
     ) {
         DrawerSectionGroup(title = "音乐与曲库", spec = spec) {
             DrawerActionRow(
@@ -343,7 +343,7 @@ private fun DrawerSectionGroup(
     val groupShape = IosSquircleShape(18.dp)
     val groupFill = if (spec.isLight) Color(0x0A141518) else Color(0x0FFFFFFF)
     val groupBorder = if (spec.isLight) Color(0x0E141518) else Color(0x14FFFFFF)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (dev.codaomni.android.LocalPane.current.landscape) 2.dp else 6.dp)) {
         Text(
             text = title,
             color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.88f else 0.72f),
@@ -375,9 +375,9 @@ private fun DrawerActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 48.dp)
             .iosTactileClickable(pressedScale = 0.98f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = if (dev.codaomni.android.LocalPane.current.landscape) 4.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

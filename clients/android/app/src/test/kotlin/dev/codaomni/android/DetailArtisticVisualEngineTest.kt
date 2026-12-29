@@ -26,6 +26,8 @@ import dev.codaomni.android.ui.screens.drawArtisticWordmarkToNativeCanvas
 import dev.codaomni.android.ui.screens.extractDetailTonePalette
 import dev.codaomni.android.ui.screens.resolveArtisticWordmark
 import dev.codaomni.android.ui.screens.shouldEnableArtisticTitle
+import dev.codaomni.android.ui.screens.renderTightWordmark
+import dev.codaomni.android.ui.screens.detailDescription
 import dev.codaomni.android.ui.screens.shouldTriggerAccentLinkage
 import dev.codaomni.android.ui.screens.wordmarkSpecOf
 import java.io.File
@@ -56,6 +58,11 @@ class DetailArtisticVisualEngineTest {
             }
         }
         return arr
+    }
+
+    @Test
+    fun descriptionDecodesMusicGenresWithoutConsumingLiteralText() {
+        assertEquals("R&B / A&B\n<Live>", detailDescription("R&#38;B / A&amp;B\n<Live>"))
     }
 
     @Test
@@ -342,6 +349,15 @@ class DetailArtisticVisualEngineTest {
                 accentLinked = spec.linkage != AccentLinkagePolicy.RESTRAINED_NEUTRAL,
             )
             drawArtisticWordmarkToNativeCanvas(probeCanvas, 480f, 180f, title, plan, palette, density)
+            val tight = renderTightWordmark(480, title, plan, palette, density)
+            val row = IntArray(tight.width)
+            fun hasInk(y: Int): Boolean {
+                tight.getPixels(row, 0, row.size, 0, y, row.size, 1)
+                return row.any { it ushr 24 > 16 }
+            }
+            assertFalse("$id 下缘缺少保护区", hasInk(tight.height - 1))
+            assertTrue("$id 下缘留白过多", (tight.height - 6 until tight.height).any(::hasInk))
+            tight.recycle()
             val pixels = IntArray(480 * 180)
             probeBmp.getPixels(pixels, 0, 480, 0, 0, 480, 180)
             assertTrue("$id 未渲染出可见字形", pixels.count { it ushr 24 > 64 } > 120)

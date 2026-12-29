@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -61,6 +62,38 @@ class AdaptiveWindowTest {
     )
 
     @Test
+    fun landscapeColumnsAndRailRespectInsetsAndKeyboard() {
+        val phone = WindowPane(868.dp, 335.dp, WindowInsets(0))
+        assertTrue(phone.useRail && phone.landscapePlayer)
+        assertEquals(6, phone.playlistColumns)
+        assertEquals(7, phone.copy(width = 1500.dp).playlistColumns)
+        assertEquals(2, phone.copy(width = 390.dp).playlistColumns)
+        assertTrue(!phone.copy(height = 207.dp).useRail)
+        assertTrue(!phone.copy(windowHeight = 940.dp).landscape)
+    }
+
+    @Test
+    fun cutoutAndCornersLeaveSpaceForRailAndPlayer() {
+        val corners = WindowInsets(top = 18, bottom = 18)
+        val safe = WindowInsets(left = 56, top = 18, right = 14, bottom = 18)
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f), LocalMotion provides false) {
+                Box(Modifier.size(920.dp, 360.dp)) {
+                    WindowContent(emptyList(), safe, corners) {
+                        LiquidGlassDock(true, "home", {}, safeInsets = safe) {
+                            Box(Modifier.fillMaxSize().testTag("player"))
+                        }
+                    }
+                }
+            }
+        }
+        val rail = rule.onNodeWithText("主页").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val player = rule.onNodeWithTag("player").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(rail.left >= 56 && rail.right < player.left && rail.top >= 18)
+        assertTrue(player.width <= 412 && player.bottom <= 342 && player.right <= 906)
+    }
+
+    @Test
     fun multipleCutsChooseTheLargestContiguousRegion() {
         val hinge = listOf(IntRect(0, 320, 800, 340))
         assertEquals(IntRect(0, 340, 800, 720), contiguousPane(800, 720, hinge))
@@ -101,7 +134,7 @@ class AdaptiveWindowTest {
                         var active by remember { mutableStateOf("home") }
                         var keyword by remember { mutableStateOf("") }
                         Box(Modifier.fillMaxSize().testTag("pane")) {
-                            Box(Modifier.windowInsetsPadding(safe)) {
+                            Box(Modifier.windowInsetsPadding(safe).padding(start = LocalPane.current.railSpace)) {
                                 AlbumSearchBar(keyword, false, false, LiquidGlassSpec.Dark, { keyword = it }, {}, {}, {})
                             }
                             LiquidGlassDock(false, active, { active = it }, Modifier.align(Alignment.BottomCenter),
@@ -136,9 +169,17 @@ class AdaptiveWindowTest {
             }
             assertTrue(w.toString(), tabs.all {
                 it.width >= 48 * w.density && it.height >= 48 * w.density &&
-                    it.top >= input.bottom && it.bottom <= pane.bottom && it.left >= pane.left && it.right <= pane.right
+                    it.bottom <= pane.bottom && it.left >= pane.left && it.right <= pane.right
             })
-            assertTrue(w.toString(), tabs.zipWithNext().all { (a, b) -> a.right <= b.left })
+            val width = pane.width / w.density - 24
+            val height = pane.height / w.density - 48
+            if (width >= 480 && width > height && height >= 208) {
+                assertTrue(w.toString(), tabs.all { it.right <= input.left && it.top >= pane.top + 24 * w.density })
+                assertTrue(w.toString(), tabs.zipWithNext().all { (a, b) -> a.bottom <= b.top })
+            } else {
+                assertTrue(w.toString(), tabs.all { it.top >= input.bottom })
+                assertTrue(w.toString(), tabs.zipWithNext().all { (a, b) -> a.right <= b.left })
+            }
         }
     }
 }

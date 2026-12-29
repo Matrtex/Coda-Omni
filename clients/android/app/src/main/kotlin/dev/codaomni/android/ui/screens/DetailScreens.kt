@@ -5,7 +5,6 @@ package dev.codaomni.android.ui.screens
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
@@ -45,7 +43,6 @@ import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.TrackListSkeleton
 import dev.codaomni.android.ui.components.iosTactileClickable
 import dev.codaomni.android.ui.components.rememberCachedArtwork
-import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.android.ui.components.trailingEdgeFade
 import dev.codaomni.shared.AlbumDetailModel
@@ -79,18 +76,13 @@ fun AlbumDetailScreen(
     val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
     val tracks = detail?.tracks.orEmpty()
     val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title, 360, referer)
-    val metadata = remember(detail, artistName, subtitle, total) {
-        albumThemeMetadata(detail, artistName, subtitle, total)
-    }
-    val albumTone = rememberDetailTonePalette(coverBmp, albumKey, displayTitle, DetailEntityKind.ALBUM, isLight, metadata)
-
+    val albumTone = rememberDetailTonePalette(
+        coverBmp, albumKey, displayTitle, DetailEntityKind.ALBUM, isLight, coverUrl, loading,
+    ) ?: return DetailPlaceholder(isLight, onBack)
     var infoExpanded by remember(albumKey) { mutableStateOf(false) }
-    var artisticTitleEnabled by remember(albumKey) { mutableStateOf(shouldEnableArtisticTitle(displayTitle)) }
 
     val listState = rememberPersistentLazyListState("album:$albumKey:main")
     SyncLiquidGlassScroll(listState)
-    val bottomInset = rememberPageBottomInset()
-    val (portrait, portraitIsLight) = rememberImmersivePortraitState(listState, albumTone)
 
     val metaLine = listOfNotNull(
         detail?.publishDate?.takeIf { it.isNotBlank() },
@@ -98,54 +90,50 @@ fun AlbumDetailScreen(
         total.takeIf { it > 0 }?.let { "$it 首曲目" } ?: tracks.size.takeIf { it > 0 }?.let { "$it 首曲目" },
     ).joinToString(" · ")
 
-    LazyColumn(
+    AdaptiveDetailLayout(
         state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .immersiveDetailBackdrop(albumTone, portrait, portraitIsLight)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
-        contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        tone = albumTone,
+        summary = detail?.description.orEmpty().ifBlank { metaLine },
+        expanded = infoExpanded,
+        onExpand = { infoExpanded = true },
+        hero = {
+            CinematicDetailHero(
+                title = displayTitle,
+                coverBmp = coverBmp,
+                placeholderGlyph = CodaSfGlyph.MusicNote,
+                tone = albumTone,
+                artisticTitleEnabled = false,
+                canPlay = tracks.isNotEmpty(),
+                infoExpanded = infoExpanded,
+                rightOrbGlyph = CodaSfGlyph.PlaylistAdd,
+                rightOrbDescription = "加入播放队列",
+                rightOrbEnabled = tracks.isNotEmpty(),
+                infoDescription = "专辑介绍",
+                playDescription = "播放专辑",
+                subtitleText = artistName,
+                subtitleClickable = if (artistName.isNotBlank()) {
+                    { onOpenArtist(detail?.sourceId.orEmpty(), detail?.artistId.orEmpty(), artistName) }
+                } else {
+                    null
+                },
+                metaLine = metaLine,
+                onBack = onBack,
+                onToggleInfo = { infoExpanded = !infoExpanded },
+                onPlayAll = { onPlayTracks(tracks, 0) },
+                onRightOrbClick = { onAddAllToQueue(tracks) },
+            )
+        },
+        info = {
+            DetailInfoCollapsibleCard(
+                visible = infoExpanded,
+                heading = "专辑简介",
+                badgeText = metaLine.ifBlank { detail?.sourceId.orEmpty() },
+                bodyText = detail?.description?.ifBlank { "暂未收录该专辑的文字介绍。" } ?: "暂未收录该专辑的文字介绍。",
+                tone = albumTone,
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
+        },
     ) {
-        item(key = "album-cinematic-hero") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                CinematicDetailHero(
-                    title = displayTitle,
-                    coverBmp = coverBmp,
-                    placeholderGlyph = CodaSfGlyph.MusicNote,
-                    tone = albumTone,
-                    artisticTitleEnabled = artisticTitleEnabled,
-                    canPlay = tracks.isNotEmpty(),
-                    infoExpanded = infoExpanded,
-                    rightOrbGlyph = CodaSfGlyph.PlaylistAdd,
-                    rightOrbDescription = "加入播放队列",
-                    rightOrbEnabled = tracks.isNotEmpty(),
-                    infoDescription = "专辑介绍",
-                    playDescription = "播放专辑",
-                    subtitleText = artistName,
-                    subtitleClickable = if (artistName.isNotBlank()) {
-                        { onOpenArtist(detail?.sourceId.orEmpty(), detail?.artistId.orEmpty(), artistName) }
-                    } else {
-                        null
-                    },
-                    metaLine = metaLine,
-                    onBack = onBack,
-                    onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
-                    onToggleInfo = { infoExpanded = !infoExpanded },
-                    onPlayAll = { onPlayTracks(tracks, 0) },
-                    onRightOrbClick = { onAddAllToQueue(tracks) },
-                )
-                DetailInfoCollapsibleCard(
-                    visible = infoExpanded,
-                    heading = "专辑简介",
-                    badgeText = metaLine.ifBlank { detail?.sourceId.orEmpty() },
-                    bodyText = detail?.description?.ifBlank { "暂未收录该专辑的文字介绍。" } ?: "暂未收录该专辑的文字介绍。",
-                    tone = albumTone,
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                )
-            }
-        }
-
         if (loading && tracks.isEmpty()) {
             item(key = "album-loading") {
                 TrackListSkeleton(
@@ -232,54 +220,53 @@ fun ArtistDetailScreen(
     val hotSongs = detail?.hotSongs.orEmpty()
     val albums = detail?.albums.orEmpty()
     val latestAlbum = albums.firstOrNull()
+    val wide = dev.codaomni.android.LocalPane.current.landscape
 
     val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-$followKey", 360, referer)
     val metadata = remember(detail) { artistThemeMetadata(detail) }
-    val artistTone = rememberDetailTonePalette(avatarBmp, followKey, displayName, DetailEntityKind.ARTIST, isLight, metadata)
+    val artistTone = rememberDetailTonePalette(
+        avatarBmp, followKey, displayName, DetailEntityKind.ARTIST, isLight,
+        detail?.avatarUrl, loading, metadata,
+    ) ?: return DetailPlaceholder(isLight, onBack)
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
-    var artisticTitleEnabled by remember(followKey) { mutableStateOf(shouldEnableArtisticTitle(displayName)) }
+    var artisticTitleEnabled by remember(followKey) { mutableStateOf(artistTone.wordmarkPlan != null) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }
 
     val listState = rememberPersistentLazyListState("artist:$followKey:main")
     SyncLiquidGlassScroll(listState)
-    val bottomInset = rememberPageBottomInset()
     val visibleSongs = hotSongs.take(8)
-    val (portrait, portraitIsLight) = rememberImmersivePortraitState(listState, artistTone)
 
-    LazyColumn(
+    AdaptiveDetailLayout(
         state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .immersiveDetailBackdrop(artistTone, portrait, portraitIsLight)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
-        contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        tone = artistTone,
+        summary = detail?.briefDesc.orEmpty(),
+        expanded = infoExpanded,
+        onExpand = { infoExpanded = true },
+        hero = {
+            ArtistDetailHeroCard(
+                artistName = displayName,
+                avatarBmp = avatarBmp,
+                tone = artistTone,
+                artisticTitleEnabled = artisticTitleEnabled,
+                canPlay = hotSongs.isNotEmpty(),
+                infoExpanded = infoExpanded,
+                followed = followed,
+                onBack = onBack,
+                onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
+                onToggleInfo = { infoExpanded = !infoExpanded },
+                onPlayAll = { onPlayTracks(hotSongs, 0) },
+                onToggleFollow = { followed = toggleArtistFollowed(context, followKey) },
+            )
+        },
+        info = {
+            ArtistBioCollapsibleCard(
+                visible = infoExpanded,
+                detail = detail,
+                tone = artistTone,
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
+        },
     ) {
-        item(key = "artist-cinematic-hero") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                ArtistDetailHeroCard(
-                    artistName = displayName,
-                    avatarBmp = avatarBmp,
-                    tone = artistTone,
-                    artisticTitleEnabled = artisticTitleEnabled,
-                    canPlay = hotSongs.isNotEmpty(),
-                    infoExpanded = infoExpanded,
-                    followed = followed,
-                    onBack = onBack,
-                    onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
-                    onToggleInfo = { infoExpanded = !infoExpanded },
-                    onPlayAll = { onPlayTracks(hotSongs, 0) },
-                    onToggleFollow = { followed = toggleArtistFollowed(context, followKey) },
-                )
-                ArtistBioCollapsibleCard(
-                    visible = infoExpanded,
-                    detail = detail,
-                    tone = artistTone,
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                )
-            }
-        }
-
         if (loading && hotSongs.isEmpty() && albums.isEmpty()) {
             item(key = "artist-loading") {
                 TrackListSkeleton(
@@ -289,19 +276,22 @@ fun ArtistDetailScreen(
                 )
             }
         } else {
-            if (latestAlbum != null) {
-                item(key = "artist-latest-release") {
-                    ArtistLatestReleaseCard(
-                        album = latestAlbum,
-                        isLight = artistTone.contrast.isBrightBackdrop,
-                        spec = spec,
-                        onOpenAlbum = onOpenAlbum,
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        showLabel = false,
-                        tone = artistTone,
-                    )
+            fun androidx.compose.foundation.lazy.LazyListScope.latestRelease() {
+                if (latestAlbum != null) {
+                    item(key = "artist-latest-release") {
+                        ArtistLatestReleaseCard(
+                            album = latestAlbum,
+                            isLight = artistTone.contrast.isBrightBackdrop,
+                            spec = spec,
+                            onOpenAlbum = onOpenAlbum,
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            showLabel = false,
+                            tone = artistTone,
+                        )
+                    }
                 }
             }
+            if (!wide) latestRelease()
 
             if (hotSongs.isNotEmpty()) {
                 item(key = "artist-songs-title") {
@@ -355,6 +345,7 @@ fun ArtistDetailScreen(
                 }
             }
 
+            if (wide) latestRelease()
             item { Box(modifier = Modifier.padding(horizontal = 18.dp)) { songStatus() } }
             item { Box(modifier = Modifier.padding(horizontal = 18.dp)) { albumStatus() } }
             if (albums.isNotEmpty()) {

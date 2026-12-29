@@ -1,22 +1,35 @@
-// 音乐大屏无胶囊裸控播控台（全面对齐图 1：移除怪异胶囊底板，采用封面点缀色音质标、液态玻璃模糊变色图标与底栏三入口）。
+// 音乐大屏无胶囊裸控播控台（底栏 4 颗统一液态玻璃功能球：音质切换 / 评论 / 队列 / 更多）与 iOS Apple Music 风格清透液态玻璃「更多」上下文菜单。
 
 package dev.codaomni.android.ui.nowplaying
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +37,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +50,9 @@ import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.android.ui.components.IosSquircleShape
-import dev.codaomni.android.ui.components.PaneDialog
+import dev.codaomni.android.ui.components.LiquidGlassOpticalParams
+import dev.codaomni.android.ui.components.drawSoftCapsuleAmbientShadow
+import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.MusicFormatters
 
 @Composable
@@ -55,8 +72,8 @@ internal fun NowPlayingDeck(
     onNext: () -> Unit,
     onMore: () -> Unit,
     accentPalette: NowPlayingAccentPalette = deriveNowPlayingPalette(FluidColors.seeded("default")),
-    onOpenLyrics: (() -> Unit)? = null,
-    onOpenOutput: (() -> Unit)? = null,
+    onOpenQuality: (() -> Unit)? = null,
+    qualityMenuOpen: Boolean = false,
     onOpenQueue: (() -> Unit)? = null,
     onOpenComments: (() -> Unit)? = null,
     commentBadge: String = "",
@@ -78,7 +95,7 @@ internal fun NowPlayingDeck(
             onCancel = onCancel,
         )
 
-        // 2. 时间轴与居中封面点缀色音质标（复刻图 1：左已播时间 · 中封面点缀音质 · 右剩余时间）
+        // 2. 时间轴与居中封面点缀色音质标
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -92,7 +109,7 @@ internal fun NowPlayingDeck(
                 maxLines = 1,
             )
             Row(
-                modifier = Modifier
+                modifier = Modifier.weight(1f, fill = false)
                     .clip(IosSquircleShape(99.dp))
                     .then(
                         if (onQuality == null) Modifier else Modifier.clickable(onClickLabel = "切换播放音质", onClick = onQuality),
@@ -132,10 +149,11 @@ internal fun NowPlayingDeck(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (compact) Arrangement.SpaceBetween else Arrangement.SpaceEvenly,
         ) {
-            if (compact) {
+            val pane = dev.codaomni.android.LocalPane.current
+            if (compact && (!pane.landscapePlayer || pane.width >= 540.dp)) {
                 Spacer(Modifier.size(40.dp))
             }
-            IconButton(onClick = onPrev, modifier = Modifier.size(if (compact) 44.dp else 54.dp)) {
+            IconButton(onClick = onPrev, modifier = Modifier.size(if (compact) 44.dp else 56.dp)) {
                 CodaSfIcon(CodaSfGlyph.Backward, contentDescription = "上一首", tint = accentPalette.iconTint, size = if (compact) 25.dp else 30.dp)
             }
             IconButton(onClick = onPlay, modifier = Modifier.size(if (compact) 52.dp else 68.dp)) {
@@ -146,7 +164,7 @@ internal fun NowPlayingDeck(
                     size = if (compact) 32.dp else 40.dp,
                 )
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(if (compact) 44.dp else 54.dp)) {
+            IconButton(onClick = onNext, modifier = Modifier.size(if (compact) 44.dp else 56.dp)) {
                 CodaSfIcon(CodaSfGlyph.Forward, contentDescription = "下一首", tint = accentPalette.iconTint, size = if (compact) 25.dp else 30.dp)
             }
             if (compact) {
@@ -156,33 +174,23 @@ internal fun NowPlayingDeck(
             }
         }
 
-        // 4. 竖屏底栏功能图标带（对齐图 1：左歌词 · 中音频输出主色点缀 · 右评论/队列/更多，液态玻璃模糊变色）
-        if (!compact && (onOpenLyrics != null || onOpenOutput != null || onOpenQueue != null)) {
+        // 4. 竖屏底栏功能区：4 颗均匀排布的统一液态玻璃功能球（音质切换 · 评论 · 队列 · 更多）
+        if (!compact && (onOpenQuality != null || onOpenComments != null || onOpenQueue != null)) {
             Spacer(Modifier.height(18.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (onOpenLyrics != null) {
+                if (onOpenQuality != null) {
                     NowPlayingGlassIconOrb(
-                        glyph = CodaSfGlyph.Lyrics,
-                        contentDescription = "歌词",
+                        glyph = CodaSfGlyph.AudioQuality,
+                        contentDescription = "音质切换",
                         palette = accentPalette,
-                        onClick = onOpenLyrics,
-                        size = 40.dp,
-                        iconSize = 18.dp,
-                    )
-                }
-                if (onOpenOutput != null) {
-                    NowPlayingGlassIconOrb(
-                        glyph = CodaSfGlyph.Headphones,
-                        contentDescription = "音频输出",
-                        palette = accentPalette,
-                        onClick = onOpenOutput,
-                        size = 40.dp,
-                        iconSize = 18.dp,
-                        active = true,
+                        active = qualityMenuOpen,
+                        onClick = onOpenQuality,
+                        size = 44.dp,
+                        iconSize = 19.dp,
                     )
                 }
                 if (onOpenComments != null) {
@@ -192,22 +200,34 @@ internal fun NowPlayingDeck(
                             contentDescription = "评论",
                             palette = accentPalette,
                             onClick = onOpenComments,
-                            size = 40.dp,
-                            iconSize = 18.dp,
+                            size = 44.dp,
+                            iconSize = 18.5.dp,
                         )
                         if (commentBadge.isNotEmpty()) {
-                            Text(
-                                text = commentBadge,
-                                color = Color.White,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                            Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .clip(IosSquircleShape(99.dp))
-                                    .background(accentPalette.dissolveBottom.copy(alpha = 0.88f))
-                                    .padding(horizontal = 4.dp, vertical = 1.dp),
-                            )
+                                    .offset(x = 12.dp, y = (-6).dp)
+                                    .iosLiquidGlass(
+                                        cornerRadius = 99.dp,
+                                        tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
+                                        elevation = 6.dp,
+                                        isLight = false,
+                                        blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = commentBadge,
+                                    color = Color.White.copy(alpha = 0.96f),
+                                    fontSize = 8.sp,
+                                    lineHeight = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }
@@ -217,8 +237,8 @@ internal fun NowPlayingDeck(
                         contentDescription = "播放队列",
                         palette = accentPalette,
                         onClick = onOpenQueue,
-                        size = 40.dp,
-                        iconSize = 18.dp,
+                        size = 44.dp,
+                        iconSize = 18.5.dp,
                     )
                 }
                 NowPlayingGlassIconOrb(
@@ -226,8 +246,8 @@ internal fun NowPlayingDeck(
                     contentDescription = "更多",
                     palette = accentPalette,
                     onClick = onMore,
-                    size = 40.dp,
-                    iconSize = 18.dp,
+                    size = 44.dp,
+                    iconSize = 18.5.dp,
                 )
             }
         } else if (!compact) {
@@ -247,46 +267,193 @@ internal fun NowPlayingDeck(
     }
 }
 
+private fun loopModeGlyph(mode: String): CodaSfGlyph = when {
+    mode.contains("随机") -> CodaSfGlyph.Shuffle
+    mode.contains("单曲") -> CodaSfGlyph.RepeatOne
+    mode.contains("顺序") -> CodaSfGlyph.Sequence
+    else -> CodaSfGlyph.RepeatAll
+}
+
+/** iOS Apple Music 风格清透液态玻璃「更多」紧凑上下文菜单：无全屏发黑遮罩、复用播放胶囊同套液态玻璃材质、分组清晰带纤细线性图标。 */
 @Composable
-internal fun PlaybackTools(
+internal fun BoxScope.PlaybackToolsOverlay(
+    visible: Boolean,
+    anchorTop: Boolean,
     mode: String,
     minutes: Int,
-    output: String,
+    qualityLabel: String,
     lyrics: Boolean,
     badge: String,
     queueSize: Int,
     onMode: () -> Unit,
     onTimer: () -> Unit,
-    onOutput: () -> Unit,
+    onQuality: () -> Unit,
     onLyrics: () -> Unit,
     onComments: () -> Unit,
     onQueue: () -> Unit,
     onClose: () -> Unit,
 ) {
-    PaneDialog(onDismissRequest = onClose) {
+    if (visible) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClose,
+                ),
+        )
+    }
+
+    val alignment = if (anchorTop) Alignment.CenterEnd else Alignment.BottomEnd
+    val pivot = if (anchorTop) TransformOrigin(0.92f, 0.15f) else TransformOrigin(0.92f, 1f)
+    val outerPad = if (anchorTop) {
+        Modifier.safeDrawingPadding().padding(end = 24.dp, top = 76.dp)
+    } else {
+        Modifier.safeDrawingPadding().padding(end = 24.dp, bottom = 78.dp)
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.align(alignment).then(outerPad),
+        enter = scaleIn(
+            initialScale = 0.86f,
+            transformOrigin = pivot,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f),
+        ) + fadeIn(tween(150)),
+        exit = scaleOut(
+            targetScale = 0.90f,
+            transformOrigin = pivot,
+            animationSpec = tween(130),
+        ) + fadeOut(tween(115)),
+    ) {
         Column(
-            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().clip(IosSquircleShape(24.dp))
-                .background(Color(0xEB1A1D26)).verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
+            modifier = Modifier
+                .width(232.dp)
+                .drawBehind {
+                    drawSoftCapsuleAmbientShadow(
+                        left = 0f,
+                        top = 0f,
+                        width = size.width,
+                        height = size.height,
+                        cornerRadius = 22.dp.toPx(),
+                        isLight = false,
+                    )
+                }
+                .iosLiquidGlass(
+                    cornerRadius = 22.dp,
+                    tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
+                    elevation = 16.dp,
+                    isLight = false,
+                    blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
+                )
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
         ) {
-            ToolRow("播放模式", mode, onMode)
-            ToolRow("睡眠定时", if (minutes > 0) "剩余 $minutes 分钟" else "关闭", onTimer)
-            ToolRow("音频输出", output, onOutput)
-            ToolRow(if (lyrics) "返回封面" else "歌词", "", onLyrics)
-            ToolRow("评论", badge, onComments)
-            ToolRow("播放队列", queueSize.toString(), onQueue)
+            ContextMenuRow(
+                glyph = loopModeGlyph(mode),
+                title = "播放模式",
+                value = mode,
+                onClick = onMode,
+            )
+            MenuHairline()
+            ContextMenuRow(
+                glyph = CodaSfGlyph.Timer,
+                title = "睡眠定时",
+                value = if (minutes > 0) "${minutes} 分钟" else "关闭",
+                onClick = onTimer,
+            )
+            MenuHairline()
+            ContextMenuRow(
+                glyph = CodaSfGlyph.AudioQuality,
+                title = "播放音质",
+                value = qualityLabel.substringBefore(" · ").ifBlank { "默认" },
+                onClick = onQuality,
+            )
+
+            // 精致分组隔带
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .height(4.dp)
+                    .background(Color.White.copy(alpha = 0.06f)),
+            )
+
+            ContextMenuRow(
+                glyph = if (lyrics) CodaSfGlyph.AlbumCover else CodaSfGlyph.Lyrics,
+                title = if (lyrics) "返回封面" else "歌词",
+                value = "",
+                onClick = onLyrics,
+            )
+            MenuHairline()
+            ContextMenuRow(
+                glyph = CodaSfGlyph.Comments,
+                title = "评论",
+                value = badge,
+                onClick = onComments,
+            )
+            MenuHairline()
+            ContextMenuRow(
+                glyph = CodaSfGlyph.Queue,
+                title = "播放队列",
+                value = if (queueSize > 0) "$queueSize 首" else "",
+                onClick = onQueue,
+            )
         }
     }
 }
 
 @Composable
-private fun ToolRow(title: String, value: String, action: () -> Unit) {
+private fun MenuHairline() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 44.dp, end = 14.dp),
+        color = Color.White.copy(alpha = 0.10f),
+        thickness = 0.5.dp,
+    )
+}
+
+@Composable
+private fun ContextMenuRow(
+    glyph: CodaSfGlyph,
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = action).padding(horizontal = 22.dp, vertical = 15.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            if (value.isNotBlank()) Text(value, color = Color.White.copy(alpha = 0.76f), fontSize = 13.sp)
+        CodaSfIcon(
+            glyph = glyph,
+            tint = Color.White.copy(alpha = 0.88f),
+            size = 16.5.dp,
+        )
+        Text(
+            text = title,
+            color = Color.White.copy(alpha = 0.96f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (value.isNotBlank()) {
+            Text(
+                text = value,
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Normal,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

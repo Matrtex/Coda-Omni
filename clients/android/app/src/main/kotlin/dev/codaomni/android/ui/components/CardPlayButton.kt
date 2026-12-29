@@ -137,16 +137,17 @@ fun CardPlayOrbButton(
     }
 }
 
-/** 正在播放三柱律动均衡声波动画（60fps 纯 Canvas 绘制，与 Windows 旗舰版节奏参数 1:1 对齐）。 */
+/** 正在播放三柱律动均衡声波动画（60fps 纯 Canvas 绘制，与 Windows 旗舰版 draw_wave_indicator 1:1 对齐；暂停态稳定定格三柱）。 */
 @Composable
 fun AnimatedEqualizerWave(
     color: Color,
     modifier: Modifier = Modifier,
     size: Dp = 14.dp,
+    animated: Boolean = true,
 ) {
-    if (!LocalMotion.current) return
-    val transition = rememberInfiniteTransition(label = "cardEqWave")
-    val bar1State = transition.animateFloat(
+    val live = animated && LocalMotion.current
+    val transition = if (live) rememberInfiniteTransition(label = "cardEqWave") else null
+    val bar1State = transition?.animateFloat(
         initialValue = 0.30f,
         targetValue = 1.00f,
         animationSpec = infiniteRepeatable(
@@ -155,7 +156,7 @@ fun AnimatedEqualizerWave(
         ),
         label = "eqBar1",
     )
-    val bar2State = transition.animateFloat(
+    val bar2State = transition?.animateFloat(
         initialValue = 0.96f,
         targetValue = 0.42f,
         animationSpec = infiniteRepeatable(
@@ -164,7 +165,7 @@ fun AnimatedEqualizerWave(
         ),
         label = "eqBar2",
     )
-    val bar3State = transition.animateFloat(
+    val bar3State = transition?.animateFloat(
         initialValue = 0.26f,
         targetValue = 0.92f,
         animationSpec = infiniteRepeatable(
@@ -178,7 +179,11 @@ fun AnimatedEqualizerWave(
         val barWidth = this.size.width * 0.22f
         val gap = (this.size.width - barWidth * 3f) / 2f
         val corner = CornerRadius(barWidth * 0.5f, barWidth * 0.5f)
-        val ratios = floatArrayOf(bar1State.value, bar2State.value, bar3State.value)
+        val ratios = if (live) {
+            floatArrayOf(bar1State!!.value, bar2State!!.value, bar3State!!.value)
+        } else {
+            floatArrayOf(0.42f, 0.78f, 0.52f)
+        }
         for (i in 0..2) {
             val h = (this.size.height * ratios[i]).coerceAtLeast(barWidth)
             drawRoundRect(

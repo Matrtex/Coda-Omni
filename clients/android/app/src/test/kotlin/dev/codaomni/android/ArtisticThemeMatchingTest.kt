@@ -108,10 +108,10 @@ class ArtisticThemeMatchingTest {
         val context = ArtisticThemeContext(album.name, album.id, ALBUM, cyan, metadata)
         expect(context, CYBER_NEON_TUBE, CYBER_GLITCH_SPLIT)
         val tone = buildTonePaletteFromAnalysis(cyan, album.id, album.name, ALBUM, false, metadata)
-        assertEquals(resolveArtisticWordmark(context), tone.wordmarkPlan)
-        assertTrue(tone.accentLinked)
-        assertEquals(tone.accentColor, tone.primaryButtonBg)
-        assertEquals(tone.artisticColor, tone.sideOrbIconTint)
+        assertNull(tone.wordmarkPlan)
+        assertFalse(tone.accentLinked)
+        assertNotEquals(tone.accentColor, tone.primaryButtonBg)
+        assertEquals(tone.contrast.inkPrimary, tone.sideOrbIconTint)
     }
 
     @Test
@@ -213,5 +213,59 @@ class ArtisticThemeMatchingTest {
         val first = (1..50).map { SongModel("$it", title = "Track $it", albumName = "Only Album") }
         val later = first + SongModel("51", title = "Horror")
         assertEquals(playlistThemeMetadata(playlist, first), playlistThemeMetadata(playlist, later))
+    }
+
+    @Test
+    fun albumsAndPlaylistsAlwaysUsePlainTypographyAndSeparateEditions() {
+        val titles = listOf("选择失忆（男声吉他）", "阳光彩虹小白马（金坷拉）", "阳光彩虹小白马(Jersey Club Remix)", "Life Club, Vol. 17", "Korn")
+        for (kind in listOf(ALBUM, PLAYLIST)) for (title in titles) {
+            val tone = buildTonePaletteFromAnalysis(mono, "ink", title, kind, false, ArtisticPageMetadata(tags = listOf("民谣", "水墨")))
+            assertNull(tone.wordmarkPlan)
+            assertFalse(tone.accentLinked)
+        }
+        assertEquals("选择失忆" to "男声吉他", splitDetailTitle(titles[0]))
+        assertEquals("阳光彩虹小白马" to "Jersey Club Remix", splitDetailTitle(titles[2]))
+        assertEquals(titles[3] to "", splitDetailTitle(titles[3]))
+    }
+
+    @Test
+    fun artistPosterRequiresCoverReadableNameAndSupportedScript() {
+        val base = ArtisticThemeContext("林俊杰", "a", ARTIST, mono)
+        for (name in listOf("林俊杰", "Nirvana", "Korn", "周杰伦", "夜光 City")) {
+            val page = base.copy(title = name)
+            val plan = requireNotNull(eligibleArtistPlan(page)) { name }
+            assertTrue(plan.template.id.accepts(page))
+            assertEquals(plan, eligibleArtistPlan(page.copy()))
+        }
+        for (name in listOf("选择失忆（男声吉他）", "阳光彩虹小白马（金坷拉）", "A very long name for an anthology", "甲、乙、丙、丁")) {
+            assertNull(eligibleArtistPlan(base.copy(title = name)))
+        }
+        assertNull(eligibleArtistPlan(base.copy(cover = seededCoverMood("missing", false))))
+        for (name in listOf("中文", "林 JJ", "アニメ夜行")) {
+            val page = base.copy(title = name, page = ArtisticPageMetadata(tags = listOf("漫画", "美漫")))
+            assertFalse(COMIC_POP_ACTION.accepts(page))
+            assertFalse(BLOOD_DRIP_HORROR.accepts(page))
+            assertTrue(eligibleArtistPlan(page)?.template?.id?.accepts(page) != false)
+        }
+    }
+
+    @Test
+    fun strongDecorationsNeedExplicitEvidenceAndSharePlaybackColor() {
+        val base = ArtisticThemeContext("Echo", "ink", ARTIST, mono)
+        val signals = mapOf(
+            BLOOD_DRIP_HORROR to "恐怖 血腥 万圣节", INFERNO_EMBER_FLAME to "烈焰 余烬",
+            COMIC_POP_ACTION to "漫画 美漫", RETRO_8BIT_ARCADE to "红白机 像素",
+            CYBER_GLITCH_SPLIT to "赛博 故障", BOTANICAL_LEAF_VINE to "森林 自然",
+        )
+        for ((id, tag) in signals) {
+            assertFalse(id.accepts(base))
+            val page = base.copy(page = ArtisticPageMetadata(tags = listOf(tag)))
+            assertTrue(id.accepts(page))
+            val tone = buildTonePaletteFromAnalysis(mono, "ink", "Echo", ARTIST, false, page.page)
+            assertEquals(id, tone.wordmarkPlan?.template?.id)
+            val signature = id.signatureColor() ?: continue
+            assertEquals(tuneAccentForBackdrop(signature, tone.canvasTop, 3.6f), tone.primaryButtonBg)
+            assertEquals(tone.primaryButtonBg, tone.sideOrbIconTint)
+        }
     }
 }

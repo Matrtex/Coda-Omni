@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -31,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.LocalLandscapeHeader
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.DiscoverHeaderMetaRow
@@ -68,6 +68,7 @@ fun DiscoverScreen(
 
     onOpenPlatforms: () -> Unit,
 ) {
+    val twoColumns = useTwoColumns()
     val spec = LiquidGlassSpec.of(isLight)
     val scope = rememberCoroutineScope()
     val scrollPadding = rememberPageScrollPadding()
@@ -86,26 +87,30 @@ fun DiscoverScreen(
     val hasAny = songs.isNotEmpty() || artists.isNotEmpty() || albums.isNotEmpty()
     val enabledCount = remember(authPlatforms) { authPlatforms.count { it.enabled } }
 
+    val header = LocalLandscapeHeader.current
+    val meta: @Composable () -> Unit = {
+        DiscoverHeaderMetaRow(
+            topic = feedState.discoverTopic,
+            loading = feedState.discoverLoading,
+            spec = spec,
+            onShuffle = {
+                expandAllSongs = false
+                scope.launch {
+                    feedState.loadDiscover(bridge, authPlatforms, forceShuffle = true)
+                }
+            },
+        )
+    }
     // 详情页叠加覆盖，保持底层「新发现」滚动与各横向货架状态不丢失
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = scrollPadding,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (header == null) 14.dp else 8.dp),
     ) {
         item(key = "discover-meta") {
-            DiscoverHeaderMetaRow(
-                topic = feedState.discoverTopic,
-                loading = feedState.discoverLoading,
-                spec = spec,
-                onShuffle = {
-                    expandAllSongs = false
-                    scope.launch {
-                        feedState.loadDiscover(bridge, authPlatforms, forceShuffle = true)
-                    }
-                },
-            )
+            if (header == null) meta() else Box(Modifier.height(1.dp))
         }
 
         if (feedState.discoverHotKeywords.isNotEmpty()) {
@@ -200,13 +205,14 @@ fun DiscoverScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        HomeSectionHeader("单曲", null, spec) {
+                        HomeSectionHeader("单曲", null, spec, Modifier.weight(1f)) {
                             if (songs.size > 6) expandAllSongs = !expandAllSongs
                         }
                         if (songs.size > 6) {
                             Text(
                                 text = if (expandAllSongs) "收起" else "全部 ${songs.size} 首",
                                 color = spec.secondaryInk,
+                                maxLines = 1,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
@@ -217,7 +223,7 @@ fun DiscoverScreen(
                     }
                 }
 
-                itemsIndexed(displayed, key = { idx, s -> "disc-song-${s.songKey}-$idx" }) { idx, song ->
+                adaptiveRows(displayed, twoColumns, key = { idx, s -> "disc-song-${s.songKey}-$idx" }) { idx, song ->
                     TrackItemRow(
                         song = song,
                         isActive = activeSongKey == song.songKey,
@@ -290,5 +296,6 @@ fun DiscoverScreen(
             dev.codaomni.android.ui.components.LoadingTail(spec)
         }
         }
+        if (header != null) header(meta)
     }
 }

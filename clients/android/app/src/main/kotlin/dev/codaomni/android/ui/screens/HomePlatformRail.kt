@@ -171,7 +171,7 @@ internal fun HomePlatformRail(
             .padding(horizontal = 4.dp),
     ) {
         railSpecs.forEachIndexed { index, item ->
-            key(item.id) {
+            key(item.id, spec.isLight) {
                 val active = index == activeIndex
                 val expansion = fractions[index]
                 val pillBg by animateColorAsState(

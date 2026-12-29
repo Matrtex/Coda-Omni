@@ -6,17 +6,21 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
-import androidx.compose.foundation.Canvas as ComposeCanvas
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
@@ -52,22 +56,53 @@ internal fun ArtisticWordmarkCanvas(
 ) {
     val context = LocalContext.current
     ArtisticWordmarkFonts.initialize(context.assets)
-    val heightDp = preferredWordmarkHeightDp(plan.template.layout)
-    ComposeCanvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(heightDp)
-            .semantics { contentDescription = title },
-    ) {
-        drawArtisticWordmarkToNativeCanvas(
-            canvas = drawContext.canvas.nativeCanvas,
-            width = size.width,
-            height = size.height,
-            title = title,
-            plan = plan,
-            palette = palette,
-            density = density,
-        )
+    val device = LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxWidth().clipToBounds()) {
+        val width = constraints.maxWidth.coerceIn(1, 1440)
+        val scale = width.toFloat() / constraints.maxWidth.coerceAtLeast(1)
+        val density = device.density * scale
+        val bitmap = remember(width, density, title, plan, palette) {
+            renderTightWordmark(width, title, plan, palette, density).asImageBitmap()
+        }
+        val height = with(device) { (bitmap.height / scale).toDp() }
+        Image(bitmap, title, Modifier.fillMaxWidth().height(minOf(height, maxHeight)), alignment = androidx.compose.ui.Alignment.BottomCenter)
+    }
+}
+
+// 在带出血区的透明层一次性绘制。按实际非透明像素量裁切，容纳透视、阴影、冰锥、藤蔓和挤出。
+internal fun renderTightWordmark(
+    width: Int,
+    title: String,
+    plan: ResolvedWordmarkPlan,
+    palette: WordmarkRenderPalette,
+    density: Float,
+): Bitmap {
+    val height = (preferredWordmarkHeightDp(plan.template.layout).value * density).roundToInt().coerceAtLeast(1)
+    val gutter = height / 2
+    val layer = Bitmap.createBitmap(width + gutter * 2, height + gutter * 2, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(layer)
+    canvas.translate(gutter.toFloat(), gutter.toFloat())
+    drawArtisticWordmarkToNativeCanvas(canvas, width.toFloat(), height.toFloat(), title, plan, palette, density)
+    val row = IntArray(layer.width)
+    var top = layer.height
+    var bottom = -1
+    var side = gutter
+    for (y in 0 until layer.height) {
+        layer.getPixels(row, 0, row.size, 0, y, row.size, 1)
+        val first = row.indexOfFirst { (it ushr 24) > 16 }
+        if (first < 0) continue
+        val last = row.indexOfLast { (it ushr 24) > 16 }
+        side = minOf(side, first, row.lastIndex - last)
+        top = minOf(top, y)
+        bottom = y
+    }
+    if (bottom < top) return layer
+    val inset = (2f * density).roundToInt()
+    top = (top - inset).coerceAtLeast(0)
+    bottom = (bottom + inset).coerceAtMost(layer.height - 1)
+    side = (side - inset).coerceAtLeast(0)
+    return Bitmap.createBitmap(layer, side, top, layer.width - 2 * side, bottom - top + 1).also {
+        if (it !== layer) layer.recycle()
     }
 }
 

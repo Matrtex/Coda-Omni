@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.LocalLandscapeHeader
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.LocalPane
 import dev.codaomni.android.SearchSession
@@ -91,8 +92,9 @@ internal fun SearchScreen(
     onPlayList: (List<SongModel>, Int, String?) -> Unit,
 
     onEnqueueNext: (SongModel) -> Unit,
-
+    innerFrame: Modifier = Modifier,
 ) {
+    val twoColumns = useTwoColumns()
     val spec = LiquidGlassSpec.of(isLight)
     val scope = rememberCoroutineScope()
     val store = dev.codaomni.android.LocalActions.current?.store
@@ -203,6 +205,31 @@ internal fun SearchScreen(
         )
     }
 
+    val header = LocalLandscapeHeader.current
+    val searchBar: @Composable () -> Unit = {
+        AlbumSearchBar(
+            keyword = keyword,
+            hasResults = hasResults,
+            showRefresh = wallVisible && feedState.details.stack.isEmpty(),
+            spec = controls,
+            onKeywordChange = onKeywordChange,
+            onClearSearch = {
+                composing = false
+                focus.clearFocus()
+                onClearSearch()
+            },
+            onFocus = { focused = it },
+            onComposing = { composing = it },
+            onSearch = { submit(selectedSourceId) },
+            onRefresh = {
+                feedState.shuffleWall()
+                scope.launch {
+                    feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords, force = true)
+                }
+            },
+        )
+    }
+
     // 底层全幅通顶通边无限唱片墙 + 悬浮顶栏搜索胶囊 + 结果与详情叠加层
     Box(modifier = Modifier.fillMaxSize()) {
         if (wallVisible) {
@@ -227,33 +254,14 @@ internal fun SearchScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
+            if (header != null) header(searchBar)
             // 标题栏已有渐变，仅在输入框和标签内衬底，保留控件之间的封面。
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = topInset, start = 18.dp, end = 18.dp, bottom = if (showWallBrowse) 16.dp else 8.dp),
+                    .fillMaxWidth().then(innerFrame)
+                    .padding(top = if (header == null) topInset else 0.dp, start = 18.dp, end = 18.dp, bottom = if (showWallBrowse) 16.dp else 8.dp),
             ) {
-                AlbumSearchBar(
-                    keyword = keyword,
-                    hasResults = hasResults,
-                    showRefresh = wallVisible && feedState.details.stack.isEmpty(),
-                    spec = controls,
-                    onKeywordChange = onKeywordChange,
-                    onClearSearch = {
-                        composing = false
-                        focus.clearFocus()
-                        onClearSearch()
-                    },
-                    onFocus = { focused = it },
-                    onComposing = { composing = it },
-                    onSearch = { submit(selectedSourceId) },
-                    onRefresh = {
-                        feedState.shuffleWall()
-                        scope.launch {
-                            feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords, force = true)
-                        }
-                    },
-                )
+                if (header == null) searchBar()
 
                 if (!hasResults && LocalPane.current.height >= 132.dp) {
                     Column(Modifier.padding(bottom = bottomInset).verticalScroll(rememberScrollState())) {
@@ -284,7 +292,7 @@ internal fun SearchScreen(
             }
 
             if (hasResults) {
-                Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                Column(Modifier.fillMaxSize().then(innerFrame).padding(horizontal = 18.dp)) {
                     if (streamingMore) {
                         LinearProgressIndicator(
                             color = spec.foregroundInk.copy(alpha = 0.72f),
@@ -363,7 +371,7 @@ internal fun SearchScreen(
                             item(key = "search-songs-hdr") {
                                 HomeSectionHeader("单曲", results.size.toString(), spec) {}
                             }
-                            itemsIndexed(results, key = { _, song -> "sr-${song.songKey}" }) { idx, song ->
+                            adaptiveRows(results, twoColumns, key = { _, song -> "sr-${song.songKey}" }) { idx, song ->
                                 TrackItemRow(
                                     song = song,
                                     isActive = activeSongKey == song.songKey,

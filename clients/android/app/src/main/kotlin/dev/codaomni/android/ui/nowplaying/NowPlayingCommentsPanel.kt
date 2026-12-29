@@ -70,6 +70,8 @@ import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.LiquidGlassOpticalParams
+import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.CommentItemModel
 import dev.codaomni.shared.MusicFormatters
 import kotlinx.coroutines.launch
@@ -157,7 +159,7 @@ internal fun FullScreenCommentsOverlay(
                 ),
         ) {
             NowPlayingBackdrop(artwork = artwork, fluidColors = fluidColors)
-            Box(modifier = Modifier.fillMaxSize().background(panel.pageCanvas.copy(alpha = 0.90f)))
+            Box(modifier = Modifier.fillMaxSize().background(panel.pageCanvas.copy(alpha = if (panel.isLight) 0.78f else 0.62f)))
 
             Column(
                 modifier = Modifier
@@ -262,15 +264,18 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
         }
     }
 
-    val inputShape = IosSquircleShape(20.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .imePadding()
             .padding(top = 8.dp)
-            .clip(inputShape)
-            .background(panel.activeAccent.copy(alpha = 0.10f))
-            .border(0.75.dp, panel.activeAccent.copy(alpha = 0.16f), inputShape)
+            .iosLiquidGlass(
+                cornerRadius = 20.dp,
+                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(panel.isLight),
+                elevation = 8.dp,
+                isLight = panel.isLight,
+                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(panel.isLight),
+            )
             .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
