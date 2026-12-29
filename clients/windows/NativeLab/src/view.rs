@@ -24,6 +24,7 @@ pub struct Scene {
     pub h: f32,
     cache: cache::CacheState,
     pub(crate) stage_cache: stage::StageLayerCache,
+    pub(crate) detail_backdrop_top: Option<u32>,
 }
 pub fn time(seconds: f32) -> String {
     let t = seconds as u32;
@@ -127,6 +128,7 @@ impl Scene {
             h: layout.content_h_dip,
             cache: cache::CacheState::default(),
             stage_cache: stage::StageLayerCache::default(),
+            detail_backdrop_top: None,
         }
     }
 
@@ -139,6 +141,7 @@ impl Scene {
         self.cache.clear_retained();
         self.stage_cache.clear();
         self.p.carousel_optics.clear_strips();
+        self.p.poster.clear_bitmaps();
         Ok(())
     }
 
@@ -292,10 +295,7 @@ impl Scene {
         );
         let scroll_fade_alpha = if !matches!(m.page, crate::model::Page::Wall | crate::model::Page::Flow)
             && m.scroll
-                > if m.page == crate::model::Page::Remote
-                    && !m.shell.ranking
-                    && m.shell.detail.as_ref().is_some_and(|s| s.kind == "artist")
-                {
+                > if crate::pages::is_immersive_detail_page(m) {
                     220.
                 } else {
                     0.
@@ -349,6 +349,7 @@ impl Scene {
             self.gpu.profile_end(GpuStage::ClearCanvas);
         }
         let mut deferred_slider: Option<Rect> = None;
+        self.detail_backdrop_top = None;
         if show_browse {
             if can_retain_sidebar {
                 let seam_x = self.cache.retained_sidebar.as_ref().map_or(240., |r| r.seam_x);
@@ -360,7 +361,12 @@ impl Scene {
                 self.workspace(m, seam_x)?;
                 self.workspace_scroll(m);
                 if scroll_fade_alpha > 0. {
-                    self.p.scroll_fade(rect(seam_x, 0., (self.w - seam_x).max(0.), 56.), m.light, scroll_fade_alpha)?;
+                    let fade_r = rect(seam_x, 0., (self.w - seam_x).max(0.), 56.);
+                    if let Some(rgb) = self.detail_backdrop_top {
+                        self.p.scroll_fade_color(fade_r, rgb, scroll_fade_alpha)?;
+                    } else {
+                        self.p.scroll_fade(fade_r, m.light, scroll_fade_alpha)?;
+                    }
                 }
                 self.gpu.profile_end(GpuStage::WorkspacePage);
                 if let Some(ret) = &self.cache.retained_sidebar {
@@ -406,11 +412,12 @@ impl Scene {
                 }
                 self.workspace_scroll(m);
                 if scroll_fade_alpha > 0. {
-                    self.p.scroll_fade(
-                        rect(240., 0., (self.w - 240.).max(0.), 56.),
-                        m.light,
-                        scroll_fade_alpha,
-                    )?;
+                    let fade_r = rect(240., 0., (self.w - 240.).max(0.), 56.);
+                    if let Some(rgb) = self.detail_backdrop_top {
+                        self.p.scroll_fade_color(fade_r, rgb, scroll_fade_alpha)?;
+                    } else {
+                        self.p.scroll_fade(fade_r, m.light, scroll_fade_alpha)?;
+                    }
                 }
             }
             self.gpu.profile_begin(GpuStage::OverlayAndBar);

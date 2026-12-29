@@ -1,6 +1,7 @@
 // 歌手详情页电影级通顶通边肖像 Hero：双层自适应保人脸构图、柔焦两翼、羽化融底与三正圆操作钮。
 use super::{
     super::badges::{artist_initial, estimate_text_width},
+    detail_hero::hero_bottom_fade_stops_for_color,
     shared::{argb_linear_gradient, platform_label, WORKSPACE_LEFT},
 };
 use crate::{
@@ -8,6 +9,7 @@ use crate::{
     model::{Action, Model},
     online::Shelf,
     paint::{rect, rgba, workspace_color, Font::*, Rect},
+    poster::{DetailEntityKind, DetailTonePalette},
     shell::Cmd,
     view::Scene,
 };
@@ -20,33 +22,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 /// 歌手 Hero 底部柔和多段缓动（S-curve）垂直融底色标：严格同色相单调融入页面底色，消除浅色厚白带与生硬横切缝。
 pub(super) fn artist_hero_bottom_fade_stops(light: bool) -> [(f32, u32); 9] {
-    let bg = workspace_color(light) & 0x00ff_ffff;
-    let pack = |alpha: u32| (alpha << 24) | bg;
-    if light {
-        [
-            (0.560, pack(0x00)),
-            (0.640, pack(0x0c)),
-            (0.710, pack(0x20)),
-            (0.780, pack(0x42)),
-            (0.840, pack(0x70)),
-            (0.890, pack(0xa6)),
-            (0.940, pack(0xd6)),
-            (0.975, pack(0xf2)),
-            (1.000, pack(0xff)),
-        ]
-    } else {
-        [
-            (0.480, pack(0x00)),
-            (0.580, pack(0x10)),
-            (0.670, pack(0x2a)),
-            (0.750, pack(0x52)),
-            (0.820, pack(0x84)),
-            (0.880, pack(0xb6)),
-            (0.940, pack(0xe0)),
-            (0.975, pack(0xf5)),
-            (1.000, pack(0xff)),
-        ]
-    }
+    hero_bottom_fade_stops_for_color(workspace_color(light), light)
 }
 
 /// 计算歌手 Hero 横幅响应高度，与 WPF ArtistDetailPageView.UpdateResponsiveLayout 一致。
@@ -105,22 +81,12 @@ pub(super) fn portrait_frame_layout(
 }
 
 impl Scene {
-    /// 绘制全幅通顶通边歌手肖像 Hero，返回 Hero 底部绝对纵坐标。
-    pub(super) fn artist_hero_banner(
-        &mut self,
+    /// 解析歌手详情页封面情绪与调色板（按封面+实体键缓存，支持排行子页复用同一主色氛围）。
+    pub(super) fn resolve_artist_tone(
+        &self,
         m: &mut Model,
         item: &Shelf,
-        y: f32,
-    ) -> Result<f32> {
-        let banner_w = (self.w - WORKSPACE_LEFT).max(320.);
-        let hero_h = artist_hero_height(banner_w);
-        // 传入的 y = 40 - scroll，歌手 Hero 无顶部 40px 边距，通顶紧贴工作区上沿。
-        let hero_top = y - 40.;
-        let hero_r = rect(WORKSPACE_LEFT, hero_top, banner_w, hero_h);
-        if hero_r.bottom <= 0. || hero_r.top >= self.h {
-            return Ok(hero_r.bottom);
-        }
-
+    ) -> (Option<usize>, DetailTonePalette) {
         let portrait_url = if !item.cover.is_empty() {
             item.cover.clone()
         } else if !m.online.loading_search() {
@@ -138,26 +104,65 @@ impl Scene {
         } else {
             Some(self.p.queue_remote_hero(&mut m.online, &portrait_url))
         };
+        let grid = portrait_key.and_then(|k| self.p.albums.cover_grid(k).cloned());
+        let title = if item.name.trim().is_empty() {
+            "歌手"
+        } else {
+            item.name.trim()
+        };
+        let entity_key = format!("{}:{}", item.source, item.id);
+        let tone = self.p.poster.resolve_palette(
+            grid.as_ref(),
+            &entity_key,
+            title,
+            DetailEntityKind::Artist,
+            m.light,
+        );
+        (portrait_key, tone)
+    }
+
+    /// 绘制全幅通顶通边歌手肖像 Hero（无缝主色融底 + 缓存海报级艺术字 + 克制点缀色联动三正圆钮）。
+    pub(super) fn artist_hero_banner(
+        &mut self,
+        m: &mut Model,
+        item: &Shelf,
+        y: f32,
+    ) -> Result<(f32, DetailTonePalette)> {
+        let banner_w = (self.w - WORKSPACE_LEFT).max(320.);
+        let hero_h = artist_hero_height(banner_w);
+        let hero_top = y - 40.;
+        let hero_r = rect(WORKSPACE_LEFT, hero_top, banner_w, hero_h);
+
+        let (portrait_key, tone) = self.resolve_artist_tone(m, item);
+        self.paint_detail_backdrop(&tone)?;
+
+        if hero_r.bottom <= 0. || hero_r.top >= self.h {
+            return Ok((hero_r.bottom, tone));
+        }
+
+        let title = if item.name.trim().is_empty() {
+            "歌手"
+        } else {
+            item.name.trim()
+        };
+        let title_w = (banner_w - 56.).clamp(180., 760.);
+        // 必须在压入 D2D 裁切栈前完成离屏艺术字缓存查找或单次烘焙。
+        let cached_wordmark = self.prepare_wordmark_bitmap(title, &tone, title_w)?;
         let has_portrait = portrait_key.is_some_and(|k| self.p.albums.bitmap(k, false).is_some());
 
         self.p.clip(hero_r);
         let draw_result = (|| -> Result<()> {
-            // 1. 典雅碳蓝默认渐变底与无图首字水印。
             let base_grad = argb_linear_gradient(
                 &self.p,
-                Vector2 {
-                    X: hero_r.left,
-                    Y: hero_r.top,
-                },
-                Vector2 {
-                    X: hero_r.right,
-                    Y: hero_r.bottom,
-                },
-                [(0.0, 0xff191d28), (0.55, 0xff11131b), (1.0, 0xff0b0b0d)],
+                Vector2 { X: hero_r.left, Y: hero_r.top },
+                Vector2 { X: hero_r.right, Y: hero_r.bottom },
+                [
+                    (0.0, 0xff00_0000 | (tone.canvas_top & 0x00ff_ffff)),
+                    (0.55, 0xff00_0000 | (tone.canvas_top & 0x00ff_ffff)),
+                    (1.0, 0xff00_0000 | (tone.canvas_bottom & 0x00ff_ffff)),
+                ],
             )?;
-            unsafe {
-                self.p.dc.FillRectangle(&hero_r, &base_grad);
-            }
+            unsafe { self.p.dc.FillRectangle(&hero_r, &base_grad) };
             if !has_portrait {
                 let initial = artist_initial(&item.name);
                 self.p.text(
@@ -165,68 +170,43 @@ impl Scene {
                     rect(hero_r.left, hero_r.top - 36., banner_w, hero_h),
                     128.,
                     CenterBold,
-                    0xffffff,
-                    24. / 255.,
+                    tone.ink_primary,
+                    0.12,
                 )?;
             } else if let Some(bmp) = portrait_key.and_then(|k| self.p.albums.bitmap(k, false)) {
                 self.draw_artist_portrait_layers(bmp, hero_r, banner_w, hero_h)?;
             }
-
-            // 2. 克制电影级两侧径向暗角与顶部极轻护字微影。
             self.draw_hero_vignette(hero_r, banner_w, hero_h)?;
             let top_scrim = argb_linear_gradient(
                 &self.p,
-                Vector2 {
-                    X: hero_r.left,
-                    Y: hero_r.top,
-                },
-                Vector2 {
-                    X: hero_r.left,
-                    Y: hero_r.top + hero_h * 0.24,
-                },
+                Vector2 { X: hero_r.left, Y: hero_r.top },
+                Vector2 { X: hero_r.left, Y: hero_r.top + hero_h * 0.24 },
                 [
-                    (0.0, if m.light { 0x10000000 } else { 0x180b0b0d }),
-                    (0.55, if m.light { 0x05000000 } else { 0x070b0b0d }),
+                    (0.0, if tone.is_bright_backdrop { 0x10000000 } else { 0x1e0b0b0d }),
+                    (0.55, if tone.is_bright_backdrop { 0x05000000 } else { 0x090b0b0d }),
                     (1.0, 0x00000000),
                 ],
             )?;
-            unsafe {
-                self.p.dc.FillRectangle(&hero_r, &top_scrim);
-            }
-
-            // 3. 浅色模式下仅在艺名与平台标签背后铺极柔和局部椭圆暗雾，避免整条横幅出现暗白断层。
-            if m.light {
+            unsafe { self.p.dc.FillRectangle(&hero_r, &top_scrim) };
+            if tone.is_bright_backdrop {
                 self.draw_hero_title_scrim(hero_r, banner_w)?;
             }
-
-            // 4. 底部多段缓动（eased）无缝融底渐变，平滑融入工作区真实底色（无厚白带/横切缝）。
             let fade_brush = argb_linear_gradient(
                 &self.p,
-                Vector2 {
-                    X: hero_r.left,
-                    Y: hero_r.top,
-                },
-                Vector2 {
-                    X: hero_r.left,
-                    Y: hero_r.bottom,
-                },
-                artist_hero_bottom_fade_stops(m.light),
+                Vector2 { X: hero_r.left, Y: hero_r.top },
+                Vector2 { X: hero_r.left, Y: hero_r.bottom },
+                hero_bottom_fade_stops_for_color(tone.canvas_top, tone.is_bright_backdrop),
             )?;
-            unsafe {
-                self.p.dc.FillRectangle(&hero_r, &fade_brush);
-            }
-
-            // 5. 居中底部视觉焦点：40px 艺名、平台微标签与三正圆操作钮。
-            self.draw_hero_focal_controls(m, item, hero_r, banner_w)?;
+            unsafe { self.p.dc.FillRectangle(&hero_r, &fade_brush) };
+            self.draw_hero_focal_controls(m, item, hero_r, banner_w, &tone, cached_wordmark.as_ref())?;
             Ok(())
         })();
         self.p.unclip();
         draw_result?;
 
-        // 5. 在退出 D2D 裁切栈后绘制左上角液态玻璃返回圆钮，避免与 GPU 玻璃 EndDraw 冲突。
         let back_r = rect(WORKSPACE_LEFT + 22., hero_top + 18., 34., 34.);
         self.back_pill_button(m, back_r)?;
-        Ok(hero_r.bottom)
+        Ok((hero_r.bottom, tone))
     }
 
     fn draw_artist_portrait_layers(
@@ -428,50 +408,59 @@ impl Scene {
         item: &Shelf,
         hero_r: Rect,
         banner_w: f32,
+        tone: &DetailTonePalette,
+        cached_wordmark: Option<&(ID2D1Bitmap1, f32)>,
     ) -> Result<()> {
         let cx = hero_r.left + banner_w * 0.5;
         let btn_cy = hero_r.bottom - 18. - 26.;
 
-        // 1. 40px 居中艺名与柔和托底投影。
-        let title_w = (banner_w - 56.).clamp(160., 760.);
-        let title_y = btn_cy - 26. - 12. - 21. - 6. - 50.;
+        let title_w = (banner_w - 56.).clamp(180., 760.);
+        let wm_h = cached_wordmark.as_ref().map_or(50., |(_, h)| *h);
+        let tag_h = 21.;
+        let title_y = btn_cy - 26. - 12. - tag_h - 6. - wm_h;
         let title = if item.name.trim().is_empty() {
             "歌手"
         } else {
             item.name.trim()
         };
-        let title_r = rect(cx - title_w * 0.5, title_y, title_w, 50.);
-        self.p.text(
-            title,
-            Rect {
-                top: title_r.top + 2.,
-                bottom: title_r.bottom + 2.,
-                ..title_r
-            },
-            40.,
-            CenterBold,
-            0x000000,
-            0.42,
-        )?;
-        self.p
-            .text(title, title_r, 40., CenterBold, 0xffffff, 250. / 255.)?;
+        let title_r = rect(cx - title_w * 0.5, title_y, title_w, wm_h);
+        self.draw_wordmark_or_fallback(title, cached_wordmark, tone, title_r, 40.)?;
 
-        // 2. 来源平台微标签胶囊。
         let tag = platform_label(m, &item.source);
         let tag_w = (estimate_text_width(&tag, 11.) + 20.).clamp(42., 180.);
-        let tag_r = rect(cx - tag_w * 0.5, title_r.bottom + 6., tag_w, 21.);
-        self.p.fill(tag_r, 9., 0x10121a, 88. / 255.);
-        self.p.edge(tag_r, 9., 0xffffff, 56. / 255.);
+        let tag_r = rect(cx - tag_w * 0.5, title_r.bottom + 4., tag_w, tag_h);
+        let (pill_bg, pill_bg_a) = if tone.is_bright_backdrop {
+            (0x141518, 22. / 255.)
+        } else {
+            (0x10121a, 88. / 255.)
+        };
+        self.p.fill(tag_r, 9., pill_bg, pill_bg_a);
+        self.p.edge(tag_r, 9., tone.ink_primary, 48. / 255.);
         self.p
-            .text(&tag, tag_r, 11., Center, 0xffffff, 230. / 255.)?;
+            .text(&tag, tag_r, 11., Center, tone.ink_primary, 232. / 255.)?;
 
         let followed = m
             .shell
             .followed
             .contains(&(item.source.clone(), item.id.clone()));
-        self.artist_buttons(m, cx, btn_cy, followed)
+        let star_override = followed.then_some(0xFFD60A);
+        self.draw_detail_action_orbs(
+            m,
+            cx,
+            btn_cy,
+            tone,
+            Some(("info", Cmd::ArtistInfo, m.shell.show_bio)),
+            Cmd::DetailPlay(false),
+            Some((
+                if followed { "starFill" } else { "starOutline" },
+                Cmd::FollowArtist,
+                followed,
+                star_override,
+            )),
+        )
     }
 
+    #[allow(dead_code)]
     fn artist_buttons(&self, m: &mut Model, cx: f32, cy: f32, followed: bool) -> Result<()> {
         let info = rect(cx - 78., cy - 18., 36., 36.);
         self.hero_small_circle(m, info, "info", Cmd::ArtistInfo, m.shell.show_bio)?;

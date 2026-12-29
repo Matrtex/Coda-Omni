@@ -22,22 +22,29 @@ impl Scene {
             return Ok(y);
         };
         let w = (self.w - X - 36.).max(320.);
-        let pal = Palette::of(m.light);
 
         if m.shell.ranking {
+            let (_, tone) = self.resolve_artist_tone(m, &item);
+            let pal = Palette::from_detail_tone(&tone);
+            self.paint_detail_backdrop(&tone)?;
             self.back_pill_button(m, rect(X, y, 34., 34.))?;
-            self.primary_play_pill(
+            self.primary_play_pill_themed(
                 m,
                 rect(X + w - 120., y, 120., 37.),
                 "播放全部",
                 Cmd::DetailPlay(false),
+                tone.primary_button_bg,
+                tone.primary_button_fg,
+                !tone.is_bright_backdrop,
             )?;
             let bottom = self.artist_more_songs(m, y + 54., w, pal, 0)?;
             return self.detail_pagination_footer(m, bottom, w);
         }
 
-        // 1. 全幅通顶通边电影级歌手肖像 Hero。
-        let mut t = self.artist_hero_banner(m, &item, y)? + 10.;
+        // 1. 全幅通顶通边电影级歌手肖像 Hero + 封面主色无缝融底 + 缓存艺术字大标题。
+        let (hero_bottom, tone) = self.artist_hero_banner(m, &item, y)?;
+        let pal = Palette::from_detail_tone(&tone);
+        let mut t = hero_bottom + 10.;
 
         let album_indices: Vec<usize> = m
             .online

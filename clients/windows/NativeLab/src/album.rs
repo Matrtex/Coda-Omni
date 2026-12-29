@@ -23,6 +23,7 @@ struct Entry {
     last_frame: u64,
     cover: ID2D1Bitmap1,
     sample: Option<std::sync::Arc<Sample>>,
+    mood_grid: Option<std::sync::Arc<crate::poster::CoverGrid>>,
     bytes: usize,
     path_hash: u64,
     hi_res: bool,
@@ -34,7 +35,7 @@ pub struct Albums {
     loaded_revision: u64,
     stage: bokeh::Stage,
     loaded: HashMap<usize, Entry>,
-    custom_covers: RefCell<HashMap<u64, ID2D1Bitmap1>>,
+    custom_covers: RefCell<HashMap<u64, (ID2D1Bitmap1, Option<std::sync::Arc<crate::poster::CoverGrid>>)>>,
     pending_meta: RefCell<HashMap<usize, (u64, bool)>>,
     frame: u64,
     wanted: RefCell<HashSet<usize>>,
@@ -58,21 +59,36 @@ impl Paint {
         &self,
         cover: &crate::media::playlist_cover::PlaylistCoverImage,
     ) -> Option<ID2D1Bitmap1> {
+        self.custom_cover_entry(cover).map(|(bm, _)| bm)
+    }
+
+    pub fn custom_cover_grid(
+        &self,
+        cover: &crate::media::playlist_cover::PlaylistCoverImage,
+    ) -> Option<std::sync::Arc<crate::poster::CoverGrid>> {
+        self.custom_cover_entry(cover).and_then(|(_, grid)| grid)
+    }
+
+    fn custom_cover_entry(
+        &self,
+        cover: &crate::media::playlist_cover::PlaylistCoverImage,
+    ) -> Option<(ID2D1Bitmap1, Option<std::sync::Arc<crate::poster::CoverGrid>>)> {
         let mut h = DefaultHasher::new();
         cover.mime_type.hash(&mut h);
         cover.data_base64.hash(&mut h);
         let key = h.finish();
-        if let Some(bm) = self.albums.custom_covers.borrow().get(&key) {
-            return Some(bm.clone());
+        if let Some((bm, grid)) = self.albums.custom_covers.borrow().get(&key) {
+            return Some((bm.clone(), grid.clone()));
         }
         let pixels = crate::media::playlist_cover::decode_cover_pixels(cover)?;
+        let grid = crate::poster::CoverGrid::from_pixels(&pixels).map(std::sync::Arc::new);
         let bm = upload(&self.dc, &pixels).ok()?;
         let mut map = self.albums.custom_covers.borrow_mut();
         if map.len() >= 64 {
             map.clear();
         }
-        map.insert(key, bm.clone());
-        Some(bm)
+        map.insert(key, (bm.clone(), grid.clone()));
+        Some((bm, grid))
     }
 
     pub fn queue_cover(&self, m: &Model, id: usize) {
@@ -217,8 +233,14 @@ impl Paint {
             }
         }
         while uploaded < budget {
-            let Some((id, crate::covers::Decoded { pixels, sample })) =
-                self.albums.source.get_mut().poll()
+            let Some((
+                id,
+                crate::covers::Decoded {
+                    pixels,
+                    sample,
+                    mood_grid,
+                },
+            )) = self.albums.source.get_mut().poll()
             else {
                 break;
             };
@@ -248,6 +270,7 @@ impl Paint {
                     last_frame: self.albums.frame,
                     cover,
                     sample,
+                    mood_grid,
                     bytes,
                     path_hash,
                     hi_res,
@@ -464,6 +487,9 @@ impl Albums {
             return self.stage.bitmap(id);
         }
         self.loaded.get(&id).map(|e| &e.cover)
+    }
+    pub fn cover_grid(&self, id: usize) -> Option<&crate::poster::CoverGrid> {
+        self.loaded.get(&id).and_then(|e| e.mood_grid.as_deref())
     }
     pub fn stage_light(&self, id: usize) -> bool {
         crate::stage::bright_surface(self.stage_luminance(id))

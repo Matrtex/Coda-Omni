@@ -285,10 +285,8 @@ pub(crate) fn sidebar_cache_key(
         return None;
     }
     if seam_x > 240.0 {
-        let artist_hero = m.page == Page::Remote
-            && !m.shell.ranking
-            && m.shell.detail.as_ref().is_some_and(|d| d.kind == "artist");
-        if matches!(m.page, Page::Wall | Page::Flow | Page::Search) || artist_hero {
+        let detail_hero = crate::pages::is_immersive_detail_page(m);
+        if matches!(m.page, Page::Wall | Page::Flow | Page::Search) || detail_hero {
             return None;
         }
     }

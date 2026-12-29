@@ -3,7 +3,9 @@ mod album;
 mod artist;
 mod artist_hero;
 mod artist_songs;
-mod shared;
+pub(in crate::pages) mod detail_hero;
+pub(in crate::pages) mod shared;
+pub(crate) use detail_hero::is_immersive_detail_page;
 use super::*;
 impl Scene {
     /// 渲染在线专辑或歌手详情页，接收 y = 40 - scroll 并返回内容绝对底部纵坐标。

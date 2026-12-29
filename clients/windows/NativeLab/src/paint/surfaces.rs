@@ -170,6 +170,29 @@ impl Paint {
         Ok(())
     }
 
+    /// 沉浸式详情页顶缘自定义主色滚动羽化，确保滚动时顶栏平滑融入封面主色画布而非回落纯黑白。
+    pub fn scroll_fade_color(&self, r: Rect, base_rgb: u32, opacity: f32) -> Result<()> {
+        let opacity = opacity.clamp(0., 1.);
+        if opacity <= 0.001 || r.right <= r.left || r.bottom <= r.top {
+            return Ok(());
+        }
+        let rgb = base_rgb & 0x00ff_ffff;
+        let stops = [
+            (0.00, 0xff00_0000 | rgb),
+            (0.54, 0xf600_0000 | rgb),
+            (0.78, 0xaa00_0000 | rgb),
+            (1.00, rgb),
+        ];
+        let brush = gradient(&self.dc, stops)?;
+        unsafe {
+            brush.SetOpacity(opacity);
+            brush.SetStartPoint(Vector2 { X: r.left, Y: r.top });
+            brush.SetEndPoint(Vector2 { X: r.left, Y: r.bottom });
+            self.dc.FillRectangle(&r, &brush);
+        }
+        Ok(())
+    }
+
     pub fn water(&self, r: Rect, radius: f32, light: bool, width: f32) -> Result<()> {
         if light {
             self.fill(r, radius, 0xf2f3f6, 1.);

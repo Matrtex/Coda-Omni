@@ -38,6 +38,7 @@ pub struct Pixels {
 pub struct Decoded {
     pub pixels: Pixels,
     pub sample: Option<Arc<crate::album::Sample>>,
+    pub mood_grid: Option<Arc<crate::poster::CoverGrid>>,
 }
 
 enum LoadError {
@@ -288,13 +289,14 @@ impl Worker {
                         let Ok((id, path, hero)) = job else {
                             break;
                         };
-                        // 哈希键对应一次性墙面与列表缩略图，只有实际曲目才保留舞台采样。
+                        // 哈希键对应一次性墙面与列表缩略图，只有实际曲目才保留舞台采样；24×24 情绪色格仅 ~1.7 KB，统一顺手提取。
                         let outcome = load(&factory, &path, hero).map(|pixels| Decoded {
                             sample: if id >> 62 == 0 {
                                 crate::album::Sample::from_pixels(&factory, &pixels).map(Arc::new)
                             } else {
                                 None
                             },
+                            mood_grid: crate::poster::CoverGrid::from_pixels(&pixels).map(Arc::new),
                             pixels,
                         });
                         if out_tx.send((id, path, outcome)).is_err() {

@@ -21,6 +21,7 @@ mod search_sections;
 mod settings;
 mod settings_extra;
 mod sources;
+pub(crate) use sources::is_immersive_detail_page;
 pub(crate) mod spinner;
 const X: f32 = 276.;
 impl Model {
@@ -189,6 +190,8 @@ impl Scene {
                 Some(self.record_detail(m, y)?)
             }
             Page::Favorites | Page::Playlist(_) => Some(self.library_page(m, y)?),
+            Page::Artist(_) => Some(self.local_detail_page(m, y, true)?),
+            Page::Album(_) => Some(self.local_detail_page(m, y, false)?),
             Page::Remote if matches!(kind, Some("playlist" | "liked")) => {
                 Some(self.library_page(m, y)?)
             }

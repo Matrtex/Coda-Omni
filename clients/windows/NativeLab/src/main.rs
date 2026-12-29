@@ -24,6 +24,7 @@ mod pages;
 mod paint;
 mod panel;
 mod platform;
+mod poster;
 mod probe;
 mod product;
 #[cfg(test)]

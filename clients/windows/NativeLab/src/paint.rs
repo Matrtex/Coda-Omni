@@ -77,6 +77,7 @@ pub struct Paint {
     pub local_theme: Option<bool>,
     pub(crate) depth: Depth,
     pub(crate) carousel_optics: crate::pages::carousel::optics::Cache,
+    pub(crate) poster: crate::poster::WordmarkCache,
     wave_recording: Cell<bool>,
     wave_blocked: Cell<bool>,
     wave_safe_x: Cell<(f32, f32)>,
@@ -111,6 +112,7 @@ impl Paint {
             Ok(Self {
                 depth: Depth::new(dc)?,
                 carousel_optics: crate::pages::carousel::optics::Cache::new(dc)?,
+                poster: crate::poster::WordmarkCache::default(),
                 wave_recording: Cell::new(false),
                 wave_blocked: Cell::new(false),
                 wave_safe_x: Cell::new((f32::NEG_INFINITY, f32::INFINITY)),
@@ -133,6 +135,10 @@ impl Paint {
                 push_layers: Cell::new(0),
             })
         }
+    }
+
+    pub(crate) fn dw_factory(&self) -> &IDWriteFactory {
+        &self.factory
     }
 
     pub(crate) fn ramp(&self) -> Result<&[ID2D1SolidColorBrush]> {

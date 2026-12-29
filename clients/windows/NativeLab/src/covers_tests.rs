@@ -173,7 +173,7 @@ fn multi_thread_wic_pool_decodes_concurrent_batch_and_shuts_down_cleanly() {
     let mut results: HashMap<usize, (u32, u32)> = HashMap::new();
     let deadline = Instant::now() + Duration::from_secs(8);
     while results.len() < paths.len() && Instant::now() < deadline {
-        while let Some((id, Decoded { pixels, sample })) = covers.poll() {
+        while let Some((id, Decoded { pixels, sample, .. })) = covers.poll() {
             assert!(sample.is_none(), "非曲目哈希键不应构建舞台采样");
             results.insert(id, (pixels.width, pixels.height));
         }
