@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_200;
 const OVERSEAS_HEAD_PROBE_TIMEOUT_MS: u64 = 2_200;
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum AudioProbeStatus {
     Valid,
     TrialClip,
     Unusable,
+    TimedOut,
 }
 
 fn classify_probe_headers(headers: &reqwest::header::HeaderMap, target_duration_ms: i64) -> AudioProbeStatus {
@@ -87,13 +89,14 @@ pub(super) async fn probe_audio_stream_validity(
 
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
-        return AudioProbeStatus::Valid;
+        return AudioProbeStatus::TimedOut;
     }
     let base_timeout = Duration::from_millis(if overseas {
         OVERSEAS_HEAD_PROBE_TIMEOUT_MS
     } else {
         AUDIO_HEAD_PROBE_TIMEOUT_MS
     });
+    let head_budget_limited = remaining <= base_timeout;
     let head_timeout = base_timeout.min(remaining);
     let client = st.network.client_for_plugin(overseas, url);
     let apply_headers = |mut req: reqwest::RequestBuilder, timeout: Duration| {
@@ -113,11 +116,20 @@ pub(super) async fn probe_audio_stream_validity(
         req
     };
 
-    let Ok(Ok(resp)) =
-        tokio::time::timeout(head_timeout, apply_headers(client.head(url), head_timeout).send())
-            .await
-    else {
-        return AudioProbeStatus::Valid;
+    let resp = match tokio::time::timeout(
+        head_timeout,
+        apply_headers(client.head(url), head_timeout).send(),
+    )
+    .await
+    {
+        Ok(Ok(r)) => r,
+        Err(_) if head_budget_limited || Instant::now() >= deadline => {
+            return AudioProbeStatus::TimedOut;
+        }
+        Ok(Err(e)) if Instant::now() >= deadline || (head_budget_limited && e.is_timeout()) => {
+            return AudioProbeStatus::TimedOut;
+        }
+        _ => return AudioProbeStatus::Valid,
     };
     let code = resp.status().as_u16();
     if matches!(code, 404 | 410) {
@@ -126,18 +138,26 @@ pub(super) async fn probe_audio_stream_validity(
     if matches!(code, 403 | 405) {
         let remaining_range = deadline.saturating_duration_since(Instant::now());
         if remaining_range.is_zero() {
-            return AudioProbeStatus::Valid;
+            return AudioProbeStatus::TimedOut;
         }
+        let range_budget_limited = remaining_range <= base_timeout;
         let range_timeout = base_timeout.min(remaining_range);
-        let Ok(Ok(range_resp)) = tokio::time::timeout(
+        let range_resp = match tokio::time::timeout(
             range_timeout,
             apply_headers(client.get(url), range_timeout)
                 .header(reqwest::header::RANGE, "bytes=0-1")
                 .send(),
         )
         .await
-        else {
-            return AudioProbeStatus::Valid;
+        {
+            Ok(Ok(r)) => r,
+            Err(_) if range_budget_limited || Instant::now() >= deadline => {
+                return AudioProbeStatus::TimedOut;
+            }
+            Ok(Err(e)) if Instant::now() >= deadline || (range_budget_limited && e.is_timeout()) => {
+                return AudioProbeStatus::TimedOut;
+            }
+            _ => return AudioProbeStatus::Valid,
         };
         let rcode = range_resp.status().as_u16();
         if matches!(rcode, 403 | 404 | 410) {
@@ -153,5 +173,81 @@ pub(super) async fn probe_audio_stream_validity(
         AudioProbeStatus::Valid
     } else {
         classify_probe_headers(resp.headers(), target_duration_ms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+    use axum::routing::head;
+    use axum::Router;
+    use serde_json::json;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn probe_returns_timed_out_when_budget_exhausted_before_or_during_head_and_range() {
+        let tmp = std::env::temp_dir().join(format!("coda-probe-budget-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let st = BridgeState::new_without_builtins(tmp.clone()).unwrap();
+
+        let app = Router::new()
+            .route(
+                "/slow-head",
+                head(|| async {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    StatusCode::OK
+                }),
+            )
+            .route(
+                "/head403-slow-range",
+                head(|| async { StatusCode::FORBIDDEN }).get(|| async {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    StatusCode::PARTIAL_CONTENT
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        // 1. 进入探测时预算已耗尽：必须立即返回 TimedOut，而非 Valid。
+        let expired = Instant::now() - Duration::from_millis(1);
+        let audio_head = json!({ "url": format!("http://{addr}/slow-head") });
+        let s0 = probe_audio_stream_validity(&st, &audio_head, 200_000, "p", false, true, expired).await;
+        assert_eq!(s0, AudioProbeStatus::TimedOut);
+
+        // 2. HEAD 探测期间触发总预算耗尽：必须返回 TimedOut，且在预算窗口内结束。
+        let t_head = Instant::now();
+        let s1 = probe_audio_stream_validity(
+            &st,
+            &audio_head,
+            200_000,
+            "p",
+            false,
+            true,
+            Instant::now() + Duration::from_millis(80),
+        )
+        .await;
+        assert_eq!(s1, AudioProbeStatus::TimedOut);
+        assert!(t_head.elapsed() < Duration::from_millis(350));
+
+        // 3. HEAD 返回 403 后，Range 探测期间触发总预算耗尽：必须返回 TimedOut，而非 Valid。
+        let audio_range = json!({ "url": format!("http://{addr}/head403-slow-range") });
+        let t_range = Instant::now();
+        let s2 = probe_audio_stream_validity(
+            &st,
+            &audio_range,
+            200_000,
+            "p",
+            false,
+            true,
+            Instant::now() + Duration::from_millis(120),
+        )
+        .await;
+        assert_eq!(s2, AudioProbeStatus::TimedOut);
+        assert!(t_range.elapsed() < Duration::from_millis(350));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

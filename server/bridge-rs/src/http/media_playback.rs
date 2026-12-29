@@ -119,16 +119,13 @@ async fn resolve_from_single_plugin(
     let total_tiers = tiers.len();
     for (idx, tier) in tiers.into_iter().enumerate() {
         let elapsed = started.elapsed();
-        if idx > 0 && elapsed >= total_budget {
+        if elapsed >= total_budget {
+            last_err = Some("timeout".to_string());
             break;
         }
         let base_timeout_ms = if idx == 0 { first_timeout_ms } else { next_timeout_ms };
-        let timeout_ms = if idx == 0 {
-            base_timeout_ms
-        } else {
-            let remaining_ms = total_budget.saturating_sub(elapsed).as_millis() as u64;
-            base_timeout_ms.min(remaining_ms.max(1))
-        };
+        let remaining_ms = total_budget.saturating_sub(elapsed).as_millis() as u64;
+        let timeout_ms = base_timeout_ms.min(remaining_ms.max(1));
         let invoked = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
             st.plugin_manager.invoke_capability(
@@ -202,6 +199,10 @@ async fn resolve_from_single_plugin(
                                 continue;
                             }
                             return Ok(audio);
+                        }
+                        AudioProbeStatus::TimedOut => {
+                            last_err = Some("timeout".to_string());
+                            break;
                         }
                         AudioProbeStatus::Valid => return Ok(audio),
                     }

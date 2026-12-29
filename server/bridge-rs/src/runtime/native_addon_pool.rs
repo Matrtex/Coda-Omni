@@ -372,41 +372,39 @@ fn get_or_create_slot(plugin_id: &str, addon_path: &Path) -> Arc<WorkerSlot> {
         .clone()
 }
 
+fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if (meta.file_attributes() & 0x0400) != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
 fn read_response_file_safe(path: &Path) -> Result<Value, (&'static str, String)> {
     let Some(parent) = path.parent() else {
         return Err(("invalid-addon-response", "原生扩展响应文件缺少父目录".to_string()));
     };
     let parent_meta = fs::symlink_metadata(parent)
         .map_err(|e| ("invalid-addon-response", format!("读取原生扩展响应目录失败: {e}")))?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (parent_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return Err(("invalid-addon-response", "原生扩展响应目录为非法重解析点".to_string()));
-        }
-    }
-    if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
-        return Err(("invalid-addon-response", "原生扩展响应目录为非法链接或非目录".to_string()));
+    if is_reparse_or_symlink(&parent_meta) || !parent_meta.is_dir() {
+        return Err(("invalid-addon-response", "原生扩展响应目录为非法链接、重解析点或非目录".to_string()));
     }
     let meta = fs::symlink_metadata(path)
         .map_err(|e| ("invalid-addon-response", format!("读取原生扩展响应文件失败: {e}")))?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return Err(("invalid-addon-response", "原生扩展响应文件为非法重解析点".to_string()));
-        }
-    }
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(("invalid-addon-response", "原生扩展响应文件为非法链接或非普通文件".to_string()));
+    if is_reparse_or_symlink(&meta) || !meta.is_file() {
+        return Err(("invalid-addon-response", "原生扩展响应文件为非法链接、重解析点或非普通文件".to_string()));
     }
     let file = fs::File::open(path)
         .map_err(|e| ("invalid-addon-response", format!("打开原生扩展响应文件失败: {e}")))?;
     let fmeta = file
         .metadata()
         .map_err(|e| ("invalid-addon-response", format!("读取响应文件元数据失败: {e}")))?;
+    if is_reparse_or_symlink(&fmeta) || !fmeta.is_file() {
+        return Err(("invalid-addon-response", "原生扩展响应文件句柄为非法链接或非普通文件".to_string()));
+    }
     if fmeta.len() > MAX_WORKER_STDOUT_BYTES {
         return Err(("invalid-addon-response", "原生扩展响应文件超过体积上限".to_string()));
     }
