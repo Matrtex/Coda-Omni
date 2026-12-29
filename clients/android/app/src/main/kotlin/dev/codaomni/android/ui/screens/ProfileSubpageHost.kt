@@ -15,8 +15,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,20 +85,6 @@ internal fun ProfileSubpageHost(
     }
 
     BackHandler(enabled = activeSubpage != ProfileSubpage.NONE) { onClose() }
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = spec.foregroundInk,
-        unfocusedTextColor = spec.foregroundInk,
-        focusedContainerColor = spec.inputBg,
-        unfocusedContainerColor = spec.inputBg,
-        focusedBorderColor = spec.inputFocusBorder,
-        unfocusedBorderColor = spec.inputBorder,
-        cursorColor = spec.foregroundInk,
-        focusedPlaceholderColor = spec.mutedInk,
-        unfocusedPlaceholderColor = spec.mutedInk,
-    )
-    val primaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg)
-    val secondaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg)
 
     LaunchedEffect(activeSubpage, bridge.baseUrl, bridge.remoteBridgeOnline) {
         if (activeSubpage != ProfileSubpage.PLATFORM_MANAGER) return@LaunchedEffect
@@ -224,9 +208,6 @@ internal fun ProfileSubpageHost(
                         plugins = plugins,
                         isLight = isLight,
                         spec = spec,
-                        fieldColors = fieldColors,
-                        primaryBtnColors = primaryBtnColors,
-                        secondaryBtnColors = secondaryBtnColors,
                         onBack = onClose,
                         onRefreshDiscovery = {
                             scope.launch {
