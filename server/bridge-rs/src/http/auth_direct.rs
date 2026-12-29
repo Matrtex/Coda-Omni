@@ -233,8 +233,11 @@ pub(crate) async fn finish_direct_auth_resp(st: &BridgeState, id: &str, raw: &Va
             nickname,
             avatar,
         } => {
-            let (profile, membership) =
-                finalize_login_session(st, id, creds, nickname, avatar).await;
+            let Some((profile, membership)) =
+                finalize_login_session(st, id, creds, nickname, avatar).await
+            else {
+                return super::expired_session();
+            };
             ok(json!({
                 "ok": true,
                 "loggedIn": true,

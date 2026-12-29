@@ -59,13 +59,18 @@ async fn finalize_login_session(
     creds: HashMap<String, String>,
     fallback_nickname: Option<String>,
     fallback_avatar: Option<String>,
-) -> (Option<Value>, Option<Value>) {
+) -> Option<(Option<Value>, Option<Value>)> {
     let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
-    let _ = st
+    let restoration = st
         .plugin_manager
         .invoke_capability(source_id, "auth@1", "restoreSession", &[creds_val])
         .await;
     let (mut profile, membership) = fetch_profile_and_membership(st, source_id, &creds).await;
+    if restoration.as_ref().is_ok_and(restore::rejected)
+        && !restore::confirmed(profile.as_ref(), membership.as_ref())
+    {
+        return None;
+    }
     let fb_nick = fallback_nickname.filter(|s| !s.trim().is_empty());
     let fb_av = fallback_avatar.filter(|s| !s.trim().is_empty());
     match profile.as_mut() {
@@ -83,7 +88,15 @@ async fn finalize_login_session(
     }
     st.auth_store
         .save(source_id, creds, profile.clone(), membership.clone());
-    (profile, membership)
+    Some((profile, membership))
+}
+
+fn expired_session() -> Response {
+    use axum::response::IntoResponse;
+    (StatusCode::UNAUTHORIZED, Json(json!({
+        "ok": false, "loggedIn": false, "status": "expired",
+        "error": "登录会话已失效，请重新登录", "message": "登录会话已失效，请重新登录"
+    }))).into_response()
 }
 
 #[path = "auth_direct.rs"]
@@ -295,8 +308,11 @@ pub(crate) async fn poll_qr_login(
 
     if status == "confirmed" || status == "success" {
         let creds = raw.get("credentials").map(extract_string_map).unwrap_or_default();
-        let (profile, membership) =
-            finalize_login_session(&st, &id, creds, nickname.clone(), avatar).await;
+        let Some((profile, membership)) =
+            finalize_login_session(&st, &id, creds, nickname.clone(), avatar).await
+        else {
+            return expired_session();
+        };
         let resolved_nick = profile
             .as_ref()
             .and_then(|p| p.get("nickname"))
@@ -510,7 +526,7 @@ pub(crate) async fn cookie_login(
 
     let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
     match st.plugin_manager.invoke_capability(&id, "auth@1", "restoreSession", &[creds_val]).await {
-        Ok(value) if value != false && value["ok"] != false => {}
+        Ok(value) if !restore::rejected(&value) => {}
         _ => return err_resp(StatusCode::UNAUTHORIZED, "恢复登录会话失败"),
     }
 
