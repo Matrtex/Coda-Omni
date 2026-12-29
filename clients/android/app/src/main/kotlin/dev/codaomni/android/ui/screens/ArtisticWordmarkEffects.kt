@@ -1,4 +1,4 @@
-// 海报级艺术字原生 Canvas 字体装配、自动字号适配与立体金属/胶片/笔刷光影绘制管线。
+// 海报级艺术字原生 Canvas 字体装配、自动缩放与压印/银盐胶片/写意扫墨/黑曜石光影分发管线。
 
 package dev.codaomni.android.ui.screens
 
@@ -27,7 +27,7 @@ internal data class WordmarkRenderPalette(
 internal fun createWordmarkTypeface(style: WordmarkGlyphStyle): Typeface {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         return when (style) {
-            WordmarkGlyphStyle.TALL_SERIF -> Typeface.create(Typeface.SERIF, 700, false)
+            WordmarkGlyphStyle.TALL_SERIF -> Typeface.create(Typeface.SERIF, 800, false)
             WordmarkGlyphStyle.HAIRLINE_SERIF -> Typeface.create(Typeface.SERIF, 300, false)
             WordmarkGlyphStyle.GEOMETRIC_SANS -> Typeface.create(Typeface.SANS_SERIF, 600, false)
             WordmarkGlyphStyle.ULTRA_THIN_SANS -> Typeface.create(Typeface.SANS_SERIF, 200, false)
@@ -119,7 +119,7 @@ internal fun splitBalancedTwoLines(text: String): Pair<String, String> {
     return text to ""
 }
 
-/** 统一单行特效分发入口：根据材质/光影策略绘制立体金属、霓虹、赛博故障、做旧、狂草或古典衬线。 */
+/** 统一单行特效分发入口。 */
 internal fun drawStyledTextLine(
     canvas: Canvas,
     text: String,
@@ -134,13 +134,15 @@ internal fun drawStyledTextLine(
     if (text.isBlank()) return
     when (spec.surface) {
         WordmarkSurface.BEVEL_3D_WARM ->
-            drawBevel3dWarmText(canvas, text, cx, baselineY, textSizePx, spec, density)
+            drawChiseledBevel3dWarmText(canvas, text, cx, baselineY, textSizePx, spec, density)
         WordmarkSurface.LIQUID_CHROME ->
             drawLiquidChromeText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
         WordmarkSurface.GOLD_LEAF_EMBOSS ->
             drawGoldLeafEmbossText(canvas, text, cx, baselineY, textSizePx, spec, density)
         WordmarkSurface.CYBER_GLITCH_RGB ->
             drawCyberGlitchText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+        WordmarkSurface.CYBER_WIREFRAME_SLICE ->
+            drawCyberWireframeSliceText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
         WordmarkSurface.NEON_TUBE_GLOW ->
             drawNeonTubeText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
         WordmarkSurface.CYBER_HUD_SCAN ->
@@ -150,16 +152,18 @@ internal fun drawStyledTextLine(
         WordmarkSurface.DISTRESSED_GRUNGE ->
             drawDistressedGrungeText(canvas, text, cx, baselineY, textSizePx, spec, palette, density, seedHash)
         WordmarkSurface.INK_BRUSH_SLASH ->
-            drawInkBrushSlashText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+            drawInkBrushSlashText(canvas, text, cx, baselineY, textSizePx, spec, palette, density, seedHash)
         WordmarkSurface.VINTAGE_HALATION ->
-            drawVintageHalationText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
-        WordmarkSurface.OBSIDIAN_CARVED ->
-            drawObsidianCarvedText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
-        WordmarkSurface.WOODBLOCK_FRAME,
-        WordmarkSurface.VERTICAL_SHEEN ->
-            drawVerticalSheenText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+            drawVintageSilverFilmText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+        WordmarkSurface.LETTERPRESS_OBI ->
+            drawLetterpressDebossText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+        WordmarkSurface.CASSETTE_INDEX,
         WordmarkSurface.CLEAN_MATTE ->
             drawCleanMatteText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+        WordmarkSurface.OBSIDIAN_CARVED ->
+            drawObsidianCarvedText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+        WordmarkSurface.VERTICAL_SHEEN ->
+            drawVerticalSheenText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
     }
 }
 
@@ -176,8 +180,8 @@ private fun drawCleanMatteText(
     val ink = if (palette.accentLinked) palette.accentColor else palette.primaryInk
     val paint = createBaseTextPaint(spec, textSizePx).apply {
         color = ink.toArgb()
-        val shadowCol = if (palette.isBrightBackdrop) Color.White.copy(alpha = 0.42f) else Color.Black.copy(alpha = 0.50f)
-        setShadowLayer(4.2f * density, 0f, 1.8f * density, shadowCol.toArgb())
+        val shadowCol = if (palette.isBrightBackdrop) Color.White.copy(alpha = 0.40f) else Color.Black.copy(alpha = 0.52f)
+        setShadowLayer(4.0f * density, 0f, 1.8f * density, shadowCol.toArgb())
     }
     canvas.drawText(text, cx, baselineY, paint)
 }
@@ -195,9 +199,9 @@ private fun drawVerticalSheenText(
     val topCol = if (palette.accentLinked) lerp(palette.accentColor, Color.White, 0.22f) else palette.primaryInk
     val botCol = if (palette.accentLinked) palette.accentColor else palette.secondaryInk
     val shadowPaint = createBaseTextPaint(spec, textSizePx).apply {
-        color = (if (palette.isBrightBackdrop) Color.White.copy(alpha = 0.32f) else Color.Black.copy(alpha = 0.48f)).toArgb()
+        color = (if (palette.isBrightBackdrop) Color.White.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.46f)).toArgb()
     }
-    canvas.drawText(text, cx, baselineY + 1.8f * density, shadowPaint)
+    canvas.drawText(text, cx, baselineY + 1.6f * density, shadowPaint)
 
     val paint = createBaseTextPaint(spec, textSizePx).apply {
         shader = LinearGradient(
@@ -211,61 +215,8 @@ private fun drawVerticalSheenText(
     canvas.drawText(text, cx, baselineY, paint)
 }
 
-/** 致敬参考图 2（AC/DC）：多层 3D 暖橙金属斜向浮雕挤出 + 熔岩橙金渐变 + 锐利亮黄斜角高光描边。 */
-private fun drawBevel3dWarmText(
-    canvas: Canvas,
-    text: String,
-    cx: Float,
-    baselineY: Float,
-    textSizePx: Float,
-    spec: WordmarkTemplateSpec,
-    density: Float,
-) {
-    val depthSteps = 8
-    val stepDx = 0.65f * density
-    val stepDy = 0.88f * density
-    val drop = createBaseTextPaint(spec, textSizePx).apply { color = Color(0x66000000).toArgb() }
-    canvas.drawText(text, cx + depthSteps * stepDx + 1.5f * density, baselineY + depthSteps * stepDy + 2.5f * density, drop)
-
-    for (step in depthSteps downTo 1) {
-        val bevelCol = lerp(Color(0xFFC83E06), Color(0xFF5A1600), step / depthSteps.toFloat())
-        val extrude = createBaseTextPaint(spec, textSizePx).apply {
-            color = bevelCol.toArgb()
-            style = Paint.Style.FILL_AND_STROKE
-            strokeWidth = 1.6f * density
-            strokeJoin = Paint.Join.BEVEL
-        }
-        canvas.drawText(text, cx + step * stepDx, baselineY + step * stepDy, extrude)
-    }
-
-    val rim = createBaseTextPaint(spec, textSizePx).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1.8f * density
-        strokeJoin = Paint.Join.BEVEL
-        shader = LinearGradient(
-            cx, baselineY - textSizePx * 0.90f,
-            cx, baselineY + textSizePx * 0.15f,
-            intArrayOf(Color(0xFFFFF49C).toArgb(), Color(0xFFFFA51E).toArgb(), Color(0xFFE05206).toArgb()),
-            floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-    canvas.drawText(text, cx, baselineY, rim)
-
-    val face = createBaseTextPaint(spec, textSizePx).apply {
-        shader = LinearGradient(
-            cx, baselineY - textSizePx * 0.88f,
-            cx, baselineY + textSizePx * 0.12f,
-            intArrayOf(Color(0xFFFFCF38).toArgb(), Color(0xFFFF6D12).toArgb(), Color(0xFFD93608).toArgb()),
-            floatArrayOf(0f, 0.48f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-    canvas.drawText(text, cx, baselineY, face)
-}
-
-/** 液态银铬 / 合成波地平线金属浮雕。 */
-private fun drawLiquidChromeText(
+/** 东方黑胶打凹压印工艺（聂永真装帧风格：微顶部暗压痕 + 底部纸缘受光边 + 暖羊皮纸墨色）。 */
+private fun drawLetterpressDebossText(
     canvas: Canvas,
     text: String,
     cx: Float,
@@ -275,91 +226,31 @@ private fun drawLiquidChromeText(
     palette: WordmarkRenderPalette,
     density: Float,
 ) {
-    val isSynthwave = spec.id == ArtisticWordmarkId.SYNTHWAVE_CHROME
-    for (step in 6 downTo 1) {
-        val extCol = if (isSynthwave) {
-            lerp(Color(0xFF741F7E), Color(0xFF1A0928), step / 6f)
-        } else {
-            lerp(Color(0xFF42526B), Color(0xFF101520), step / 6f)
-        }
-        val extrude = createBaseTextPaint(spec, textSizePx).apply {
-            color = extCol.toArgb()
-            style = Paint.Style.FILL_AND_STROKE
-            strokeWidth = 1.2f * density
-        }
-        canvas.drawText(text, cx + step * 0.45f * density, baselineY + step * 0.72f * density, extrude)
+    val pressShadow = createBaseTextPaint(spec, textSizePx).apply {
+        color = Color.Black.copy(alpha = if (palette.isBrightBackdrop) 0.24f else 0.72f).toArgb()
     }
+    canvas.drawText(text, cx - 0.7f * density, baselineY - 0.9f * density, pressShadow)
 
-    val colors = if (isSynthwave) {
-        intArrayOf(
-            Color(0xFFFFFFFF).toArgb(),
-            Color(0xFF66F4FF).toArgb(),
-            Color(0xFF28184A).toArgb(),
-            Color(0xFFFF59C7).toArgb(),
-            Color(0xFFFFE5A8).toArgb(),
-        )
-    } else {
-        intArrayOf(
-            Color(0xFFFFFFFF).toArgb(),
-            Color(0xFFD6E3F4).toArgb(),
-            Color(0xFF334157).toArgb(),
-            lerp(Color(0xFFC4D7EF), palette.accentColor, 0.25f).toArgb(),
-            Color(0xFFF6FAFF).toArgb(),
-        )
+    val rimCatch = createBaseTextPaint(spec, textSizePx).apply {
+        color = Color.White.copy(alpha = if (palette.isBrightBackdrop) 0.55f else 0.24f).toArgb()
     }
+    canvas.drawText(text, cx + 0.6f * density, baselineY + 0.9f * density, rimCatch)
+
+    val inkTop = if (palette.isBrightBackdrop) Color(0xFF1F1B18) else Color(0xFFF4EFE6)
+    val inkBot = if (palette.isBrightBackdrop) Color(0xFF3D352E) else Color(0xFFD6CEC0)
     val face = createBaseTextPaint(spec, textSizePx).apply {
         shader = LinearGradient(
-            cx, baselineY - textSizePx * 0.88f,
-            cx, baselineY + textSizePx * 0.12f,
-            colors,
-            floatArrayOf(0f, 0.34f, 0.52f, 0.74f, 1f),
+            cx, baselineY - textSizePx * 0.82f,
+            cx, baselineY + textSizePx * 0.14f,
+            intArrayOf(inkTop.toArgb(), inkBot.toArgb()),
+            floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP,
         )
     }
     canvas.drawText(text, cx, baselineY, face)
-
-    val rim = createBaseTextPaint(spec, textSizePx).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 0.85f * density
-        color = Color.White.copy(alpha = 0.78f).toArgb()
-    }
-    canvas.drawText(text, cx, baselineY, rim)
 }
 
-/** 巴洛克金箔立体浮雕。 */
-private fun drawGoldLeafEmbossText(
-    canvas: Canvas,
-    text: String,
-    cx: Float,
-    baselineY: Float,
-    textSizePx: Float,
-    spec: WordmarkTemplateSpec,
-    density: Float,
-) {
-    for (step in 4 downTo 1) {
-        val ext = createBaseTextPaint(spec, textSizePx).apply {
-            color = lerp(Color(0xFF8B641E), Color(0xFF2D1D06), step / 4f).toArgb()
-        }
-        canvas.drawText(text, cx + step * 0.45f * density, baselineY + step * 0.65f * density, ext)
-    }
-    val gold = createBaseTextPaint(spec, textSizePx).apply {
-        shader = LinearGradient(
-            cx, baselineY - textSizePx * 0.90f,
-            cx, baselineY + textSizePx * 0.14f,
-            intArrayOf(
-                Color(0xFFFFF7D1).toArgb(),
-                Color(0xFFF1C75B).toArgb(),
-                Color(0xFFAD7B22).toArgb(),
-                Color(0xFFFBE28E).toArgb(),
-            ),
-            floatArrayOf(0f, 0.38f, 0.68f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-    canvas.drawText(text, cx, baselineY, gold)
-}
-
-/** 豪放干笔刷扫痕背景 + 斜切力量大字。 */
+/** 写意干笔扫墨：倾斜毛笔飞白笔触 + 微飞墨点 + 凌厉力量大字。 */
 private fun drawInkBrushSlashText(
     canvas: Canvas,
     text: String,
@@ -369,39 +260,53 @@ private fun drawInkBrushSlashText(
     spec: WordmarkTemplateSpec,
     palette: WordmarkRenderPalette,
     density: Float,
+    seedHash: Long,
 ) {
     val paint = createBaseTextPaint(spec, textSizePx)
     val textW = paint.measureText(text)
-    val slashColor = palette.accentColor.copy(alpha = if (palette.isBrightBackdrop) 0.24f else 0.34f)
-    val brushPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = slashColor.toArgb()
-        style = Paint.Style.FILL
-    }
+    val inkTone = lerp(palette.accentColor, Color(0xFFD63B2F), 0.35f)
     val midY = baselineY - textSizePx * 0.34f
-    val halfW = textW * 0.58f
-    val bandH = textSizePx * 0.42f
-    val slashPath = Path().apply {
-        moveTo(cx - halfW, midY - bandH * 0.38f)
-        lineTo(cx + halfW * 1.04f, midY - bandH * 0.72f)
-        lineTo(cx + halfW * 0.94f, midY + bandH * 0.52f)
-        lineTo(cx - halfW * 1.06f, midY + bandH * 0.74f)
-        close()
+    val halfW = textW * 0.60f
+    val bandH = textSizePx * 0.40f
+
+    val layerAlphas = floatArrayOf(0.34f, 0.24f, 0.16f)
+    canvas.save()
+    canvas.rotate(-5.5f, cx, midY)
+    for (k in 0..2) {
+        val dy = (k - 1) * bandH * 0.28f
+        val brushPath = Path().apply {
+            moveTo(cx - halfW * (1.06f - k * 0.08f), midY + dy - bandH * 0.22f)
+            lineTo(cx + halfW * (1.10f - k * 0.06f), midY + dy - bandH * 0.44f)
+            lineTo(cx + halfW * (0.98f + k * 0.05f), midY + dy + bandH * 0.24f)
+            lineTo(cx - halfW * (1.02f - k * 0.05f), midY + dy + bandH * 0.46f)
+            close()
+        }
+        canvas.drawPath(brushPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkTone.copy(alpha = layerAlphas[k]).toArgb() })
     }
-    canvas.drawPath(slashPath, brushPaint)
 
     val bristle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = slashColor.copy(alpha = 0.55f).toArgb()
-        strokeWidth = 1.4f * density
+        color = inkTone.copy(alpha = 0.56f).toArgb()
+        strokeWidth = 1.15f * density
     }
-    canvas.drawLine(cx - halfW * 1.10f, midY + bandH * 0.30f, cx + halfW * 1.08f, midY - bandH * 0.48f, bristle)
+    canvas.drawLine(cx - halfW * 1.16f, midY + bandH * 0.20f, cx + halfW * 1.14f, midY - bandH * 0.36f, bristle)
+    canvas.drawLine(cx - halfW * 0.94f, midY + bandH * 0.44f, cx + halfW * 1.18f, midY - bandH * 0.14f, bristle)
+    val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkTone.copy(alpha = 0.64f).toArgb() }
+    for (i in 0 until 6) {
+        val h = fnv1a64("ink:$seedHash:$i")
+        val dx = (((h and 0xFF).toInt() / 255f) - 0.5f) * halfW * 2.2f
+        val dy = ((((h ushr 8) and 0xFF).toInt() / 255f) - 0.5f) * bandH * 1.9f
+        val r = (0.9f + (((h ushr 16) and 0x3F).toInt() / 63f) * 1.6f) * density
+        canvas.drawCircle(cx + dx, midY + dy, r, dropPaint)
+    }
+    canvas.restore()
 
     paint.color = palette.primaryInk.toArgb()
-    paint.setShadowLayer(4f * density, 0f, 2f * density, Color.Black.copy(alpha = 0.45f).toArgb())
+    paint.setShadowLayer(4f * density, 0f, 2f * density, Color.Black.copy(alpha = 0.48f).toArgb())
     canvas.drawText(text, cx, baselineY, paint)
 }
 
-/** 复古 35mm 胶片字幕：暖胶片奶油白 + 柔和琥珀晕影（Halation）。 */
-private fun drawVintageHalationText(
+/** 35mm 银盐胶片字幕：纯净暖奶油银盐白 + 克制电影暗影。 */
+private fun drawVintageSilverFilmText(
     canvas: Canvas,
     text: String,
     cx: Float,
@@ -411,23 +316,15 @@ private fun drawVintageHalationText(
     palette: WordmarkRenderPalette,
     density: Float,
 ) {
-    val filmCream = if (palette.isBrightBackdrop) Color(0xFF281F17) else Color(0xFFFFF4DC)
-    val halation = if (palette.isBrightBackdrop) Color(0x30C86D2A) else Color(0x42FF9648)
-    val halo = createBaseTextPaint(spec, textSizePx).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3.2f * density
-        color = halation.toArgb()
-    }
-    canvas.drawText(text, cx, baselineY, halo)
-
+    val filmIvory = if (palette.isBrightBackdrop) Color(0xFF261E17) else Color(0xFFFFF6E4)
     val main = createBaseTextPaint(spec, textSizePx).apply {
-        color = filmCream.toArgb()
-        setShadowLayer(3.5f * density, 0f, 1.5f * density, Color.Black.copy(alpha = 0.38f).toArgb())
+        color = filmIvory.toArgb()
+        setShadowLayer(3.2f * density, 0f, 1.4f * density, Color.Black.copy(alpha = 0.48f).toArgb())
     }
     canvas.drawText(text, cx, baselineY, main)
 }
 
-/** 黑曜石阴刻雕塑浮雕。 */
+/** 黑曜石斜切阴刻雕塑浮雕。 */
 private fun drawObsidianCarvedText(
     canvas: Canvas,
     text: String,
@@ -438,10 +335,10 @@ private fun drawObsidianCarvedText(
     palette: WordmarkRenderPalette,
     density: Float,
 ) {
-    val deepShadow = createBaseTextPaint(spec, textSizePx).apply { color = Color.Black.copy(alpha = 0.72f).toArgb() }
-    canvas.drawText(text, cx - 1.1f * density, baselineY - 1.1f * density, deepShadow)
+    val deepShadow = createBaseTextPaint(spec, textSizePx).apply { color = Color.Black.copy(alpha = 0.78f).toArgb() }
+    canvas.drawText(text, cx - 1.2f * density, baselineY - 1.2f * density, deepShadow)
 
-    val rimLight = createBaseTextPaint(spec, textSizePx).apply { color = Color.White.copy(alpha = 0.60f).toArgb() }
+    val rimLight = createBaseTextPaint(spec, textSizePx).apply { color = Color.White.copy(alpha = 0.56f).toArgb() }
     canvas.drawText(text, cx + 1.0f * density, baselineY + 1.0f * density, rimLight)
 
     val core = createBaseTextPaint(spec, textSizePx).apply {
@@ -449,8 +346,8 @@ private fun drawObsidianCarvedText(
             cx, baselineY - textSizePx * 0.85f,
             cx, baselineY + textSizePx * 0.14f,
             intArrayOf(
-                lerp(palette.primaryInk, Color(0xFFB5BECC), 0.35f).toArgb(),
-                lerp(palette.primaryInk, Color(0xFF6B7384), 0.48f).toArgb(),
+                lerp(palette.primaryInk, Color(0xFFC4CDDB), 0.30f).toArgb(),
+                lerp(palette.primaryInk, Color(0xFF5D6678), 0.54f).toArgb(),
             ),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP,
