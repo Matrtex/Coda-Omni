@@ -36,6 +36,8 @@ internal enum class TitleScript {
     OTHER,
 }
 
+internal enum class TitleLanguage { CHINESE, LATIN, JAPANESE, KOREAN, MIXED, OTHER }
+
 @Immutable
 internal data class TitleTextProfile(
     val normalized: String,
@@ -47,6 +49,7 @@ internal data class TitleTextProfile(
     val badgeFriendly: Boolean,
     val dualLineFriendly: Boolean,
     val verticalCjkFriendly: Boolean,
+    val language: TitleLanguage = TitleLanguage.OTHER,
 )
 
 @Immutable
@@ -69,6 +72,7 @@ internal data class CoverMoodAnalysis(
     val coolRatio: Float,
     val mood: CoverVisualMood,
     val fromArtwork: Boolean,
+    val portraitTopLuminance: Float = topLuminance,
 )
 
 /** 黑白高反差与赛博场景下精选的克制编辑点睛色库（涵盖 Nirvana 琥珀金、电光青、品红霓虹、朱砂红、酸柠绿、钴蓝）。 */
@@ -117,17 +121,21 @@ internal fun analyzeTitleText(title: String): TitleTextProfile {
 
     var latinCount = 0
     var cjkCount = 0
+    var kana = false
+    var hangul = false
     var visualLength = 0f
     var hasSymbol = false
 
     for (ch in trimmed) {
         when {
-            ch in 'A'..'Z' || ch in 'a'..'z' -> {
+            Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.LATIN -> {
                 latinCount++
                 visualLength += 1.0f
             }
             ch.isCjkGlyph() -> {
                 cjkCount++
+                if (ch.code in 0x3040..0x30FF) kana = true
+                if (ch.code in 0xAC00..0xD7AF) hangul = true
                 visualLength += 1.75f
             }
             ch.isDigit() -> {
@@ -143,7 +151,7 @@ internal fun analyzeTitleText(title: String): TitleTextProfile {
     }
 
     val script = when {
-        cjkCount > 0 && latinCount >= 2 -> TitleScript.MIXED
+        cjkCount > 0 && latinCount > 0 -> TitleScript.MIXED
         cjkCount > 0 -> TitleScript.CJK
         latinCount > 0 -> TitleScript.LATIN
         else -> TitleScript.OTHER
@@ -174,6 +182,14 @@ internal fun analyzeTitleText(title: String): TitleTextProfile {
         badgeFriendly = badgeFriendly,
         dualLineFriendly = dualLineFriendly,
         verticalCjkFriendly = verticalCjkFriendly,
+        language = when {
+            script == TitleScript.MIXED || (kana && hangul) -> TitleLanguage.MIXED
+            kana -> TitleLanguage.JAPANESE
+            hangul -> TitleLanguage.KOREAN
+            script == TitleScript.CJK -> TitleLanguage.CHINESE
+            script == TitleScript.LATIN -> TitleLanguage.LATIN
+            else -> TitleLanguage.OTHER
+        },
     )
 }
 
@@ -222,6 +238,8 @@ internal fun analyzeCoverPixels(
 
     var topLumSum = 0.0
     var topCount = 0
+    var portraitLumSum = 0.0
+    var portraitCount = 0
     var lowerLumSum = 0.0
     var lowerCount = 0
     var totalLumSum = 0.0
@@ -259,11 +277,15 @@ internal fun analyzeCoverPixels(
         }
 
         val yRatio = gy.toFloat() / max(height - 1, 1).toFloat()
-        if (yRatio < 0.24f) {
+        // 状态栏和返回键只覆盖顶部，单独采样以免半幅亮度掩盖局部反差。
+        if (yRatio < .24f) {
+            portraitLumSum += lum
+            portraitCount++
+        }
+        if (yRatio < 0.5f) {
             topLumSum += lum
             topCount++
-        }
-        if (yRatio >= 0.56f) {
+        } else {
             lowerLumSum += lum
             lowerCount++
         }
@@ -383,6 +405,7 @@ internal fun analyzeCoverPixels(
         coolRatio = coolRatio,
         mood = mood,
         fromArtwork = true,
+        portraitTopLuminance = if (portraitCount > 0) (portraitLumSum / portraitCount).toFloat() else topLum,
     )
 }
 
@@ -398,7 +421,7 @@ private fun classifyVisualMood(
     dominantHue: Float,
 ): CoverVisualMood {
     if (isMonochrome) {
-        return if (contrastSpread >= 0.34f || overallLum <= 0.24f) {
+        return if (contrastSpread >= 0.34f) {
             CoverVisualMood.MONOCHROME_HIGH_CONTRAST
         } else {
             CoverVisualMood.MONOCHROME_SOFT

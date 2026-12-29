@@ -1,4 +1,4 @@
-// Android 歌单详情视图：与歌手/专辑页完全统一的电影级 Hero、封面主色融底、30 套海报艺术字与全局统一液态玻璃。
+// Android 歌单详情视图，按封面、歌单介绍与曲目共同决定整页主题。
 
 package dev.codaomni.android.ui.screens
 
@@ -60,6 +60,7 @@ fun HomePlaylistDetail(
         title = playlist.name,
         kind = DetailEntityKind.PLAYLIST,
         isLight = isLight,
+        metadata = remember(playlist, tracks) { playlistThemeMetadata(playlist, tracks) },
     )
     var infoExpanded by remember(playlist.playlistKey) { mutableStateOf(false) }
     var artisticTitleEnabled by remember(playlist.playlistKey) { mutableStateOf(shouldEnableArtisticTitle(playlist.name)) }

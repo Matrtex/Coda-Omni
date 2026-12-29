@@ -119,6 +119,7 @@ internal fun parsePluginPlaylist(p: JSONObject?, rec: InstalledLocalPlugin): Pla
         isCloud = true,
         groupName = p.optCleanString("groupName").ifBlank { if (sub) "收藏的歌单" else "创建的歌单" },
         isSubscribed = sub,
+        music = p.summaryMusicInfo(),
     )
 }
 

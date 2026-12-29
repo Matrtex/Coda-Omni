@@ -1,4 +1,4 @@
-// 歌手/专辑/歌单详情页统一封面主色调提取、克制点缀色联动与 30 套海报级艺术字渲染入口。
+// 歌手、专辑和歌单详情页共用的封面色板、主题决策与艺术字渲染入口。
 
 package dev.codaomni.android.ui.screens
 
@@ -58,8 +58,14 @@ internal fun rememberDetailTonePalette(
     title: String,
     kind: DetailEntityKind,
     isLight: Boolean,
-): ArtistTonePalette = remember(coverBmp, entityKey, title, kind, isLight) {
-    extractDetailTonePalette(coverBmp, entityKey, title, kind, isLight)
+    metadata: ArtisticPageMetadata = ArtisticPageMetadata(),
+): ArtistTonePalette {
+    val cover = remember(coverBmp, entityKey, kind, isLight) {
+        analyzeCoverMood(coverBmp, "$kind:$entityKey", isLight)
+    }
+    return remember(cover, entityKey, title, kind, metadata, isLight) {
+        buildTonePaletteFromAnalysis(cover, entityKey, title, kind, isLight, metadata)
+    }
 }
 
 /** 歌手详情页快捷入口（委托给统一详情页调色板引擎）。 */
@@ -108,6 +114,7 @@ internal fun buildTonePaletteFromAnalysis(
     title: String,
     kind: DetailEntityKind,
     isLight: Boolean,
+    metadata: ArtisticPageMetadata = ArtisticPageMetadata(),
 ): ArtistTonePalette {
     val baseH = analysis.dominantHue
     val baseS = analysis.dominantSat
@@ -141,12 +148,7 @@ internal fun buildTonePaletteFromAnalysis(
     )
     val contrast = AdaptiveContrast.resolve(canvasLum)
 
-    val wordmarkPlan = resolveArtisticWordmark(
-        title = title,
-        entityKey = entityKey,
-        kind = kind,
-        moodAnalysis = analysis,
-    )
+    val wordmarkPlan = resolveArtisticWordmark(ArtisticThemeContext(title, entityKey, kind, analysis, metadata))
     val tunedAccent = tuneAccentForBackdrop(analysis.accentColor, canvasTop, minContrast = 3.6f)
     val accentLinked = wordmarkPlan.accentLinked
 
@@ -194,7 +196,7 @@ internal fun buildTonePaletteFromAnalysis(
         accentLinked = accentLinked,
         mood = analysis.mood,
         wordmarkPlan = wordmarkPlan,
-        portraitTopLuminance = analysis.topLuminance,
+        portraitTopLuminance = analysis.portraitTopLuminance,
         canvasLuminance = canvasLum,
         contrast = contrast,
     )
@@ -222,7 +224,7 @@ internal fun resolveArtisticStyle(artistName: String): ArtisticTitleStyle {
     }
 }
 
-/** 歌手/专辑/歌单详情页海报级艺术字主标题组件：艺术模式渲染 30 套原生 Canvas 模板，关闭时回落为克制现代排版。 */
+/** 原生画布渲染整页选定的艺术字，关闭时使用常规排版。 */
 @Composable
 internal fun ArtistHeroTitleText(
     artistName: String,

@@ -94,6 +94,11 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean) {
                         name, ArtistDetailModel(t.id, t.source, meta?.name ?: name,
                             avatarUrl = meta?.cover ?: albums.meta?.cover ?: t.cover,
                             briefDesc = meta?.description.orEmpty().ifBlank { albums.meta?.description.orEmpty() },
+                            aliases = (m?.aliases.orEmpty() + albums.meta?.aliases.orEmpty()).distinct(),
+                            music = (meta?.music ?: DetailMusicInfo()).copy(
+                                tags = (m?.music?.tags.orEmpty() + albums.meta?.music?.tags.orEmpty()).distinct(),
+                                subtitle = meta?.music?.subtitle.orEmpty().ifBlank { albums.meta?.music?.subtitle.orEmpty() },
+                            ),
                             musicSize = rows.total, albumSize = albums.total, hotSongs = rows.songs, albums = albums.albums),
                         loading && albums.albums.isEmpty(), active, playing, isLight, nav::back, retry, nav::album,
                         { _, i -> nav.play(rows, i) }, playback::enqueueNext,
@@ -105,13 +110,18 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean) {
                 t.kind == DetailKind.ALBUM -> AlbumDetailScreen(
                     name, t.artist, t.cover,
                     AlbumDetailModel(t.id, t.source, name, m?.artist ?: t.artist, m?.artistId ?: t.artistId,
-                        m?.cover, m?.publishDate.orEmpty(), m?.company.orEmpty(), m?.description.orEmpty(), rows.songs),
+                        m?.cover, m?.publishDate ?: t.publishDate, m?.company.orEmpty(), m?.description.orEmpty(),
+                        rows.songs, music = m?.music ?: DetailMusicInfo()),
                     loading, active, playing, isLight, nav::back, retry, nav::artist, { _, i -> nav.play(rows, i) },
                     { nav.play(rows, append = true) }, playback::enqueueNext, rows.total, m?.referer,
                 ) { if (rows.songs.isNotEmpty()) DetailTail(rows, spec) }
                 else -> HomePlaylistDetail(
-                    PlaylistItemModel(t.id, t.source, sourceName = t.source, name = name, coverUrl = m?.cover ?: t.cover,
-                        copywriter = m?.description.orEmpty(), trackCount = rows.total),
+                    (t.playlist ?: PlaylistItemModel(t.id, t.source, sourceName = t.source, name = name)).copy(
+                        name = name, coverUrl = m?.cover ?: t.cover, trackCount = rows.total,
+                        sourceName = t.playlist?.sourceName.orEmpty().ifBlank { t.source },
+                        copywriter = m?.description ?: t.playlist?.copywriter.orEmpty(),
+                        music = m?.music ?: t.playlist?.music ?: DetailMusicInfo(),
+                    ),
                     rows.songs, loading, active, playing, isLight, "返回", nav::back, retry, { nav.play(rows) },
                     { nav.play(rows, append = true) }, { nav.play(rows, it) }, playback::enqueueNext, m?.referer,
                 ) { if (rows.songs.isNotEmpty()) DetailTail(rows, spec) }

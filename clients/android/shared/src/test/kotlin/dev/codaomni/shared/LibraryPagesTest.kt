@@ -73,6 +73,33 @@ class LibraryPagesTest {
     }
 
     @Test
+    fun detailReaderRetainsOnlyRelevantMusicEvidenceAndFallbacks() {
+        val playlist = PlaylistItemModel(
+            "p", name = "旧时光", copywriter = "复古", music = DetailMusicInfo(listOf("卡带"), "随身听"),
+        )
+        val target = DetailTarget("a", "p", playlist.name, DetailKind.PLAYLIST, playlist = playlist)
+        val payload = JSONObject("""{
+            "meta":{"tags":["磁带",{"name":"爵士"}],"year":1986,"alias":["旧日"]},
+            "items":[{"id":"1","title":"Side A","genre":"disco","data":{"tags":["synthwave"]},
+                "album":{"id":"x","name":"Archive","releaseDate":"1982-12-31","style":"pop"},
+                "ignored":"metal horror"}]
+        }""")
+        val page = parseDetailPage(payload, target, 0, legacy = true)
+        assertEquals(listOf("磁带", "爵士", "卡带"), page.music.tags)
+        assertEquals(listOf("旧日"), page.aliases)
+        assertEquals("随身听", page.music.subtitle)
+        assertEquals("复古", page.description)
+        assertEquals("1986", page.publishDate)
+        assertEquals(listOf("disco", "synthwave", "pop"), page.music.trackTags)
+        assertEquals(1982, page.music.releaseYears.single())
+        assertEquals(2023, JSONObject().put("publishTime", 1700000000000L).musicYear())
+        assertEquals(1985, JSONObject().put("publishTime", 473385600000L).musicYear())
+        assertEquals(1985, JSONObject().put("publishTime", 473385600L).musicYear())
+        assertEquals(1985, JSONObject().put("releaseDate", "19850401").musicYear())
+        assertNull(JSONObject().put("id", "1984").musicYear())
+    }
+
+    @Test
     fun independentDetailRoutesAndLegacySlices() {
         val target = DetailTarget("a", "012x", "同名", DetailKind.ARTIST_SONGS)
         val row = JSONObject("""{"id":"t","title":"歌","popularity":0,"album":{"id":"ab","name":"专辑"},

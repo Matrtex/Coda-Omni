@@ -13,8 +13,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal fun AlbumItemModel.target() = DetailTarget(sourceId, id, name, DetailKind.ALBUM, coverUrl, artistName, artistId, trackCount)
-internal fun PlaylistItemModel.target() = DetailTarget(sourceId, id, name, DetailKind.PLAYLIST, coverUrl, count = trackCount)
+internal fun AlbumItemModel.target() = DetailTarget(
+    sourceId, id, name, DetailKind.ALBUM, coverUrl, artistName, artistId, trackCount, publishDate,
+)
+internal fun PlaylistItemModel.target() =
+    DetailTarget(sourceId, id, name, DetailKind.PLAYLIST, coverUrl, count = trackCount, playlist = this)
 
 internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
     private val bridge = bridge
@@ -43,6 +46,11 @@ internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
             meta = current.copy(
                 cover = info.cover ?: current.cover, referer = info.referer ?: current.referer,
                 description = current.description.ifBlank { info.description }, name = info.name,
+                aliases = (current.aliases + info.aliases).distinct(),
+                music = current.music.copy(
+                    tags = (current.music.tags + info.music.tags).distinct(),
+                    subtitle = current.music.subtitle.ifBlank { info.music.subtitle },
+                ),
             )
         } catch (e: CancellationException) {
             throw e

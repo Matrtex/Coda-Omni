@@ -92,7 +92,7 @@ internal fun toggleArtistFollowed(context: Context, key: String): Boolean {
     return nowFollowed
 }
 
-/** 歌手/专辑/歌单统一电影级 Hero：通顶封面主色无缝融底 + 30 套海报艺术字 + 统一液态玻璃三正圆钮与点缀色联动。 */
+/** 歌手、专辑和歌单的通顶封面、艺术字及播放控制共享同一主题色板。 */
 @Composable
 internal fun CinematicDetailHero(
     title: String,

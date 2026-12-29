@@ -1,4 +1,4 @@
-// 40 套海报级艺术字模板全差异化目录：覆盖 6 张 Apple Music 经典 DNA + 赛博/金属/东方/流血/粒子/熔融/美漫/自然植物/冰晶/烈焰/像素/涂鸦/全息。
+// 41 套海报级艺术字模板全差异化目录：覆盖 6 张 Apple Music 经典 DNA + 赛博/金属/东方/流血/粒子/噪点/熔融/美漫/自然植物/冰晶/烈焰/像素/涂鸦/全息。
 
 package dev.codaomni.android.ui.screens
 
@@ -68,6 +68,7 @@ internal enum class WordmarkSurface {
     RETRO_8BIT_ARCADE,
     GRAFFITI_BUBBLE_STICKER,
     HOLOGRAPHIC_PRISM_FOIL,
+    TECH_STIPPLE_NOISE,
 }
 
 internal enum class AccentLinkagePolicy {
@@ -118,6 +119,7 @@ internal enum class ArtisticWordmarkId {
     RETRO_8BIT_ARCADE,
     GRAFFITI_BUBBLE_STICKER,
     HOLOGRAPHIC_PRISM_FOIL,
+    TECH_STIPPLE_NOISE,
 }
 
 @Immutable
@@ -139,7 +141,7 @@ internal data class WordmarkTemplateSpec(
     val skewX: Float = 0f,
 )
 
-/** 40 套全差异化海报级艺术字模板目录：每套拥有独立字形性格、构图方式与 Path 级材质雕刻。 */
+/** 41 套全差异化海报级艺术字模板目录：每套拥有独立字形性格、构图方式与 Path 级材质雕刻。 */
 internal val ARTISTIC_WORDMARK_CATALOG: List<WordmarkTemplateSpec> = listOf(
     WordmarkTemplateSpec(
         ArtisticWordmarkId.CYBER_GLITCH_SPLIT, "赛博故障切片",
@@ -210,7 +212,7 @@ internal val ARTISTIC_WORDMARK_CATALOG: List<WordmarkTemplateSpec> = listOf(
     WordmarkTemplateSpec(
         ArtisticWordmarkId.SWISS_ASYMMETRIC_GRID, "瑞士先锋错落网格",
         WordmarkGlyphStyle.GEOMETRIC_SANS, WordmarkLayout.ASYMMETRIC_GRID, WordmarkSurface.CLEAN_MATTE,
-        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.VIBRANT_POP, CoverVisualMood.COOL_SERENE, CoverVisualMood.MONOCHROME_SOFT),
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.MONOCHROME_HIGH_CONTRAST, CoverVisualMood.VIBRANT_POP, CoverVisualMood.COOL_SERENE, CoverVisualMood.MONOCHROME_SOFT),
         letterSpacingEm = 0.04f,
     ),
     WordmarkTemplateSpec(
@@ -222,7 +224,7 @@ internal val ARTISTIC_WORDMARK_CATALOG: List<WordmarkTemplateSpec> = listOf(
     WordmarkTemplateSpec(
         ArtisticWordmarkId.MINIMAL_MONOLITH_CAPS, "先锋巨石双影线框",
         WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.CLEAN_MATTE,
-        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.COOL_SERENE),
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.MONOCHROME_HIGH_CONTRAST, CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.COOL_SERENE),
         scaleX = 0.92f, scaleY = 1.12f, letterSpacingEm = 0.08f,
     ),
     WordmarkTemplateSpec(
@@ -234,7 +236,7 @@ internal val ARTISTIC_WORDMARK_CATALOG: List<WordmarkTemplateSpec> = listOf(
     WordmarkTemplateSpec(
         ArtisticWordmarkId.GREENDAY_GRUNGE_POSTER, "粗犷做旧摇滚海报",
         WordmarkGlyphStyle.GRUNGE_MARKER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.DISTRESSED_GRUNGE,
-        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.VIBRANT_POP, CoverVisualMood.DARK_DRAMATIC),
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.MONOCHROME_HIGH_CONTRAST, CoverVisualMood.WARM_RETRO, CoverVisualMood.VIBRANT_POP, CoverVisualMood.DARK_DRAMATIC),
         scaleX = 0.98f, scaleY = 1.10f, letterSpacingEm = 0.02f,
     ),
     WordmarkTemplateSpec(
@@ -381,6 +383,12 @@ internal val ARTISTIC_WORDMARK_CATALOG: List<WordmarkTemplateSpec> = listOf(
         WordmarkGlyphStyle.GEOMETRIC_SANS, WordmarkLayout.SINGLE_LINE, WordmarkSurface.HOLOGRAPHIC_PRISM_FOIL,
         AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.NEON_CYBER, CoverVisualMood.COOL_SERENE, CoverVisualMood.VIBRANT_POP, CoverVisualMood.MONOCHROME_SOFT),
         scaleX = 0.98f, scaleY = 1.10f, letterSpacingEm = 0.06f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.TECH_STIPPLE_NOISE, "科技噪点粒子体",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.TECH_STIPPLE_NOISE,
+        AccentLinkagePolicy.CYBER_OR_DARK_LINK, setOf(CoverVisualMood.NEON_CYBER, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.COOL_SERENE),
+        scaleX = 0.98f, letterSpacingEm = 0.07f,
     ),
 )
 

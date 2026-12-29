@@ -1,4 +1,4 @@
-// 验证歌手/专辑/歌单详情页封面情绪分析引擎、40 套海报级艺术字确定性千人千面映射、克制点缀联动与全 40 套原生对比渲染。
+// 验证歌手/专辑/歌单详情页封面情绪分析引擎、41 套海报级艺术字确定性千人千面映射、克制点缀联动与全 41 套原生对比渲染。
 
 package dev.codaomni.android
 
@@ -59,8 +59,8 @@ class DetailArtisticVisualEngineTest {
     }
 
     @Test
-    fun catalogProvidesAtLeastFortyUniqueModularTemplatesCoveringAllRequiredStyles() {
-        assertTrue("模板数量须达到 40 套", ARTISTIC_WORDMARK_CATALOG.size >= 40)
+    fun catalogProvidesFortyOneUniqueModularTemplatesCoveringAllRequiredStyles() {
+        assertEquals(41, ARTISTIC_WORDMARK_CATALOG.size)
         assertEquals(ARTISTIC_WORDMARK_CATALOG.size, ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet().size)
         assertTrue(ARTISTIC_WORDMARK_CATALOG.all { it.displayName.isNotBlank() })
 
@@ -91,6 +91,7 @@ class DetailArtisticVisualEngineTest {
             ArtisticWordmarkId.RETRO_8BIT_ARCADE,
             ArtisticWordmarkId.GRAFFITI_BUBBLE_STICKER,
             ArtisticWordmarkId.HOLOGRAPHIC_PRISM_FOIL,
+            ArtisticWordmarkId.TECH_STIPPLE_NOISE,
         )
         for (id in required) {
             assertTrue("缺少核心风格模板: $id", id in ids)
@@ -223,7 +224,47 @@ class DetailArtisticVisualEngineTest {
     }
 
     @Test
-    fun nativeCanvasRendersAllFortyTemplatesAndExportsFullPreviewSheets() {
+    fun stippleRetainsEveryLetterAndRepeatsExactlyOnBothBackdrops() {
+        val title = "HHHHHH"
+        val width = 900
+        val height = 200
+        val spec = wordmarkSpecOf(ArtisticWordmarkId.TECH_STIPPLE_NOISE)
+        for (bright in listOf(false, true)) {
+            val backdrop = if (bright) Color.White else Color.Black
+            val ink = if (bright) Color.Black else Color.White
+            val cover = analyzeCoverPixels(makeCoverPixels { _, _ -> backdrop }, 24, 24, "repeat", bright)
+            val plan = resolveArtisticWordmark(title, "repeat", DetailEntityKind.ARTIST, cover).copy(template = spec)
+            val palette = WordmarkRenderPalette(ink, ink, Color.Cyan, backdrop, bright, false)
+            fun render(seed: Long): IntArray {
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(backdrop.toArgb())
+                drawArtisticWordmarkToNativeCanvas(
+                    Canvas(bitmap), width.toFloat(), height.toFloat(), title, plan.copy(seedHash = seed), palette, 3f,
+                )
+                return IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+            }
+            val pixels = render(plan.seedHash)
+            assertTrue(pixels.contentEquals(render(plan.seedHash)))
+            assertFalse(pixels.contentEquals(render(plan.seedHash + 1)))
+            val columns = IntArray(width)
+            for (i in pixels.indices) {
+                val green = pixels[i] ushr 8 and 255
+                if (if (bright) green < 110 else green > 145) columns[i % width]++
+            }
+            val left = columns.indexOfFirst { it > 3 }
+            val right = columns.indexOfLast { it > 3 }
+            assertTrue(left > 0 && right < width - 1 && right - left > width / 2)
+            val cells = List(title.length) { i ->
+                val start = left + (right - left + 1) * i / title.length
+                val end = left + (right - left + 1) * (i + 1) / title.length
+                columns.sliceArray(start until end).sum()
+            }
+            assertTrue("全词笔画应均匀清晰 $cells", cells.min() > cells.max() * .65f)
+        }
+    }
+
+    @Test
+    fun nativeCanvasRendersAllFortyOneTemplatesAndExportsFullPreviewSheets() {
         // 离线单测直接挂载真实内置 assets/fonts 开源展示字体目录，确保导出样张与真机渲染 1:1 一致。
         val fontDir = File("src/main/assets/fonts").takeIf { it.isDirectory }
             ?: File("app/src/main/assets/fonts").takeIf { it.isDirectory }
@@ -231,7 +272,7 @@ class DetailArtisticVisualEngineTest {
             ArtisticWordmarkFonts.overrideFontDirectory(fontDir)
         }
         val density = 2f
-        val allFortyShowcase = listOf(
+        val showcase = listOf(
             // 1–6: 经典参考图 DNA + 哥特棱面浮雕
             Triple("Nirvana", ArtisticWordmarkId.NIRVANA_TALL_SERIF, Color(0xFF6B6F74) to Color(0xFFF3C34B)),
             Triple("Korn", ArtisticWordmarkId.KORN_SCRATCH_DARK, Color(0xFF0A0B0E) to Color(0xFFFFFFFF)),
@@ -279,14 +320,15 @@ class DetailArtisticVisualEngineTest {
             Triple("ARCADE 88", ArtisticWordmarkId.RETRO_8BIT_ARCADE, Color(0xFF140D2B) to Color(0xFF47F5FF)),
             Triple("STREET POP", ArtisticWordmarkId.GRAFFITI_BUBBLE_STICKER, Color(0xFF231838) to Color(0xFFFF4D94)),
             Triple("PRISM FOIL", ArtisticWordmarkId.HOLOGRAPHIC_PRISM_FOIL, Color(0xFF181A28) to Color(0xFF8EF4FF)),
+            Triple("STARDUST", ArtisticWordmarkId.TECH_STIPPLE_NOISE, Color(0xFF0A1622) to Color(0xFF47F5D8)),
         )
 
-        // 校验 40 套全集无一遗漏
-        assertEquals(ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet(), allFortyShowcase.map { it.second }.toSet())
+        // 校验 41 套全集无一遗漏
+        assertEquals(ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet(), showcase.map { it.second }.toSet())
 
         val probeBmp = Bitmap.createBitmap(480, 180, Bitmap.Config.ARGB_8888)
         val probeCanvas = Canvas(probeBmp)
-        for ((title, id, colors) in allFortyShowcase) {
+        for ((title, id, colors) in showcase) {
             probeBmp.eraseColor(0)
             val spec = wordmarkSpecOf(id)
             val analysis = analyzeCoverPixels(makeCoverPixels { _, _ -> colors.first }, 24, 24, id.name, false)
@@ -300,32 +342,73 @@ class DetailArtisticVisualEngineTest {
                 accentLinked = spec.linkage != AccentLinkagePolicy.RESTRAINED_NEUTRAL,
             )
             drawArtisticWordmarkToNativeCanvas(probeCanvas, 480f, 180f, title, plan, palette, density)
+            val pixels = IntArray(480 * 180)
+            probeBmp.getPixels(pixels, 0, 480, 0, 0, 480, 180)
+            assertTrue("$id 未渲染出可见字形", pixels.count { it ushr 24 > 64 } > 120)
         }
 
         val exportDir = (System.getProperty("coda.renderGalleryDir") ?: System.getenv("CODA_RENDER_GALLERY_DIR"))?.trim().orEmpty()
         if (exportDir.isNotEmpty()) {
             val dir = File(exportDir)
-            // 1. 重做 5 套 (#12/#13/#27/#28/#29) + 新增 10 套 (#31-#40) 共 15 套高清特写样张
-            val closeup15 = listOf(
-                12 to allFortyShowcase[11],
-                13 to allFortyShowcase[12],
-                27 to allFortyShowcase[26],
-                28 to allFortyShowcase[27],
-                29 to allFortyShowcase[28],
-            ) + (31..40).map { num -> num to allFortyShowcase[num - 1] }
-            val closeupFile = File(dir, "detail_redesign_plus_10_closeup.png")
-            renderNumberedGalleryPng(closeup15, closeupFile, cols = 3)
+            // 1. 重做 5 套 (#12/#13/#27/#28/#29) + 新增 11 套 (#31-#41) 共 16 套高清特写样张（4x4）
+            val closeup16 = listOf(
+                12 to showcase[11],
+                13 to showcase[12],
+                27 to showcase[26],
+                28 to showcase[27],
+                29 to showcase[28],
+            ) + (31..41).map { num -> num to showcase[num - 1] }
+            val closeupFile = File(dir, "detail_redesign_41_closeup.png")
+            renderNumberedGalleryPng(closeup16, closeupFile, cols = 4)
 
-            // 2. 全量 40 套两张高清总览大图（sheet1: #01-#20, sheet2: #21-#40）
-            val sheet1 = File(dir, "detail_gallery_40_sheet1_01_20.png")
-            val sheet2 = File(dir, "detail_gallery_40_sheet2_21_40.png")
-            renderNumberedGalleryPng((1..20).map { it to allFortyShowcase[it - 1] }, sheet1, cols = 4)
-            renderNumberedGalleryPng((21..40).map { it to allFortyShowcase[it - 1] }, sheet2, cols = 4)
+            // 2. 全量 41 套两张高清总览大图（sheet1: #01-#20, sheet2: #21-#41）
+            val sheet1 = File(dir, "detail_gallery_41_sheet1_01_20.png")
+            val sheet2 = File(dir, "detail_gallery_41_sheet2_21_41.png")
+            renderNumberedGalleryPng((1..20).map { it to showcase[it - 1] }, sheet1, cols = 4)
+            renderNumberedGalleryPng((21..41).map { it to showcase[it - 1] }, sheet2, cols = 3)
+            renderParticlePrint(File(dir, "detail_41_stipple_hd.png"), compare = false)
+            renderParticlePrint(File(dir, "detail_32_vs_41_hd.png"), compare = true)
 
             assertTrue(closeupFile.exists() && closeupFile.length() > 20_000L)
             assertTrue(sheet1.exists() && sheet1.length() > 20_000L)
             assertTrue(sheet2.exists() && sheet2.length() > 20_000L)
         }
+    }
+
+    private fun renderParticlePrint(file: File, compare: Boolean) {
+        val bitmap = Bitmap.createBitmap(2048, 1152, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val background = Color(0xFF091524)
+        val accent = Color(0xFF53F7DB)
+        val palette = WordmarkRenderPalette(Color.White, Color.LightGray, accent, background, false, true)
+        val cover = analyzeCoverPixels(makeCoverPixels { _, _ -> background }, 24, 24, "dust", false)
+        canvas.drawColor(background.toArgb())
+        val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = ArtisticWordmarkFonts.resolve(dev.codaomni.android.ui.screens.WordmarkGlyphStyle.HEAVY_POSTER, "科技")
+            color = accent.toArgb()
+            textSize = 36f
+            letterSpacing = .1f
+        }
+        val rule = Paint().apply { color = accent.copy(alpha = .22f).toArgb() }
+        canvas.drawLine(92f, 576f, 1956f, 576f, rule)
+        for (i in 0..1) {
+            val dissolve = compare && i == 0
+            val title = if (compare) "QUANTUM" else if (i == 0) "STARDUST" else "星尘信号"
+            val spec = wordmarkSpecOf(
+                if (dissolve) ArtisticWordmarkId.TECH_PARTICLE_DISSOLVE else ArtisticWordmarkId.TECH_STIPPLE_NOISE,
+            )
+            val plan = resolveArtisticWordmark(title, "dust", DetailEntityKind.ALBUM, cover)
+                .copy(template = spec, accentLinked = true)
+            canvas.save()
+            canvas.translate(92f, i * 576f)
+            val number = if (dissolve) "32" else "41"
+            canvas.drawText("#$number    ${spec.displayName}", 0f, 90f, labels)
+            canvas.translate(0f, 103f)
+            drawArtisticWordmarkToNativeCanvas(canvas, 1864f, 430f, title, plan, palette, 5f)
+            canvas.restore()
+        }
+        FileOutputStream(file).use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        assertTrue(file.length() > 100_000)
     }
 
     private fun renderNumberedGalleryPng(

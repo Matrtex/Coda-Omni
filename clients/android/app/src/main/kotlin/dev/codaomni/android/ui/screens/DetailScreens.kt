@@ -1,4 +1,4 @@
-// Android 专辑详情页与歌手主页视图：统一 Apple Music 电影级 Hero（30 套海报艺术字 + 主色融底 + 统一液态玻璃三正圆钮）。
+// Android 专辑详情页与歌手主页视图，共享基于封面和作品信息的主题。
 
 package dev.codaomni.android.ui.screens
 
@@ -79,7 +79,10 @@ fun AlbumDetailScreen(
     val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
     val tracks = detail?.tracks.orEmpty()
     val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title, 360, referer)
-    val albumTone = rememberDetailTonePalette(coverBmp, albumKey, displayTitle, DetailEntityKind.ALBUM, isLight)
+    val metadata = remember(detail, artistName, subtitle, total) {
+        albumThemeMetadata(detail, artistName, subtitle, total)
+    }
+    val albumTone = rememberDetailTonePalette(coverBmp, albumKey, displayTitle, DetailEntityKind.ALBUM, isLight, metadata)
 
     var infoExpanded by remember(albumKey) { mutableStateOf(false) }
     var artisticTitleEnabled by remember(albumKey) { mutableStateOf(shouldEnableArtisticTitle(displayTitle)) }
@@ -231,7 +234,8 @@ fun ArtistDetailScreen(
     val latestAlbum = albums.firstOrNull()
 
     val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-$followKey", 360, referer)
-    val artistTone = rememberDetailTonePalette(avatarBmp, followKey, displayName, DetailEntityKind.ARTIST, isLight)
+    val metadata = remember(detail) { artistThemeMetadata(detail) }
+    val artistTone = rememberDetailTonePalette(avatarBmp, followKey, displayName, DetailEntityKind.ARTIST, isLight, metadata)
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
     var artisticTitleEnabled by remember(followKey) { mutableStateOf(shouldEnableArtisticTitle(displayName)) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }

@@ -321,7 +321,7 @@ internal fun parseAlbumSummaryJson(a: JSONObject?, fallbackSource: String): Albu
         name = name,
         artistName = artistName.ifEmpty { "未知歌手" },
         coverUrl = DirectHttp.normalizeHttpsUrl(a.optString("coverUrl").ifBlank { a.optString("picUrl") }.ifBlank { null }),
-        publishDate = a.optString("publishDate", ""),
+        publishDate = a.optCleanString("publishDate").ifBlank { a.musicYear()?.toString().orEmpty() },
         trackCount = a.optInt("trackCount", 0),
         artistId = a.optString("artistId", ""),
     )

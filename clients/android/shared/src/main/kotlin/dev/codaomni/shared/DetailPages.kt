@@ -22,6 +22,8 @@ data class DetailTarget(
     val artist: String = "",
     val artistId: String = "",
     val count: Int = 0,
+    val publishDate: String = "",
+    val playlist: PlaylistItemModel? = null,
 ) {
     val valid get() = source.isNotBlank() && source != "local" && id.isNotBlank() && id != "null"
     val key get() = "$source:$id"
@@ -40,6 +42,8 @@ data class DetailPage(
     val artistId: String,
     val publishDate: String,
     val company: String,
+    val aliases: List<String>,
+    val music: DetailMusicInfo,
 )
 
 internal fun detailCover(raw: String?, endpoint: String = ""): String? {
@@ -74,6 +78,8 @@ internal fun parseDetailPage(
     val next = if (legacy) end.takeIf { it < rows.length() } else data.nextCursor(offset, rows.length(), kind.limit)
     val songs = mutableListOf<SongModel>()
     val albums = mutableListOf<AlbumItemModel>()
+    val tags = linkedSetOf<String>()
+    val years = mutableListOf<Int>()
     for (i in start until end) {
         val item = rows.optJSONObject(i) ?: continue
         if (item.optCleanString("sourceId", target.source) != target.source) continue
@@ -81,7 +87,13 @@ internal fun parseDetailPage(
             parseAlbumSummaryJson(item, target.source)?.let { albums.add(it.copy(coverUrl = detailCover(it.coverUrl, endpoint))) }
         } else {
             val song = parsePluginSong(item, target.source)
-            if (song.title.isNotBlank() && song.id.isNotBlank()) songs.add(song.copy(coverUrl = detailCover(song.coverUrl, endpoint)))
+            if (song.title.isBlank() || song.id.isBlank()) continue
+            songs.add(song.copy(coverUrl = detailCover(song.coverUrl, endpoint)))
+            if (offset == 0 && songs.size <= kind.limit) {
+                val sources = listOfNotNull(item, item.optJSONObject("data") ?: item.optJSONObject("extra"), item.optJSONObject("album"))
+                sources.forEach { tags.addAll(it.musicTags()) }
+                sources.firstNotNullOfOrNull { it.musicYear() }?.let(years::add)
+            }
         }
     }
     val cover = text("avatarUrl", "coverUrl", "coverImgUrl", "artworkUrl", "picUrl", "imgUrl", "img",
@@ -98,11 +110,22 @@ internal fun parseDetailPage(
         detailCover(cover.ifBlank { target.cover }, endpoint)
             ?: songs.firstOrNull()?.coverUrl?.takeUnless { kind.entity == "artist" },
         text("coverReferer", "avatarReferer").ifBlank { null },
-        text("briefDesc", "description", "bio", "intro", "desc", "summary", "profile"),
+        text("briefDesc", "description", "bio", "intro", "desc", "summary", "profile", "copywriter")
+            .ifBlank { target.playlist?.copywriter.orEmpty() },
         text("artistName").ifBlank { artist?.optCleanString("name").orEmpty().ifBlank { target.artist } },
         objects.firstNotNullOfOrNull { it.optCleanStringOrNull("artistId") }
             ?: artist?.optCleanStringOrNull("id") ?: target.artistId,
-        text("publishDate"), text("company"),
+        text("publishDate", "releaseDate").ifBlank {
+            objects.firstNotNullOfOrNull { it.musicYear() }?.toString() ?: target.publishDate
+        },
+        text("company", "label"),
+        objects.flatMap { it.musicLabels("aliases", "alias") }.distinct(),
+        DetailMusicInfo(
+            tags = (objects.flatMap { it.musicTags() } + target.playlist?.music?.tags.orEmpty()).distinct(),
+            subtitle = text("subtitle", "subTitle").ifBlank { target.playlist?.music?.subtitle.orEmpty() },
+            trackTags = tags.toList(),
+            releaseYears = years,
+        ),
     )
 }
 

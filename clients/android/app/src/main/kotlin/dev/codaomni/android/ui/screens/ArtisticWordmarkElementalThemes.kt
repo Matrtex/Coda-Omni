@@ -1,4 +1,4 @@
-// 海报级艺术字元素与光学主题 Path 专项绘制：冰晶霜裂寒霜(#36)、烈焰余烬灼烧(#37)与全息镭射棱镜箔(#40)。
+// 海报级艺术字元素与光学主题 Path 专项绘制：冰晶霜裂寒霜(#36)、烈焰余烬灼烧(#37)、全息镭射棱镜箔(#40)与科技噪点粒子(#41)。
 
 package dev.codaomni.android.ui.screens
 
@@ -6,10 +6,13 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.RectF
 import android.graphics.Shader
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import java.util.Random
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -400,4 +403,121 @@ internal fun drawHolographicPrismFoilText(
     }
     drawPrismFlare(bounds.left + bounds.width() * 0.24f, bounds.top + 2f * density, 7.5f * density)
     drawPrismFlare(bounds.left + bounds.width() * 0.78f, bounds.bottom - 3f * density, 6.4f * density)
+}
+
+/** #41 科技噪点粒子体，沿整组字形均匀采样，无方向性消散。 */
+internal fun drawTechStippleNoiseText(
+    canvas: Canvas,
+    text: String,
+    cx: Float,
+    baselineY: Float,
+    textSizePx: Float,
+    spec: WordmarkTemplateSpec,
+    palette: WordmarkRenderPalette,
+    density: Float,
+    seedHash: Long,
+) {
+    val paint = createBaseTextPaint(spec, textSizePx, text)
+    val glyphs = Path()
+    paint.getTextPath(text, 0, text.length, cx, baselineY, glyphs)
+    if (glyphs.isEmpty) {
+        paint.color = palette.primaryInk.toArgb()
+        canvas.drawText(text, cx, baselineY, paint)
+        return
+    }
+    val bounds = RectF()
+    glyphs.computeBounds(bounds, true)
+    val bright = palette.isBrightBackdrop
+    val accent = when {
+        palette.accentLinked -> palette.accentColor
+        bright -> Color(0xFF075071)
+        else -> Color(0xFF43F9DE)
+    }
+    val core = if (bright) Color(0xFF051730) else Color(0xFFF0FFFE)
+    val blue = if (bright) Color(0xFF243687) else Color(0xFF469EFF)
+    val violet = if (bright) Color(0xFF462680) else Color(0xFFAB96FF)
+    val random = Random(seedHash)
+    // 薄底光保留窄笔画和字腔，明暗两种画布反转明度方向。
+    val underlay = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(
+            bounds.left, bounds.top, bounds.left, bounds.bottom,
+            intArrayOf(core.copy(.24f).toArgb(), accent.copy(.23f).toArgb(), blue.copy(.29f).toArgb()),
+            null, Shader.TileMode.CLAMP,
+        )
+    }
+    canvas.drawPath(glyphs, underlay)
+
+    // 沿实际轮廓采样，外侧按平方距离衰减，内孔和细笔画附近保留负空间。
+    val edge = Paint(Paint.ANTI_ALIAS_FLAG)
+    val measure = PathMeasure(glyphs, false)
+    val pos = FloatArray(2)
+    val tangent = FloatArray(2)
+    val spread = min(textSizePx * .14f, 6.5f * density)
+    canvas.save()
+    canvas.clipOutPath(glyphs)
+    do {
+        val length = measure.length
+        var d = random.nextFloat() * 2f
+        while (d < length) {
+            if (measure.getPosTan(d, pos, tangent)) {
+                val distance = random.nextFloat()
+                val offset = (.8f + spread * distance * distance) * if (random.nextBoolean()) 1f else -1f
+                val color = when (random.nextInt(6)) {
+                    0 -> violet
+                    1 -> core
+                    else -> accent
+                }
+                edge.color = color.copy(alpha = .85f - .67f * distance).toArgb()
+                canvas.drawCircle(
+                    pos[0] + tangent[1] * offset, pos[1] - tangent[0] * offset,
+                    .5f + .45f * random.nextFloat(), edge,
+                )
+            }
+            d += 1.15f + random.nextFloat() * 2.8f
+        }
+    } while (measure.nextContour())
+    canvas.restore()
+
+    // 直径为物理像素，和屏幕密度、字号解耦。按亮度分桶批量提交，内循环不创建对象。
+    val inks = listOf(violet, blue, lerp(blue, accent, .58f), accent, lerp(accent, core, .5f), core)
+    val dots = inks.mapIndexed { index, ink ->
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 1f + index * .30f
+            color = ink.copy(alpha = .78f + index * .044f).toArgb()
+        }
+    }
+    val points = Array(dots.size) { FloatArray(1024) }
+    val counts = IntArray(dots.size)
+    val cell = if (textSizePx < 44f) 1.72f else 2.02f
+    val phase = random.nextFloat() * 6.28f
+    canvas.save()
+    canvas.clipPath(glyphs)
+    var y = bounds.top
+    while (y <= bounds.bottom + cell) {
+        val v = (y - bounds.top) / max(bounds.height(), 1f)
+        var x = bounds.left
+        while (x <= bounds.right + cell) {
+            val u = (x - bounds.left) / max(bounds.width(), 1f)
+            val shimmer = sin(phase + 32f * u + 5f * v) * .10f
+            val tone = random.nextFloat() * .87f + .21f - .17f * v + shimmer
+            val bin = (tone * dots.size).toInt().coerceIn(dots.indices)
+            val batch = points[bin]
+            batch[counts[bin]++] = x + (random.nextFloat() - .5f) * cell
+            batch[counts[bin]++] = y + (random.nextFloat() - .5f) * cell
+            if (counts[bin] == batch.size) {
+                canvas.drawPoints(batch, dots[bin])
+                counts[bin] = 0
+            }
+            x += cell
+        }
+        y += cell
+    }
+    for (i in dots.indices) if (counts[i] > 0) canvas.drawPoints(points[i], 0, counts[i], dots[i])
+    canvas.restore()
+
+    edge.style = Paint.Style.STROKE
+    edge.strokeWidth = .75f
+    edge.color = lerp(core, accent, .45f).copy(alpha = .36f).toArgb()
+    canvas.drawPath(glyphs, edge)
 }

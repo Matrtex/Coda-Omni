@@ -42,7 +42,7 @@ internal fun preferredWordmarkHeightDp(layout: WordmarkLayout): Dp = when (layou
     WordmarkLayout.SINGLE_LINE -> 84.dp
 }
 
-/** Compose 艺术字画布组件：自动装配内置开源展示字体并驱动原生 Skia Canvas 渲染 30 套全差异化模板。 */
+/** 装配内置展示字体，通过原生 Skia 画布渲染所选模板。 */
 @Composable
 internal fun ArtisticWordmarkCanvas(
     title: String,
@@ -71,7 +71,7 @@ internal fun ArtisticWordmarkCanvas(
     }
 }
 
-/** 纯原生 Canvas 绘制入口：既服务 Jetpack Compose 实时渲染，也供测试导出 30 套全量高清预览图。 */
+/** 详情页与原生高清预览图共用绘制入口。 */
 internal fun drawArtisticWordmarkToNativeCanvas(
     canvas: Canvas,
     width: Float,
@@ -133,7 +133,8 @@ private fun drawSingleLineLayout(
     density: Float,
     seedHash: Long,
 ) {
-    val tooLongForSingle = display.length > 18 && spec.scaleY <= 1.25f
+    val wideStipple = spec.surface == WordmarkSurface.TECH_STIPPLE_NOISE && analyzeTitleText(display).visualLength > 23f
+    val tooLongForSingle = wideStipple || (display.length > 18 && spec.scaleY <= 1.25f)
     if (tooLongForSingle) {
         drawDualLineStackLayout(canvas, width, height, safeW, display, spec, palette, density, seedHash)
         return

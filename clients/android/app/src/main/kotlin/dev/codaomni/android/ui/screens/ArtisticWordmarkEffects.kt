@@ -49,7 +49,8 @@ internal fun fitTextSizePx(
     if (text.isBlank()) return minSizePx
     val probe = createBaseTextPaint(spec, maxSizePx, text)
     if (probe.measureText(text) <= maxWidthPx) return maxSizePx
-    var lo = minSizePx
+    // 窄屏上的长单词即使换行也可能超过最小字号的可用宽度，噪点体优先保证整词可见。
+    var lo = if (spec.surface == WordmarkSurface.TECH_STIPPLE_NOISE) 1f else minSizePx
     var hi = maxSizePx
     repeat(10) {
         val mid = (lo + hi) * 0.5f
@@ -154,6 +155,8 @@ internal fun drawStyledTextLine(
             drawGraffitiBubbleStickerText(canvas, text, cx, baselineY, textSizePx, spec, density)
         WordmarkSurface.HOLOGRAPHIC_PRISM_FOIL ->
             drawHolographicPrismFoilText(canvas, text, cx, baselineY, textSizePx, spec, density)
+        WordmarkSurface.TECH_STIPPLE_NOISE ->
+            drawTechStippleNoiseText(canvas, text, cx, baselineY, textSizePx, spec, palette, density, seedHash)
         WordmarkSurface.CASSETTE_INDEX,
         WordmarkSurface.CLEAN_MATTE ->
             drawCleanMatteText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
