@@ -21,9 +21,15 @@ fn star_color(light: bool) -> u32 {
     }
 }
 
+fn has_native_addon_warning(plugin: &Plugin) -> bool {
+    plugin.enabled && plugin.has_native_addon && !plugin.native_addon_error.is_empty()
+}
+
 fn status(plugin: &Plugin) -> String {
     if !plugin.enabled {
         "已停用".into()
+    } else if has_native_addon_warning(plugin) {
+        crate::signin::NATIVE_ADDON_TAMPER_NOTICE.into()
     } else if plugin.logged_in {
         let who = if plugin.nickname.is_empty() {
             "已登录"
@@ -134,12 +140,11 @@ impl Scene {
                 logo.clone_from(&entry.icon);
             }
         }
-        let (avatar, logged, enabled, has_native_addon, native_approved) = (
+        let (avatar, logged, enabled, native_warn) = (
             p.avatar.clone(),
             p.logged_in,
             p.enabled,
-            p.has_native_addon,
-            p.native_addon_approved,
+            has_native_addon_warning(p),
         );
         let cy = row_y + INSTALLED_ROW_H * 0.5;
 
@@ -280,36 +285,6 @@ impl Scene {
             right = r.left - 10.;
         }
 
-        if is_active && has_native_addon {
-            let (btn_text, btn_w) = if native_approved {
-                (if w < 640. { "原生已授权" } else { "原生扩展 · 已授权" }, if w < 640. { 76. } else { 112. })
-            } else {
-                (if w < 640. { "启用原生" } else { "启用原生扩展" }, if w < 640. { 68. } else { 94. })
-            };
-            let r = rect(right - btn_w, cy - 14., btn_w, 28.);
-            let action = Action::Do(Cmd::Pop(Panel::NativeAddon(i)));
-            let (face, h, d) = m.effect(crate::interactions::Kind::Glass, action, r);
-            let tint = if native_approved {
-                if m.light { 0x15803d } else { 0x4ade80 }
-            } else {
-                c
-            };
-            self.p.fill(
-                face,
-                14.,
-                tint,
-                if native_approved {
-                    if m.light { 0.11 + 0.05 * h } else { 0.14 + 0.05 * h }
-                } else {
-                    0.05 + 0.055 * h + 0.04 * d
-                },
-            );
-            self.p.edge(face, 14., tint, if native_approved { 0.28 + 0.12 * h } else { 0.12 + 0.08 * h });
-            self.p.text(btn_text, face, 11., CenterBold, tint, 0.94)?;
-            m.register(r, action);
-            right = r.left - 8.;
-        }
-
         self.platform_logo(m, &logo, &name, rect(logo_x, cy - 18., 36., 36.))?;
         let mut left = logo_x + 46.;
         self.row_title(
@@ -321,7 +296,11 @@ impl Scene {
             c,
             m.light,
         )?;
-        if logged && enabled {
+        let warn_col = if m.light { 0xcc2539 } else { 0xff606e };
+        if native_warn {
+            self.p.fill(rect(left, row_y + 37.5, 5., 5.), 2.5, warn_col, 0.96);
+            left += 10.;
+        } else if logged && enabled {
             let r = rect(left, row_y + 33., 14., 14.);
             let id = self.p.queue_remote_sized(
                 &mut m.online,
@@ -344,8 +323,14 @@ impl Scene {
             rect(left, row_y + 30., (right - left - 4.).max(10.), 20.),
             11.5,
             Text,
-            c,
-            if enabled { 0.62 } else { 0.45 },
+            if native_warn { warn_col } else { c },
+            if native_warn {
+                0.95
+            } else if enabled {
+                0.62
+            } else {
+                0.45
+            },
         )
     }
 
@@ -408,5 +393,40 @@ impl Scene {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::online::Plugin;
+
+    #[test]
+    fn installed_row_hides_permanent_native_button_and_only_warns_on_integrity_error() {
+        let mut normal = Plugin::default();
+        normal.id = "demo-native".into();
+        normal.name = "原生扩展源".into();
+        normal.enabled = true;
+        normal.installed = true;
+        normal.has_native_addon = true;
+        normal.native_addon_approved = true;
+        normal.logged_in = true;
+        normal.nickname = "听友".into();
+        assert!(!has_native_addon_warning(&normal));
+        assert_eq!(status(&normal), "听友");
+
+        // 即使未登录或显式停用原生扩展（无哈希篡改），也不显示篡改告警文案。
+        normal.native_addon_approved = false;
+        assert!(!has_native_addon_warning(&normal));
+        assert_eq!(status(&normal), "听友");
+
+        // 磁盘哈希校验失败/篡改时，展示明确重装告警。
+        normal.native_addon_error = crate::signin::NATIVE_ADDON_TAMPER_NOTICE.into();
+        assert!(has_native_addon_warning(&normal));
+        assert_eq!(status(&normal), "原生扩展校验失败，请重新安装插件");
+
+        // 确认平台卡片行生产代码不再渲染常驻「启用原生扩展」按钮（防止误回归）。
+        let prod = include_str!("rows.rs").split("#[cfg(test)]").next().unwrap_or("");
+        assert!(!prod.contains("Panel::NativeAddon") && !prod.contains("启用原生"));
     }
 }

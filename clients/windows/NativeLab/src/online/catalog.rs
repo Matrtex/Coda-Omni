@@ -405,17 +405,11 @@ pub(super) fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
         let order = super::results::parse_order(&manifest["order"], fallback);
         let has_native_addon = row["hasNativeAddon"] == true;
         let native_addon_approved = has_native_addon && row["nativeAddonApproved"] == true;
+        let native_addon_error = if has_native_addon { string(&row["nativeAddonError"]) } else { String::new() };
         let base = Plugin {
-            name,
-            id: package.clone(),
-            package,
-            version: string(&manifest["version"]),
-            order,
-            enabled: row["mode"] != "disabled",
-            installed: true,
-            has_native_addon,
-            native_addon_approved,
-            ..Default::default()
+            name, id: package.clone(), package, version: string(&manifest["version"]),
+            order, enabled: row["mode"] != "disabled", installed: true,
+            has_native_addon, native_addon_approved, native_addon_error, ..Default::default()
         };
         let mut found = false;
         let registered = &row["registeredSources"];

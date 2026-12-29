@@ -333,7 +333,7 @@ fn password_mode_and_native_addon_guard_follow_generic_auth_metadata() {
     ));
     assert_eq!(explicit_account.password_account_mode(), PasswordAccountMode::Account);
 
-    // 4. 声明 native-addon 且未授权时给出前置提示并拦截提交；授权后放行；显式不依赖原生能力则不误拦。
+    // 4. 声明 native-addon 且未授权时给出前置提示并拦截提交；篡改告警优先提示重装；授权后放行；显式不依赖原生能力则不误拦。
     email_plugin.has_native_addon = true;
     email_plugin.native_addon_approved = false;
     assert!(email_plugin.password_needs_native_addon_approval());
@@ -347,6 +347,17 @@ fn password_mode_and_native_addon_guard_follow_generic_auth_metadata() {
         pending_token: String::new(),
     };
     assert_eq!(request(&email_plugin, &email_input).err(), Some(NATIVE_ADDON_LOGIN_NOTICE));
+
+    email_plugin.native_addon_error = crate::signin::NATIVE_ADDON_TAMPER_NOTICE.into();
+    assert_eq!(
+        manual_options(&email_plugin).native_addon_notice,
+        crate::signin::NATIVE_ADDON_TAMPER_NOTICE
+    );
+    assert_eq!(
+        request(&email_plugin, &email_input).err(),
+        Some(crate::signin::NATIVE_ADDON_TAMPER_NOTICE)
+    );
+    email_plugin.native_addon_error.clear();
 
     email_plugin.native_addon_approved = true;
     assert!(!email_plugin.password_needs_native_addon_approval());

@@ -8,6 +8,7 @@ use super::{
 };
 use crate::signin::{
     self, active, Choice, ManualOptions, Method, PasswordAccountMode, NATIVE_ADDON_LOGIN_NOTICE,
+    NATIVE_ADDON_TAMPER_NOTICE,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -69,7 +70,11 @@ fn manual_options(plugin: &Plugin) -> ManualOptions {
         token_label: plugin.web_token_label.clone(),
         password_mode: plugin.password_account_mode(),
         native_addon_notice: if plugin.password_needs_native_addon_approval() {
-            NATIVE_ADDON_LOGIN_NOTICE.into()
+            if !plugin.native_addon_error.is_empty() {
+                NATIVE_ADDON_TAMPER_NOTICE.into()
+            } else {
+                NATIVE_ADDON_LOGIN_NOTICE.into()
+            }
         } else {
             String::new()
         },
@@ -390,6 +395,7 @@ impl SignIn {
             && self.plugin.player_origin == p.player_origin
             && self.plugin.has_native_addon == p.has_native_addon
             && self.plugin.native_addon_approved == p.native_addon_approved
+            && self.plugin.native_addon_error == p.native_addon_error
             && self.plugin.password_mode == p.password_mode
     }
 }

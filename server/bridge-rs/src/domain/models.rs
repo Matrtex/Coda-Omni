@@ -95,6 +95,8 @@ pub struct InstalledPluginRecord {
     pub has_native_addon: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_addon_approved: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_addon_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +134,16 @@ pub struct NativeAddonApproval {
     pub native_binary_sha256: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PluginInstallProvenance {
+    Catalog,
+    Url,
+    LocalZip,
+    DevFolder,
+    LegacyMigrated,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginMetadataEntry {
@@ -147,6 +159,10 @@ pub struct PluginMetadataEntry {
     pub native_addon_approved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_addon_approval: Option<NativeAddonApproval>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_addon_revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_provenance: Option<PluginInstallProvenance>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

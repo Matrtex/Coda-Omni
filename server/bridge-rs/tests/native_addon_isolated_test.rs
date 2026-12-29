@@ -241,7 +241,7 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         (&addon_rel, &addon_bytes),
     ]);
 
-    // 1. 安装后默认未授权：hasNativeAddon = true, nativeAddonApproved = false。
+    // 1. 公开 install-zip 安装后保持未授权：hasNativeAddon = true, nativeAddonApproved = false（需显式用户确认）。
     let inst: Value = client
         .post(format!("{base}/api/plugins/install-zip"))
         .body(zip_bytes)
@@ -253,8 +253,9 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         .unwrap();
     assert_eq!(inst["plugin"]["hasNativeAddon"], true);
     assert_eq!(inst["plugin"]["nativeAddonApproved"], false);
+    assert!(inst["plugin"].get("nativeAddonError").is_none());
 
-    // 2. 未授权状态下 info() 返回 null，invoke() 被拒绝。
+    // 2. 未显式授权前 info() 返回 null、invoke() 被拒绝。
     let info_unapproved: Value = client
         .post(format!("{base}/api/sources/native-demo/invoke"))
         .json(&json!({
@@ -284,7 +285,7 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
     let unapproved_text = echo_unapproved.text().await.unwrap();
     assert!(unapproved_text.contains("授权"), "unexpected unapproved error: {unapproved_text}");
 
-    // 3. 用户显式授权后，info() 与 invoke() 正常工作且剥离不受信任路径。
+    // 3. 重新显式授权后，info() 与 invoke() 正常工作且剥离不受信任路径。
     let approve_res: Value = client
         .patch(format!("{base}/api/plugins/native-demo/native-addon"))
         .json(&json!({ "approved": true }))
@@ -433,6 +434,10 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         .expect("plugin should reload");
     assert_eq!(reloaded.has_native_addon, true);
     assert_eq!(reloaded.native_addon_approved, Some(false));
+    assert_eq!(
+        reloaded.native_addon_error.as_deref(),
+        Some("原生扩展校验失败，请重新安装插件")
+    );
 
     // 7. 撤销授权后 info() 立即恢复为 null。
     let revoke_res: Value = client

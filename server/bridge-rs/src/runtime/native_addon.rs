@@ -192,6 +192,14 @@ pub fn compute_disk_package_sha256(plugin_dir: &Path) -> Result<String, String> 
     Ok(hex::encode(hasher.finalize()))
 }
 
+/// 判断插件是否声明了 native-addon 权限且包含当前系统架构的原生扩展模块。
+pub fn has_declared_target(
+    permissions: &[String],
+    native_addons: &std::collections::HashMap<String, crate::domain::models::NativeAddonDecl>,
+) -> bool {
+    permissions.iter().any(|p| p == "native-addon") && find_declared_target_in(native_addons).is_some()
+}
+
 /// 实算并校验当前平台原生动态库二进制的 SHA-256，供安装、重启加载与授权绑定原子核验使用。
 pub fn compute_verified_addon_sha256(
     plugin_dir: &Path,

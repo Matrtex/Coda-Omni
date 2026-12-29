@@ -74,6 +74,7 @@ pub struct Plugin {
     pub(crate) lx: bool,
     pub has_native_addon: bool,
     pub native_addon_approved: bool,
+    pub native_addon_error: String,
     pub(crate) password_mode: crate::signin::PasswordAccountMode,
     pub(crate) password_requires_native_addon: bool,
     has_library: bool,
@@ -115,6 +116,7 @@ impl Default for Plugin {
             lx: false,
             has_native_addon: false,
             native_addon_approved: false,
+            native_addon_error: String::new(),
             password_mode: crate::signin::PasswordAccountMode::Phone,
             password_requires_native_addon: false,
             has_library: false,
@@ -375,6 +377,7 @@ impl Online {
             p.nickname.hash(h);
             p.has_native_addon.hash(h);
             p.native_addon_approved.hash(h);
+            p.native_addon_error.hash(h);
         }
         self.catalog.len().hash(h);
         self.songs.len().hash(h);

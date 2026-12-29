@@ -189,7 +189,9 @@ pub(crate) async fn uninstall_plugin(
     for other in plugins.iter().filter(|p|p.id!=plugin_id) {
         for s in &other.registered_sources { ids.remove(&s.id); }
     }
-    st.plugin_manager.uninstall_plugin(&plugin_id);
+    if let Err(e) = st.plugin_manager.uninstall_plugin(&plugin_id) {
+        return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
     st.media_cache.remove_prefix("hot:aggregate");
     st.auth_store.remove_many(ids);
     ok(json!({ "ok": true }))
@@ -218,7 +220,10 @@ pub(crate) async fn remove_repo(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<UrlBody>,
 ) -> Response {
-    ok(json!({ "repos": st.plugin_manager.remove_repo_url(&body.url) }))
+    match st.plugin_manager.remove_repo_url(&body.url) {
+        Ok(repos) => ok(json!({ "repos": repos })),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 #[derive(Deserialize)]
