@@ -56,10 +56,13 @@ internal fun MediaSettings(spec: LiquidGlassSpec, status: (String) -> Unit) {
             enabled = !enabled
             cache.setEnabled(enabled)
         }
+        SettingsGroupDivider(spec)
         SettingsActionRow("缓存上限", "$limit MB", spec) {
             limit = cache.levels[(cache.levels.indexOf(limit) + 1) % cache.levels.size]
         }
+        SettingsGroupDivider(spec)
         SettingsActionRow("已占空间", usage, spec) { scope.launch { refresh() } }
+        SettingsGroupDivider(spec)
         SettingsActionRow("清空播放缓存", "立即清空", spec) {
             cache.cancel()
             scope.launch {
@@ -73,6 +76,7 @@ internal fun MediaSettings(spec: LiquidGlassSpec, status: (String) -> Unit) {
             keepOn = !keepOn
             context.displayPrefs().edit().putBoolean("keep_on", keepOn).apply()
         }
+        SettingsGroupDivider(spec)
         SettingsActionRow("导出脱敏诊断", "保存到文件", spec) { export.launch("coda-diagnostics.txt") }
     }
 }

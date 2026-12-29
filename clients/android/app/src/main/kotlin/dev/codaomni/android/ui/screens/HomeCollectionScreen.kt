@@ -250,6 +250,7 @@ private fun CollectionPlaylistGridCard(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val cardShape = IosSquircleShape(14.dp)
+    val coverStroke = if (isLight) androidx.compose.ui.graphics.Color(0x12141518) else androidx.compose.ui.graphics.Color(0x18FFFFFF)
     val cover = rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, 168)
 
     Column(
@@ -261,9 +262,7 @@ private fun CollectionPlaylistGridCard(
                 .aspectRatio(1f)
                 .clip(cardShape)
                 .background(spec.surfaceCardBg)
-                .then(
-                    if (!spec.isLight) Modifier.border(0.7.dp, spec.surfaceBorder, cardShape) else Modifier,
-                ),
+                .border(0.5.dp, coverStroke, cardShape),
             contentAlignment = Alignment.Center,
         ) {
             if (cover != null) {

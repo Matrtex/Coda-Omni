@@ -318,10 +318,9 @@ private fun CodaOmniAndroidApp(
         backdrop = backdropHost.takeIf { foreground && !eco },
         bridge = bridge,
         onRefresh = { scope.launch { refreshEngineData(forceRefresh = true) } },
-        onNavigate = { destination ->
-            navigation.stack.clear()
-            navState.openSubpage(destination)
-        },
+        onNavigate = { destination -> navigation.stack.clear(); navState.openSubpage(destination) },
+        enabledPlatformCount = authPlatforms.count { it.enabled },
+        localTrackCount = localTracks.size,
     ) { openDrawer, drawerVisible ->
         // 抽屉打开时暂停页面动画，右侧露出的播放器仍从静止页面取景。
         val pageGlass = foreground && !eco && !nowPlayingOpen && !queueSheetOpen
@@ -512,6 +511,9 @@ private fun CodaOmniAndroidApp(
                     CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost.takeIf { pageGlass }) {
                         val showMainHeader = !hidePageHeader() && !immersiveHeroActive && !navState.hasSubpage
                         if (showMainHeader) {
+                            val onHomeRoot = activeTab == TAB_HOME && navigation.stack.isEmpty()
+                            val homeCollapse = if (onHomeRoot) rememberHomeHeaderCollapse(homeListState) else 1f
+                            val headerPlatforms = if (onHomeRoot) rememberHeaderPlatformOptions(authPlatforms) else emptyList()
                             MainHeaderBar(
                                 activeTab = activeTab,
                                 isDarkTheme = isDarkTheme,
@@ -519,15 +521,15 @@ private fun CodaOmniAndroidApp(
                                 onThemeButtonPositioned = { themeBtnCenter = it },
                                 onOpenPlatformManager = { navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) },
                                 onOpenDrawer = openDrawer,
+                                collapseProgress = homeCollapse,
+                                platformOptions = headerPlatforms,
+                                selectedSourceId = feedState.homeSourceId,
+                                onSelectSource = if (onHomeRoot) { sid -> scope.launch { feedState.loadHome(bridge, authPlatforms, sid) } } else null,
+                                onTitleClick = if (onHomeRoot) { { scope.launch { homeListState.animateScrollToItem(0) } } } else null,
                                 onToggleTheme = {
                                     val nextDark = !isDarkTheme
                                     scope.launch {
-                                        themeWaveController.toggleWithWave(
-                                            captureLayer = rootCaptureLayer,
-                                            origin = themeBtnCenter,
-                                            toLight = !nextDark,
-                                            reducedEffects = eco,
-                                        ) {
+                                        themeWaveController.toggleWithWave(rootCaptureLayer, themeBtnCenter, !nextDark, eco) {
                                             onThemeChange(nextDark)
                                         }
                                     }
