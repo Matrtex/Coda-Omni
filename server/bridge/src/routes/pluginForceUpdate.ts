@@ -196,9 +196,13 @@ export class NodePluginForceUpdater {
             const rec = await pluginManager.installFromUrl(cand.url, cand.sha256, {
               id: cand.id,
               version: cand.version,
+              requireInstalled: true,
+              preserveMode: true,
             });
-            if (!rec.active) throw new Error(rec.lastError || '新版本插件未能激活');
-            await restoreNodeSavedSessions(pluginManager, authStore);
+            if (rec.mode !== 'disabled' && !rec.active) throw new Error(rec.lastError || '新版本插件未能激活');
+            if (rec.mode !== 'disabled') {
+              await restoreNodeSavedSessions(pluginManager, authStore);
+            }
             const item = this.items.get(cand.id);
             if (item) {
               item.currentVersion = cand.version || item.targetVersion;
@@ -208,10 +212,15 @@ export class NodePluginForceUpdater {
             if (!this.updatedIds.includes(cand.id)) this.updatedIds.push(cand.id);
             this.lastUpdatedAt = Date.now();
           } catch (err) {
-            const item = this.items.get(cand.id);
-            if (item) {
-              item.status = 'failed';
-              item.error = err instanceof Error ? err.message : String(err);
+            const msg = err instanceof Error ? err.message : String(err);
+            if (msg.includes('被卸载')) {
+              this.items.delete(cand.id);
+            } else {
+              const item = this.items.get(cand.id);
+              if (item) {
+                item.status = 'failed';
+                item.error = msg;
+              }
             }
           } finally {
             this.inFlight.delete(cand.id);

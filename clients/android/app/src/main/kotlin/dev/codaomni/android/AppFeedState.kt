@@ -16,6 +16,7 @@ import dev.codaomni.shared.BootstrapCatalogModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
+import dev.codaomni.shared.PluginForceUpdateItemModel
 import dev.codaomni.shared.PluginForceUpdateStatusModel
 import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.RecommendationShelf
@@ -166,24 +167,43 @@ class AppFeedState(private val store: AndroidLocalStore) {
                     message = "插件更新暂被占用，请重试",
                     failedCount = candidates.size,
                 )
-            } else if (res.failures.isNotEmpty()) {
-                val failNames = res.failures.take(2).joinToString("、") { it.name }
-                forceUpdateStatus = PluginForceUpdateStatusModel(
-                    state = "failed",
-                    blocking = true,
-                    revision = ++lastForceUpdateRev,
-                    message = "插件更新失败（$failNames），请重试",
-                    failedCount = res.failures.size,
-                )
             } else {
-                forceUpdateStatus = PluginForceUpdateStatusModel(
-                    state = "up_to_date",
-                    blocking = false,
-                    revision = ++lastForceUpdateRev,
-                    message = "已自动更新 ${res.completed} 个插件至最新版本",
-                    updatedIds = candidates.map { it.id },
-                )
-                onUpdated()
+                val realFailures = res.failures.filterNot { res.failureErrors[it.id]?.contains("被卸载") == true }
+                if (realFailures.isNotEmpty()) {
+                    val failNames = realFailures.take(2).joinToString("、") { it.name }
+                    val firstErr = realFailures.firstOrNull()?.let { res.failureErrors[it.id] }.orEmpty()
+                    val failItems = realFailures.map { entry ->
+                        PluginForceUpdateItemModel(
+                            id = entry.id,
+                            name = entry.name,
+                            currentVersion = entry.installedVersion,
+                            targetVersion = entry.version,
+                            minVersion = entry.minVersion,
+                            required = entry.required,
+                            forceUpdate = entry.forceUpdate,
+                            status = "failed",
+                            error = res.failureErrors[entry.id] ?: "下载或校验失败",
+                            attempts = 1,
+                        )
+                    }
+                    forceUpdateStatus = PluginForceUpdateStatusModel(
+                        state = "failed",
+                        blocking = true,
+                        revision = ++lastForceUpdateRev,
+                        message = if (firstErr.isNotBlank()) "插件更新失败（$failNames）：$firstErr" else "插件更新失败（$failNames），请重试",
+                        failedCount = realFailures.size,
+                        items = failItems,
+                    )
+                } else {
+                    forceUpdateStatus = PluginForceUpdateStatusModel(
+                        state = "up_to_date",
+                        blocking = false,
+                        revision = ++lastForceUpdateRev,
+                        message = if (res.completed > 0) "已自动更新 ${res.completed} 个插件至最新版本" else "",
+                        updatedIds = candidates.filter { c -> res.failures.none { it.id == c.id } }.map { it.id },
+                    )
+                    if (res.completed > 0) onUpdated()
+                }
             }
         } finally {
             candidates.forEach { localForceUpdateInFlight.remove(it.id) }

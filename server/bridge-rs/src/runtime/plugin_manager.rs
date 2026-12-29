@@ -53,6 +53,7 @@ pub struct PluginManager {
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
     actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
+    lifecycle_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     allow_loopback_catalog: AtomicBool,
 }
@@ -80,9 +81,19 @@ impl PluginManager {
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
             native_addon_approvals: Arc::new(RwLock::new(approvals)),
             meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: RwLock::new(HashMap::new()),
-            actors: RwLock::new(HashMap::new()), logs: Arc::new(Mutex::new(Vec::new())),
+            actors: RwLock::new(HashMap::new()),
+            lifecycle_locks: Mutex::new(HashMap::new()),
+            logs: Arc::new(Mutex::new(Vec::new())),
             allow_loopback_catalog: AtomicBool::new(false),
         })
+    }
+
+    /// 返回按 plugin_id 隔离的异步生命周期互斥锁，串行化安装提交、停用、卸载与原生扩展撤权/授权，消除 TOCTOU 竞态。
+    pub(super) fn plugin_lifecycle_lock(&self, plugin_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.lifecycle_locks.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(plugin_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     #[doc(hidden)]
@@ -325,7 +336,7 @@ impl PluginManager {
     }
 
     pub async fn install_from_zip(&self, zip_bytes: &[u8], expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
-        self.install_checked_zip_atomic(zip_bytes, expected_sha256, None, false, false).await
+        self.install_checked_zip_atomic(zip_bytes, expected_sha256, None, false, false, false).await
     }
 
     pub async fn install_from_url(&self, raw_url: &str, expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
@@ -338,7 +349,7 @@ impl PluginManager {
         expected_sha256: Option<&str>,
         catalog: Option<(&str, Option<&str>)>,
     ) -> Result<InstalledPluginRecord, String> {
-        self.install_from_catalog_with_options(raw_url, expected_sha256, catalog, false, false).await
+        self.install_from_catalog_with_options(raw_url, expected_sha256, catalog, false, false, false).await
     }
 
     pub(crate) async fn install_from_catalog_with_options(
@@ -348,7 +359,11 @@ impl PluginManager {
         catalog: Option<(&str, Option<&str>)>,
         rebuild_native_approval: bool,
         preserve_mode: bool,
+        require_installed: bool,
     ) -> Result<InstalledPluginRecord, String> {
+        if require_installed && !expected_sha256.is_some_and(crate::http::discovery::is_valid_sha256_hex) {
+            return Err("强制更新要求有效的 64 位 SHA-256 摘要，已拒绝安装".to_string());
+        }
         let mut urls = vec![raw_url.trim().to_string()];
         urls.extend(crate::http::discovery::derive_fallback_download_urls(raw_url));
         let mut last_err = String::from("下载插件失败");
@@ -375,6 +390,7 @@ impl PluginManager {
                             catalog,
                             rebuild_native_approval,
                             preserve_mode,
+                            require_installed,
                         )
                         .await
                     {
@@ -416,6 +432,8 @@ impl PluginManager {
     }
 
     pub async fn set_plugin_mode(&self, plugin_id: &str, mode: PluginEnableMode) -> Result<InstalledPluginRecord, String> {
+        let lock = self.plugin_lifecycle_lock(plugin_id);
+        let _guard = lock.lock().await;
         let entry_opt = {
             let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
             meta.plugins.iter_mut().find(|p| p.id == plugin_id).map(|item| {
@@ -426,7 +444,7 @@ impl PluginManager {
         let entry = entry_opt.ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
         self.save_registry();
         if mode == PluginEnableMode::Disabled {
-            self.unload_plugin(plugin_id);
+            let _drain = self.stop_and_wait_plugin_runtime(plugin_id, true).await;
             if let Ok(mut recs) = self.records.write() {
                 if let Some(rec) = recs.get_mut(plugin_id) {
                     rec.mode = PluginEnableMode::Disabled;
@@ -438,8 +456,32 @@ impl PluginManager {
         self.load_plugin_from_entry(&entry).await
     }
 
+    pub async fn set_native_addon_approved_async(
+        &self,
+        id_or_source: &str,
+        approved: bool,
+    ) -> Result<InstalledPluginRecord, String> {
+        let plugin_id = self
+            .find_plugin_id_by_source(id_or_source)
+            .unwrap_or_else(|| id_or_source.to_string());
+        let lock = self.plugin_lifecycle_lock(&plugin_id);
+        let _guard = lock.lock().await;
+        self.set_native_addon_approved(&plugin_id, approved)
+    }
+
+    pub async fn uninstall_plugin_async(&self, plugin_id: &str) {
+        let lock = self.plugin_lifecycle_lock(plugin_id);
+        let _guard = lock.lock().await;
+        let _drain = self.stop_and_wait_plugin_runtime(plugin_id, true).await;
+        self.uninstall_plugin_unlocked(plugin_id);
+    }
+
     pub fn uninstall_plugin(&self, plugin_id: &str) {
         self.unload_plugin(plugin_id);
+        self.uninstall_plugin_unlocked(plugin_id);
+    }
+
+    fn uninstall_plugin_unlocked(&self, plugin_id: &str) {
         let _ = fs::remove_file(self.registration_path(plugin_id));
         let removed_entry = self.meta.write().ok().and_then(|mut meta| {
             let idx = meta.plugins.iter().position(|p| p.id == plugin_id)?;

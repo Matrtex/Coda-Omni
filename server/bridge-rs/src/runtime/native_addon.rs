@@ -1,6 +1,7 @@
 // 插件自带原生动态库隔离调度器：执行权限与用户授权校验、目录边界与实时 SHA-256 校验、无特权子进程调用及 coda.media 音频通道直写对接。
 
 use crate::runtime::host_ops::SandboxState;
+use crate::runtime::native_addon_pool::{enter_native_worker, NativeWorkerPermit};
 use crate::runtime::native_addon_worker::{WORKER_ARG, WORKER_RESULT_PREFIX};
 use crate::runtime::zip_util::sha256_hex;
 use serde_json::{json, Map, Value};
@@ -244,12 +245,16 @@ fn resolve_worker_executable() -> Result<PathBuf, (&'static str, String)> {
 }
 
 fn spawn_and_run_worker(
+    permit: NativeWorkerPermit,
     addon_path: PathBuf,
     action: String,
     method: Option<String>,
     req_json: Option<String>,
     timeout_ms: u64,
 ) -> Result<Value, (&'static str, String)> {
+    if permit.is_cancelled() {
+        return Err(("native-reloading", "插件正在更新或停用，已中止原生扩展调用".to_string()));
+    }
     let worker_bin = resolve_worker_executable()?;
     let payload = serde_json::to_vec(&json!({
         "addonPath": clean_display_path(&addon_path),
@@ -322,6 +327,11 @@ fn spawn_and_run_worker(
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) => {
+                if permit.is_cancelled() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(("native-reloading", "插件更新或停用已终止原生扩展子进程".to_string()));
+                }
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -423,8 +433,9 @@ pub async fn handle_native_info(state: Arc<SandboxState>) -> Result<Value, (&'st
         return Ok(Value::Null);
     }
     let (target_key, addon_path) = resolve_and_verify_addon(&state)?;
+    let permit = enter_native_worker(&state.plugin_id)?;
     let raw = tokio::task::spawn_blocking(move || {
-        spawn_and_run_worker(addon_path, "info".to_string(), None, None, INFO_TIMEOUT_MS)
+        spawn_and_run_worker(permit, addon_path, "info".to_string(), None, None, INFO_TIMEOUT_MS)
     })
     .await
     .map_err(|e| ("internal", format!("原生扩展任务调度失败: {e}")))??;
@@ -510,8 +521,10 @@ pub async fn handle_native_invoke(
     let req_json = serde_json::to_string(&Value::Object(req_obj))
         .map_err(|e| ("invalid-arg", format!("序列化调用参数失败: {e}")))?;
 
+    let permit = enter_native_worker(&state.plugin_id)?;
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_and_run_worker(
+            permit,
             addon_path,
             "invoke".to_string(),
             Some(method),

@@ -161,7 +161,8 @@ pub(crate) async fn set_plugin_native_addon(
 ) -> Response {
     match st
         .plugin_manager
-        .set_native_addon_approved(&id, body.approved)
+        .set_native_addon_approved_async(&id, body.approved)
+        .await
     {
         Ok(plugin) => {
             invalidate_plugin(&st, &plugin);
@@ -189,7 +190,7 @@ pub(crate) async fn uninstall_plugin(
     for other in plugins.iter().filter(|p|p.id!=plugin_id) {
         for s in &other.registered_sources { ids.remove(&s.id); }
     }
-    st.plugin_manager.uninstall_plugin(&plugin_id);
+    st.plugin_manager.uninstall_plugin_async(&plugin_id).await;
     st.media_cache.remove_prefix("hot:aggregate");
     st.auth_store.remove_many(ids);
     ok(json!({ "ok": true }))

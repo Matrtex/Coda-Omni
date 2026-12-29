@@ -74,6 +74,19 @@ data class QrPollModel(
     val message: String? = null,
 )
 
+data class PluginForceUpdateItemModel(
+    val id: String,
+    val name: String,
+    val currentVersion: String = "",
+    val targetVersion: String = "",
+    val minVersion: String = "",
+    val required: Boolean = false,
+    val forceUpdate: Boolean = false,
+    val status: String = "",
+    val error: String? = null,
+    val attempts: Int = 0,
+)
+
 data class PluginForceUpdateStatusModel(
     val state: String = "idle",
     val blocking: Boolean = false,
@@ -81,7 +94,10 @@ data class PluginForceUpdateStatusModel(
     val message: String = "",
     val failedCount: Int = 0,
     val updatedIds: List<String> = emptyList(),
-)
+    val items: List<PluginForceUpdateItemModel> = emptyList(),
+) {
+    val failedItems: List<PluginForceUpdateItemModel> get() = items.filter { it.status == "failed" }
+}
 
 data class PluginRepoEntryModel(
     val id: String,
@@ -488,13 +504,38 @@ private fun parseForceUpdateStatus(obj: JSONObject?): PluginForceUpdateStatusMod
             }
         }
     }
+    val itemsArr = obj.optJSONArray("items")
+    val items = buildList {
+        if (itemsArr != null) {
+            for (i in 0 until itemsArr.length()) {
+                val it = itemsArr.optJSONObject(i) ?: continue
+                val id = it.optString("id").trim()
+                if (id.isEmpty()) continue
+                add(
+                    PluginForceUpdateItemModel(
+                        id = id,
+                        name = it.optString("name", id).ifBlank { id },
+                        currentVersion = it.optString("currentVersion", ""),
+                        targetVersion = it.optString("targetVersion", ""),
+                        minVersion = it.optString("minVersion", ""),
+                        required = it.optBoolean("required", false),
+                        forceUpdate = it.optBoolean("forceUpdate", false),
+                        status = it.optString("status", ""),
+                        error = it.optCleanStringOrNull("error"),
+                        attempts = it.optInt("attempts", 0),
+                    ),
+                )
+            }
+        }
+    }
     return PluginForceUpdateStatusModel(
         state = obj.optString("state", "idle"),
         blocking = obj.optBoolean("blocking", false),
         revision = obj.optLong("revision", 0L),
         message = obj.optString("message", ""),
-        failedCount = obj.optInt("failedCount", 0),
+        failedCount = obj.optInt("failedCount", items.count { it.status == "failed" }),
         updatedIds = updatedIds,
+        items = items,
     )
 }
 

@@ -326,6 +326,35 @@ test('Node Bridge 强制更新支持 SHA-256 fail-closed 保留旧版、重试�
     for (const r of results) assert.equal(r.state, 'up_to_date');
     assert.equal(downloads, 1);
     assert.equal(bridge.pluginManager.listPlugins()[0]?.manifest.version, '1.2.0');
+
+    // 3. 包内版本 (1.5.0) 高于目录声明 (1.3.0) 必须拒装，保留 v1.2.0
+    const vHigher = makeZip('1.5.0');
+    const shaHigher = crypto.createHash('sha256').update(vHigher).digest('hex');
+    await assert.rejects(
+      () =>
+        bridge.pluginManager.installFromZip(vHigher, shaHigher, {
+          id: 'force-node',
+          version: '1.3.0',
+          requireInstalled: true,
+          preserveMode: true,
+        }),
+      /不一致/
+    );
+    assert.equal(bridge.pluginManager.listPlugins()[0]?.manifest.version, '1.2.0');
+
+    // 4. 卸载后再次以 requireInstalled 提交强制更新绝不可复活插件
+    bridge.pluginManager.uninstallPlugin('force-node');
+    await assert.rejects(
+      () =>
+        bridge.pluginManager.installFromZip(v2, sha2, {
+          id: 'force-node',
+          version: '1.2.0',
+          requireInstalled: true,
+          preserveMode: true,
+        }),
+      /被卸载/
+    );
+    assert.equal(bridge.pluginManager.listPlugins().length, 0);
   } finally {
     await bridge.close();
     hub.close();

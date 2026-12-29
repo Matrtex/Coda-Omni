@@ -1,10 +1,11 @@
-// 插件原子暂存安装与强制升级切换：先在独立暂存目录完成 SHA-256 与原生扩展核验，再原子替换并支持激活失败自动回滚。
+// 插件原子暂存安装与强制升级切换：按 plugin_id 生命周期锁串行化提交，目录切换前停机释放 JS Actor 与原生扩展句柄，失败自动回滚。
 
 use super::PluginManager;
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, InstalledPluginRecord, NativeAddonApproval,
     PluginEnableMode, PluginMetadataEntry,
 };
+use crate::http::discovery::{is_newer_semver, parse_semver_segments};
 use crate::runtime::zip_util::{
     extract_zip_entries, rollback_backup_dir, sha256_hex, swap_staging_dir_with_backup,
     write_entries_to_staging_dir,
@@ -13,8 +14,44 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
+pub(crate) const UNINSTALLED_DURING_UPDATE_ERR: &str = "插件已在更新途中被卸载，已中止覆盖";
+
+fn versions_strictly_equal(expected: &str, actual: &str) -> bool {
+    parse_semver_segments(expected).is_some()
+        && parse_semver_segments(actual).is_some()
+        && !is_newer_semver(expected, actual)
+        && !is_newer_semver(actual, expected)
+}
+
 impl PluginManager {
-    /// 原子校验并安装/升级插件压缩包；任何校验或激活失败均 fail-closed 并回滚旧可用版本，升级期间保留正在播放的音频 Blob。
+    /// 停止并等待指定插件的活跃 JS Actor 与原生扩展子进程/DLL 句柄全部释放。
+    pub(super) async fn stop_and_wait_plugin_runtime(
+        &self,
+        plugin_id: &str,
+        purge_blobs: bool,
+    ) -> crate::runtime::native_addon_pool::PluginDrainGuard {
+        let slot = self.actors.write().ok().and_then(|mut m| m.remove(plugin_id));
+        if let Ok(mut sources) = self.sources.write() {
+            sources.retain(|_, s| s.plugin_id != plugin_id);
+        }
+        if let Some(slot) = slot {
+            if let Some(actor) = slot.take_actor().await {
+                actor.shutdown_and_wait(std::time::Duration::from_secs(4)).await;
+            }
+        }
+        let drain_guard = crate::runtime::native_addon_pool::drain_plugin_workers(
+            plugin_id,
+            std::time::Duration::from_millis(450),
+            std::time::Duration::from_secs(4),
+        )
+        .await;
+        if purge_blobs {
+            self.media_blobs.purge_plugin(plugin_id);
+        }
+        drain_guard
+    }
+
+    /// 原子校验并安装/升级插件压缩包；任何校验或激活失败均 fail-closed 并回滚旧可用版本，切换前同步停机释放运行时句柄。
     pub(super) async fn install_checked_zip_atomic(
         &self,
         zip_bytes: &[u8],
@@ -22,6 +59,7 @@ impl PluginManager {
         catalog: Option<(&str, Option<&str>)>,
         rebuild_native_approval: bool,
         preserve_mode: bool,
+        require_installed: bool,
     ) -> Result<InstalledPluginRecord, String> {
         let sha256 = sha256_hex(zip_bytes);
         let verified_pkg_sha =
@@ -37,6 +75,10 @@ impl PluginManager {
                 false
             };
 
+        if require_installed && !verified_pkg_sha {
+            return Err("强制更新要求有效的 64 位 SHA-256 摘要，已拒绝安装".to_string());
+        }
+
         let entries = extract_zip_entries(zip_bytes)?;
         let manifest_entry = entries
             .iter()
@@ -51,15 +93,17 @@ impl PluginManager {
             .map_err(|_| "plugin.json 不是有效的 JSON".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
 
+        // 严格双向版本相等校验：拒绝包内版本低于或高于目录声明版本。
         if let Some((id, version)) = catalog {
-            use crate::http::discovery::is_newer_semver;
-            if parsed.id != id || version.is_some_and(|v| is_newer_semver(v, &parsed.version)) {
-                return Err("插件包标识或版本与目录不符，请刷新目录后重试".into());
+            if parsed.id != id {
+                return Err("插件包标识与目录不符，请刷新目录后重试".into());
             }
-            let records = self.records.read().map_err(|_| "暂时无法读取已安装插件")?;
-            if let Some(local) = records.get(id).and_then(|r| r.manifest["version"].as_str()) {
-                if is_newer_semver(local, &parsed.version) {
-                    return Err("插件包版本低于已安装版本，已保留本机插件".into());
+            if let Some(expected_ver) = version {
+                if !versions_strictly_equal(expected_ver, &parsed.version) {
+                    return Err(format!(
+                        "插件包版本（{}）与目录声明版本（{}）不一致，已拒绝安装",
+                        parsed.version, expected_ver
+                    ));
                 }
             }
         }
@@ -103,15 +147,38 @@ impl PluginManager {
             return Err("新版本原生扩展缺失，已保留旧版插件".to_string());
         }
 
+        // 进入按 plugin_id 隔离的生命周期临界区：二次复核安装态、最新授权态、最新启停模式与版本单调性。
+        let lock = self.plugin_lifecycle_lock(&parsed.id);
+        let _lifecycle_guard = lock.lock().await;
+
         let previous_entry = self
             .meta
             .read()
             .ok()
             .and_then(|m| m.plugins.iter().find(|p| p.id == parsed.id).cloned());
+        if require_installed && previous_entry.is_none() {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(UNINSTALLED_DURING_UPDATE_ERR.to_string());
+        }
+        let local_ver = self
+            .records
+            .read()
+            .ok()
+            .and_then(|recs| recs.get(&parsed.id)?.manifest["version"].as_str().map(str::to_string));
+        if let Some(ref local) = local_ver {
+            if catalog.is_some() && is_newer_semver(local, &parsed.version) {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err("插件包版本低于已安装版本，已保留本机插件".into());
+            }
+            if require_installed && !is_newer_semver(&parsed.version, local) {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err("插件包版本未高于本机已安装版本，已跳过覆盖".into());
+            }
+        }
+
         let is_upgrade = previous_entry.is_some();
 
-        // 已获原生扩展授权的插件经可信目录强校验 SHA-256 升级后，重建绑定新包与新二进制的三元组授权；
-        // 未通过包摘要校验或原本未授权的插件绝不越权自动放行（避免与 #171 冲突）。
+        // 仅在临界区内最新记录仍为 native_addon_approved == true 且强校验包/二进制 SHA-256 时才顺延新三元组授权。
         let approval = if rebuild_native_approval
             && verified_pkg_sha
             && previous_entry.as_ref().is_some_and(|p| p.native_addon_approved)
@@ -131,6 +198,7 @@ impl PluginManager {
             self.keep_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref())
         };
 
+        // 临界区内读取此刻最新 enable_mode，绝不覆盖并发停用操作。
         let mode = if preserve_mode {
             previous_entry
                 .as_ref()
@@ -140,7 +208,18 @@ impl PluginManager {
             PluginEnableMode::Enabled
         };
 
-        let had_backup = swap_staging_dir_with_backup(&staging_dir, &target_dir, &backup_dir)?;
+        // 目录切换前显式停机并等待该插件活跃 JS Actor 与原生扩展隔离 worker/DLL 句柄全部释放。
+        let drain_guard = self.stop_and_wait_plugin_runtime(&parsed.id, false).await;
+        let had_backup = match swap_staging_dir_with_backup(&staging_dir, &target_dir, &backup_dir) {
+            Ok(b) => b,
+            Err(e) => {
+                drop(drain_guard);
+                if let Some(ref prev) = previous_entry {
+                    let _ = self.load_record_with_options(prev, true, false).await;
+                }
+                return Err(e);
+            }
+        };
 
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(),
@@ -154,6 +233,7 @@ impl PluginManager {
             native_addon_approval: approval,
         };
         self.replace_meta_entry(&entry_meta);
+        drop(drain_guard);
 
         // 热升级期间不清空已发布的音频 Blob，保障当前正在播放的音频流平稳过渡。
         let load_res = self
@@ -173,6 +253,7 @@ impl PluginManager {
         if let Some(reason) = activation_err {
             if had_backup {
                 if let Some(prev) = previous_entry {
+                    let rb_drain = self.stop_and_wait_plugin_runtime(&parsed.id, false).await;
                     rollback_backup_dir(&target_dir, &backup_dir);
                     self.replace_meta_entry(&prev);
                     if let Ok(mut map) = self.native_addon_approvals.write() {
@@ -182,7 +263,8 @@ impl PluginManager {
                             map.remove(&prev.id);
                         }
                     }
-                    let _ = self.load_record_with_options(&prev, false, false).await;
+                    drop(rb_drain);
+                    let _ = self.load_record_with_options(&prev, true, false).await;
                     return Err(format!("新版本激活失败，已回滚旧版插件: {reason}"));
                 }
             }

@@ -255,6 +255,10 @@ pub async fn run_force_update(
                     }
                     inner.last_updated_at = Some(now_ms());
                 }
+                Err(err) if err.contains("被卸载") => {
+                    // 并发卸载中止提交属于正常收敛，清除该插件残留任务项且不阻塞其他功能。
+                    inner.items.remove(&cand.id);
+                }
                 Err(err) => {
                     if let Some(entry) = inner.items.get_mut(&cand.id) {
                         entry.status = "failed".to_string();
@@ -297,6 +301,7 @@ async fn execute_single_upgrade(st: &BridgeState, cand: &UpdateCandidate) -> Res
             &cand.url,
             Some(sha),
             Some((&cand.id, Some(&cand.target_version))),
+            true,
             true,
             true,
         )

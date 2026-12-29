@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { URL } from 'node:url';
-import { SourceError, validatePluginManifest } from '@coda-omni/core';
+import { parseSemverSegments, SourceError, validatePluginManifest } from '@coda-omni/core';
 import type {
   InstalledPluginRecord,
   PluginEnableMode,
@@ -267,13 +267,14 @@ export class PluginHostManager {
   public async installFromZip(
     zipBuffer: Buffer,
     expectedSha256?: string,
-    catalog?: { id: string; version?: string }
+    catalog?: { id: string; version?: string; requireInstalled?: boolean; preserveMode?: boolean }
   ): Promise<InstalledPluginRecord> {
     const sha256 = crypto.createHash('sha256').update(zipBuffer).digest('hex');
+    if (catalog?.requireInstalled && !isValidSha256Hex(expectedSha256)) {
+      throw new Error('强制更新要求有效的 64 位 SHA-256 摘要，已拒绝安装');
+    }
     if (expectedSha256 !== undefined && expectedSha256.trim() !== '') {
-      if (!isValidSha256Hex(expectedSha256)) {
-        throw new Error('插件包 SHA-256 摘要格式无效，已拒绝安装');
-      }
+      if (!isValidSha256Hex(expectedSha256)) throw new Error('插件包 SHA-256 摘要格式无效，已拒绝安装');
       if (expectedSha256.trim().toLowerCase() !== sha256.toLowerCase()) {
         throw new Error(`插件包 SHA-256 校验失败：期望 ${expectedSha256}，实际 ${sha256}`);
       }
@@ -282,55 +283,67 @@ export class PluginHostManager {
     const entries = extractZipBuffer(zipBuffer);
     const manifestEntry = entries.find((e) => e.name === 'plugin.json' || e.name.endsWith('/plugin.json'));
     if (!manifestEntry) throw new Error('压缩包中未找到 plugin.json');
-
-    const prefix =
-      manifestEntry.name === 'plugin.json'
-        ? ''
-        : manifestEntry.name.slice(0, manifestEntry.name.length - 'plugin.json'.length);
-
+    const prefix = manifestEntry.name === 'plugin.json' ? '' : manifestEntry.name.slice(0, -'plugin.json'.length);
     let parsedManifest: unknown;
     try {
       parsedManifest = JSON.parse(manifestEntry.data.toString('utf8'));
     } catch {
       throw new Error('plugin.json 不是有效的 JSON');
     }
-
     const validation = validatePluginManifest(parsedManifest);
     if (!validation.valid || !validation.manifest) {
       throw new Error(`plugin.json 校验失败：${validation.errors.join('；')}`);
     }
 
     const manifest = validation.manifest;
-    // 目录可不提供摘要，覆盖前仍要核对实际下载的插件和版本。
     if (catalog) {
-      if (catalog.id !== manifest.id || (catalog.version && isNewerSemver(catalog.version, manifest.version))) {
-        throw new Error('插件包标识或版本与目录不符，请刷新目录后重试');
+      if (catalog.id !== manifest.id) throw new Error('插件包标识与目录不符，请刷新目录后重试');
+      if (catalog.version) {
+        const expSegs = parseSemverSegments(catalog.version);
+        const actSegs = parseSemverSegments(manifest.version);
+        if (!expSegs || !actSegs || isNewerSemver(catalog.version, manifest.version) || isNewerSemver(manifest.version, catalog.version)) {
+          throw new Error(`插件包版本（${manifest.version}）与目录声明版本（${catalog.version}）不一致，已拒绝安装`);
+        }
       }
-      const local = this.records.get(catalog.id)?.manifest.version;
-      if (local && isNewerSemver(local, manifest.version)) throw new Error('插件包版本低于已安装版本，已保留本机插件');
     }
+    const prevMeta = this.meta.plugins.find((p) => p.id === manifest.id);
+    if (catalog?.requireInstalled && !prevMeta) throw new Error('插件已在更新途中被卸载，已中止覆盖');
+    const local = this.records.get(manifest.id)?.manifest.version;
+    if (catalog && local) {
+      if (isNewerSemver(local, manifest.version)) throw new Error('插件包版本低于已安装版本，已保留本机插件');
+      if (catalog.requireInstalled && !isNewerSemver(manifest.version, local)) {
+        throw new Error('插件包版本未高于本机已安装版本，已跳过覆盖');
+      }
+    }
+
     const targetDir = path.join(this.pluginsDir, manifest.id);
-    if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
-    fs.mkdirSync(targetDir, { recursive: true });
-
-    for (const entry of entries) {
-      if (prefix && !entry.name.startsWith(prefix)) continue;
-      const rel = prefix ? entry.name.slice(prefix.length) : entry.name;
-      if (!rel) continue;
-      const dest = path.resolve(targetDir, rel);
-      if (!dest.startsWith(path.resolve(targetDir))) throw new Error(`非法释放路径: ${rel}`);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, entry.data);
+    const stagingDir = path.join(this.pluginsDir, `.staging-${manifest.id}-${crypto.randomUUID()}`);
+    const backupDir = path.join(this.pluginsDir, `.backup-${manifest.id}-${crypto.randomUUID()}`);
+    fs.mkdirSync(stagingDir, { recursive: true });
+    try {
+      for (const entry of entries) {
+        if (prefix && !entry.name.startsWith(prefix)) continue;
+        const rel = prefix ? entry.name.slice(prefix.length) : entry.name;
+        if (!rel) continue;
+        const dest = path.resolve(stagingDir, rel);
+        if (!dest.startsWith(path.resolve(stagingDir))) throw new Error(`非法释放路径: ${rel}`);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, entry.data);
+      }
+      const hadBackup = fs.existsSync(targetDir);
+      if (hadBackup) fs.renameSync(targetDir, backupDir);
+      try { fs.renameSync(stagingDir, targetDir); } catch (e) {
+        if (hadBackup && fs.existsSync(backupDir)) fs.renameSync(backupDir, targetDir);
+        throw e;
+      }
+      if (hadBackup) fs.rmSync(backupDir, { recursive: true, force: true });
+    } catch (err) {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      throw err;
     }
 
-    const entryMeta = {
-      id: manifest.id,
-      mode: 'enabled' as PluginEnableMode,
-      installedAt: Date.now(),
-      sha256,
-      directory: targetDir,
-      isDevFolder: false,
-    };
+    const mode: PluginEnableMode = catalog?.preserveMode && prevMeta ? prevMeta.mode : 'enabled';
+    const entryMeta = { id: manifest.id, mode, installedAt: Date.now(), sha256, directory: targetDir, isDevFolder: false };
     this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
     this.meta.plugins.push(entryMeta);
     this.saveRegistry();
@@ -340,7 +353,7 @@ export class PluginHostManager {
   public async installFromUrl(
     url: string,
     expectedSha256?: string,
-    catalog?: { id: string; version?: string }
+    catalog?: { id: string; version?: string; requireInstalled?: boolean; preserveMode?: boolean }
   ): Promise<InstalledPluginRecord> {
     if (!isValidSha256Hex(expectedSha256)) {
       throw new Error('插件包缺少有效的 64 位 SHA-256 摘要，已拒绝安装');

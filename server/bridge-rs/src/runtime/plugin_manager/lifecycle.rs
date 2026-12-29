@@ -43,6 +43,11 @@ pub(super) struct PluginSlot {
 }
 
 impl PluginSlot {
+    pub(super) async fn take_actor(&self) -> Option<Arc<PluginActorHandle>> {
+        let mut running = self.running.lock().await;
+        running.actor.take()
+    }
+
     fn current(&self, manager: &PluginManager) -> bool {
         manager
             .slot(&self.entry.id)

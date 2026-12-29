@@ -5,6 +5,7 @@ package dev.codaomni.android.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,15 +55,29 @@ fun PluginForceUpdateBanner(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = text,
-            color = ink,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = text,
+                color = ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isFailed && st.failedItems.isNotEmpty()) {
+                val detail = st.failedItems.take(2).joinToString("；") { item ->
+                    val err = item.error?.takeIf { it.isNotBlank() } ?: "更新失败"
+                    "${item.name}：$err"
+                }
+                Text(
+                    text = detail,
+                    color = ink.copy(alpha = 0.78f),
+                    fontSize = 11.5.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (isFailed) {
             Button(
                 onClick = onRetry,
