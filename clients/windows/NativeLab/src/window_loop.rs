@@ -239,6 +239,7 @@ pub fn timer_for_loop(hidden: bool, scene: Option<&Scene>, m: &Model) -> MainTim
     let loading = m.media.importing
         || m.shell.busy
         || m.shell.resolve.is_some()
+        || m.media.has_pending_quality_switch()
         || m.online.busy()
         || m.online.has_deferred_covers()
         || m.online.has_pending_likes_pages()

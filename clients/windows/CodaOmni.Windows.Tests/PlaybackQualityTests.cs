@@ -72,6 +72,43 @@ public static class PlaybackQualityTests
         var exact = await Reply(client.ResolveAudioDetailedAsync(song, "higher", false), response);
         Check(exact.IsPlayable && exact.QualityId == "higher", "手动切换允许平台确认的目标档位");
 
+        // 冲突目录与占位 ID：actualQuality 降档、试听优先、higher 不被目录「官方试听预览」覆盖，且占位 ID 不外露。
+        var conflictQualities = new[]
+        {
+            new { id = "alac", label = "无损" },
+            new { id = "higher", label = "官方试听预览" },
+            new { id = "custom-raw", label = "custom-raw" },
+            new { id = "custom-studio", label = "录音室母带" },
+        };
+        var parsedConflict = await Reply(client.FetchTrackQualitiesAsync(song), new { qualities = conflictQualities });
+        Check(parsedConflict.Qualities.First(q => q.Id == "custom-raw").Label == "未知音质", "WPF 目录不暴露原始占位 ID");
+        var actualDowngrade = await Reply(client.ResolveAudioDetailedAsync(song, "alac"), new
+        {
+            availableQualities = conflictQualities,
+            audio = new { url = "https://example.invalid/hq", quality = "alac", actualQuality = "aac-256", bitrate = 256000 },
+        });
+        Check(actualDowngrade.QualityLabel == "高质量 · 256 kbps", "actualQuality 降档优先于逻辑档与目录");
+        var higherNoTrial = await Reply(client.ResolveAudioDetailedAsync(song, "higher"), new
+        {
+            availableQualities = conflictQualities,
+            audio = new { url = "https://example.invalid/higher", quality = "higher", isTrial = false },
+        });
+        Check(higherNoTrial.QualityLabel == "较高", "无试听标志时 higher 不被目录试听文案覆盖");
+        var trialOverrides = await Reply(client.ResolveAudioDetailedAsync(song, "alac"), new
+        {
+            status = "trial_only",
+            sourceName = "演示源",
+            availableQualities = conflictQualities,
+            audio = new { url = "https://example.invalid/trial", quality = "alac", actualQuality = "alac", isTrial = true },
+        });
+        Check(trialOverrides.QualityLabel == "演示源 · 试听", "试听标志优先于 actualQuality 与回执档");
+        Check(
+            FormatHelpers.ResolveDisplayQualityLabel("custom-raw", null, false, null, parsedConflict.Qualities) == "未知音质",
+            "未知档且目录为占位 ID 时收敛为未知音质");
+        Check(
+            FormatHelpers.ResolveDisplayQualityLabel("custom-studio", null, false, null, parsedConflict.Qualities) == "录音室母带",
+            "未知档回退有效非占位目录标签");
+
         var data = Directory.CreateTempSubdirectory("coda-quality-");
         try
         {

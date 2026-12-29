@@ -61,30 +61,49 @@ pub(super) fn draw_ellipsis(
     }
 }
 
+/// 判断当前舞台曲目是否正处于解析或切档预解码交接等待态，期间禁止闪现旧音质或官方播放器跳转。
+pub(super) fn is_resolving_stage_track(m: &Model, id: usize, current: bool, remote: bool) -> bool {
+    current
+        && remote
+        && (m.media.waiting_for_stream()
+            || m.media.switching_quality(id)
+            || matches!(m.shell.resolve, Some((rid, _)) if rid == id)
+            || m.online.loading_playback())
+}
+
 /// 估算左侧音源/音质裸文字触发区宽度，供静息零背景触发器与按需凝结水珠共用同一锚点。
-pub(super) fn quality_trigger_width(
+pub(crate) fn quality_trigger_width(
     m: &Model,
     id: usize,
     current: bool,
     remote: bool,
 ) -> (String, u32, bool, f32) {
     let (source, dot_col) = source_display(m, id, current, remote);
-    let can_pick = current && has_quality_menu(m, remote);
+    let resolving = is_resolving_stage_track(m, id, current, remote);
+    let failed = current && remote && m.shell.auto_skip.failed_track == Some(id);
+    let can_pick = !resolving && !failed && current && has_quality_menu(m, remote);
+    let open_player = !resolving
+        && current
+        && remote
+        && !can_pick
+        && (m.online.current_preview || failed)
+        && m.player_url(id).is_some();
     let label = if !current {
         source.to_owned()
+    } else if resolving {
+        format!("{source} · 正在解析…")
+    } else if failed {
+        if open_player {
+            format!("官方播放器 ↗ · {source}")
+        } else {
+            source.to_owned()
+        }
+    } else if open_player && m.online.current_preview {
+        format!("试听 · 官方播放器 ↗ · {source}")
     } else if let Some(quality) = quality_badge_text(m, remote) {
         format!("{source} · {quality}")
     } else {
         source.to_owned()
-    };
-    let label = if current && remote && !can_pick && m.player_url(id).is_some() {
-        if m.online.current_preview {
-            format!("试听 · 官方播放器 ↗ · {source}")
-        } else {
-            format!("官方播放器 ↗ · {label}")
-        }
-    } else {
-        label
     };
     let text_w: f32 = label
         .chars()
@@ -175,10 +194,17 @@ pub(super) fn render_bottom_controls_static(
 
     // 2. 左侧：零背景裸文字音源/音质触发器（静息态无底色无边框，悬停/按压呈轻量圆角反馈，点击凝结音质水珠）。
     let remote = m.shell.streams.contains_key(&id);
+    let resolving = is_resolving_stage_track(m, id, current, remote);
+    let failed = current && remote && m.shell.auto_skip.failed_track == Some(id);
     let (label, _dot_col, can_pick, trigger_w) = quality_trigger_width(m, id, current, remote);
     let q_rect = layout.quality_trigger(trigger_w);
     if droplet_active != Some(StageDroplet::Quality) {
-        let open_player = current && remote && !can_pick && m.player_url(id).is_some();
+        let open_player = !resolving
+            && current
+            && remote
+            && !can_pick
+            && (m.online.current_preview || failed)
+            && m.player_url(id).is_some();
         let action = Action::Do(if open_player {
             Cmd::OpenPlayer(id)
         } else {

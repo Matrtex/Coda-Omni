@@ -19,6 +19,8 @@ const NO_SEEK: u64 = u64::MAX;
 pub(super) enum Output {
     Native(Player, Option<String>, Option<Instant>),
     Windows(SystemPlayer),
+    #[cfg(test)]
+    TimedOut,
 }
 
 impl Output {
@@ -57,6 +59,8 @@ impl Output {
                 Some(p.snapshot())
             }
             Self::Windows(p) => Some(p.snapshot()),
+            #[cfg(test)]
+            Self::TimedOut => None,
         }
     }
 
@@ -68,6 +72,8 @@ impl Output {
         match self {
             Self::Native(p, ..) => p.set_volume(clamped),
             Self::Windows(p) => p.set_volume(clamped),
+            #[cfg(test)]
+            Self::TimedOut => {}
         }
     }
 
@@ -75,6 +81,8 @@ impl Output {
         match self {
             Self::Native(p, ..) => p.set_paused(paused),
             Self::Windows(p) => p.set_paused(paused),
+            #[cfg(test)]
+            Self::TimedOut => {}
         }
     }
 
@@ -82,6 +90,8 @@ impl Output {
         match self {
             Self::Native(p, ..) => p.seek(millis),
             Self::Windows(p) => p.seek(millis),
+            #[cfg(test)]
+            Self::TimedOut => {}
         }
     }
 }

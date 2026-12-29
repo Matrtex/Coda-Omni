@@ -212,7 +212,7 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
         selectable: true,
         ..Default::default()
     });
-    assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some("无损 FLAC"));
+    assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some("无损"));
     assert!(!controls::has_quality_menu(&m, true));
     m.online.qualities.push("lossless".into());
     m.online.supports_quality_switch = true;
@@ -224,8 +224,9 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
         ("sky", "全景声"),
         ("exhigh", "极高"),
         ("flac24bit", "Hi-Res"),
-        ("aac-256", "AAC 256K"),
-        ("alac", "无损 ALAC"),
+        ("aac-256", "高质量"),
+        ("alac", "无损"),
+        ("trial", "试听"),
     ] {
         m.online.current_quality_id = raw.into();
         assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some(expected));

@@ -352,6 +352,7 @@ impl Online {
             let lx = root["audio"]["lxSourceId"].is_string();
             let parsed_options = parse_options(&root, "availableQualities");
             let actual_quality = string(&root["audio"]["quality"]);
+            let resolved_actual = string(&root["audio"]["actualQuality"]);
             let trial = is_preview(&root);
             let resolved_cover = [
                 &root["song"]["cover"],
@@ -380,6 +381,7 @@ impl Online {
                     url,
                     lrc: o.lyrics.take().unwrap_or_default(),
                     quality: actual_quality,
+                    actual_quality: resolved_actual,
                     is_preview: trial,
                     lx,
                     switching,
@@ -440,6 +442,7 @@ impl Online {
             self.cancel(Group::Qualities);
         }
         self.current_quality_id.clone_from(&p.quality);
+        self.current_actual_quality_id.clone_from(&p.actual_quality);
         self.current_preview = p.is_preview;
         self.resolved = true;
         let key = song_key(&p.song);
@@ -457,11 +460,13 @@ impl Online {
         };
     }
 
-    pub(crate) fn bind_cached_song(&mut self, song: &Song, quality: String) {
+    pub(crate) fn bind_cached_song(&mut self, song: &Song, quality: String, actual_quality: String) {
         self.cancel_playback();
         self.playing_source.clone_from(&song.source);
         self.quality_state.song_key = song_key(song);
         self.current_quality_id = quality;
+        self.current_actual_quality_id = actual_quality;
+        self.current_preview = false;
         self.resolved = true;
         self.status.clear();
     }
@@ -563,6 +568,7 @@ impl Online {
         self.quality_options.clear();
         self.supports_quality_switch = false;
         self.current_quality_id.clear();
+        self.current_actual_quality_id.clear();
         self.current_preview = false;
         self.quality_state.clear();
     }

@@ -51,7 +51,8 @@ class TrackQualitiesTest {
         assertFalse(result.menuQualities.first().available)
         assertEquals("需要会员", result.menuQualities.first().reason)
         assertEquals("high", result.defaultQuality)
-        assertEquals("高清 · 320 kbps", result.currentLabel("high", "极高 · 320 kbps"))
+        assertEquals("极高 · 320 kbps", result.currentLabel("high", "极高 · 320 kbps"))
+        assertEquals("录音室 · 320 kbps", result.currentLabel("HQ-Plus", "未知音质 · 320 kbps"))
         assertEquals("试听片段 · 30s", result.currentLabel("high", "试听片段 · 30s"))
     }
 
@@ -72,8 +73,8 @@ class TrackQualitiesTest {
     @Test
     fun aliasesAreLocalizedWithoutChangingTheProtocolId() {
         val groups = mapOf(
-            "标准" to "standard 128k low", "较高" to "higher 192k medium", "AAC 256K" to "aac-256 aac256 aac_256",
-            "极高" to "exhigh high 320k hq", "无损 ALAC" to "alac", "无损" to "lossless sq flac",
+            "标准" to "standard 128k low", "较高" to "higher 192k medium", "高质量" to "aac-256 aac256 aac_256",
+            "极高" to "exhigh high 320k hq", "无损" to "alac lossless sq flac", "试听" to "trial preview",
             "Hi-Res" to "hires hr hi-res hi_res flac24bit",
             "高清臻音" to "jyeffect effect surround", "全景声" to "sky atmos dolby spatial immersive",
             "母带" to "jymaster master",
@@ -169,7 +170,7 @@ class TrackQualitiesTest {
                   "profile": {
                     "qualities": [
                       {"id": "alac", "label": "alac", "badge": "暂停", "available": false, "selectable": false},
-                      {"id": "aac-256", "label": "AAC 256K", "available": true, "selectable": true},
+                      {"id": "aac-256", "label": "高质量", "available": true, "selectable": true},
                       {"id": "higher", "label": "官方试听预览", "available": true, "selectable": true}
                     ]
                   }
@@ -179,11 +180,11 @@ class TrackQualitiesTest {
             "demo",
         )
         assertEquals(listOf("alac", "aac-256", "higher"), result.menuQualities.map { it.id })
-        assertEquals("无损 ALAC", result.menuQualities[0].label)
+        assertEquals("无损", result.menuQualities[0].label)
         assertFalse(result.menuQualities[0].available)
         assertFalse(result.menuQualities[0].selectable)
         assertEquals("暂不可用", result.menuQualities[0].reason)
-        assertEquals("AAC 256K", result.menuQualities[1].label)
+        assertEquals("高质量", result.menuQualities[1].label)
         assertEquals("aac-256", result.defaultQuality)
         assertEquals(listOf("aac-256", "higher"), result.playbackTiers("", true))
 
@@ -197,5 +198,75 @@ class TrackQualitiesTest {
             MAX_PLUGIN_RESOLVE_TIMEOUT_MS,
             resolveAudioTimeoutMs(overseas = false, profile = JSONObject("""{"playback":{"resolveTimeoutMs":999999}}""")),
         )
+    }
+
+    @Test
+    fun parseAudioResponsePrioritizesTrialAndActualQualityOverLogicalCatalog() {
+        val catalog = parseTrackQualitiesJson(
+            JSONObject(
+                """
+                {
+                  "supportsQualitySwitch": true,
+                  "qualities": [
+                    {"id": "alac", "label": "无损", "available": true, "selectable": true},
+                    {"id": "aac-256", "label": "高质量", "available": true, "selectable": true},
+                    {"id": "higher", "label": "较高", "available": true, "selectable": true}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+            "itunes",
+        )
+        val downgraded = parseAudioResponse(
+            JSONObject("""{"status":"playable","audio":{"url":"mock:hq","quality":"alac","actualQuality":"aac-256","bitrate":256000}}"""),
+            "itunes", "Apple Music", "alac", true, catalog = catalog,
+        )
+        assertEquals("alac", downgraded.qualityId)
+        assertEquals("aac-256", downgraded.actualQualityId)
+        assertEquals("高质量 · 256 kbps", downgraded.qualityLabel)
+        assertEquals("高质量 · 256 kbps", catalog.currentLabel(downgraded.qualityId, downgraded.qualityLabel, downgraded.actualQualityId))
+
+        val trialHigher = parseAudioResponse(
+            JSONObject("""{"status":"trial_only","audio":{"url":"mock:trial","quality":"higher","actualQuality":"alac","isTrial":true}}"""),
+            "itunes", "Apple Music", "alac", true, catalog = catalog,
+        )
+        assertTrue(trialHigher.isTrial)
+        assertEquals("试听", trialHigher.qualityLabel)
+
+        val fullHigher = parseAudioResponse(
+            JSONObject("""{"status":"playable","audio":{"url":"mock:higher","quality":"higher","isTrial":false}}"""),
+            "itunes", "Apple Music", "higher", true, catalog = catalog,
+        )
+        assertFalse(fullHigher.isTrial)
+        assertEquals("较高", fullHigher.qualityLabel)
+
+        // 冲突目录与占位 ID：higher 目录标「官方试听预览」时不覆盖非试听回执，未知占位 ID 收敛为「未知音质」。
+        val conflictCatalog = parseTrackQualitiesJson(
+            JSONObject(
+                """
+                {
+                  "supportsQualitySwitch": true,
+                  "qualities": [
+                    {"id": "higher", "label": "官方试听预览", "available": true, "selectable": true},
+                    {"id": "custom-raw", "label": "custom-raw", "available": true, "selectable": true},
+                    {"id": "custom-studio", "label": "录音室母带", "available": true, "selectable": true}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+            "itunes",
+        )
+        val conflictHigher = parseAudioResponse(
+            JSONObject("""{"status":"playable","audio":{"url":"mock:higher","quality":"higher","isTrial":false}}"""),
+            "itunes", "Apple Music", "higher", true, catalog = conflictCatalog,
+        )
+        assertEquals("较高", conflictHigher.qualityLabel)
+        assertEquals("较高", conflictCatalog.currentLabel("higher", conflictHigher.qualityLabel))
+        val rawPlaceholder = parseAudioResponse(
+            JSONObject("""{"status":"playable","audio":{"url":"mock:raw","quality":"custom-raw","isTrial":false}}"""),
+            "itunes", "Apple Music", "custom-raw", true, catalog = conflictCatalog,
+        )
+        assertEquals("未知音质", rawPlaceholder.qualityLabel)
+        assertEquals("录音室母带", conflictCatalog.currentLabel("custom-studio", "未知音质"))
     }
 }

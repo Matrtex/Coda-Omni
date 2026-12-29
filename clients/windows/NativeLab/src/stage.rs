@@ -16,6 +16,8 @@ pub(crate) use theme::bright_surface;
 pub(crate) use controls::{localized_quality_label, play_mode_glyph, quality_badge_text};
 #[cfg(test)]
 pub(crate) use controls::comment_badge_text as comment_badge_text_for_test;
+#[cfg(test)]
+pub(crate) use dock::quality_trigger_width as quality_trigger_width_for_test;
 pub(crate) use inline::inline_panel;
 pub(crate) use layer_cache::StageLayerCache;
 pub use lyrics::LyricsState;

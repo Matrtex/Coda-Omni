@@ -38,20 +38,29 @@ export const QUALITY_DISPLAY_NAME: Record<Quality, string> = {
   jymaster: '母带',
 };
 
-/** 扩展音质键兜底展示名（如 AAC 256K / 无损 ALAC，不污染通用降级序列） */
+/** 扩展音质键兜底展示名（与 Hub 统一为 无损 / 高质量 / 试听，不污染通用降级序列） */
 export const EXTRA_QUALITY_DISPLAY_NAME: Record<string, string> = {
-  'aac-256': 'AAC 256K',
-  aac256: 'AAC 256K',
-  aac_256: 'AAC 256K',
-  alac: '无损 ALAC',
+  'aac-256': '高质量',
+  aac256: '高质量',
+  aac_256: '高质量',
+  alac: '无损',
+  trial: '试听',
+  preview: '试听',
 };
+
+/** 返回可识别标准或扩展音质键的规范中文名，未知键返回 null */
+export function getKnownQualityDisplayName(quality?: string): string | null {
+  const key = quality?.trim() ?? '';
+  if (!key) return null;
+  const lower = key.toLowerCase();
+  return QUALITY_DISPLAY_NAME[lower as Quality] ?? EXTRA_QUALITY_DISPLAY_NAME[lower] ?? null;
+}
 
 /** 将标准或扩展音质键解析为用户可读展示名 */
 export function getQualityDisplayName(quality: string): string {
   const key = quality.trim();
   if (!key) return quality;
-  const lower = key.toLowerCase();
-  return QUALITY_DISPLAY_NAME[lower as Quality] ?? EXTRA_QUALITY_DISPLAY_NAME[lower] ?? key;
+  return getKnownQualityDisplayName(key) ?? key;
 }
 
 export interface ArtistCredit {
@@ -140,6 +149,13 @@ export interface PageResult<T> {
 export interface AudioSource {
   url: string;
   quality?: Quality | string;
+  /** 实际下发的音频档位（如请求 alac 但实际降档返回 aac-256） */
+  actualQuality?: Quality | string;
+  /** 是否为试听片段 */
+  isTrial?: boolean;
+  trial?: boolean;
+  isPreview?: boolean;
+  trialDurationMs?: number;
   title?: string;
   format?: string;
   /** 码率（单位可为 bps 或 kbps） */
@@ -417,16 +433,41 @@ export function formatKbps(rawBitrate?: number): string | null {
   return `${text} kbps`;
 }
 
-/** 生成统一音质展示标签（名称 · 码率） */
+function isValidCatalogLabel(id: string, rawLabel?: string): string | null {
+  const label = rawLabel?.trim() ?? '';
+  if (!label) return null;
+  const trimmedId = id.trim();
+  const isAsciiPlaceholder =
+    Boolean(trimmedId) &&
+    label.toLowerCase() === trimmedId.toLowerCase() &&
+    /^[\x00-\x7f]+$/.test(label);
+  if (isAsciiPlaceholder) return null;
+  if (label.includes('试听') || /trial|preview/i.test(label)) return null;
+  return getKnownQualityDisplayName(label) ?? label;
+}
+
+/** 生成统一音质展示标签（试听标志 > 可识别 actualQuality > 可识别回执档 > 过滤占位 ID 后的有效目录标签） */
 export function formatQualityLabel(
   quality: Quality | string,
-  options?: { bitrate?: number; sizeBytes?: number; durationMs?: number; brandName?: string }
+  options?: {
+    actualQuality?: Quality | string;
+    isTrial?: boolean;
+    bitrate?: number;
+    sizeBytes?: number;
+    durationMs?: number;
+    brandName?: string;
+  }
 ): string {
-  const baseName = getQualityDisplayName(quality);
-  const displayName =
-    options?.brandName && options.brandName !== baseName
-      ? `${baseName}（${options.brandName}）`
-      : baseName;
+  if (options?.isTrial) {
+    return '试听';
+  }
+  const actualKey = options?.actualQuality?.trim() ?? '';
+  const logicalKey = quality.trim();
+  const knownActual = getKnownQualityDisplayName(actualKey);
+  const knownLogical = getKnownQualityDisplayName(logicalKey);
+  const validBrand = isValidCatalogLabel(logicalKey || actualKey, options?.brandName);
+  const fallbackLogical = logicalKey && /[^\x00-\x7f]/.test(logicalKey) ? logicalKey : null;
+  const displayName = knownActual ?? knownLogical ?? validBrand ?? fallbackLogical ?? '未知音质';
 
   const direct = formatKbps(options?.bitrate);
   if (direct) return `${displayName} · ${direct}`;

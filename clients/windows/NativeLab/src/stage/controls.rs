@@ -26,57 +26,100 @@ fn explicit_quality_label<'a>(id: &str, label: &'a str) -> Option<&'a str> {
     (!label.is_empty() && !placeholder).then_some(label)
 }
 
+fn is_trial_catalog_label(label: &str) -> bool {
+    let low = label.to_ascii_lowercase();
+    label.contains("试听") || low.contains("trial") || low.contains("preview")
+}
+
+/// 过滤空白、ASCII 占位 ID 及含试听字样的目录标签，避免非试听曲目被目录误覆盖。
+fn valid_catalog_label<'a>(id: &str, label: &'a str) -> Option<&'a str> {
+    let name = explicit_quality_label(id, label)?;
+    if is_trial_catalog_label(name) {
+        return None;
+    }
+    Some(known_quality_label(name).unwrap_or(name))
+}
+
+/// 返回协议内置可识别音质键的规范中文名，未知键返回 None 以便先回退有效目录标签。
+fn known_quality_label(key: &str) -> Option<&'static str> {
+    match key.trim().to_ascii_lowercase().as_str() {
+        "standard" | "128k" | "low" => Some("标准"),
+        "higher" | "192k" | "medium" => Some("较高"),
+        "aac-256" | "aac256" | "aac_256" => Some("高质量"),
+        "exhigh" | "high" | "320k" | "hq" => Some("极高"),
+        "alac" | "lossless" | "sq" | "flac" => Some("无损"),
+        "trial" | "preview" => Some("试听"),
+        "hires" | "hr" | "hi-res" | "hi_res" | "flac24bit" => Some("Hi-Res"),
+        "jyeffect" | "effect" | "surround" => Some("高清臻音"),
+        "sky" | "atmos" | "dolby" | "spatial" | "immersive" => Some("全景声"),
+        "jymaster" | "master" => Some("母带"),
+        _ => None,
+    }
+}
+
 /// 将常见协议/插件原始音质键统一映射为规范中文展示名，杜绝 `jyeffect` 等内部键名直接露出。
 pub(crate) fn localized_quality_label<'a>(id: &str, label: &'a str) -> &'a str {
     let name = explicit_quality_label(id, label);
     // 有些插件使用自定义 ID，却把协议键填进展示名。
-    match name.unwrap_or(id.trim()).to_ascii_lowercase().as_str() {
-        "standard" | "128k" | "low" => "标准",
-        "higher" | "192k" | "medium" => "较高",
-        "aac-256" | "aac256" | "aac_256" => "AAC 256K",
-        "exhigh" | "high" | "320k" | "hq" => "极高",
-        "alac" => "无损 ALAC",
-        "lossless" | "sq" | "flac" => "无损",
-        "hires" | "hr" | "hi-res" | "hi_res" | "flac24bit" => "Hi-Res",
-        "jyeffect" | "effect" | "surround" => "高清臻音",
-        "sky" | "atmos" | "dolby" | "spatial" | "immersive" => "全景声",
-        "jymaster" | "master" => "母带",
-        _ => name.unwrap_or("未知音质"),
-    }
+    known_quality_label(name.unwrap_or(id))
+        .or(name)
+        .unwrap_or("未知音质")
 }
 
 pub(crate) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
     if !remote {
         return Some("本地播放".into());
     }
+    if m.shell.auto_skip.failed_track == Some(m.display_index()) {
+        return None;
+    }
     if m.online.current_preview {
         return Some(m.online.preview_message().into());
     }
+    let catalog_label = |target: &str| -> Option<&str> {
+        m.online
+            .quality_options
+            .iter()
+            .find(|o| o.id.eq_ignore_ascii_case(target))
+            .and_then(|o| valid_catalog_label(target, &o.label))
+            .or_else(|| {
+                let song = m.shell.streams.get(&m.display_index())?;
+                let source = m.online.plugins.iter().find(|p| p.id == song.source)?;
+                source
+                    .levels
+                    .iter()
+                    .find(|l| l.id.eq_ignore_ascii_case(target))
+                    .and_then(|level| valid_catalog_label(target, &level.label))
+            })
+    };
     // 尚未起播时保留平台偏好，实际起播后只显示回执确认的档位。
     let current_id = match m.online.current_quality_id.trim() {
         "" if m.shell.current.is_none() => m.preferred_quality().trim(),
         id => id,
     };
-    if current_id.is_empty() {
-        return None;
+    let actual_id = m.online.current_actual_quality_id.trim();
+    // 统一优先级：试听标志 > 可识别 actualQuality > 可识别回执档 > 过滤占位 ID 后的有效目录标签。
+    if let Some(known) = known_quality_label(actual_id) {
+        return Some(known.to_owned());
     }
-    let label = m
-        .online
-        .quality_options
-        .iter()
-        .find(|o| o.id.eq_ignore_ascii_case(current_id))
-        .and_then(|o| explicit_quality_label(current_id, &o.label))
-        .or_else(|| {
-            let song = m.shell.streams.get(&m.display_index())?;
-            let source = m.online.plugins.iter().find(|p| p.id == song.source)?;
-            source
-                .levels
-                .iter()
-                .find(|l| l.id.eq_ignore_ascii_case(current_id))
-                .map(|level| level.label.as_str())
-        })
-        .unwrap_or_default();
-    Some(localized_quality_label(current_id, label).to_owned())
+    if let Some(known) = known_quality_label(current_id) {
+        return Some(known.to_owned());
+    }
+    if !actual_id.is_empty() {
+        if let Some(label) = catalog_label(actual_id) {
+            return Some(label.to_owned());
+        }
+    }
+    if !current_id.is_empty() {
+        if let Some(label) = catalog_label(current_id) {
+            return Some(label.to_owned());
+        }
+        return Some("未知音质".into());
+    }
+    if !actual_id.is_empty() {
+        return Some("未知音质".into());
+    }
+    None
 }
 
 pub(super) fn has_quality_menu(m: &Model, remote: bool) -> bool {

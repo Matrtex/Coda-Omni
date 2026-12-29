@@ -80,10 +80,11 @@ class PlaybackCoordinator(
         internal set
     var currentQualityId by mutableStateOf("")
         private set
+    private var currentActualQualityId by mutableStateOf("")
     private var resolvedQualityLabel by mutableStateOf("")
     private var qualityInfo by mutableStateOf<TrackQualitiesModel?>(null)
     val qualityLabel: String
-        get() = qualityInfo?.currentLabel(currentQualityId, resolvedQualityLabel) ?: resolvedQualityLabel
+        get() = qualityInfo?.currentLabel(currentQualityId, resolvedQualityLabel, currentActualQualityId) ?: resolvedQualityLabel
     val availableQualities: List<QualityTierOption>
         get() = if (isResolvingTrack) emptyList() else qualityInfo?.menuQualities.orEmpty()
     var qualitySourceName by mutableStateOf("")
@@ -177,6 +178,7 @@ class PlaybackCoordinator(
         currentAudioUrl = null
         qualityInfo = null
         currentQualityId = ""
+        currentActualQualityId = ""
         resolvedQualityLabel = "加载中…"
         qualitySourceName = ""
         isResolvingTrack = true
@@ -249,6 +251,7 @@ class PlaybackCoordinator(
         OemPlaybackBridge.currentAudioHeaders = resolved?.headers.orEmpty()
         resolvedQualityLabel = resolved?.qualityLabel ?: "本地原声"
         currentQualityId = resolved?.qualityId.orEmpty()
+        currentActualQualityId = resolved?.actualQualityId.orEmpty()
         qualityInfo = resolved?.catalog
         qualitySourceName = resolved?.sourceName.orEmpty()
         currentAudioUrl = url
@@ -364,6 +367,7 @@ class PlaybackCoordinator(
                 currentAudioUrl = audio.url
             }
             currentQualityId = matched.id
+            currentActualQualityId = audio.actualQualityId
             resolvedQualityLabel = audio.qualityLabel
             localStore?.savePreferredQuality(song.sourceId, matched.id)
             cancelSkip()

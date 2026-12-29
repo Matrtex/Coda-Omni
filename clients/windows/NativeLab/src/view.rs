@@ -4,7 +4,7 @@ mod retain;
 mod scroll;
 pub use scroll::ScrollThumb;
 #[cfg(test)]
-pub(crate) use cache::static_cache_eligible;
+pub(crate) use cache::{stage_idle_key, static_cache_eligible};
 
 use crate::{
     gpu::{FrameOutcome, Gpu, GpuStage},

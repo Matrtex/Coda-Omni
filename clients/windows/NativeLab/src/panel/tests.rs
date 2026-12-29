@@ -266,7 +266,7 @@ fn quality_rows_localize_raw_api_keys_even_without_plugin_labels() {
     ];
     let rows = build_quality_rows(&m);
     let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["标准", "AAC 256K", "极高", "高清臻音", "母带"]);
+    assert_eq!(labels, ["标准", "高质量", "极高", "高清臻音", "母带"]);
     assert!(rows[3].selected);
 }
 
@@ -295,11 +295,11 @@ fn disabled_alac_row_stays_visible_greyed_out_with_unavailable_tooltip() {
     ];
     let rows = build_quality_rows(&m);
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].label, "无损 ALAC");
+    assert_eq!(rows[0].label, "无损");
     assert_eq!(rows[0].cmd_index, None);
     assert_eq!(rows[0].right, "暂不可用");
     assert_eq!(rows[0].tooltip, "暂不可用");
-    assert_eq!(rows[1].label, "AAC 256K");
+    assert_eq!(rows[1].label, "高质量");
     assert_eq!(rows[1].cmd_index, Some(0));
     assert!(rows[1].selected);
 }
