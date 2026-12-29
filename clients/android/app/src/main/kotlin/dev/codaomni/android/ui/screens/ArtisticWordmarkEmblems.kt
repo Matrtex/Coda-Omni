@@ -214,7 +214,7 @@ internal fun drawVerticalCjkSealWordmark(
     canvas.drawText("乐", sealRect.centerX(), sealRect.centerY() + sealSize * 0.22f, sealGlyph)
 }
 
-/** #27 东方鎏金微弧雕版：青花釉金双拱祥云弧线 + 站酷小薇雕塑字形柔和上拱弧排 + 鎏金四瓣花菱点。 */
+/** #27 青花釉裂碑刻：宋瓷开片冰裂瓷片 + 釉下青花深钴主字 + 错落留白素瓷副字与极细金缮裂脉（彻底摒弃发光字与老土弧线）。 */
 internal fun drawCjkPorcelainArchWordmark(
     canvas: Canvas,
     width: Float,
@@ -227,95 +227,207 @@ internal fun drawCjkPorcelainArchWordmark(
     val chars = display.filter { !it.isWhitespace() }.toList()
     if (chars.isEmpty()) return
     val cx = width * 0.5f
-    val charSize = ((safeW * 0.74f) / (chars.size * 1.40f)).coerceIn(24f * density, 40f * density)
-    val stepX = charSize * 1.40f
-    val startX = cx - (chars.size - 1) * stepX * 0.5f
-    val archLift = 12f * density
-    val baseMidY = height * 0.60f
+    val cy = height * 0.52f
+    val cobaltInk = Color(0xFF133B76)
+    val porcelainIvory = Color(0xFFF3F5F8)
+    val glazeTint = Color(0xFFE4ECF4)
+    val crackCobalt = Color(0x883A6BA8)
+    val kintsugiHair = Color(0xFFD2B066)
+    val seed = fnv1a64("porcelain:$display")
 
-    // 顶部细金与青花釉双拱弧饰线
-    val arcW = max((chars.size - 1) * stepX + charSize * 0.85f, 110f * density)
-    val topArch = Path().apply {
-        moveTo(cx - arcW * 0.44f, baseMidY - charSize * 0.92f)
-        quadTo(cx, baseMidY - charSize * 1.32f, cx + arcW * 0.44f, baseMidY - charSize * 0.92f)
+    // 单字极简瓷碑兜底
+    if (chars.size == 1) {
+        val sz = min(safeW * 0.45f, height * 0.64f)
+        val p = createBaseTextPaint(spec, sz, display).apply { color = porcelainIvory.toArgb() }
+        canvas.drawText(chars[0].toString(), cx, cy + sz * 0.34f, p)
+        return
     }
-    canvas.drawPath(
-        topArch,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 0.85f * density
-            color = Color(0x8CE7C87E).toArgb()
-        },
-    )
 
-    val depthShadow = createBaseTextPaint(spec, charSize, display).apply {
-        textAlign = Paint.Align.CENTER
-        color = Color(0xCC0D1B2A).toArgb()
+    val leadChar = chars.first().toString()
+    val tailChars = chars.drop(1)
+
+    // 尺寸与非对称现代中文海报版式计算
+    val leadSize = (height * 0.58f).coerceIn(34f * density, 54f * density)
+    val shardW = leadSize * 1.18f
+    val shardH = leadSize * 1.24f
+    val tailCharSize = if (tailChars.size <= 2) leadSize * 0.72f else (leadSize * 0.60f).coerceAtLeast(22f * density)
+    val tailStepX = tailCharSize * 1.18f
+    val tailTotalW = tailChars.size * tailStepX
+    val totalBlockW = shardW + 14f * density + tailTotalW
+    val leftEdge = cx - min(safeW * 0.48f, totalBlockW * 0.5f)
+
+    // 1. 左侧青花素瓷开片方碑（带右侧自然瓷裂缺口，极干净无发光模糊）
+    val shardLeft = leftEdge
+    val shardTop = cy - shardH * 0.52f
+    val shardRight = shardLeft + shardW
+    val shardBottom = shardTop + shardH
+    val shardPath = Path().apply {
+        moveTo(shardLeft, shardTop)
+        lineTo(shardRight - 4f * density, shardTop)
+        lineTo(shardRight, shardTop + shardH * 0.34f)
+        lineTo(shardRight - 3.2f * density, shardTop + shardH * 0.56f)
+        lineTo(shardRight + 1.5f * density, shardTop + shardH * 0.78f)
+        lineTo(shardRight - 2.5f * density, shardBottom)
+        lineTo(shardLeft, shardBottom)
+        close()
     }
-    val charPaint = createBaseTextPaint(spec, charSize, display).apply {
-        textAlign = Paint.Align.CENTER
+
+    // 瓷片微弱实体落影（纯硬阴影，非发光外晕）
+    canvas.save()
+    canvas.translate(2.4f * density, 3.0f * density)
+    canvas.drawPath(shardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0x8808111D).toArgb() })
+    canvas.restore()
+
+    // 素瓷微冷青白釉面渐变
+    val shardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = LinearGradient(
-            cx, baseMidY - charSize * 1.05f, cx, baseMidY + charSize * 0.25f,
-            intArrayOf(
-                Color(0xFFFFFDF4).toArgb(),
-                Color(0xFFF5D88E).toArgb(),
-                Color(0xFFC99B42).toArgb(),
-                Color(0xFFFFF0C2).toArgb(),
-            ),
-            floatArrayOf(0f, 0.44f, 0.56f, 1f),
+            shardLeft, shardTop,
+            shardRight, shardBottom,
+            intArrayOf(porcelainIvory.toArgb(), glazeTint.toArgb(), Color(0xFFD9E5F0).toArgb()),
+            floatArrayOf(0f, 0.58f, 1f),
             Shader.TileMode.CLAMP,
         )
     }
-    val rimPaint = createBaseTextPaint(spec, charSize, display).apply {
-        textAlign = Paint.Align.CENTER
-        style = Paint.Style.STROKE
-        strokeWidth = 0.65f * density
-        color = Color(0x99FFF8DC).toArgb()
-    }
-    val diamondPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0xE0F2D180).toArgb() }
+    canvas.drawPath(shardPath, shardFill)
 
-    chars.forEachIndexed { idx, ch ->
-        val t = if (chars.size > 1) idx / (chars.size - 1f) else 0.5f
-        val lift = sin(t * PI).toFloat() * archLift
-        val x = startX + idx * stepX
-        val y = baseMidY - lift
-        canvas.drawText(ch.toString(), x + 1.4f * density, y + 2.0f * density, depthShadow)
-        canvas.drawText(ch.toString(), x, y, charPaint)
-        canvas.drawText(ch.toString(), x, y, rimPaint)
-        if (idx + 1 < chars.size) {
-            val midT = (idx + 0.5f) / (chars.size - 1f)
-            val dx = x + stepX * 0.5f
-            val dy = baseMidY - sin(midT * PI).toFloat() * archLift - charSize * 0.34f
-            val r = 2.8f * density
-            val dp = Path().apply {
-                moveTo(dx, dy - r); lineTo(dx + r * 0.85f, dy); lineTo(dx, dy + r); lineTo(dx - r * 0.85f, dy); close()
+    // 2. 瓷片内部哥窑冰裂纹 + 一道克制极细金缮修补脉线
+    canvas.save()
+    canvas.clipPath(shardPath)
+    val crackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 0.72f * density
+        color = crackCobalt.toArgb()
+    }
+    val crackA = Path().apply {
+        moveTo(shardLeft + shardW * 0.12f, shardTop)
+        lineTo(shardLeft + shardW * 0.34f, shardTop + shardH * 0.32f)
+        lineTo(shardLeft + shardW * 0.18f, shardTop + shardH * 0.68f)
+        lineTo(shardLeft + shardW * 0.42f, shardBottom)
+    }
+    val crackB = Path().apply {
+        moveTo(shardLeft + shardW * 0.34f, shardTop + shardH * 0.32f)
+        lineTo(shardRight - shardW * 0.16f, shardTop + shardH * 0.48f)
+        lineTo(shardRight, shardTop + shardH * 0.34f)
+    }
+    canvas.drawPath(crackA, crackPaint)
+    canvas.drawPath(crackB, crackPaint)
+
+    // 一道贯穿瓷片右上至左下的极细金缮线（0.95dp，高级工艺点睛）
+    val kintsugiPath = Path().apply {
+        moveTo(shardRight - shardW * 0.14f, shardTop)
+        lineTo(shardLeft + shardW * 0.66f, shardTop + shardH * 0.36f)
+        lineTo(shardLeft + shardW * 0.44f, shardTop + shardH * 0.64f)
+        lineTo(shardLeft, shardTop + shardH * 0.84f)
+    }
+    canvas.drawPath(
+        kintsugiPath,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.0f * density
+            color = kintsugiHair.toArgb()
+        },
+    )
+
+    // 瓷片内深青花首字（釉下钴蓝，沉稳凝练）
+    val leadPaint = createBaseTextPaint(spec, leadSize, leadChar).apply {
+        textAlign = Paint.Align.CENTER
+        color = cobaltInk.toArgb()
+    }
+    canvas.drawText(leadChar, (shardLeft + shardRight) * 0.5f - 1f * density, cy + leadSize * 0.34f, leadPaint)
+    canvas.restore()
+
+    // 瓷片极细钴蓝锁边
+    canvas.drawPath(
+        shardPath,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.85f * density
+            color = Color(0x993664A2).toArgb()
+        },
+    )
+
+    // 3. 右侧破格错落留白素瓷副字（纯净冷白瓷面 + 字内极细青花开片纹，彻底脱离平庸横排）
+    val tailStartX = shardRight + 16f * density + tailCharSize * 0.45f
+    val verticalShifts = floatArrayOf(-10f, 12f, -6f, 10f)
+    val scaleRhythm = floatArrayOf(1.06f, 0.94f, 1.02f, 0.92f)
+
+    // 极细竖向装帧分隔线与窑口空心微环
+    val ruleX = shardRight + 8.5f * density
+    canvas.drawLine(
+        ruleX, shardTop + 8f * density,
+        ruleX, shardBottom - 8f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color(0x6674A8D8).toArgb()
+            strokeWidth = 0.75f * density
+        },
+    )
+
+    tailChars.forEachIndexed { idx, ch ->
+        val charPx = tailCharSize * scaleRhythm[idx % scaleRhythm.size]
+        val px = tailStartX + idx * tailStepX
+        val py = cy + verticalShifts[idx % verticalShifts.size] * density + charPx * 0.32f
+        val s = ch.toString()
+
+        val measureP = createBaseTextPaint(spec, charPx, s).apply { textAlign = Paint.Align.LEFT }
+        val cw = measureP.measureText(s)
+        val gp = Path()
+        measureP.getTextPath(s, 0, 1, px - cw * 0.5f, py, gp)
+
+        // 硬朗深海青底影（零发光雾）
+        canvas.save()
+        canvas.translate(1.8f * density, 2.2f * density)
+        if (!gp.isEmpty) {
+            canvas.drawPath(gp, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0xB8081424).toArgb() })
+        }
+        canvas.restore()
+
+        val ivoryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                px, py - charPx * 0.85f,
+                px, py + charPx * 0.14f,
+                intArrayOf(Color(0xFFFFFFFF).toArgb(), Color(0xFFDCE7F2).toArgb()),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        if (!gp.isEmpty) {
+            canvas.drawPath(gp, ivoryPaint)
+            // 字形内部裁切极细青花开片裂纹
+            val cb = RectF()
+            gp.computeBounds(cb, true)
+            canvas.save()
+            canvas.clipPath(gp)
+            val h = fnv1a64("tailcrack:$seed:$idx")
+            val cx1 = cb.left + cb.width() * (0.20f + ((h and 0x3F).toInt() / 63f) * 0.30f)
+            val cx2 = cb.left + cb.width() * (0.55f + (((h ushr 8) and 0x3F).toInt() / 63f) * 0.30f)
+            val cPath = Path().apply {
+                moveTo(cx1, cb.top)
+                lineTo(cb.centerX(), cb.centerY())
+                lineTo(cx2, cb.bottom)
             }
-            canvas.drawPath(dp, diamondPaint)
+            canvas.drawPath(
+                cPath,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 0.85f * density
+                    color = Color(0xAA295C9E).toArgb()
+                },
+            )
+            canvas.restore()
+        } else {
+            canvas.drawText(s, px, py, createBaseTextPaint(spec, charPx, s).apply { color = porcelainIvory.toArgb() })
         }
     }
 
-    val botArchOuter = Path().apply {
-        moveTo(cx - arcW * 0.52f, baseMidY + 13f * density)
-        quadTo(cx, baseMidY + 2f * density, cx + arcW * 0.52f, baseMidY + 13f * density)
-    }
-    val botArchInner = Path().apply {
-        moveTo(cx - arcW * 0.36f, baseMidY + 16.5f * density)
-        quadTo(cx, baseMidY + 9.5f * density, cx + arcW * 0.36f, baseMidY + 16.5f * density)
-    }
-    canvas.drawPath(
-        botArchOuter,
+    // 右上角极小克制窑印圆点环（高级东方平面装帧细节）
+    val markX = tailStartX + (tailChars.size - 1) * tailStepX + tailCharSize * 0.56f
+    val markY = shardTop + 8f * density
+    canvas.drawCircle(
+        markX, markY, 3.2f * density,
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.15f * density
-            color = Color(0xB8E7C87E).toArgb()
-        },
-    )
-    canvas.drawPath(
-        botArchInner,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 0.75f * density
-            color = Color(0x888CC8E8).toArgb()
+            strokeWidth = 0.9f * density
+            color = kintsugiHair.copy(alpha = 0.85f).toArgb()
         },
     )
 }

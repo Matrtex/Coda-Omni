@@ -298,10 +298,10 @@ internal val ARTISTIC_WORDMARK_CATALOG: List<WordmarkTemplateSpec> = listOf(
         cjkFocused = true, uppercase = false, letterSpacingEm = 0.10f,
     ),
     WordmarkTemplateSpec(
-        ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG, "东方鎏金微弧雕版",
-        WordmarkGlyphStyle.SCULPTED_CJK, WordmarkLayout.CJK_GOLD_ARCH, WordmarkSurface.VERTICAL_SHEEN,
+        ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG, "青花釉裂碑刻",
+        WordmarkGlyphStyle.SCULPTED_CJK, WordmarkLayout.CJK_GOLD_ARCH, WordmarkSurface.CLEAN_MATTE,
         AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.COOL_SERENE, CoverVisualMood.WARM_RETRO, CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.VIBRANT_POP),
-        cjkFocused = true, uppercase = false, scaleX = 0.94f, letterSpacingEm = 0.14f,
+        cjkFocused = true, uppercase = false, scaleX = 0.94f, letterSpacingEm = 0.08f,
     ),
     WordmarkTemplateSpec(
         ArtisticWordmarkId.CJK_STAGGERED_POETIC, "水墨圆相飞白狂草",
