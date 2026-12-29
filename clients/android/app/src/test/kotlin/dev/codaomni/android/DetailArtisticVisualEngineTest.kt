@@ -1,4 +1,4 @@
-// 验证歌手/专辑/歌单详情页封面情绪分析引擎、30 套海报级艺术字确定性千人千面映射、克制点缀联动与全 30 套原生对比渲染。
+// 验证歌手/专辑/歌单详情页封面情绪分析引擎、40 套海报级艺术字确定性千人千面映射、克制点缀联动与全 40 套原生对比渲染。
 
 package dev.codaomni.android
 
@@ -59,8 +59,8 @@ class DetailArtisticVisualEngineTest {
     }
 
     @Test
-    fun catalogProvidesAtLeastThirtyUniqueModularTemplatesCoveringAllRequiredStyles() {
-        assertTrue("模板数量须达到 24~30+ 套", ARTISTIC_WORDMARK_CATALOG.size >= 30)
+    fun catalogProvidesAtLeastFortyUniqueModularTemplatesCoveringAllRequiredStyles() {
+        assertTrue("模板数量须达到 40 套", ARTISTIC_WORDMARK_CATALOG.size >= 40)
         assertEquals(ARTISTIC_WORDMARK_CATALOG.size, ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet().size)
         assertTrue(ARTISTIC_WORDMARK_CATALOG.all { it.displayName.isNotBlank() })
 
@@ -81,6 +81,16 @@ class DetailArtisticVisualEngineTest {
             ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG,
             ArtisticWordmarkId.CJK_STAGGERED_POETIC,
             ArtisticWordmarkId.EDITORIAL_DROP_CAP,
+            ArtisticWordmarkId.BLOOD_DRIP_HORROR,
+            ArtisticWordmarkId.TECH_PARTICLE_DISSOLVE,
+            ArtisticWordmarkId.MOLTEN_LIQUID_BLOB,
+            ArtisticWordmarkId.COMIC_POP_ACTION,
+            ArtisticWordmarkId.BOTANICAL_LEAF_VINE,
+            ArtisticWordmarkId.FROST_ICE_CRYSTAL,
+            ArtisticWordmarkId.INFERNO_EMBER_FLAME,
+            ArtisticWordmarkId.RETRO_8BIT_ARCADE,
+            ArtisticWordmarkId.GRAFFITI_BUBBLE_STICKER,
+            ArtisticWordmarkId.HOLOGRAPHIC_PRISM_FOIL,
         )
         for (id in required) {
             assertTrue("缺少核心风格模板: $id", id in ids)
@@ -213,7 +223,7 @@ class DetailArtisticVisualEngineTest {
     }
 
     @Test
-    fun nativeCanvasRendersAllThirtyTemplatesAndExportsFullPreviewSheets() {
+    fun nativeCanvasRendersAllFortyTemplatesAndExportsFullPreviewSheets() {
         // 离线单测直接挂载真实内置 assets/fonts 开源展示字体目录，确保导出样张与真机渲染 1:1 一致。
         val fontDir = File("src/main/assets/fonts").takeIf { it.isDirectory }
             ?: File("app/src/main/assets/fonts").takeIf { it.isDirectory }
@@ -221,7 +231,7 @@ class DetailArtisticVisualEngineTest {
             ArtisticWordmarkFonts.overrideFontDirectory(fontDir)
         }
         val density = 2f
-        val allThirtyShowcase = listOf(
+        val allFortyShowcase = listOf(
             // 1–6: 经典参考图 DNA + 哥特棱面浮雕
             Triple("Nirvana", ArtisticWordmarkId.NIRVANA_TALL_SERIF, Color(0xFF6B6F74) to Color(0xFFF3C34B)),
             Triple("Korn", ArtisticWordmarkId.KORN_SCRATCH_DARK, Color(0xFF0A0B0E) to Color(0xFFFFFFFF)),
@@ -235,9 +245,9 @@ class DetailArtisticVisualEngineTest {
             Triple("TERMINAL 09", ArtisticWordmarkId.CYBER_HUD_TERMINAL, Color(0xFF0B1821) to Color(0xFF47FF9C)),
             Triple("OUTRUN 1984", ArtisticWordmarkId.SYNTHWAVE_CHROME, Color(0xFF1D1030) to Color(0xFFFF66C4)),
             Triple("STREET NOISE", ArtisticWordmarkId.CHROME_LIQUID_METAL, Color(0xFF121A20) to Color(0xFF47F5B8)),
-            // 12–15: 波浪丝带、杂志叠景、巴洛克烫金与波普半调网点版画
+            // 12–15: 波浪丝带、装饰艺术鎏金缎带、巴洛克烫金与波普半调网点版画
             Triple("Solar Wave", ArtisticWordmarkId.VOGUE_HAIRLINE_SERIF, Color(0xFF243B55) to Color(0xFF7BE8FF)),
-            Triple("Velvet Echoes", ArtisticWordmarkId.EDITORIAL_DROP_CAP, Color(0xFF292631) to Color(0xFFE8D5B7)),
+            Triple("Velvet Echoes", ArtisticWordmarkId.EDITORIAL_DROP_CAP, Color(0xFF231F2B) to Color(0xFFF6DC9A)),
             Triple("NOCTURNE OP.9", ArtisticWordmarkId.BAROQUE_GOLD_LEAF, Color(0xFF171412) to Color(0xFFF2C85B)),
             Triple("RISO POP", ArtisticWordmarkId.REGAL_WIDE_SERIF, Color(0xFF1F2B3D) to Color(0xFFFF5252)),
             // 16–21: 热敏小票、折纸切割、瑞士网格、光轨透视、巨石线框与撕纸拼贴
@@ -252,20 +262,31 @@ class DetailArtisticVisualEngineTest {
             Triple("Midnight Film", ArtisticWordmarkId.VINTAGE_FILM_35MM, Color(0xFF34241D) to Color(0xFFFFB86B)),
             Triple("ANALOG TAPE 90", ArtisticWordmarkId.RETRO_CASSETTE_LABEL, Color(0xFF342B26) to Color(0xFFF2AE30)),
             Triple("BROKEN INK", ArtisticWordmarkId.INK_BRUSH_SLASH, Color(0xFF19181D) to Color(0xFFD93226)),
-            // 26–30: 东方五重独立美学（竖排毛笔印 / 鎏金微弧雕版 / 叠景毛笔 / 新东京赛博 / 朱砂田字石印）
+            // 26–30: 东方五重独立美学（竖排毛笔印 / 鎏金微弧雕版 / 水墨圆相飞白 / 霓虹机甲立体招牌 / 朱砂田字石印）
             Triple("山海经", ArtisticWordmarkId.CJK_VERTICAL_SEAL, Color(0xFF22292E) to Color(0xFFD63B2F)),
-            Triple("青花瓷", ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG, Color(0xFF1E3245) to Color(0xFFE7C87E)),
-            Triple("夜半星河", ArtisticWordmarkId.CJK_STAGGERED_POETIC, Color(0xFF1B2435) to Color(0xFFF0D49B)),
-            Triple("东京夜航", ArtisticWordmarkId.CJK_NEON_TOKYOPOP, Color(0xFF100C21) to Color(0xFF2EE8FF)),
+            Triple("青花瓷", ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG, Color(0xFF1A2F44) to Color(0xFFE7C87E)),
+            Triple("夜半星河", ArtisticWordmarkId.CJK_STAGGERED_POETIC, Color(0xFF1A2230) to Color(0xFFF0D49B)),
+            Triple("东京夜航", ArtisticWordmarkId.CJK_NEON_TOKYOPOP, Color(0xFF100C21) to Color(0xFF1BF2FF)),
             Triple("银翼杀手", ArtisticWordmarkId.CJK_RETRO_WOODBLOCK, Color(0xFF211B18) to Color(0xFFC93026)),
+            // 31–40: 新增 10 套高辨识度独立主题风格
+            Triple("CRIMSON", ArtisticWordmarkId.BLOOD_DRIP_HORROR, Color(0xFF18080C) to Color(0xFFFF2438)),
+            Triple("QUANTUM", ArtisticWordmarkId.TECH_PARTICLE_DISSOLVE, Color(0xFF0A1424) to Color(0xFF28F0FF)),
+            Triple("MERCURY", ArtisticWordmarkId.MOLTEN_LIQUID_BLOB, Color(0xFF151929) to Color(0xFF9CEEFF)),
+            Triple("POW! POP", ArtisticWordmarkId.COMIC_POP_ACTION, Color(0xFF1F2A56) to Color(0xFFFFE633)),
+            Triple("Wildflower", ArtisticWordmarkId.BOTANICAL_LEAF_VINE, Color(0xFF12281C) to Color(0xFF9DF073)),
+            Triple("GLACIER", ArtisticWordmarkId.FROST_ICE_CRYSTAL, Color(0xFF0D2238) to Color(0xFFB8F0FF)),
+            Triple("INFERNO", ArtisticWordmarkId.INFERNO_EMBER_FLAME, Color(0xFF1E0B08) to Color(0xFFFF7400)),
+            Triple("ARCADE 88", ArtisticWordmarkId.RETRO_8BIT_ARCADE, Color(0xFF140D2B) to Color(0xFF47F5FF)),
+            Triple("STREET POP", ArtisticWordmarkId.GRAFFITI_BUBBLE_STICKER, Color(0xFF231838) to Color(0xFFFF4D94)),
+            Triple("PRISM FOIL", ArtisticWordmarkId.HOLOGRAPHIC_PRISM_FOIL, Color(0xFF181A28) to Color(0xFF8EF4FF)),
         )
 
-        // 校验 30 套全集无一遗漏
-        assertEquals(ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet(), allThirtyShowcase.map { it.second }.toSet())
+        // 校验 40 套全集无一遗漏
+        assertEquals(ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet(), allFortyShowcase.map { it.second }.toSet())
 
         val probeBmp = Bitmap.createBitmap(480, 180, Bitmap.Config.ARGB_8888)
         val probeCanvas = Canvas(probeBmp)
-        for ((title, id, colors) in allThirtyShowcase) {
+        for ((title, id, colors) in allFortyShowcase) {
             probeBmp.eraseColor(0)
             val spec = wordmarkSpecOf(id)
             val analysis = analyzeCoverPixels(makeCoverPixels { _, _ -> colors.first }, 24, 24, id.name, false)
@@ -284,39 +305,31 @@ class DetailArtisticVisualEngineTest {
         val exportDir = (System.getProperty("coda.renderGalleryDir") ?: System.getenv("CODA_RENDER_GALLERY_DIR"))?.trim().orEmpty()
         if (exportDir.isNotEmpty()) {
             val dir = File(exportDir)
-            val sheet1 = File(dir, "detail_gallery_sheet1_01_15.png")
-            val sheet2 = File(dir, "detail_gallery_sheet2_16_30.png")
-            val showcase16 = File(dir, "detail_artistic_gallery_16.png")
-            renderComparisonGalleryPng(allThirtyShowcase.subList(0, 15), 1, sheet1, cols = 3)
-            renderComparisonGalleryPng(allThirtyShowcase.subList(15, 30), 16, sheet2, cols = 3)
-            val featured16 = listOf(
-                allThirtyShowcase[0],  // #01 NIRVANA 修长高定古典衬线
-                allThirtyShowcase[1],  // #02 Korn 狂草暗黑刻痕
-                allThirtyShowcase[2],  // #03 AC/DC 哥特棱面熔金浮雕
-                allThirtyShowcase[3],  // #04 DAVID BOWIE 先锋几何双行叠排
-                allThirtyShowcase[4],  // #05 GREEN DAY 粗犷做旧摇滚海报
-                allThirtyShowcase[5],  // #06 RHCP 工业重锤环形徽章
-                allThirtyShowcase[6],  // #07 NEON PULSE 2099 赛博故障切片
-                allThirtyShowcase[7],  // #08 CYBER DRIVE 冷阴极多层霓虹管
-                allThirtyShowcase[8],  // #09 TERMINAL 09 机能模板镂空终端
-                allThirtyShowcase[9],  // #10 OUTRUN 1984 合成波液态铬金属
-                allThirtyShowcase[22], // #23 Midnight Film 35mm 复古银盐字幕
-                allThirtyShowcase[25], // #26 山海经 毛笔竖排朱砂印章
-                Triple("林俊杰", ArtisticWordmarkId.CJK_STAGGERED_POETIC, Color(0xFF134652) to Color(0xFFF0D49B)),
-                allThirtyShowcase[28], // #29 东京夜航 新东京赛博镂空切面
-                allThirtyShowcase[29], // #30 银翼杀手 东方雕版石拓印痕
-                allThirtyShowcase[21], // #22 LUNA ARCHIVE 古典黑胶半弧铭标
-            )
-            renderComparisonGalleryPng(featured16, 1, showcase16, cols = 4)
+            // 1. 重做 5 套 (#12/#13/#27/#28/#29) + 新增 10 套 (#31-#40) 共 15 套高清特写样张
+            val closeup15 = listOf(
+                12 to allFortyShowcase[11],
+                13 to allFortyShowcase[12],
+                27 to allFortyShowcase[26],
+                28 to allFortyShowcase[27],
+                29 to allFortyShowcase[28],
+            ) + (31..40).map { num -> num to allFortyShowcase[num - 1] }
+            val closeupFile = File(dir, "detail_redesign_plus_10_closeup.png")
+            renderNumberedGalleryPng(closeup15, closeupFile, cols = 3)
+
+            // 2. 全量 40 套两张高清总览大图（sheet1: #01-#20, sheet2: #21-#40）
+            val sheet1 = File(dir, "detail_gallery_40_sheet1_01_20.png")
+            val sheet2 = File(dir, "detail_gallery_40_sheet2_21_40.png")
+            renderNumberedGalleryPng((1..20).map { it to allFortyShowcase[it - 1] }, sheet1, cols = 4)
+            renderNumberedGalleryPng((21..40).map { it to allFortyShowcase[it - 1] }, sheet2, cols = 4)
+
+            assertTrue(closeupFile.exists() && closeupFile.length() > 20_000L)
             assertTrue(sheet1.exists() && sheet1.length() > 20_000L)
             assertTrue(sheet2.exists() && sheet2.length() > 20_000L)
-            assertTrue(showcase16.exists() && showcase16.length() > 20_000L)
         }
     }
 
-    private fun renderComparisonGalleryPng(
-        samples: List<Triple<String, ArtisticWordmarkId, Pair<Color, Color>>>,
-        startIndex: Int,
+    private fun renderNumberedGalleryPng(
+        samples: List<Pair<Int, Triple<String, ArtisticWordmarkId, Pair<Color, Color>>>>,
         outFile: File,
         cols: Int = 3,
     ) {
@@ -341,7 +354,8 @@ class DetailArtisticVisualEngineTest {
             color = Color(0xAAFFFFFF).toArgb()
         }
 
-        samples.forEachIndexed { idx, (title, templateId, colors) ->
+        samples.forEachIndexed { idx, (displayNum, item) ->
+            val (title, templateId, colors) = item
             val col = idx % cols
             val row = idx / cols
             val left = (pad + col * (cardW + gap)).toFloat()
@@ -349,7 +363,7 @@ class DetailArtisticVisualEngineTest {
             val (backdrop, accent) = colors
             val spec = wordmarkSpecOf(templateId)
             val linked = spec.linkage != AccentLinkagePolicy.RESTRAINED_NEUTRAL
-            val num = (startIndex + idx).toString().padStart(2, '0')
+            val num = displayNum.toString().padStart(2, '0')
 
             canvas.save()
             canvas.translate(left, top)

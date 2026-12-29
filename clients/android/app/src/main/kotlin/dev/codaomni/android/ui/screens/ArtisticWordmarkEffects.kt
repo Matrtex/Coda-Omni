@@ -120,8 +120,8 @@ internal fun drawStyledTextLine(
             drawGoldLeafEmbossText(canvas, text, cx, baselineY, textSizePx, spec, density)
         WordmarkSurface.CYBER_GLITCH_RGB ->
             drawCyberGlitchText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
-        WordmarkSurface.CYBER_WIREFRAME_SLICE ->
-            drawCyberWireframeSliceText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+        WordmarkSurface.TOKYO_SIGNBOARD_CYBER ->
+            drawTokyoSignboardCyberText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
         WordmarkSurface.NEON_TUBE_GLOW ->
             drawNeonTubeText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
         WordmarkSurface.CYBER_HUD_SCAN ->
@@ -134,6 +134,26 @@ internal fun drawStyledTextLine(
             drawNegativeInkSlashText(canvas, text, cx, baselineY, textSizePx, spec, density, seedHash)
         WordmarkSurface.DOUBLE_EXPOSURE_FILM ->
             drawDoubleExposureFilmText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+        WordmarkSurface.BLOOD_DRIP_HORROR ->
+            drawBloodDripHorrorText(canvas, text, cx, baselineY, textSizePx, spec, density, seedHash)
+        WordmarkSurface.TECH_PARTICLE_DISSOLVE ->
+            drawTechParticleDissolveText(canvas, text, cx, baselineY, textSizePx, spec, palette, density, seedHash)
+        WordmarkSurface.MOLTEN_LIQUID_BLOB ->
+            drawMoltenLiquidBlobText(canvas, text, cx, baselineY, textSizePx, spec, palette, density, seedHash)
+        WordmarkSurface.COMIC_POP_ACTION ->
+            drawComicPopActionText(canvas, text, cx, baselineY, textSizePx, spec, density, seedHash)
+        WordmarkSurface.BOTANICAL_LEAF_VINE ->
+            drawBotanicalLeafVineText(canvas, text, cx, baselineY, textSizePx, spec, density, seedHash)
+        WordmarkSurface.FROST_ICE_CRYSTAL ->
+            drawFrostIceCrystalText(canvas, text, cx, baselineY, textSizePx, spec, density, seedHash)
+        WordmarkSurface.INFERNO_EMBER_FLAME ->
+            drawInfernoEmberFlameText(canvas, text, cx, baselineY, textSizePx, spec, density, seedHash)
+        WordmarkSurface.RETRO_8BIT_ARCADE ->
+            drawRetro8BitArcadeText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+        WordmarkSurface.GRAFFITI_BUBBLE_STICKER ->
+            drawGraffitiBubbleStickerText(canvas, text, cx, baselineY, textSizePx, spec, density)
+        WordmarkSurface.HOLOGRAPHIC_PRISM_FOIL ->
+            drawHolographicPrismFoilText(canvas, text, cx, baselineY, textSizePx, spec, density)
         WordmarkSurface.CASSETTE_INDEX,
         WordmarkSurface.CLEAN_MATTE ->
             drawCleanMatteText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)

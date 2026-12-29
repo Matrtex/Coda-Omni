@@ -30,8 +30,9 @@ internal fun preferredWordmarkHeightDp(layout: WordmarkLayout): Dp = when (layou
     WordmarkLayout.DUAL_LINE_STACK -> 108.dp
     WordmarkLayout.THERMAL_RECEIPT -> 104.dp
     WordmarkLayout.TUNNEL_PERSPECTIVE -> 102.dp
+    WordmarkLayout.CJK_INK_ENSO -> 104.dp
     WordmarkLayout.ASYMMETRIC_GRID -> 98.dp
-    WordmarkLayout.STAGGERED_DROP_CAP -> 98.dp
+    WordmarkLayout.ART_DECO_RIBBON -> 98.dp
     WordmarkLayout.ARCH_CREST -> 96.dp
     WordmarkLayout.WAVE_FLOW -> 96.dp
     WordmarkLayout.CJK_GOLD_ARCH -> 96.dp
@@ -106,8 +107,10 @@ internal fun drawArtisticWordmarkToNativeCanvas(
             drawCjkPorcelainArchWordmark(canvas, width, height, safeW, display, spec, density)
         WordmarkLayout.DUAL_LINE_STACK ->
             drawDualLineStackLayout(canvas, width, height, safeW, display, spec, palette, density, plan.seedHash)
-        WordmarkLayout.STAGGERED_DROP_CAP ->
-            drawPoeticDepthStaggeredLayout(canvas, width, height, safeW, display, spec, palette, density, plan.seedHash)
+        WordmarkLayout.ART_DECO_RIBBON ->
+            drawArtDecoRibbonWordmark(canvas, width, height, safeW, display, spec, density)
+        WordmarkLayout.CJK_INK_ENSO ->
+            drawCjkInkEnsoWordmark(canvas, width, height, safeW, display, spec, density, plan.seedHash)
         WordmarkLayout.ASYMMETRIC_GRID ->
             drawAsymmetricGridLayout(canvas, width, height, safeW, display, spec, palette, density, plan.seedHash)
         WordmarkLayout.FRAMED_CINEMA ->
@@ -185,84 +188,6 @@ private fun drawDualLineStackLayout(
 
     drawStyledTextLine(canvas, line1, cx, y1, unifiedSize, spec, palette, density, seedHash)
     drawStyledTextLine(canvas, line2, cx, y2, unifiedSize, spec, palette, density, seedHash xor 0x5A5A5A5AL)
-}
-
-private fun drawPoeticDepthStaggeredLayout(
-    canvas: Canvas,
-    width: Float,
-    height: Float,
-    safeW: Float,
-    display: String,
-    spec: WordmarkTemplateSpec,
-    palette: WordmarkRenderPalette,
-    density: Float,
-    seedHash: Long,
-) {
-    val cx = width * 0.5f
-    val isCjk = display.any { it.isCjkGlyph() }
-
-    if (isCjk) {
-        val chars = display.filter { !it.isWhitespace() }.toList()
-        if (chars.size < 2) {
-            drawSingleLineLayout(canvas, width, height, safeW, display, spec, palette, density, seedHash)
-            return
-        }
-        val leadChar = chars.first().toString()
-        val ghostSize = (height * 0.96f).coerceIn(48f * density, 90f * density)
-        val ghostPaint = createBaseTextPaint(spec, ghostSize, leadChar).apply {
-            color = palette.primaryInk.copy(alpha = if (palette.isBrightBackdrop) 0.08f else 0.10f).toArgb()
-        }
-        canvas.drawText(leadChar, cx - safeW * 0.24f, height * 0.76f, ghostPaint)
-
-        val baseSize = ((safeW * 0.76f) / (chars.size * 1.18f)).coerceIn(24f * density, 42f * density)
-        val scalePattern = floatArrayOf(1.26f, 0.90f, 1.08f, 0.94f, 1.10f, 0.92f)
-        val yShiftPattern = floatArrayOf(-0.12f, 0.10f, -0.06f, 0.08f, -0.07f, 0.05f)
-        val tiltPattern = floatArrayOf(-4.5f, 3.0f, -2.5f, 3.5f, -3.0f, 2.0f)
-        val totalSpan = (chars.size - 1) * baseSize * 1.24f
-        val startX = cx - totalSpan * 0.5f
-        val midY = height * 0.58f
-
-        chars.forEachIndexed { idx, ch ->
-            val sc = scalePattern[idx % scalePattern.size]
-            val dy = yShiftPattern[idx % yShiftPattern.size] * height
-            val tilt = tiltPattern[idx % tiltPattern.size]
-            val x = startX + idx * baseSize * 1.24f
-            val charPx = baseSize * sc
-            canvas.save()
-            canvas.rotate(tilt, x, midY + dy)
-            drawStyledTextLine(canvas, ch.toString(), x, midY + dy, charPx, spec, palette, density, seedHash xor idx.toLong())
-            canvas.restore()
-        }
-
-        val accentMark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color(0xCCD84B3E).toArgb()
-            strokeWidth = 1.6f * density
-            strokeCap = Paint.Cap.ROUND
-        }
-        val markY = midY + baseSize * 0.36f
-        canvas.drawLine(startX - baseSize * 0.34f, markY, startX + baseSize * 0.34f, markY, accentMark)
-        return
-    }
-
-    val words = display.split(' ').filter { it.isNotBlank() }
-    val lead = words.firstOrNull().orEmpty()
-    val rest = words.drop(1).joinToString(" ")
-    val monogram = lead.take(1).uppercase()
-    val ghostSize = (height * 1.02f).coerceIn(52f * density, 96f * density)
-    val ghostPaint = createBaseTextPaint(spec, ghostSize, monogram).apply {
-        color = palette.primaryInk.copy(alpha = if (palette.isBrightBackdrop) 0.08f else 0.09f).toArgb()
-    }
-    canvas.drawText(monogram, cx - safeW * 0.24f, height * 0.80f, ghostPaint)
-
-    if (rest.isBlank()) {
-        drawSingleLineLayout(canvas, width, height, safeW, display, spec, palette, density, seedHash)
-        return
-    }
-    val topSize = fitTextSizePx(lead, spec, safeW * 0.82f, 22f * density, height * 0.46f)
-    val botSpec = spec.copy(glyph = WordmarkGlyphStyle.WIDE_SCULPTED_SERIF, letterSpacingEm = 0.24f, uppercase = true)
-    val botSize = fitTextSizePx(rest.uppercase(), botSpec, safeW * 0.80f, 13f * density, topSize * 0.44f)
-    drawStyledTextLine(canvas, lead, cx - 8f * density, height * 0.50f, topSize, spec, palette, density, seedHash)
-    drawStyledTextLine(canvas, rest.uppercase(), cx + 10f * density, height * 0.80f, botSize, botSpec, palette, density, seedHash xor 0x33L)
 }
 
 /** 瑞士国际网格错落双行排布：Syne 重磅宽体左偏 + 细衬线斜切宽距右偏（避免与 MajorMono 撞脸）。 */

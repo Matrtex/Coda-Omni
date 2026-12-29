@@ -67,8 +67,8 @@ internal fun drawCyberGlitchText(
     canvas.drawCircle(cx + halfW * 0.94f, barY, 1.5f * density, tickPaint)
 }
 
-/** 新东京赛博镂空切面：精密矢量镂空线框叠影 + 凌厉斜切位错断层 + 激光切缝线 + 精密十字准星。 */
-internal fun drawCyberWireframeSliceText(
+/** #29 霓虹机甲立体招牌（新宿立体亚克力电青挤出厚度 + 冰青品红双色反射切面 + 两侧垂直霓虹灯柱与雨夜倒影，绝无廉价横穿斜线）。 */
+internal fun drawTokyoSignboardCyberText(
     canvas: Canvas,
     text: String,
     cx: Float,
@@ -78,7 +78,9 @@ internal fun drawCyberWireframeSliceText(
     palette: WordmarkRenderPalette,
     density: Float,
 ) {
-    val accent = palette.accentColor
+    val cyan = Color(0xFF1BF2FF)
+    val magenta = Color(0xFFFF2B9A)
+    val deepIndigo = Color(0xFF0A1D42)
     val measurePaint = createBaseTextPaint(spec, textSizePx, text).apply { textAlign = Paint.Align.LEFT }
     val totalW = measurePaint.measureText(text)
     val startX = cx - totalW * 0.5f
@@ -92,82 +94,100 @@ internal fun drawCyberWireframeSliceText(
         bounds.set(startX, baselineY - textSizePx * 0.82f, startX + totalW, baselineY + textSizePx * 0.10f)
     }
 
-    val wirePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1.05f * density
-        strokeJoin = Paint.Join.MITER
-        color = accent.copy(alpha = 0.62f).toArgb()
-    }
-    canvas.save()
-    canvas.translate(4.8f * density, 3.8f * density)
-    if (!glyphPath.isEmpty) {
-        canvas.drawPath(glyphPath, wirePaint)
-    } else {
-        val fallbackWire = createBaseTextPaint(spec, textSizePx, text).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.05f * density
-            color = accent.copy(alpha = 0.62f).toArgb()
+    // 1. 立体 3D 霓虹亚克力机身挤出（8 层电青→深蓝实心台阶挤出，质感如实体灯箱字）
+    val depthSteps = 8
+    val stepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    for (s in depthSteps downTo 1) {
+        val ratio = s / depthSteps.toFloat()
+        stepPaint.color = lerp(cyan, deepIndigo, ratio * 0.78f).toArgb()
+        canvas.save()
+        canvas.translate(s * 0.72f * density, s * 0.64f * density)
+        if (!glyphPath.isEmpty) {
+            canvas.drawPath(glyphPath, stepPaint)
+        } else {
+            val fb = createBaseTextPaint(spec, textSizePx, text).apply { color = stepPaint.color }
+            canvas.drawText(text, cx, baselineY, fb)
         }
-        canvas.drawText(text, cx, baselineY, fallbackWire)
-    }
-    canvas.restore()
-
-    val cutYLeft = bounds.top + bounds.height() * 0.54f
-    val cutYRight = bounds.top + bounds.height() * 0.40f
-    val topMask = Path().apply {
-        moveTo(bounds.left - 36f, bounds.top - 36f)
-        lineTo(bounds.right + 36f, bounds.top - 36f)
-        lineTo(bounds.right + 36f, cutYRight)
-        lineTo(bounds.left - 36f, cutYLeft)
-        close()
-    }
-    val botMask = Path().apply {
-        moveTo(bounds.left - 36f, cutYLeft + 1.8f * density)
-        lineTo(bounds.right + 36f, cutYRight + 1.8f * density)
-        lineTo(bounds.right + 36f, bounds.bottom + 36f)
-        lineTo(bounds.left - 36f, bounds.bottom + 36f)
-        close()
+        canvas.restore()
     }
 
-    val corePaint = createBaseTextPaint(spec, textSizePx, text).apply {
+    // 2. 机甲高反差双色反射亚克力主面（上半冰白电青 + 54% 硬切地平线 + 下半炽品红紫）
+    val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = LinearGradient(
-            cx, bounds.top,
-            cx, bounds.bottom,
-            intArrayOf(Color(0xFFFFFFFF).toArgb(), lerp(Color.White, accent, 0.24f).toArgb()),
-            floatArrayOf(0f, 1f),
+            bounds.left, bounds.top,
+            bounds.left, bounds.bottom,
+            intArrayOf(
+                Color(0xFFFFFFFF).toArgb(),
+                Color(0xFF7AF6FF).toArgb(),
+                Color(0xFF15C8FF).toArgb(),
+                Color(0xFFFF36A2).toArgb(),
+                Color(0xFF5A2EFF).toArgb(),
+            ),
+            floatArrayOf(0f, 0.34f, 0.52f, 0.55f, 1f),
             Shader.TileMode.CLAMP,
         )
     }
-
-    val shearPx = 2.8f * density
-    canvas.save()
-    canvas.clipPath(topMask)
-    canvas.drawText(text, cx + shearPx, baselineY, corePaint)
-    canvas.restore()
-
-    canvas.save()
-    canvas.clipPath(botMask)
-    canvas.drawText(text, cx - shearPx * 0.78f, baselineY, corePaint)
-    canvas.restore()
-
-    val laserLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = accent.copy(alpha = 0.94f).toArgb()
-        strokeWidth = 1.2f * density
-        strokeCap = Paint.Cap.SQUARE
+    if (!glyphPath.isEmpty) {
+        canvas.drawPath(glyphPath, facePaint)
+    } else {
+        val fb = createBaseTextPaint(spec, textSizePx, text).apply { shader = facePaint.shader }
+        canvas.drawText(text, cx, baselineY, fb)
     }
-    canvas.drawLine(bounds.left - 10f * density, cutYLeft + 0.8f * density, bounds.right + 10f * density, cutYRight + 0.8f * density, laserLine)
 
-    val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = accent.copy(alpha = 0.76f).toArgb()
-        strokeWidth = 0.95f * density
+    // 3. 锐利内高光白青细边（模拟背光亚克力锐边折射）
+    val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.05f * density
+        strokeJoin = Paint.Join.ROUND
+        color = Color(0xE6E8FFFF).toArgb()
     }
-    val arm = 3.6f * density
-    fun drawCross(px: Float, py: Float) {
-        canvas.drawLine(px - arm, py, px + arm, py, crossPaint)
-        canvas.drawLine(px, py - arm, px, py + arm, crossPaint)
+    if (!glyphPath.isEmpty) {
+        canvas.drawPath(glyphPath, rimPaint)
     }
-    drawCross(bounds.left - 15f * density, bounds.top + 1f * density)
-    drawCross(bounds.right + 15f * density, bounds.bottom + 1f * density)
+
+    // 4. 两侧极简垂直霓虹招牌灯柱（左电青 + 右炽品红 + 微型 LED 节点）
+    val barTop = bounds.top + bounds.height() * 0.12f
+    val barBot = bounds.bottom - bounds.height() * 0.06f
+    val leftBarX = bounds.left - 11f * density
+    val rightBarX = bounds.right + 14f * density
+
+    val leftBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = cyan.toArgb()
+        strokeWidth = 2.4f * density
+        strokeCap = Paint.Cap.ROUND
+        setShadowLayer(6f * density, 0f, 0f, cyan.toArgb())
+    }
+    val rightBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = magenta.toArgb()
+        strokeWidth = 2.4f * density
+        strokeCap = Paint.Cap.ROUND
+        setShadowLayer(6f * density, 0f, 0f, magenta.toArgb())
+    }
+    canvas.drawLine(leftBarX, barTop, leftBarX, barBot, leftBarPaint)
+    canvas.drawLine(rightBarX, barTop, rightBarX, barBot, rightBarPaint)
+    canvas.drawCircle(leftBarX, barTop - 4.5f * density, 1.5f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.White.toArgb() })
+    canvas.drawCircle(rightBarX, barBot + 4.5f * density, 1.5f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.White.toArgb() })
+
+    // 5. 招牌下方雨夜地面霓虹倒影微光条（柔和渐隐）
+    val reflectY = bounds.bottom + 8.5f * density
+    val reflectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(
+            bounds.left, reflectY, bounds.right, reflectY,
+            intArrayOf(
+                Color.Transparent.toArgb(),
+                cyan.copy(alpha = 0.56f).toArgb(),
+                magenta.copy(alpha = 0.54f).toArgb(),
+                Color.Transparent.toArgb(),
+            ),
+            floatArrayOf(0f, 0.34f, 0.68f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        strokeWidth = 1.6f * density
+    }
+    canvas.drawLine(bounds.left - 4f * density, reflectY, bounds.right + 8f * density, reflectY, reflectPaint)
+    reflectPaint.strokeWidth = 0.9f * density
+    reflectPaint.alpha = 110
+    canvas.drawLine(bounds.left + 12f * density, reflectY + 4.0f * density, bounds.right - 8f * density, reflectY + 4.0f * density, reflectPaint)
 }
 
 /** 冷阴极多层霓虹管：Monoton 多线并行灯管原生保真渲染 + 柔和大气溢光 + 白炽等离子核心。 */

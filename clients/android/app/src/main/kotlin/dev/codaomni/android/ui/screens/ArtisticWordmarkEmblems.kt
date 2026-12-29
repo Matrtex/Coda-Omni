@@ -214,7 +214,7 @@ internal fun drawVerticalCjkSealWordmark(
     canvas.drawText("乐", sealRect.centerX(), sealRect.centerY() + sealSize * 0.22f, sealGlyph)
 }
 
-/** #27 东方鎏金微弧雕版：站酷小薇雕塑字形柔和上拱弧排 + 鎏金微菱点间隔 + 下方细金波纹。 */
+/** #27 东方鎏金微弧雕版：青花釉金双拱祥云弧线 + 站酷小薇雕塑字形柔和上拱弧排 + 鎏金四瓣花菱点。 */
 internal fun drawCjkPorcelainArchWordmark(
     canvas: Canvas,
     width: Float,
@@ -227,53 +227,95 @@ internal fun drawCjkPorcelainArchWordmark(
     val chars = display.filter { !it.isWhitespace() }.toList()
     if (chars.isEmpty()) return
     val cx = width * 0.5f
-    val charSize = ((safeW * 0.74f) / (chars.size * 1.38f)).coerceIn(24f * density, 40f * density)
-    val stepX = charSize * 1.38f
+    val charSize = ((safeW * 0.74f) / (chars.size * 1.40f)).coerceIn(24f * density, 40f * density)
+    val stepX = charSize * 1.40f
     val startX = cx - (chars.size - 1) * stepX * 0.5f
-    val archLift = 11f * density
-    val baseMidY = height * 0.58f
+    val archLift = 12f * density
+    val baseMidY = height * 0.60f
 
+    // 顶部细金与青花釉双拱弧饰线
+    val arcW = max((chars.size - 1) * stepX + charSize * 0.85f, 110f * density)
+    val topArch = Path().apply {
+        moveTo(cx - arcW * 0.44f, baseMidY - charSize * 0.92f)
+        quadTo(cx, baseMidY - charSize * 1.32f, cx + arcW * 0.44f, baseMidY - charSize * 0.92f)
+    }
+    canvas.drawPath(
+        topArch,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.85f * density
+            color = Color(0x8CE7C87E).toArgb()
+        },
+    )
+
+    val depthShadow = createBaseTextPaint(spec, charSize, display).apply {
+        textAlign = Paint.Align.CENTER
+        color = Color(0xCC0D1B2A).toArgb()
+    }
     val charPaint = createBaseTextPaint(spec, charSize, display).apply {
         textAlign = Paint.Align.CENTER
         shader = LinearGradient(
-            cx, baseMidY - charSize, cx, baseMidY + charSize * 0.3f,
-            intArrayOf(Color(0xFFFFFBF0).toArgb(), Color(0xFFE7C87E).toArgb()),
-            floatArrayOf(0f, 1f),
+            cx, baseMidY - charSize * 1.05f, cx, baseMidY + charSize * 0.25f,
+            intArrayOf(
+                Color(0xFFFFFDF4).toArgb(),
+                Color(0xFFF5D88E).toArgb(),
+                Color(0xFFC99B42).toArgb(),
+                Color(0xFFFFF0C2).toArgb(),
+            ),
+            floatArrayOf(0f, 0.44f, 0.56f, 1f),
             Shader.TileMode.CLAMP,
         )
-        setShadowLayer(4f * density, 0f, 2f * density, Color.Black.copy(alpha = 0.42f).toArgb())
     }
-    val diamondPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0xCCE7C87E).toArgb() }
+    val rimPaint = createBaseTextPaint(spec, charSize, display).apply {
+        textAlign = Paint.Align.CENTER
+        style = Paint.Style.STROKE
+        strokeWidth = 0.65f * density
+        color = Color(0x99FFF8DC).toArgb()
+    }
+    val diamondPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0xE0F2D180).toArgb() }
 
     chars.forEachIndexed { idx, ch ->
         val t = if (chars.size > 1) idx / (chars.size - 1f) else 0.5f
         val lift = sin(t * PI).toFloat() * archLift
         val x = startX + idx * stepX
         val y = baseMidY - lift
+        canvas.drawText(ch.toString(), x + 1.4f * density, y + 2.0f * density, depthShadow)
         canvas.drawText(ch.toString(), x, y, charPaint)
+        canvas.drawText(ch.toString(), x, y, rimPaint)
         if (idx + 1 < chars.size) {
             val midT = (idx + 0.5f) / (chars.size - 1f)
             val dx = x + stepX * 0.5f
             val dy = baseMidY - sin(midT * PI).toFloat() * archLift - charSize * 0.34f
-            val r = 2.4f * density
+            val r = 2.8f * density
             val dp = Path().apply {
-                moveTo(dx, dy - r); lineTo(dx + r, dy); lineTo(dx, dy + r); lineTo(dx - r, dy); close()
+                moveTo(dx, dy - r); lineTo(dx + r * 0.85f, dy); lineTo(dx, dy + r); lineTo(dx - r * 0.85f, dy); close()
             }
             canvas.drawPath(dp, diamondPaint)
         }
     }
 
-    val arcW = max((chars.size - 1) * stepX + charSize * 0.7f, 96f * density)
-    val arcPath = Path().apply {
-        moveTo(cx - arcW * 0.5f, baseMidY + 14f * density)
-        quadTo(cx, baseMidY + 4f * density, cx + arcW * 0.5f, baseMidY + 14f * density)
+    val botArchOuter = Path().apply {
+        moveTo(cx - arcW * 0.52f, baseMidY + 13f * density)
+        quadTo(cx, baseMidY + 2f * density, cx + arcW * 0.52f, baseMidY + 13f * density)
+    }
+    val botArchInner = Path().apply {
+        moveTo(cx - arcW * 0.36f, baseMidY + 16.5f * density)
+        quadTo(cx, baseMidY + 9.5f * density, cx + arcW * 0.36f, baseMidY + 16.5f * density)
     }
     canvas.drawPath(
-        arcPath,
+        botArchOuter,
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.0f * density
-            color = Color(0x99E7C87E).toArgb()
+            strokeWidth = 1.15f * density
+            color = Color(0xB8E7C87E).toArgb()
+        },
+    )
+    canvas.drawPath(
+        botArchInner,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.75f * density
+            color = Color(0x888CC8E8).toArgb()
         },
     )
 }

@@ -69,6 +69,7 @@ private fun scoreTemplate(
     if (spec.layout == WordmarkLayout.VERTICAL_CJK_SEAL && !profile.verticalCjkFriendly) return 0
     if (spec.layout == WordmarkLayout.CJK_STAMP_BLOCK && (!profile.verticalCjkFriendly || profile.normalized.length > 4)) return 0
     if (spec.layout == WordmarkLayout.CJK_GOLD_ARCH && !profile.verticalCjkFriendly) return 0
+    if (spec.layout == WordmarkLayout.CJK_INK_ENSO && !profile.verticalCjkFriendly) return 0
     if (spec.layout == WordmarkLayout.CIRCULAR_EMBLEM && !profile.badgeFriendly) return 0
     if (spec.layout == WordmarkLayout.DUAL_LINE_STACK && !profile.dualLineFriendly) return 0
     if (spec.layout == WordmarkLayout.ASYMMETRIC_GRID && !profile.dualLineFriendly) return 0
@@ -101,7 +102,7 @@ private fun scoreTemplate(
     if (moodAnalysis.mood in spec.preferredMoods) score += 36
     if (spec.layout == WordmarkLayout.CIRCULAR_EMBLEM && profile.badgeFriendly) score += 14
     if (spec.layout == WordmarkLayout.DUAL_LINE_STACK && profile.dualLineFriendly) score += 12
-    if (spec.layout == WordmarkLayout.STAGGERED_DROP_CAP && profile.visualLength in 5f..18f) score += 10
+    if (spec.layout == WordmarkLayout.ART_DECO_RIBBON && profile.visualLength in 5f..20f) score += 10
     if (spec.layout == WordmarkLayout.ARCH_CREST && profile.visualLength in 6f..22f) score += 8
     if (spec.layout == WordmarkLayout.FRAMED_CINEMA && profile.visualLength in 4f..22f) score += 8
 
@@ -110,7 +111,8 @@ private fun scoreTemplate(
             if (spec.layout == WordmarkLayout.SINGLE_LINE ||
                 spec.layout == WordmarkLayout.DUAL_LINE_STACK ||
                 spec.layout == WordmarkLayout.CIRCULAR_EMBLEM ||
-                spec.layout == WordmarkLayout.VERTICAL_CJK_SEAL
+                spec.layout == WordmarkLayout.VERTICAL_CJK_SEAL ||
+                spec.layout == WordmarkLayout.CJK_INK_ENSO
             ) {
                 score += 6
             }
@@ -118,9 +120,11 @@ private fun scoreTemplate(
         DetailEntityKind.ALBUM -> {
             if (spec.layout == WordmarkLayout.FRAMED_CINEMA ||
                 spec.layout == WordmarkLayout.ARCH_CREST ||
-                spec.layout == WordmarkLayout.STAGGERED_DROP_CAP ||
+                spec.layout == WordmarkLayout.ART_DECO_RIBBON ||
                 spec.surface == WordmarkSurface.BEVEL_3D_WARM ||
-                spec.surface == WordmarkSurface.LIQUID_CHROME
+                spec.surface == WordmarkSurface.LIQUID_CHROME ||
+                spec.surface == WordmarkSurface.HOLOGRAPHIC_PRISM_FOIL ||
+                spec.surface == WordmarkSurface.BOTANICAL_LEAF_VINE
             ) {
                 score += 6
             }
@@ -130,7 +134,10 @@ private fun scoreTemplate(
                 spec.layout == WordmarkLayout.DUAL_LINE_STACK ||
                 spec.layout == WordmarkLayout.FRAMED_CINEMA ||
                 spec.layout == WordmarkLayout.CUTOUT_BLOCKS ||
-                spec.surface == WordmarkSurface.NEON_TUBE_GLOW
+                spec.surface == WordmarkSurface.NEON_TUBE_GLOW ||
+                spec.surface == WordmarkSurface.COMIC_POP_ACTION ||
+                spec.surface == WordmarkSurface.GRAFFITI_BUBBLE_STICKER ||
+                spec.surface == WordmarkSurface.RETRO_8BIT_ARCADE
             ) {
                 score += 6
             }
