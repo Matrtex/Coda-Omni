@@ -250,11 +250,15 @@ pub(super) fn plate(light: bool) -> u32 {
 
 impl Surface {
     /// 统一明暗配色判定：暗色/中灰/明暗混杂背景按所选预设输出高可读亮色并按背景杂乱度驱动紧凑柔影，均匀亮底改用同色系深色字。
-    pub(super) fn ink_for_preset(
+    #[cfg(test)]
+    pub(super) fn ink_for_preset(self, hover: f32, light: bool, tones: Tones, previous: Ink) -> Ink {
+        self.ink_for_pair(hover, light, [tones; 2], previous)
+    }
+    fn ink_for_pair(
         self,
         hover: f32,
         light: bool,
-        tones: Tones,
+        tones: [Tones; 2],
         previous: Ink,
     ) -> Ink {
         let plate = plate(light);
@@ -269,10 +273,10 @@ impl Surface {
             lum >= BRIGHT_ENTER_MEAN && spread <= BRIGHT_ENTER_SPREAD
         };
         if is_bright {
-            Ink::for_theme(tones, true)
+            Ink::for_theme(tones[1], true)
         } else {
             let prev_boost = previous.is_on_dark_bg().then_some(previous.shadow_boost);
-            Ink::for_theme(tones, false)
+            Ink::for_theme(tones[0], false)
                 .with_shadow_boost(spread_to_shadow_boost_hysteresis(spread, prev_boost))
         }
     }
@@ -374,7 +378,7 @@ unsafe extern "system" fn switched(
     }
 }
 
-fn animations() -> bool {
+pub(crate) fn animations() -> bool {
     let mut enabled = 0i32;
     unsafe {
         SystemParametersInfoW(
@@ -395,7 +399,7 @@ pub(super) struct Adaptive {
     surface: [Surface; 2],
     fade: Fade,
     animate: bool,
-    last_tones: Option<Tones>,
+    last_tones: Option<[Tones; 2]>,
     covered: bool,
     foreground: HWND,
 }
@@ -445,7 +449,7 @@ impl Adaptive {
         bounds: RECT,
         pos: POINT,
         frame: &Frame,
-        tones: Tones,
+        tones: [Tones; 2],
         moved: bool,
         interval: u32,
     ) -> (bool, u32) {
@@ -470,7 +474,7 @@ impl Adaptive {
             }
         }
         let target = std::array::from_fn(|i| {
-            self.surface[i].ink_for_preset(frame.hover, frame.light, tones, self.fade.target[i])
+            self.surface[i].ink_for_pair(frame.hover, frame.light, tones, self.fade.target[i])
         });
         // 切换主题只失效一次字形缓存。仅背景明暗变化保留渐变，避免换色首帧仍显示旧色。
         let same_theme = self.last_tones.replace(tones) == Some(tones);

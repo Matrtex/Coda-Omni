@@ -28,9 +28,39 @@ fn cards(y: f32, width: f32) -> [Rect; DesktopLyricsPreset::ALL.len()] {
 
 impl Scene {
     pub(super) fn settings_lyric_themes(&self, m: &mut Model, top: f32) -> Result<f32> {
-        self.draw_section_title(m, top, "桌面歌词配色")?;
+        let pair = m.shell.prefs.lyric_pair();
+        let mixed = pair[0] != pair[1];
+        let label = if pair[0] == DesktopLyricsPreset::AlbumDynamic {
+            "跟随封面".to_owned()
+        } else {
+            format!("深底 · {}  ×  浅底 · {}", pair[0].label(), pair[1].label())
+        };
+        self.p.text(
+            "桌面歌词配色",
+            rect(X + 20., top, 108., 28.),
+            14.,
+            Semi,
+            ink(m),
+            1.,
+        )?;
+        index::right(
+            &self.p,
+            &label,
+            rect(X + 132., top, self.w - X - 184., 28.),
+            11.5,
+            Mono,
+            index::muted(m),
+        )?;
+        self.p.text(
+            "左球深底 · 右球浅底，点单球可混搭",
+            rect(X + 20., top + 25., 260., 21.),
+            12.,
+            Text,
+            index::muted(m),
+            1.,
+        )?;
         let width = (self.w - X - 36.).max(320.);
-        let layout = cards(top + SECTION_HEAD_H, width);
+        let layout = cards(top + 54., width);
         for (preset, bounds) in DesktopLyricsPreset::ALL.into_iter().zip(layout) {
             if !visible_in_viewport(bounds.top, bounds.bottom, self.h) {
                 continue;
@@ -38,30 +68,17 @@ impl Scene {
             let action = Action::Do(Cmd::DesktopColorPreset(preset));
             let (_, hover, press) = m.effect(Kind::Button, action, bounds);
             let face = scaled(bounds, 1. - press * 0.012, 0.);
-            let selected = m.shell.prefs.desktop_color_preset == preset;
+            let selected = !mixed && pair[0] == preset;
             let fg = ink(m);
-            let ring = if m.light { 0x325ee4 } else { 0x779aff };
+            let ring = index::red(m);
             let p = &self.p;
-            let base = if m.light { 0.032 } else { 0.05 };
-            p.fill(face, 15., fg, base + hover * 0.045 + press * 0.025);
+            p.fill(face, 15., index::paper(m), 1.);
+            p.fill(face, 15., fg, hover * 0.04 + press * 0.04);
             if selected {
-                p.fill(face, 15., ring, 0.065);
-                p.edge(face, 15., ring, 1.);
-                p.edge(
-                    rect(
-                        face.left + 0.8,
-                        face.top + 0.8,
-                        face.right - face.left - 1.6,
-                        face.bottom - face.top - 1.6,
-                    ),
-                    14.2,
-                    ring,
-                    1.,
-                );
-            } else {
-                p.edge(face, 15., fg, 0.09 + hover * 0.12);
+                p.fill(face, 15., ring, 0.045);
+                p.edge(face, 15., ring, 0.58);
             }
-
+            m.register(bounds, action);
             let album = preset == DesktopLyricsPreset::AlbumDynamic;
             let center = if album {
                 face.left + 64.
@@ -77,7 +94,7 @@ impl Scene {
                 }
             }
             let tones = preset.tones(m);
-            let pair = if album && m.lyric_album.current(m.display_index()).is_none() {
+            let colors = if album && m.lyric_album.current(m.display_index()).is_none() {
                 [
                     [0x99c8ff, 0xe0caff, 0xffe5bc],
                     [0x61c9c7, 0x3a538c, 0x352047],
@@ -85,9 +102,33 @@ impl Scene {
             } else {
                 orb_colors(tones)
             };
-            for (j, colors) in pair.into_iter().enumerate() {
+            for (j, colors) in colors.into_iter().enumerate() {
                 let cx = center + (2. * j as f32 - 1.) * (radius + if album { 9. } else { 11. });
+                let hit = rect(cx - 28., cy - 28., 56., 56.);
+                if !album {
+                    let a = Action::Do(Cmd::DesktopOrb(preset, j == 1));
+                    m.register(hit, a);
+                    let (_, h, d) = m.effect(Kind::Circle, a, hit);
+                    p.fill(
+                        rect(cx - 30., cy - 30., 60., 60.),
+                        30.,
+                        ring,
+                        h * 0.10 + d * 0.08,
+                    );
+                    if pair[j] == preset {
+                        p.fill(rect(cx - 29., cy - 29., 58., 58.), 29., ring, 1.);
+                        p.fill(rect(cx - 27., cy - 27., 54., 54.), 27., index::paper(m), 1.);
+                    }
+                }
                 orb(p, cx, cy, radius, colors, j == 0)?;
+                if !album && pair[j] == preset {
+                    p.fill(rect(cx + 12., cy + 12., 15., 15.), 7.5, ring, 1.);
+                    crate::glyphs::draw_checkmark(
+                        &p.dc,
+                        rect(cx + 15.5, cy + 16., 8., 7.),
+                        rgba(0xffffff, 1.),
+                    )?;
+                }
             }
             let x = face.left + if album { 126. } else { 15. };
             let y = if album { cy - 11. } else { face.bottom - 32. };
@@ -102,7 +143,7 @@ impl Scene {
                     0.58,
                 )?;
             }
-            if selected {
+            if selected && album {
                 let x = face.right - 24.;
                 let y = y + 11.;
                 p.fill(rect(x - 8., y - 8., 16., 16.), 8., ring, 1.);
@@ -112,7 +153,6 @@ impl Scene {
                     rgba(0xffffff, 1.),
                 )?;
             }
-            m.register(bounds, action);
         }
         Ok(layout.last().unwrap().bottom + SECTION_GAP)
     }

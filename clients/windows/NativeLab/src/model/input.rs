@@ -47,6 +47,7 @@ impl Model {
                 stop_only,
             });
             match action {
+                Action::Do(crate::shell::Cmd::SourceHandle(i)) => self.begin_source_drag(i,y),
                 Action::Seek => {
                     self.seek = self
                         .hotspots
@@ -94,6 +95,7 @@ impl Model {
         let badge_edge = self.online.update_count() > 0
             && inside(badge, x, y) != inside(badge, old.0, old.1);
         self.cursor = (x, y);
+        if self.shell.index.drag.is_some(){ self.preview_source_drag(y);return true; }
         let Some(p) = &mut self.press else {
             if self.page == Page::Wall && self.wave.is_none() && !self.stage.open {
                 self.mosaic
@@ -195,8 +197,8 @@ impl Model {
         }
     }
     pub fn finish_pointer_up(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
-        self.up(x, y, false);
         let outside = x < 0. || y < 0. || x >= w || y >= h;
+        self.up(x, y, outside && self.shell.index.drag.is_some());
         if outside {
             self.leave_pointer(false);
         }
@@ -212,6 +214,10 @@ impl Model {
             self.shell.carousels.release();
         }
         let Some(p) = self.press.take() else { return };
+        if matches!(p.action,Action::Do(crate::shell::Cmd::SourceHandle(_))){
+            self.finish_source_drag(y,cancel);
+            return;
+        }
         if matches!(p.action, Action::Do(crate::shell::Cmd::Flow(_))) && p.dragging {
             if cancel {
                 self.shell.flow.cancel_drag();

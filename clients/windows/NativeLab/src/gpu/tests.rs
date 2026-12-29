@@ -2,6 +2,7 @@
 use super::*;
 mod detail_titles;
 mod lyric_themes;
+mod index;
 mod optical;
 mod phase2;
 mod profile_bench;

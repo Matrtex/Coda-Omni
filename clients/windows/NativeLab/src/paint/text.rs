@@ -77,12 +77,14 @@ impl TextCache {
         unsafe {
             let family = if font == Font::Icon {
                 w!("Segoe MDL2 Assets")
+            } else if font == Font::Mono {
+                w!("Cascadia Mono")
             } else if ascii {
                 w!("Segoe UI Variable Text")
             } else {
                 w!("Microsoft YaHei UI")
             };
-            let weight = if font == Font::DetailTitle {
+            let weight = if matches!(font, Font::DetailTitle | Font::Semi) {
                 DWRITE_FONT_WEIGHT_SEMI_BOLD
             } else if matches!(font, Font::Bold | Font::CenterBold | Font::CardTitle) {
                 DWRITE_FONT_WEIGHT_BOLD
@@ -100,7 +102,7 @@ impl TextCache {
             )?;
             fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            if matches!(font, Font::Text | Font::Bold) {
+            if matches!(font, Font::Text | Font::Bold | Font::Semi | Font::Mono) {
                 fmt.SetTrimming(
                     &DWRITE_TRIMMING {
                         granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,

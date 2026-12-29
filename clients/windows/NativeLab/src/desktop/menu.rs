@@ -22,6 +22,7 @@ pub(super) enum MenuAction {
     None,
     Style(DesktopLyricsStyle),
     Preset(DesktopLyricsPreset),
+    Orb(DesktopLyricsPreset, bool),
     FitLeft,
     Lock,
     Close,
@@ -34,7 +35,11 @@ pub(super) fn action_for_id(id: u32) -> MenuAction {
         ID_FIT_LEFT => MenuAction::FitLeft,
         ID_LOCK => MenuAction::Lock,
         ID_CLOSE => MenuAction::Close,
-        _ => id.checked_sub(ID_PRESET)
+        401..=406 | 411..=416 => {
+            MenuAction::Orb(DesktopLyricsPreset::ALL[(id % 10 - 1) as usize], id >= 411)
+        }
+        _ => id
+            .checked_sub(ID_PRESET)
             .and_then(|i| DesktopLyricsPreset::ALL.get(i as usize))
             .map_or(MenuAction::None, |&p| MenuAction::Preset(p)),
     }
@@ -55,14 +60,44 @@ pub(super) fn show_context_menu(hwnd: HWND, m: &Model) -> MenuAction {
             return MenuAction::None;
         };
         let style = m.shell.prefs.desktop_style;
-        let preset = m.shell.prefs.desktop_color_preset;
-        append(menu, style == DesktopLyricsStyle::Classic, ID_STYLE_CLASSIC, "经典居中");
-        append(menu, style == DesktopLyricsStyle::LeftFisheye, ID_STYLE_FISHEYE, "左侧鱼眼");
+        let pair = m.shell.prefs.lyric_pair();
+        append(
+            menu,
+            style == DesktopLyricsStyle::Classic,
+            ID_STYLE_CLASSIC,
+            "经典居中",
+        );
+        append(
+            menu,
+            style == DesktopLyricsStyle::LeftFisheye,
+            ID_STYLE_FISHEYE,
+            "左侧鱼眼",
+        );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         for (i, choice) in DesktopLyricsPreset::ALL.into_iter().enumerate() {
-            append(menu, preset == choice, ID_PRESET + i as u32, &format!("配色 · {}", choice.label()));
+            append(
+                menu,
+                pair == [choice; 2],
+                ID_PRESET + i as u32,
+                &format!("配色 · {}", choice.label()),
+            );
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        for (side, name) in ["深底亮字", "浅底深字"].into_iter().enumerate() {
+            if let Ok(sub) = CreatePopupMenu() {
+                for (i, choice) in DesktopLyricsPreset::ALL[..6].iter().enumerate() {
+                    append(
+                        sub,
+                        pair[side] == *choice,
+                        401 + side as u32 * 10 + i as u32,
+                        choice.label(),
+                    );
+                }
+                if AppendMenuW(menu, MF_POPUP, sub.0 as usize, &HSTRING::from(name)).is_err() {
+                    let _ = DestroyMenu(sub);
+                }
+            }
+        }
         if style == DesktopLyricsStyle::LeftFisheye {
             append(menu, false, ID_FIT_LEFT, "贴左占满屏幕高度");
         }
@@ -96,6 +131,7 @@ impl Desktop {
         };
         match show_context_menu(hwnd, m) {
             MenuAction::Style(s) => m.command(Cmd::DesktopStyle(s)),
+            MenuAction::Orb(p, side) => m.command(Cmd::DesktopOrb(p, side)),
             MenuAction::Preset(p) => m.command(Cmd::DesktopColorPreset(p)),
             MenuAction::FitLeft => {
                 if let Some(w) = self.window.as_mut() {
@@ -104,7 +140,8 @@ impl Desktop {
             }
             MenuAction::Lock => {
                 self.set_locked(true);
-                m.shell.notice("桌面歌词已锁定穿透，悬停片刻可点击锁形图标解锁");
+                m.shell
+                    .notice("桌面歌词已锁定穿透，悬停片刻可点击锁形图标解锁");
             }
             MenuAction::Close => {
                 m.shell.prefs.desktop = false;

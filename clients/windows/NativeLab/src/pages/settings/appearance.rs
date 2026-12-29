@@ -1,61 +1,141 @@
-// 外观设置复用现有主题按钮与缩放档位，显示当前窗口实际采用的比例。
+// 外观、音质与窗口行为使用同一底槽，长列表按触发点就近展开。
 use super::*;
+use crate::shell::DesktopLyricsStyle::*;
 
 impl Scene {
     pub(super) fn settings_appearance(&mut self, m: &mut Model, top: f32) -> Result<f32> {
-        let w = (self.w - X - 36.).max(320.);
-        let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
-        let ir = ix + iw;
-
-        self.draw_section_title(m, top, "外观")?;
-        let card_top = top + SECTION_HEAD_H;
-        let card_h = stacked_card_height(2) + 44.;
-        if !visible_in_viewport(card_top, card_top + card_h, self.h) {
-            return Ok(card_top + card_h + SECTION_GAP);
-        }
-        water_card(&self.p, m, rect(X, card_top, w, card_h), CARD_RADIUS)?;
-
-        self.settings_pills_row(
-            m,
-            (ix, ir, stacked_row_y(card_top, 0), 38.),
-            "外观主题",
-            "也可以点击窗口右上角的太阳或月亮图标切换外观",
-            (30., 28.),
-            [(
-                if m.light {
-                    "切换到深色"
-                } else {
-                    "切换到浅色"
-                },
-                Cmd::Theme,
+        let w = self.w - X - 36.;
+        let (x, end) = (X + PAD_X, X + w - PAD_X);
+        self.group_title(m, top, 1, "外观与播放", "")?;
+        let y = top + SECTION_HEAD_H;
+        let h = stacked_card_height(4);
+        if visible_in_viewport(y, y + h, self.h) {
+            self.p.fill(rect(X, y, w, h), 16., index::paper(m), 1.);
+            for (i, label) in ["外观主题", "界面缩放", "优先播放音质", "关闭主窗口时"]
+                .iter()
+                .enumerate()
+            {
+                if i > 0 {
+                    self.draw_card_divider(m, x, end - x, stacked_divider_y(y, i - 1));
+                }
+                self.p.text(
+                    label,
+                    rect(x, y + i as f32 * 48., 122., 48.),
+                    15.,
+                    Text,
+                    ink(m),
+                    1.,
+                )?;
+            }
+            self.segment(
+                m,
+                rect(end - 164., y + 8., 164., 32.),
+                &[
+                    ("浅色", Cmd::Appearance(true), m.light),
+                    ("深色", Cmd::Appearance(false), !m.light),
+                ],
                 false,
-            )],
-        )?;
-
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 0));
-        let y = stacked_row_y(card_top, 1);
-        let selected = m.shell.prefs.ui_scale;
-        let actual = (self.gpu.dpi() * 100 + 48) / 96;
-        let desc = if selected != 0 && actual < selected as u32 {
-            format!("当前窗口可显示 {actual}%，扩大窗口可恢复所选比例")
-        } else {
-            format!("当前 {actual}% · 手动选择后固定比例，窗口较小时自动适配")
-        };
-        self.draw_row_copy(m, ix, y, iw - 128., "界面缩放", &desc)?;
-        let options = crate::ui_scale::OPTIONS;
-        self.settings_pill(
-            m,
-            rect(ir - 110., y + 3., 110., 30.),
-            options[0].1,
-            Cmd::UiScale(0),
-            selected == 0,
-            false,
-        )?;
-        let step = ((iw + 6.) / (options.len() - 1) as f32).min(84.);
-        for (i, &(pct, label)) in options[1..].iter().enumerate() {
-            let r = rect(ix + step * i as f32, y + 50., step - 6., 30.);
-            self.settings_pill(m, r, label, Cmd::UiScale(pct), selected == pct, false)?;
+            )?;
+            let pct = m.shell.prefs.ui_scale;
+            let actual = (self.gpu.dpi() * 100 + 48) / 96;
+            let mut label = crate::ui_scale::OPTIONS
+                .iter()
+                .find(|v| v.0 == pct)
+                .unwrap_or(&crate::ui_scale::OPTIONS[0])
+                .1
+                .to_string();
+            if actual < u32::from(pct) {
+                label = format!("{label} · 当前 {actual}%");
+            }
+            for (i, text, cmd, icon) in [
+                (1, label.as_str(), Cmd::Pop(Panel::ScaleMenu), "\u{e70d}"),
+                (2, "按平台设置", Cmd::Go(Page::Sources), "\u{e76c}"),
+            ] {
+                let r = rect(end - 200., y + i as f32 * 48. + 6., 206., 36.);
+                if i == 1 {
+                    m.shell.platform_anchor = Some(r);
+                }
+                let a = Action::Do(cmd);
+                m.register(r, a);
+                let (_, hover, press) = m.effect(crate::interactions::Kind::Row, a, r);
+                self.p.fill(r, 10., ink(m), hover * 0.04 + press * 0.04);
+                index::right(
+                    &self.p,
+                    text,
+                    Rect {
+                        right: end - 16.,
+                        ..r
+                    },
+                    14.,
+                    Text,
+                    index::muted(m),
+                )?;
+                self.p.text(
+                    icon,
+                    rect(end - 12., r.top, 14., 36.),
+                    11.,
+                    Icon,
+                    index::muted(m),
+                    1.,
+                )?;
+            }
+            let (tray, exit) = (m.shell.prefs.tray, m.shell.prefs.exit);
+            let sw = (w - 178.).min(336.);
+            self.segment(
+                m,
+                rect(end - sw, y + 152., sw, 32.),
+                &[
+                    ("每次询问", Cmd::Policy(0), !tray && !exit),
+                    ("最小化到托盘", Cmd::Policy(1), tray),
+                    ("直接退出", Cmd::Policy(2), !tray && exit),
+                ],
+                false,
+            )?;
         }
-        Ok(card_top + card_h + SECTION_GAP)
+        let group = y + h + SECTION_GAP;
+        self.group_title(m, group, 2, "桌面歌词", "LYRICS / THEME")?;
+        let y = group + SECTION_HEAD_H;
+        let narrow = w < 510.;
+        let h = if narrow { 96. } else { 48. };
+        if visible_in_viewport(y, y + h, self.h) {
+            self.p.fill(rect(X, y, w, h), 16., index::paper(m), 1.);
+            self.p
+                .text("显示桌面歌词", rect(x, y, 110., 48.), 15., Text, ink(m), 1.)?;
+            self.index_toggle(
+                m,
+                rect(x, y + 2., if narrow { end - x } else { 166. }, 44.),
+                m.shell.prefs.desktop,
+                Cmd::Desktop,
+            )?;
+            let sy = if narrow {
+                self.draw_card_divider(m, x, end - x, y + 48.);
+                y + 48.
+            } else {
+                y
+            };
+            self.p.text(
+                "显示样式",
+                rect(if narrow { x } else { end - 286. }, sy, 74., 48.),
+                14.,
+                Text,
+                index::muted(m),
+                1.,
+            )?;
+            let style = m.shell.prefs.desktop_style;
+            self.segment(
+                m,
+                rect(end - 206., sy + 8., 206., 32.),
+                &[
+                    ("经典居中", Cmd::DesktopStyle(Classic), style == Classic),
+                    (
+                        "左侧鱼眼",
+                        Cmd::DesktopStyle(LeftFisheye),
+                        style == LeftFisheye,
+                    ),
+                ],
+                false,
+            )?;
+        }
+        Ok(y + h + 10.)
     }
 }

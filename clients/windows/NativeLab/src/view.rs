@@ -493,8 +493,17 @@ impl Scene {
         self.gpu.clear_backdrop();
         retain::queue_hotspot_covers(&self.p, m, self.w, self.h);
         if let Some(active) = m.shell.focus {
-            if let Some((r, _)) = m.hotspots.iter().find(|(_, a)| *a == active) {
-                self.p.edge(*r, 7., ink(m), 0.68);
+            let controls = if m.shell.panel.is_none() && !m.stage.open && matches!(m.page, crate::model::Page::Sources | crate::model::Page::Settings) {
+                &m.shell.index.controls
+            } else {
+                &m.hotspots
+            };
+            if let Some((r, _)) = controls.iter().rev().find(|(_, a)| *a == active) {
+                if matches!(m.page, crate::model::Page::Sources | crate::model::Page::Settings) {
+                    let color=crate::pages::index::red(m);
+                    self.p.edge(*r,8.,color,1.);
+                    self.p.edge(rect(r.left+1.,r.top+1.,r.right-r.left-2.,r.bottom-r.top-2.),7.,color,1.);
+                } else { self.p.edge(*r, 7., ink(m), 0.68); }
             }
         }
         let slice_pending = retain::finish_startup_slice(&self.p, m, capture.is_some());

@@ -22,7 +22,10 @@ use std::time::{Duration, Instant};
 #[test]
 fn desktop_color_presets_default_switch_persist_and_map_context_menu() {
     let mut m = Model::new();
-    assert_eq!(m.shell.prefs.desktop_color_preset, DesktopLyricsPreset::Silver);
+    assert_eq!(
+        m.shell.prefs.desktop_color_preset,
+        DesktopLyricsPreset::Silver
+    );
     let legacy: Prefs = serde_json::from_str("{}").unwrap();
     assert_eq!(legacy.desktop_color_preset, DesktopLyricsPreset::Silver);
     for (key, expected) in [
@@ -30,7 +33,8 @@ fn desktop_color_presets_default_switch_persist_and_map_context_menu() {
         ("pure_moon", DesktopLyricsPreset::Silver),
         ("clear_cyan", DesktopLyricsPreset::Ocean),
     ] {
-        let prefs: Prefs = serde_json::from_value(serde_json::json!({"desktop_color_preset": key})).unwrap();
+        let prefs: Prefs =
+            serde_json::from_value(serde_json::json!({"desktop_color_preset": key})).unwrap();
         assert_eq!(prefs.desktop_color_preset, expected);
     }
 
@@ -42,13 +46,20 @@ fn desktop_color_presets_default_switch_persist_and_map_context_menu() {
         m.command(Cmd::DesktopColorPreset(preset));
         assert_eq!(rev, m.shell.prefs_rev);
         m.command(Cmd::DesktopStyle(m.shell.prefs.desktop_style.toggle()));
-        let parsed: Prefs = serde_json::from_str(&serde_json::to_string(&m.shell.prefs).unwrap()).unwrap();
+        let parsed: Prefs =
+            serde_json::from_str(&serde_json::to_string(&m.shell.prefs).unwrap()).unwrap();
         assert_eq!(parsed.desktop_color_preset, preset);
         assert_eq!(action_for_id(201 + i as u32), MenuAction::Preset(preset));
     }
 
-    assert_eq!(action_for_id(101), MenuAction::Style(DesktopLyricsStyle::Classic));
-    assert_eq!(action_for_id(102), MenuAction::Style(DesktopLyricsStyle::LeftFisheye));
+    assert_eq!(
+        action_for_id(101),
+        MenuAction::Style(DesktopLyricsStyle::Classic)
+    );
+    assert_eq!(
+        action_for_id(102),
+        MenuAction::Style(DesktopLyricsStyle::LeftFisheye)
+    );
     assert_eq!(action_for_id(301), MenuAction::FitLeft);
     assert_eq!(action_for_id(302), MenuAction::Lock);
     assert_eq!(action_for_id(303), MenuAction::Close);
@@ -59,7 +70,11 @@ fn desktop_color_presets_default_switch_persist_and_map_context_menu() {
 fn fisheye_elastic_pop_curve_overshoots_cleanly_and_converges_to_zero_redraw_idle() {
     let mut pop = Spring::pop();
     pop.trigger_pop();
-    assert!(pop.value <= 0.90, "切行起始缩放应从收缩态弹起，实际={}", pop.value);
+    assert!(
+        pop.value <= 0.90,
+        "切行起始缩放应从收缩态弹起，实际={}",
+        pop.value
+    );
 
     let mut peak = 0.0f32;
     let mut settled_step = None;
@@ -103,7 +118,11 @@ fn fisheye_outer_blur_grades_monotonically_from_crisp_center_to_soft_edges() {
         let pos = row_transform_for_metrics(d as f32, false, ACTIVE_REST_SCALE, &metrics);
         let neg = row_transform_for_metrics(-(d as f32), false, ACTIVE_REST_SCALE, &metrics);
         assert!((pos.blur - neg.blur).abs() < 1e-5, "上下外缘模糊应对称");
-        assert!(pos.blur > prev_blur, "d={d} 模糊应大于上一级: {} <= {prev_blur}", pos.blur);
+        assert!(
+            pos.blur > prev_blur,
+            "d={d} 模糊应大于上一级: {} <= {prev_blur}",
+            pos.blur
+        );
         let (sharp, soft, _) = blur_blend_weights(pos.blur);
         assert!(sharp < prev_sharp, "越往外清晰矢量权重应越低");
         assert!(soft > prev_soft, "越往外柔化位图权重应越高");
@@ -112,7 +131,10 @@ fn fisheye_outer_blur_grades_monotonically_from_crisp_center_to_soft_edges() {
         prev_soft = soft;
     }
     assert!((row_blur_dip(half as f32, half) - 2.0).abs() < 0.05);
-    assert!(blur_blend_weights(2.0).2 > 0.20, "最外缘应启用柔和远缘扩散权重");
+    assert!(
+        blur_blend_weights(2.0).2 > 0.20,
+        "最外缘应启用柔和远缘扩散权重"
+    );
 }
 
 #[test]
@@ -181,10 +203,16 @@ fn soft_glyph_cache_stamp_tracks_dpi_scale_and_device_generation() {
     let base = SoftCacheStamp::from_state(1, 0xffeef2f8, 96, 27.5, 0);
     assert_ne!(base, SoftCacheStamp::from_state(2, 0xffeef2f8, 96, 27.5, 0));
     assert_ne!(base, SoftCacheStamp::from_state(1, 0xfff2f5fa, 96, 27.5, 0));
-    assert_ne!(base, SoftCacheStamp::from_state(1, 0xffeef2f8, 144, 27.5, 0));
+    assert_ne!(
+        base,
+        SoftCacheStamp::from_state(1, 0xffeef2f8, 144, 27.5, 0)
+    );
     assert_ne!(base, SoftCacheStamp::from_state(1, 0xffeef2f8, 96, 33.0, 0));
     assert_ne!(base, SoftCacheStamp::from_state(1, 0xffeef2f8, 96, 27.5, 1));
-    assert_eq!(SoftCacheStamp::from_state(1, 0xffeef2f8, 96, f32::NAN, 0).scale_q, 0);
+    assert_eq!(
+        SoftCacheStamp::from_state(1, 0xffeef2f8, 96, f32::NAN, 0).scale_q,
+        0
+    );
     assert_eq!(SOFT_CACHE_LIMIT, 40);
 }
 
@@ -223,11 +251,15 @@ fn plain_lrc_edge_cases_pause_switch_seek_last_line_interlude_zero_dur_and_verba
     m.media.playing = true;
     m.media.position = 6.5;
     let fwd = current_line(&m).progress;
-    let fwd_f = state.sync(&m, t0 + Duration::from_millis(520)).active_progress;
+    let fwd_f = state
+        .sync(&m, t0 + Duration::from_millis(520))
+        .active_progress;
     assert!(fwd > p_pause_1 && fwd_f > f_pause_1.active_progress);
     m.media.position = 5.2;
     let back = current_line(&m).progress;
-    let back_f = state.sync(&m, t0 + Duration::from_millis(540)).active_progress;
+    let back_f = state
+        .sync(&m, t0 + Duration::from_millis(540))
+        .active_progress;
     assert!(back < p_pause_1 && back_f < f_pause_1.active_progress);
 
     // 3. 空行间奏与末行无下时间戳：空行安全跳过/不崩，末行按字数估算平滑覆满至 1.0。
@@ -242,7 +274,12 @@ fn plain_lrc_edge_cases_pause_switch_seek_last_line_interlude_zero_dur_and_verba
     assert!((0.3..0.75).contains(&last_fisheye.active_progress));
     m.media.position = 20.0;
     assert_eq!(current_line(&m).progress, 1.0);
-    assert_eq!(state.sync(&m, t0 + Duration::from_millis(600)).active_progress, 1.0);
+    assert_eq!(
+        state
+            .sync(&m, t0 + Duration::from_millis(600))
+            .active_progress,
+        1.0
+    );
 
     // 4. 零时长行安全兜底（不出现 NaN / 除零）。
     let zero_seg = Segment {
@@ -266,7 +303,10 @@ fn plain_lrc_edge_cases_pause_switch_seek_last_line_interlude_zero_dur_and_verba
     let v_classic = current_line(&m);
     let v_fisheye = state.sync(&m, t0 + Duration::from_millis(650));
     assert!(v_classic.span.is_some() && v_fisheye.active_span.is_some());
-    assert_eq!(v_classic.progress, 0.0, "逐字歌词起唱前不得被 sung_cursor 提前扫亮");
+    assert_eq!(
+        v_classic.progress, 0.0,
+        "逐字歌词起唱前不得被 sung_cursor 提前扫亮"
+    );
     assert_eq!(v_fisheye.active_progress, 0.0);
 
     // 切回普通行级 LRC 歌后，立即恢复 sung_cursor 平滑覆盖。
@@ -306,7 +346,8 @@ fn fisheye_renders_all_presets_with_outer_blur_and_cluttered_shadow() -> windows
     let snap = state.sync_with_half(&m, Instant::now(), canvas.metrics.visible_half_rows);
 
     for preset in DesktopLyricsPreset::ALL {
-        let ink = Ink::for_theme(preset.tones(&m), false).with_shadow_boost(spread_to_shadow_boost(0.32));
+        let ink =
+            Ink::for_theme(preset.tones(&m), false).with_shadow_boost(spread_to_shadow_boost(0.32));
         canvas.ink = [ink; 2];
         canvas.invalidate_soft_cache();
         let frame = crate::desktop::render::Frame {
@@ -321,11 +362,39 @@ fn fisheye_renders_all_presets_with_outer_blur_and_cluttered_shadow() -> windows
             pressed: 0,
             hovered: 0,
         };
-        canvas.present(win.hwnd, windows::Win32::Foundation::POINT::default(), &frame, &snap)?;
+        canvas.present(
+            win.hwnd,
+            windows::Win32::Foundation::POINT::default(),
+            &frame,
+            &snap,
+        )?;
         let _ = unsafe { windows::Win32::Graphics::Gdi::GdiFlush() };
         // 验证左下角空白区 100% 透明无黑框底板。
         let blank = unsafe { canvas.buffer.pixel(10, canvas.size.cy - 20) }.unwrap();
         assert_eq!(blank >> 24, 0, "预设 {:?} 不得绘制任何黑框底板", preset);
     }
     Ok(())
+}
+
+#[test]
+fn mixed_lyrics_remember_each_side_and_legacy_presets() {
+    use DesktopLyricsPreset::*;
+    let mut m = Model::new();
+    m.shell.prefs = serde_json::from_str(r#"{"desktop_color_preset":"clear_cyan"}"#).unwrap();
+    assert_eq!(m.shell.prefs.lyric_pair(), [Ocean; 2]);
+    m.command(Cmd::DesktopOrb(Ember, true));
+    assert_eq!(m.shell.prefs.lyric_pair(), [Ocean, Ember]);
+    m.command(Cmd::DesktopColorPreset(AlbumDynamic));
+    let json = serde_json::to_string(&m.shell.prefs).unwrap();
+    m.shell.prefs = serde_json::from_str(&json).unwrap();
+    assert_eq!(m.shell.prefs.lyric_pair(), [AlbumDynamic; 2]);
+    m.command(Cmd::DesktopOrb(Silver, false));
+    m.command(Cmd::DesktopStyle(DesktopLyricsStyle::LeftFisheye));
+    let prefs: Prefs =
+        serde_json::from_str(&serde_json::to_string(&m.shell.prefs).unwrap()).unwrap();
+    assert_eq!(prefs.lyric_pair(), [Silver, Ember]);
+    assert_eq!(action_for_id(401), MenuAction::Orb(Silver, false));
+    assert_eq!(action_for_id(412), MenuAction::Orb(Ember, true));
+    m.command(Cmd::DesktopColorPreset(Iris));
+    assert_eq!(m.shell.prefs.lyric_pair(), [Iris; 2]);
 }

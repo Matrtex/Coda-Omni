@@ -446,6 +446,7 @@ impl Model {
         .iter()
         .any(|v| v.active())
             || s.droplet.moving()
+            || s.index.moving()
             || s.micro.high_refresh_moving()
             || s.scrolling.high_refresh_moving()
             || (s.grace > 0. && s.grace < 0.19)

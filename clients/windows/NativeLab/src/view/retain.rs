@@ -181,6 +181,9 @@ pub(crate) fn sync_backdrop_regions(
         return base_version | (1u64 << 63);
     }
 
+    for r in m.shell.index.dirty_regions() {
+        gpu.invalidate_blur_region(r, 3.);
+    }
     let ws_bar_opacity = m.shell.scrolling.bars[0].opacity.v;
     let ws_bar_hover = m.cursor.0 > w - 15. && m.cursor.1 >= 51.;
     let side_bar_opacity = m.shell.scrolling.bars[1].opacity.v;

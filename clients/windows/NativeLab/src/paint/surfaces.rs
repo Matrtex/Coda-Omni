@@ -5,6 +5,7 @@ use std::cell::OnceCell;
 type Gradient = ID2D1LinearGradientBrush;
 pub(super) struct Brushes {
     card: OnceCell<Gradient>,
+    thumb: OnceCell<Gradient>,
     artist_shadow: OnceCell<ID2D1RadialGradientBrush>,
     likes: OnceCell<(Gradient, ID2D1PathGeometry)>,
     rim: [OnceCell<Gradient>; 2],
@@ -38,6 +39,7 @@ impl Brushes {
             artist_shadow: OnceCell::new(),
             likes: OnceCell::new(),
             card: OnceCell::new(),
+            thumb: OnceCell::new(),
             rim: [OnceCell::new(), OnceCell::new()],
             hud: [OnceCell::new(), OnceCell::new()],
             scroll_fade: [OnceCell::new(), OnceCell::new()],
@@ -123,6 +125,30 @@ impl Brushes {
 
 // WPF 的描边路径向内收半个线宽，渐变端点随当前控件尺寸变化。
 impl Paint {
+    pub(crate) fn switch_thumb(&self, x: f32, y: f32) -> Result<()> {
+        let slot = &self.surfaces.thumb;
+        if slot.get().is_none() {
+            let _ = slot.set(gradient(
+                &self.dc,
+                [(0., 0xffffffff), (0.58, 0xfffbfbfd), (1., 0xffd8dae0)],
+            )?);
+        }
+        let brush = slot.get().expect("thumb brush initialized");
+        unsafe {
+            brush.SetStartPoint(Vector2 { X: x, Y: y - 9. });
+            brush.SetEndPoint(Vector2 { X: x, Y: y + 9. });
+            self.dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: x, Y: y },
+                    radiusX: 9.,
+                    radiusY: 9.,
+                },
+                brush,
+            );
+        }
+        Ok(())
+    }
+
     fn rim(&self, r: Rect, radius: f32, width: f32, brush: &Gradient) -> Result<()> {
         let d = width * 0.5;
         let inner = Rect {
@@ -186,8 +212,14 @@ impl Paint {
         let brush = gradient(&self.dc, stops)?;
         unsafe {
             brush.SetOpacity(opacity);
-            brush.SetStartPoint(Vector2 { X: r.left, Y: r.top });
-            brush.SetEndPoint(Vector2 { X: r.left, Y: r.bottom });
+            brush.SetStartPoint(Vector2 {
+                X: r.left,
+                Y: r.top,
+            });
+            brush.SetEndPoint(Vector2 {
+                X: r.left,
+                Y: r.bottom,
+            });
             self.dc.FillRectangle(&r, &brush);
         }
         Ok(())

@@ -15,7 +15,8 @@ impl Scene {
         let head = if narrow { 109. } else { 70. };
         let status = &m.online.lx_status;
         let height = head + if status.is_empty() { 0. } else { 26. } + indices.len() as f32 * 56.;
-        water_card(&self.p, m, rect(X, top, w, height), 15.)?;
+        self.p
+            .fill(rect(X, top, w, height), 16., index::paper(m), 1.);
         let width = if narrow { w - 32. } else { w - 260. };
         self.p.text(
             "洛雪自定义音源 · LX",
@@ -45,30 +46,34 @@ impl Scene {
         }
         let y = top + if narrow { 63. } else { 20. };
         let x = if narrow { X + 16. } else { X + w - 228. };
-        label(
-            &self.p,
+        self.index_action(
             m,
             rect(x, y, 104., 30.),
             "本地 JS 导入",
             Cmd::LxFile,
+            false,
+            false,
         )?;
-        label(
-            &self.p,
+        self.index_action(
             m,
             rect(x + 114., y, 100., 30.),
             "URL 导入",
             Cmd::Input(Edit::LxUrl),
+            false,
+            false,
         )?;
         let mut y = top + height - indices.len() as f32 * 56.;
         for i in indices {
             let p = &m.online.plugins[i];
             let enabled = p.enabled;
             self.p.fill(rect(X + 16., y, w - 32., 0.6), 0., c, 0.08);
-            self.platform_title(
-                &p.name,
-                &p.version_badge(),
+            self.p.text(
+                &format!("{}  {}", p.name, p.version_badge()),
                 rect(X + 16., y + 7., w - 184., 20.),
+                14.,
+                Semi,
                 c,
+                1.,
             )?;
             self.p.text(
                 &p.description,
@@ -78,19 +83,21 @@ impl Scene {
                 c,
                 0.65,
             )?;
-            label(
-                &self.p,
+            self.index_action(
                 m,
                 rect(X + w - 154., y + 14., 64., 28.),
                 if enabled { "停用" } else { "启用" },
                 Cmd::Enable(i),
+                false,
+                false,
             )?;
-            label(
-                &self.p,
+            self.index_action(
                 m,
                 rect(X + w - 78., y + 14., 64., 28.),
                 "删除",
                 Cmd::Pop(Panel::RemovePlugin(i)),
+                false,
+                false,
             )?;
             y += 56.;
         }

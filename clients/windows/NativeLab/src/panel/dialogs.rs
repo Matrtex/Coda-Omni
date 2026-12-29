@@ -367,10 +367,7 @@ pub(super) fn render_confirm_body(
 ) -> Result<()> {
     let (info, cmd) = match panel {
         Panel::Delete(i) => ("只移除歌单，保留本地音乐文件。", Cmd::Delete(i)),
-        Panel::RemovePlugin(i) if m.shell.remove_target.as_ref().is_some_and(|(_, lx)| *lx) =>
-            ("将移除本机保存的 LX 脚本，原始文件会保留。", Cmd::Uninstall(i)),
-        Panel::RemovePlugin(i) => ("卸载后将无法继续使用此插件。", Cmd::Uninstall(i)),
-        _ => return Ok(()),
+        _ => return super::index_menu::index_confirmation(p, m, panel, x, w, t, c),
     };
     p.text(info, rect(x, t, w, 27.), 13., Text, c, 0.74)?;
     label(

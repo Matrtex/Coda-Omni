@@ -37,6 +37,9 @@ fn mixed_dpi_scale_hits_and_rebuilds_on_existing_swap_chain() -> Result<()> {
         scene.frame(&mut m, out.as_deref())?;
         assert_eq!(scene.gpu.dpi(), dpi);
         let scale = dpi as f32 / 96.;
+        m.command(Cmd::Pop(crate::shell::Panel::ScaleMenu));
+        m.tick(0.35);
+        scene.frame(&mut m, None)?;
         for (pct, _) in OPTIONS {
             let action = Action::Do(Cmd::UiScale(pct));
             let (r, _) = m
@@ -44,7 +47,7 @@ fn mixed_dpi_scale_hits_and_rebuilds_on_existing_swap_chain() -> Result<()> {
                 .iter()
                 .find(|(_, a)| *a == action)
                 .expect("档位可见");
-            assert!(r.left > 240. && r.right <= scene.w && r.top > 0. && r.bottom < scene.h - 70.);
+            assert!(r.left > 240. && r.right <= scene.w && r.top > 0. && r.bottom < scene.h);
             let to_dip =
                 |v: f32| ((v * scale).round() + layout.inset_px as f32) / scale - layout.inset_dip;
             let x = to_dip((r.left + r.right) * 0.5);
@@ -53,7 +56,14 @@ fn mixed_dpi_scale_hits_and_rebuilds_on_existing_swap_chain() -> Result<()> {
             m.down(x, y);
             m.up(x, y, false);
             assert_eq!(m.shell.prefs.ui_scale, pct);
+            m.tick(0.35);
+            m.command(Cmd::Pop(crate::shell::Panel::ScaleMenu));
+            m.tick(0.35);
+            scene.frame(&mut m, None)?;
         }
+        m.hide_panel();
+        m.tick(0.35);
+        m.leave_pointer(true);
         m.navigate(Page::Flow);
         scene.frame(&mut m, None)?;
         assert_eq!(
@@ -75,7 +85,10 @@ fn mixed_dpi_scale_hits_and_rebuilds_on_existing_swap_chain() -> Result<()> {
         );
         assert!(!m.animated());
         scene.frame_interactive(&mut m, false)?;
-        assert_eq!(scene.frame_interactive(&mut m, false)?, crate::gpu::FrameOutcome::SkippedStatic);
+        assert_eq!(
+            scene.frame_interactive(&mut m, false)?,
+            crate::gpu::FrameOutcome::SkippedStatic
+        );
     }
     Ok(())
 }

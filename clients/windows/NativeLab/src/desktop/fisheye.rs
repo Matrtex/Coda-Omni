@@ -243,7 +243,7 @@ impl Overlay {
             bounds,
             pos,
             &contrast_frame,
-            m.shell.prefs.desktop_color_preset.tones(m),
+            m.shell.prefs.lyric_pair().map(|preset| preset.tones(m)),
             moved || display_changed || snap.line_changed || reset,
             base_interval,
         );

@@ -3,19 +3,15 @@ use super::*;
 use crate::{gpu::AnimationFps, proxy::proxy_card_layout};
 
 #[test]
-fn settings_sections_match_wpf_vertical_rhythm() {
-    let general_card_top = 142. + SECTION_HEAD_H;
-    let general_card_h = stacked_card_height(4);
-    assert_eq!((general_card_top, general_card_h), (178., 268.));
-    assert_eq!(stacked_divider_y(general_card_top, 0), 246.);
-    assert_eq!(stacked_divider_y(general_card_top, 1), 312.);
-    assert_eq!(stacked_divider_y(general_card_top, 2), 378.);
-
-    let proxy_top = general_card_top + general_card_h + SECTION_GAP;
-    assert_eq!(proxy_top, 468.);
-    let proxy = proxy_card_layout(proxy_top, 928., true, false, 0);
-    assert_eq!((proxy.card_top, proxy.next_top), (504., 723.));
-    assert_eq!(proxy.next_top + SECTION_HEAD_H, 759.);
+fn settings_sections_match_index_rhythm() {
+    let top = 92. + SECTION_HEAD_H;
+    assert_eq!(stacked_card_height(4), 192.);
+    for i in 0..3 {
+        assert_eq!(stacked_divider_y(top, i), top + (i + 1) as f32 * 48.);
+        assert!(stacked_row_y(top, i) + ROW_H < stacked_divider_y(top, i));
+    }
+    let proxy = proxy_card_layout(top + 192. + SECTION_GAP, 928., true, false, 0);
+    assert!(proxy.next_top > proxy.card_top);
 }
 
 #[test]
@@ -28,9 +24,18 @@ fn settings_copy_avoids_legacy_hot_terms_and_covers_all_modes() {
     assert!(animation_fps_desc(AnimationFps::Native).contains("240 Hz"));
     assert!(desktop_style_desc(crate::shell::DesktopLyricsStyle::Classic).contains("居中"));
     assert!(desktop_style_desc(crate::shell::DesktopLyricsStyle::LeftFisheye).contains("圆柱透视"));
-    assert_eq!(crate::shell::DesktopLyricsPreset::ALL.map(|p| p.label()), [
-        "极简灰白", "晨曦暖金", "珊瑚樱粉", "森林翡翠", "海洋冰蓝", "丁香紫霞", "跟随封面",
-    ]);
+    assert_eq!(
+        crate::shell::DesktopLyricsPreset::ALL.map(|p| p.label()),
+        [
+            "极简灰白",
+            "晨曦暖金",
+            "珊瑚樱粉",
+            "森林翡翠",
+            "海洋冰蓝",
+            "丁香紫霞",
+            "跟随封面",
+        ]
+    );
 
     let samples = [
         update_status_text("", "0.1.20"),

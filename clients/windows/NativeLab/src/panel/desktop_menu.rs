@@ -115,13 +115,13 @@ pub(super) fn render_desktop_lyrics_menu(scene: &mut Scene, m: &mut Model) -> Re
     y += DIV_H;
 
     // 2. 与设置页共用主题色
-    let active_preset = m.shell.prefs.desktop_color_preset;
+    let pair = m.shell.prefs.lyric_pair();
     for preset in DesktopLyricsPreset::ALL {
         let row = rect(row_x, y, row_w, ROW_H);
         let action = Action::Do(Cmd::DesktopColorPreset(preset));
         let (_, hover, press) = m.effect(Kind::Row, action, row);
         let face = scaled(row, 1. - 0.012 * press, 0.);
-        let selected = active_preset == preset;
+        let selected = pair == [preset; 2];
         if selected || hover > 0.001 || press > 0.001 {
             let base_a = if selected {
                 if light { 0.08 } else { 0.12 }
@@ -129,6 +129,9 @@ pub(super) fn render_desktop_lyrics_menu(scene: &mut Scene, m: &mut Model) -> Re
                 0.
             };
             p.fill(face, 8., fg, base_a + hover_a * hover + 0.05 * press);
+        }
+        if !selected && pair.contains(&preset) {
+            p.text(if pair[0] == preset {"深底"} else {"浅底"}, rect(face.right-41., face.top, 37., ROW_H), 11., Center, 0xfa2d48, 1.)?;
         }
         let dot = rect(face.left + 12., face.top + (ROW_H - 9.) * 0.5, 9., 9.);
         p.fill(dot, 4.5, preset.tones(m).high, 0.98);

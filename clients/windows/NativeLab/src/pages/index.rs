@@ -1,0 +1,410 @@
+// 唱片内页共享的分组、轻操作、开关和分段选项。仅在选项变化时驱动有限过渡。
+use super::*;
+use crate::interactions::Kind;
+use crate::poster::color_math::lerp_rgb;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub expanded: bool,
+    pub viewport: f32,
+    pub controls: Vec<(Rect, Action)>,
+    pub columns: usize,
+    pub drag: Option<super::hub::SourceDrag>,
+    pub restore_focus: Option<Action>,
+    slides: HashMap<Cmd, Slide>,
+}
+struct Slide {
+    start: f32,
+    end: f32,
+    time: f32,
+    duration: f32,
+    bounds: Rect,
+    dirty: std::cell::Cell<bool>,
+}
+impl Slide {
+    fn value(&self) -> f32 {
+        let p = (self.time / self.duration).min(1.);
+        if p == 1. {
+            return self.end;
+        }
+        if p == 0. {
+            return self.start;
+        }
+        // 按时间反解贝塞尔 (0.2, 0, 0, 1)，仅在选中片移动中计算。
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..12 {
+            let t = (lo + hi) * 0.5;
+            if t * (0.6 + t * (-1.2 + 1.6 * t)) < p {
+                lo = t;
+            } else {
+                hi = t;
+            }
+        }
+        let t = (lo + hi) * 0.5;
+        self.start + (self.end - self.start) * t * t * (3. - 2. * t)
+    }
+}
+impl State {
+    pub fn moving(&self) -> bool {
+        self.slides.values().any(|v| v.time < v.duration)
+    }
+    pub fn tick(&mut self, dt: f32) -> bool {
+        let mut dirty = false;
+        for v in self.slides.values_mut().filter(|v| v.time < v.duration) {
+            v.time = (v.time + dt).min(v.duration);
+            v.dirty.set(true);
+            dirty = true;
+        }
+        dirty
+    }
+    pub fn dirty_regions(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.slides
+            .values()
+            .filter(|v| v.dirty.replace(false))
+            .map(|v| v.bounds)
+    }
+    fn position(&mut self, cmd: Cmd, end: f32, bounds: Rect, duration: f32) -> f32 {
+        let v = self.slides.entry(cmd).or_insert(Slide {
+            start: end,
+            end,
+            time: duration,
+            duration,
+            bounds,
+            dirty: Default::default(),
+        });
+        v.bounds = bounds;
+        if v.end != end {
+            v.start = v.value();
+            v.end = end;
+            v.time = if crate::desktop::animations() {
+                0.
+            } else {
+                duration
+            };
+        }
+        v.value()
+    }
+}
+pub(crate) fn red(m: &Model) -> u32 {
+    if m.light {
+        0xe52240
+    } else {
+        0xfa2d48
+    }
+}
+pub(crate) fn paper(m: &Model) -> u32 {
+    if m.light {
+        0xf0f0f3
+    } else {
+        0x1b1c20
+    }
+}
+pub(crate) fn muted(m: &Model) -> u32 {
+    if m.light {
+        0x646773
+    } else {
+        0xb1b3bc
+    }
+}
+pub(crate) fn right(p: &Paint, label: &str, r: Rect, size: f32, font: Font, c: u32) -> Result<()> {
+    let w = (p.measure_width(label, size, font).ceil() + 3.).min(r.right - r.left);
+    p.text(
+        label,
+        Rect {
+            left: r.right - w,
+            ..r
+        },
+        size,
+        font,
+        c,
+        1.,
+    )
+}
+pub(crate) fn mark(p: &Paint, m: &Model, x: f32, y: f32, text: &str) -> Result<()> {
+    for (j, h) in [4., 9., 13., 8., 5.].into_iter().enumerate() {
+        p.fill(rect(x + j as f32 * 3., y - h * 0.5, 1.9, h), 1., red(m), 1.);
+    }
+    p.text(
+        text,
+        rect(x + 22., y - 10., 136., 20.),
+        11.5,
+        Mono,
+        muted(m),
+        0.96,
+    )
+}
+impl Scene {
+    pub(crate) fn index_title(&self, m: &Model, y: f32, label: &str) -> Result<()> {
+        self.p
+            .text(label, rect(X, y, 200., 42.), 33., Semi, ink(m), 1.)?;
+        let x = X + self.p.measure_width(label, 33., Semi) + 22.;
+        if self.w - x > 258. {
+            mark(&self.p, m, x, y + 26., "CODA / INDEX")?;
+        }
+        Ok(())
+    }
+    pub(crate) fn group_title(
+        &self,
+        m: &Model,
+        y: f32,
+        n: u8,
+        label: &str,
+        stat: &str,
+    ) -> Result<()> {
+        if y + 28. < 0. || y > self.h {
+            return Ok(());
+        }
+        self.p.text(
+            &format!("{n:02}"),
+            rect(X + 6., y, 25., 24.),
+            12.,
+            Mono,
+            muted(m),
+            1.,
+        )?;
+        self.p
+            .text(label, rect(X + 33., y, 260., 24.), 16., Semi, ink(m), 1.)?;
+        if !stat.is_empty() && self.w - X > 430. {
+            right(
+                &self.p,
+                stat,
+                rect(X + 254., y, self.w - X - 294., 24.),
+                11.5,
+                Mono,
+                muted(m),
+            )?;
+        }
+        Ok(())
+    }
+    pub(crate) fn index_action(
+        &self,
+        m: &mut Model,
+        r: Rect,
+        text: &str,
+        cmd: Cmd,
+        soft: bool,
+        disabled: bool,
+    ) -> Result<()> {
+        if r.bottom <= 0. || r.top >= self.h {
+            return Ok(());
+        }
+        let a = Action::Do(cmd);
+        let (face, h, d) = if disabled {
+            (r, 0., 0.)
+        } else {
+            m.register(r, a);
+            m.effect(Kind::Button, a, r)
+        };
+        if soft {
+            self.p
+                .fill(face, 9., red(m), if m.light { 0.085 } else { 0.15 });
+        }
+        self.p.fill(face, 9., ink(m), 0.04 * h + 0.04 * d);
+        self.p.text(
+            text,
+            face,
+            13.5,
+            Center,
+            red(m),
+            if disabled { 0.52 } else { 1. },
+        )
+    }
+    pub(crate) fn index_toggle(&self, m: &mut Model, hit: Rect, on: bool, cmd: Cmd) -> Result<()> {
+        let a = Action::Do(cmd);
+        m.register(hit, a);
+        let (_, h, d) = m.effect(Kind::Row, a, hit);
+        self.p.fill(hit, 10., ink(m), 0.04 * h + 0.04 * d);
+        let x = hit.right - 37.;
+        let y = (hit.top + hit.bottom) * 0.5;
+        let r = rect(x, y - 11., 37., 22.);
+        let t = m.shell.index.position(cmd, on as u8 as f32, r, 0.16);
+        let off = if m.light { 0xced0d6 } else { 0x484950 };
+        self.p.fill(r, 11., lerp_rgb(off, red(m), t), 1.);
+        let cx = x + 11. + 15. * t;
+        self.p.fill(rect(cx - 9., y - 8., 18., 18.), 9., 0, 0.13);
+        self.p.switch_thumb(cx, y)?;
+        self.p
+            .fill(rect(cx - 1.3, y - 1.3, 2.6, 2.6), 1.3, 0xa4a5ae, 0.88);
+        Ok(())
+    }
+    pub(crate) fn segment(
+        &self,
+        m: &mut Model,
+        r: Rect,
+        items: &[(&str, Cmd, bool)],
+        busy: bool,
+    ) -> Result<()> {
+        let numeric = matches!(items[0].1, Cmd::AudioCacheCap(_));
+        let i = items.iter().position(|v| v.2).unwrap_or(0);
+        let pos = m.shell.index.position(items[0].1, i as f32, r, 0.18);
+        let step = (r.right - r.left - 5.) / items.len() as f32;
+        let y = r.top;
+        let x = r.left + 2.5;
+        let c = ink(m);
+        self.p
+            .fill(r, 10., if m.light { 0xe0e1e6 } else { 0x28292f }, 1.);
+        for j in 1..items.len() {
+            let at = x + step * j as f32;
+            if numeric {
+                for top in [y, y + 30.] {
+                    self.p.fill(rect(at, top, 0.8, 2.), 0., c, 0.28);
+                }
+            }
+            self.p.fill(rect(at, y + 10., 0.6, 12.), 0., c, 0.12);
+        }
+        let tile = rect(x + step * pos, y + 2.5, step, 27.);
+        self.p.fill(
+            rect(tile.left - 0.5, tile.top + 1., step + 1., 28.),
+            8.,
+            0,
+            0.12,
+        );
+        self.p
+            .fill(tile, 8., if m.light { 0xfcfcfe } else { 0x4a4b54 }, 1.);
+        self.p.fill(
+            rect(tile.left + 6., tile.top, step - 12., 0.8),
+            0.,
+            0xffffff,
+            0.34,
+        );
+        for (j, &(text, cmd, selected)) in items.iter().enumerate() {
+            let hit = rect(x + step * j as f32, y, step, 32.);
+            if !busy {
+                let a = Action::Do(cmd);
+                m.register(hit, a);
+                let (_, h, d) = m.effect(Kind::Button, a, hit);
+                self.p.fill(hit, 9., c, h * 0.04 + d * 0.04);
+            }
+            let mut label = hit;
+            if numeric && selected {
+                let cx = hit.left + (step - self.p.measure_width(text, 13., Center)) * 0.5 - 4.;
+                self.p
+                    .fill(rect(cx - 2.1, y + 14., 4.2, 4.2), 2.1, red(m), 1.);
+                label.left += 8.;
+            }
+            self.p.text(
+                text,
+                label,
+                13.,
+                Center,
+                if selected { c } else { muted(m) },
+                if busy { 0.52 } else { 1. },
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn keyboard(
+    m: &mut Model,
+    key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY,
+    shift: bool,
+) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    if m.stage.open || !matches!(m.page, Page::Settings | Page::Sources) {
+        return false;
+    }
+    if key == VK_ESCAPE && m.shell.index.drag.is_some() {
+        m.up(0., 0., true);
+        return true;
+    }
+    let confirm = matches!(
+        m.shell.panel,
+        Some(Panel::ClearCache | Panel::Logout(_) | Panel::RemovePlugin(_) | Panel::NativeAddon(_))
+    );
+    if m.shell.panel.is_some() && !confirm {
+        return false;
+    }
+    if !matches!(
+        key,
+        VK_TAB | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_RETURN | VK_SPACE
+    ) {
+        return false;
+    }
+    let h = m.shell.index.viewport;
+    let mut entries = Vec::new();
+    let controls = if confirm {
+        &m.hotspots
+    } else {
+        &m.shell.index.controls
+    };
+    for &(r, a) in controls {
+        if r.left < 240.
+            || !matches!(a, Action::Do(_) | Action::Library)
+            || matches!(
+                a,
+                Action::Do(Cmd::Block | Cmd::SourceHandle(_) | Cmd::Scrollbar(_))
+            )
+        {
+            continue;
+        }
+        if !confirm && (r.bottom < 0. || r.top > h) {
+            continue;
+        }
+        if !entries.iter().any(|&(_, v)| v == a) {
+            entries.push((r, a));
+        }
+    }
+    if entries.is_empty() {
+        return confirm;
+    }
+    let prev = entries.iter().position(|&(_, a)| Some(a) == m.shell.focus);
+    if matches!(key, VK_RETURN | VK_SPACE) {
+        if let Some(i) = prev {
+            m.click(entries[i].1);
+            return true;
+        }
+        if confirm {
+            m.hide_panel();
+            return true;
+        }
+        return false;
+    }
+    let reverse = matches!(key, VK_UP | VK_LEFT) || (key == VK_TAB && shift);
+    let n = entries.len();
+    let mut next = prev.map_or(if reverse { n - 1 } else { 0 }, |i| {
+        if reverse {
+            (i + n - 1) % n
+        } else {
+            (i + 1) % n
+        }
+    });
+    if let Some(Action::Do(cmd)) = m.shell.focus.filter(|_| key != VK_TAB) {
+        use crate::shell::DesktopLyricsPreset as Preset;
+        if let Cmd::DesktopColorPreset(p) | Cmd::DesktopOrb(p, _) = cmd {
+            let step = if matches!(key, VK_UP | VK_DOWN) {
+                m.shell.index.columns
+            } else {
+                1
+            };
+            let i = Preset::ALL.iter().position(|v| *v == p).unwrap();
+            let j = if reverse {
+                i.saturating_sub(step)
+            } else {
+                (i + step).min(6)
+            };
+            let target = match cmd {
+                Cmd::DesktopOrb(_, side) if j < 6 => Cmd::DesktopOrb(Preset::ALL[j], side),
+                _ => Cmd::DesktopColorPreset(Preset::ALL[j]),
+            };
+            if let Some(i) = entries.iter().position(|e| e.1 == Action::Do(target)) {
+                next = i;
+            }
+        }
+    }
+    let (r, a) = entries[next];
+    m.shell.focus = Some(a);
+    if !confirm {
+        let delta = if r.top < 44. {
+            r.top - 44.
+        } else {
+            (r.bottom - h + 105.).max(0.)
+        };
+        if delta != 0. {
+            m.target = (m.scroll + delta).clamp(0., (m.shell.content_h + 98. - h).max(0.));
+            m.scroll = m.target;
+        }
+    }
+    true
+}

@@ -5,6 +5,7 @@ mod artwork;
 mod cache;
 mod card_queue;
 mod catalog;
+mod install;
 mod challenge;
 mod comments;
 mod content;
@@ -451,6 +452,8 @@ pub struct Online {
     pub lx_status: String,
     pub plugins: Vec<Plugin>,
     pub catalog: Vec<Plugin>,
+    pub installing: std::collections::HashSet<String>,
+    pub failed_installs: std::collections::HashSet<String>,
     pub accepted: bool,
     pub hub: String,
     pub selected: String,

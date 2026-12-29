@@ -48,7 +48,7 @@ impl Scene {
             self.w,
             self.h,
             368.,
-            height.min((self.h - 32.).max(260.)),
+            (height + 22.).min((self.h - 32.).max(260.)),
             m.shell.slide.v,
         );
         let light = m.light;
@@ -63,6 +63,11 @@ impl Scene {
         let p = &self.p;
         p.layer(r, 24., k)?;
         p.fill(r, 24., if light { 0xfafafc } else { 0x1b1b20 }, 0.74);
+        crate::pages::index::mark(p, m, r.left + 21., r.top + 19., "ACCOUNT / LOGIN")?;
+        let r = Rect {
+            top: r.top + 22.,
+            ..r
+        };
         let w = r.right - r.left;
         let title = if name.is_empty() {
             "登录音乐平台".to_owned()
@@ -135,15 +140,38 @@ impl Scene {
         let opened = view.site_opened;
         let card = rect(body.left, body.top + 2., w, 108.);
         p.fill(card, 16., c, 0.048);
-        p.text("官方播放器", rect(card.left + 14., card.top + 11., w - 28., 18.), 11.5, Bold, c, 0.6)?;
-        p.text(host, rect(card.left + 14., card.top + 31., w - 28., 22.), 13.5, Bold, c, 0.96)?;
+        p.text(
+            "官方播放器",
+            rect(card.left + 14., card.top + 11., w - 28., 18.),
+            11.5,
+            Bold,
+            c,
+            0.6,
+        )?;
+        p.text(
+            host,
+            rect(card.left + 14., card.top + 31., w - 28., 22.),
+            13.5,
+            Bold,
+            c,
+            0.96,
+        )?;
         p.wrapped(
             "此插件未提供可用的应用授权回调。官网登录后，可在浏览器中查看订阅和整曲播放权限。",
-            rect(card.left + 14., card.top + 56., w - 28., 44.), 12., c, 0.78,
+            rect(card.left + 14., card.top + 56., w - 28., 44.),
+            12.,
+            c,
+            0.78,
         )?;
         let note = rect(body.left + 4., card.bottom + 8., w - 8., 38.);
         if let Some(err) = &view.error {
-            p.wrapped(err, note, 12., if m.light { 0xb71436 } else { 0xff8295 }, 0.96)?;
+            p.wrapped(
+                err,
+                note,
+                12.,
+                if m.light { 0xb71436 } else { 0xff8295 },
+                0.96,
+            )?;
         } else {
             let text = if opened {
                 "已请求打开浏览器。应用无法读取官网登录状态，也不会自动同步资料库。"
@@ -153,8 +181,14 @@ impl Scene {
             p.wrapped(text, note, 12., c, 0.76)?;
         }
         primary(
-            p, m, rect(body.left, body.bottom - 80., w, 38.),
-            if opened { "重新打开官网" } else { "在浏览器中打开官网" },
+            p,
+            m,
+            rect(body.left, body.bottom - 80., w, 38.),
+            if opened {
+                "重新打开官网"
+            } else {
+                "在浏览器中打开官网"
+            },
             Cmd::OpenLoginSite,
         )?;
         let secondary = rect(body.left, body.bottom - 34., w, 32.);
@@ -243,7 +277,12 @@ impl Scene {
                 0.76,
             )?;
         }
-        let primary_y = body.bottom - if manual_idx.is_some() || more { 80. } else { 40. };
+        let primary_y = body.bottom
+            - if manual_idx.is_some() || more {
+                80.
+            } else {
+                40.
+            };
         primary(
             p,
             m,
@@ -416,33 +455,14 @@ impl Scene {
     }
 
     fn qr_channels(&self, m: &mut Model, r: Rect, ids: &[usize], selected: usize) -> Result<()> {
-        let c = ink(m);
-        let width = r.right - r.left;
-        let step = (width - 6.) / ids.len() as f32;
-        self.p.fill(rect(r.left, r.top, width, 34.), 17., c, 0.06);
-        for (index, &id) in ids.iter().enumerate() {
-            let title = label_for(&m.online.sign_in.as_ref().unwrap().plugin.methods()[id]);
-            let item = rect(r.left + 3. + index as f32 * step, r.top + 3., step, 28.);
-            let action = Action::Do(Cmd::LoginMethod(Some(id)));
-            let (face, h, d) = m.effect(Kind::Button, action, item);
-            let active = selected == id;
-            if active {
-                self.p
-                    .fill(item, 14., 0xffffff, if m.light { 0.98 } else { 0.15 });
-            } else {
-                self.p.fill(face, 14., c, h * 0.05 + d * 0.08);
-                m.register(item, action);
-            }
-            self.p.text(
-                &title,
-                rect(item.left + 8., item.top, step - 16., 28.),
-                12.5,
-                if active { CenterBold } else { Center },
-                c,
-                if active { 0.98 } else { 0.7 },
-            )?;
-        }
-        Ok(())
+        let methods = m.online.sign_in.as_ref().unwrap().plugin.methods();
+        let labels: Vec<_> = ids.iter().map(|&id| label_for(&methods[id])).collect();
+        let tabs: Vec<_> = ids
+            .iter()
+            .zip(&labels)
+            .map(|(&id, label)| (label.as_str(), Cmd::LoginMethod(Some(id)), id == selected))
+            .collect();
+        self.segment(m, rect(r.left, r.top, r.right - r.left, 32.), &tabs, false)
     }
 
     fn code_and_actions(&self, m: &mut Model, body: Rect, method: usize, more: bool) -> Result<()> {

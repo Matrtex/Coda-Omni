@@ -144,6 +144,9 @@ fn switch_channels_quality_and_cancel() -> WinResult<()> {
         let mut scene = Scene::new(hwnd, 1300, 840, 96)?;
         capture(&mut scene, &mut m, "platforms")?;
         let h = m.shell.content_h;
+        tap(&mut m, Cmd::PlatformActions(0));
+        m.tick(0.3);
+        scene.frame(&mut m, None)?;
         tap(&mut m, Cmd::PlatformQuality(0));
         m.tick(0.3);
         capture(&mut scene, &mut m, "quality")?;
@@ -265,6 +268,9 @@ fn platform_menu_stays_accessible() -> WinResult<()> {
                 });
             }
             scene.frame(&mut m, None)?;
+            tap(&mut m, Cmd::PlatformActions(4));
+            m.tick(0.3);
+            scene.frame(&mut m, None)?;
             tap(&mut m, Cmd::PlatformQuality(4));
             m.tick(0.3);
             capture(&mut scene, &mut m, &format!("long-{label}"))?;
@@ -287,6 +293,9 @@ fn platform_menu_stays_accessible() -> WinResult<()> {
             scene.frame(&mut m, None)?;
             assert!(crate::platform::keyboard(&mut m, VK_RETURN));
             assert_eq!(m.shell.prefs.platform_qualities["mock-4"], "q29");
+            m.tick(0.3);
+            scene.frame(&mut m, None)?;
+            tap(&mut m, Cmd::PlatformActions(4));
             m.tick(0.3);
             scene.frame(&mut m, None)?;
             tap(&mut m, Cmd::PlatformQuality(4));

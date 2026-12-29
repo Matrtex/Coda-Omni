@@ -60,6 +60,8 @@ pub fn transform(scale: f32, x: f32, y: f32) -> Matrix3x2 {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Font {
+    Mono,
+    Semi,
     Text,
     Bold,
     Center,

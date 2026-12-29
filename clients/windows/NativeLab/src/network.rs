@@ -171,6 +171,9 @@ impl Model {
             Enable(i) => {
                 if self.shell.panel == Some(Panel::PlatformActions) {
                     self.hide_panel();
+                    if self.online.plugins.get(i).map(|p| &p.id) != self.shell.editing_source.as_ref() {
+                        return;
+                    }
                 }
                 self.online.toggle(i);
             }
@@ -178,6 +181,14 @@ impl Model {
                 self.shell.pending = Some(c);
             }
             Auth(i) => {
+                if let Some(Panel::Logout(_)) = self.shell.panel {
+                    self.hide_panel();
+                    if !self.online.plugins.get(i).is_some_and(|p| {
+                        p.logged_in && Some(&p.id) == self.shell.editing_source.as_ref()
+                    }) {
+                        return;
+                    }
+                }
                 if self.online.plugins.get(i).is_some_and(|p| p.logged_in) {
                     self.online.logout(i);
                 } else {

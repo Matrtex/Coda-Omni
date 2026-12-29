@@ -89,6 +89,7 @@ fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
     take(&map, "pinned", &mut prefs.pinned);
     take(&map, "desktop", &mut prefs.desktop);
     take(&map, "desktop_style", &mut prefs.desktop_style);
+    take(&map, "desktop_pair", &mut prefs.desktop_pair);
     take(&map, "desktop_color_preset", &mut prefs.desktop_color_preset);
     take(&map, "desktop_font_scale", &mut prefs.desktop_font_scale);
     take(&map, "desktop_fisheye_size", &mut prefs.desktop_fisheye_size);
