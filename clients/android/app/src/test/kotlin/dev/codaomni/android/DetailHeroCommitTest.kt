@@ -10,7 +10,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import dev.codaomni.android.ui.components.CodaSfGlyph
@@ -134,5 +136,112 @@ class DetailHeroCommitTest {
         rule.onNodeWithText("Mira").assertExists()
         rule.onNodeWithContentDescription("启用自动艺术字").assertDoesNotExist()
         assertEquals(first, play())
+    }
+
+    @Test
+    fun artistHeroDissolveStopsKeepTopPortraitClearAndFeatherBottomSeamlessly() {
+        assertTrue(ARTIST_HERO_CLEAR_RATIO in 0.65f..0.70f)
+        val palettes = listOf(
+            Color(0xFFB8BDD0) to true,
+            Color(0xFF1C1E24) to false,
+        )
+        for ((canvasTop, topLight) in palettes) {
+            val stops = heroDissolveStops(isArtist = true, canvasTop = canvasTop, topLight = topLight)
+            assertEquals(0.00f, stops.first().first, 0.0001f)
+            assertEquals(0f, stops.first().second.alpha, 0.0001f)
+            assertEquals(ARTIST_HERO_CLEAR_RATIO, stops[1].first, 0.0001f)
+            assertEquals(0f, stops[1].second.alpha, 0.0001f)
+
+            for (i in 1 until stops.size) {
+                assertTrue("stops must increase: ${stops[i - 1].first} -> ${stops[i].first}", stops[i].first > stops[i - 1].first)
+                assertTrue("alpha must not decrease: ${stops[i - 1].second.alpha} -> ${stops[i].second.alpha}", stops[i].second.alpha >= stops[i - 1].second.alpha)
+            }
+
+            val featherStops = stops.filter { it.first > ARTIST_HERO_CLEAR_RATIO && it.first < 0.95f }
+            assertTrue("bottom 30-35% must feather smoothly", featherStops.size >= 3)
+            assertTrue(featherStops.all { it.second.alpha in 0.01f..0.99f })
+
+            val solidStart = stops[stops.lastIndex - 1]
+            assertEquals(0.95f, solidStart.first, 0.0001f)
+            assertEquals(canvasTop, solidStart.second)
+            assertEquals(1.00f, stops.last().first, 0.0001f)
+            assertEquals(canvasTop, stops.last().second)
+        }
+
+        val albumStops = heroDissolveStops(isArtist = false, canvasTop = Color(0xFF202430), topLight = false)
+        assertEquals(0.44f, albumStops[2].first, 0.0001f)
+        assertEquals(0f, albumStops[2].second.alpha, 0.0001f)
+        assertEquals(0.64f, albumStops[3].first, 0.0001f)
+        assertEquals(0.62f, albumStops[3].second.alpha, 0.001f)
+    }
+
+    @Test
+    fun artistHeroPortraitSinksTitleAndControlsBelowClearZoneInLightAndDarkModes() {
+        var isLight by mutableStateOf(true)
+        var actualHeroHeight = 0f
+        val portrait = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(0xffb8bdd0.toInt()) }
+            .asImageBitmap()
+        rule.setContent {
+            val tone = baseTone(analyzeCoverMood(portrait, isLight), isLight)
+            val hero = ArtistHero("陶喆", portrait, tone, waiting = false, plan = null, toggle = null)
+            CompositionLocalProvider(
+                LocalPane provides WindowPane(412.dp, 820.dp, WindowInsets(0)),
+                LocalMotion provides false,
+            ) {
+                Box(Modifier.size(412.dp, 820.dp)) {
+                    Box(Modifier.onSizeChanged { actualHeroHeight = it.height.toFloat() }) {
+                        ArtistDetailHeroCard(hero, true, false, false, {}, {}, {}, {})
+                    }
+                }
+            }
+        }
+        fun verifyPortraitPlacement() {
+            assertTrue("hero height must be measured", actualHeroHeight > 300f)
+            val titleBounds = rule.onNodeWithText("陶喆").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val playBounds = rule.onNodeWithContentDescription("播放热门单曲").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                "title top (${titleBounds.top}) must sit below clear portrait zone (${actualHeroHeight * ARTIST_HERO_CLEAR_RATIO})",
+                titleBounds.top >= actualHeroHeight * ARTIST_HERO_CLEAR_RATIO,
+            )
+            assertTrue("play button must sit below title", playBounds.top >= titleBounds.bottom)
+            assertEquals(
+                "play button bottom must sit sunken at ARTIST_HERO_BOTTOM_PADDING_DP from hero bottom",
+                ARTIST_HERO_BOTTOM_PADDING_DP.toFloat(),
+                actualHeroHeight - playBounds.bottom,
+                1.5f,
+            )
+        }
+        verifyPortraitPlacement()
+        rule.runOnIdle { isLight = false }
+        rule.waitForIdle()
+        verifyPortraitPlacement()
+    }
+
+    @Test
+    fun artistHeroLandscapeSplitRendersCleanlyInLightAndDarkModes() {
+        var isLight by mutableStateOf(true)
+        val portrait = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(0xffb8bdd0.toInt()) }
+            .asImageBitmap()
+        rule.setContent {
+            val tone = baseTone(analyzeCoverMood(portrait, isLight), isLight)
+            val hero = ArtistHero("陶喆", portrait, tone, waiting = false, plan = null, toggle = null)
+            CompositionLocalProvider(
+                LocalPane provides WindowPane(840.dp, 412.dp, WindowInsets(0)),
+                LocalSplitHero provides true,
+                LocalMotion provides false,
+            ) {
+                Box(Modifier.size(370.dp, 412.dp)) {
+                    ArtistDetailHeroCard(hero, true, false, false, {}, {}, {}, {})
+                }
+            }
+        }
+        rule.onNodeWithText("陶喆").assertIsDisplayed()
+        rule.onNodeWithContentDescription("播放热门单曲").assertIsDisplayed()
+        rule.runOnIdle { isLight = false }
+        rule.waitForIdle()
+        rule.onNodeWithText("陶喆").assertIsDisplayed()
+        rule.onNodeWithContentDescription("播放热门单曲").assertIsDisplayed()
     }
 }
