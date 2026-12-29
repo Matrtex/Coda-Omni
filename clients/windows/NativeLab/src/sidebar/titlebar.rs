@@ -140,7 +140,14 @@ impl Scene {
             let hover_tint = if light { 0x000000 } else { 0xffffff };
             let hover_alpha = if light { 0.055 } else { 0.09 };
 
+            let inset = 3.;
+            let hover_top = layout.pill.top + inset;
+            let hover_bottom = layout.pill.bottom - inset;
+            let hover_radius = ((hover_bottom - hover_top) * 0.5).max(1.);
+
             let mut draw_caption = |slot: Rect,
+                                    hover_left: f32,
+                                    hover_right: f32,
                                     action: Action,
                                     glyph: &str,
                                     size: f32,
@@ -153,10 +160,16 @@ impl Scene {
                 let s = row_scale * (lift.right - lift.left) / (slot.right - slot.left).max(1.);
                 let face = scaled(slot, s, 0.);
                 if hover > 0.001 {
+                    let bg = Rect {
+                        left: hover_left,
+                        top: hover_top,
+                        right: hover_right,
+                        bottom: hover_bottom,
+                    };
                     if is_close {
-                        self.p.fill(face, 8., 0xfa2d48, 0.90 * hover);
+                        self.p.fill(bg, hover_radius, 0xfa2d48, 0.90 * hover);
                     } else {
-                        self.p.fill(face, 8., hover_tint, hover_alpha * hover);
+                        self.p.fill(bg, hover_radius, hover_tint, hover_alpha * hover);
                     }
                 }
                 let final_tint = if is_close && hover > 0.35 {
@@ -174,8 +187,11 @@ impl Scene {
             };
 
             if layout.show_utility {
+                let settings_slot = rect(right - 163. + slide_x, 11. - shift, 28., 28.);
                 draw_caption(
-                    rect(right - 163. + slide_x, 11. - shift, 28., 28.),
+                    settings_slot,
+                    (layout.pill.left + inset).min(settings_slot.left + 0.5),
+                    settings_slot.right - 0.5,
                     Action::Do(Cmd::Go(Page::Settings)),
                     "\u{e713}",
                     14.5,
@@ -183,8 +199,11 @@ impl Scene {
                     1.,
                     false,
                 )?;
+                let theme_slot = rect(right - 133. + slide_x, 11. - shift, 28., 28.);
                 draw_caption(
-                    rect(right - 133. + slide_x, 11. - shift, 28., 28.),
+                    theme_slot,
+                    theme_slot.left + 0.5,
+                    theme_slot.right - 0.5,
                     Action::Theme,
                     if light { "\u{e708}" } else { "\u{e706}" },
                     14.5,
@@ -197,19 +216,44 @@ impl Scene {
                 }
             }
             let slots = caption_slots(self.w, maximized, k);
-            for (slot, glyph, action, size, is_close) in [
-                (slots.min, "\u{e921}", Action::Do(Cmd::Minimize), 12., false),
+            let min_left = if layout.show_utility {
+                slots.min.left + 1.
+            } else {
+                (layout.pill.left + inset).min(slots.min.left + 1.)
+            };
+            for (slot, hover_left, hover_right, glyph, action, size, is_close) in [
+                (
+                    slots.min,
+                    min_left,
+                    slots.min.right - 1.,
+                    "\u{e921}",
+                    Action::Do(Cmd::Minimize),
+                    12.,
+                    false,
+                ),
                 (
                     slots.max,
+                    slots.max.left + 1.,
+                    slots.max.right - 1.,
                     if maximized { "\u{e923}" } else { "\u{e922}" },
                     Action::Do(Cmd::Maximize),
                     12.,
                     false,
                 ),
-                (slots.close, "\u{e8bb}", Action::Do(Cmd::Close), 11.5, true),
+                (
+                    slots.close,
+                    slots.close.left + 1.,
+                    (layout.pill.right - inset).max(slots.close.right - 1.),
+                    "\u{e8bb}",
+                    Action::Do(Cmd::Close),
+                    11.5,
+                    true,
+                ),
             ] {
                 draw_caption(
                     slot,
+                    hover_left,
+                    hover_right,
                     action,
                     glyph,
                     size,

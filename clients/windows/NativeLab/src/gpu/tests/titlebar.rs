@@ -129,6 +129,31 @@ fn caption_dots_are_muted_strokeless_and_expanded_buttons_restore_classic_style(
                             !(15.0..=345.0).contains(&h) && s > 0.65,
                             "close hover should restore red fill: {tint:06x} (h={h:.1}, s={s:.2})"
                         );
+                        // 同心内缩校验：红底距外框保留 3px 呼吸边（不压外框），且向右侧延展至 pill.right - 3（无月牙缝）。
+                        let pill_right = WIDTH - 10;
+                        let pill_top = if maximized { 6 } else { 9 };
+                        let pill_bottom = pill_top + 32;
+                        for (bx, by) in [
+                            (cx, pill_top + 1),
+                            (cx, pill_bottom - 1),
+                            (pill_right - 1, y),
+                        ] {
+                            let border_px = pixel(&hover, bx, by);
+                            let (r, g, b) = (
+                                ((border_px >> 16) & 0xff) as i32,
+                                ((border_px >> 8) & 0xff) as i32,
+                                (border_px & 0xff) as i32,
+                            );
+                            assert!(
+                                !(r - g > 30 && r - b > 30),
+                                "close hover red fill should not press outer pill border at ({bx},{by}): {border_px:06x}"
+                            );
+                        }
+                        let [rh, rs, _] = rgb_u32_to_hsl(pixel(&hover, pill_right - 5, y));
+                        assert!(
+                            !(15.0..=345.0).contains(&rh) && rs > 0.65,
+                            "close hover red fill should reach concentric right inset without crescent gap: h={rh:.1}, s={rs:.2}"
+                        );
                     } else if !stage {
                         let [_, s, _] = rgb_u32_to_hsl(tint);
                         assert!(
@@ -285,6 +310,64 @@ fn disabled_collapsed_row_renders_real_plugin_bitmaps_in_light_and_dark() -> Res
                 dh < 22. && asat > 0.35,
                 "disabled icon {i} ({tag}) expected real bitmap hue {eh:.1}, got {actual:06x} (h={ah:.1}, s={asat:.2})"
             );
+        }
+    }
+    if let (Some(dir), Some(hub_plugins)) = (
+        std::env::var_os("CODA_QA_FRAMES"),
+        std::env::var_os("CODA_QA_HUB_PLUGINS"),
+    ) {
+        let hub_root = std::path::PathBuf::from(hub_plugins);
+        let real_specs = [
+            ("migu", "migu-real", "咪咕音乐", "migu"),
+            ("kuwo", "kuwo-real", "酷我音乐", "kuwo"),
+            ("qishui", "qishui-real", "汽水音乐", "qishui"),
+            ("bilibili", "bilibili-real", "哔哩哔哩", "bilibili"),
+        ];
+        if real_specs
+            .iter()
+            .all(|(_, _, _, folder)| hub_root.join(folder).join("assets/icon.png").is_file())
+        {
+            let mut rm = Model::new();
+            for (id, pkg, name, folder) in real_specs {
+                let mut p = crate::online::Plugin::default();
+                p.id = id.into();
+                p.package = pkg.into();
+                p.name = name.into();
+                p.enabled = false;
+                p.installed = true;
+                rm.online.plugins.push(p);
+                let url = format!("/api/plugins/{pkg}/icon");
+                let cover_id = scene.p.queue_remote(&mut rm.online, &url);
+                scene.p.queue_path_priority(
+                    cover_id,
+                    &hub_root.join(folder).join("assets/icon.png"),
+                );
+            }
+            for _ in 0..80 {
+                let _ = scene.p.poll_covers(&mut rm)?;
+                let ready = real_specs.iter().all(|(_, pkg, _, _)| {
+                    let url = format!("/api/plugins/{pkg}/icon");
+                    let id = scene.p.queue_remote(&mut rm.online, &url);
+                    scene.p.albums.bitmap(id, false).is_some()
+                });
+                if ready {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            for (light, bg_col, tag) in [(true, 0xfafafa, "light"), (false, 0x141518, "dark")] {
+                rm.light = light;
+                rm.shell.index.expanded = false;
+                scene.gpu.set_theme(light);
+                rm.hotspots.clear();
+                rm.shell.micro.begin();
+                scene.gpu.begin();
+                scene.p.clear(bg_col, 1.);
+                scene.source_page(&mut rm, 18.)?;
+                let bmp = scene.gpu.finish_and_readback(None, false)?;
+                let file = format!("disabled-row-real-{tag}.bmp");
+                std::fs::write(std::path::PathBuf::from(&dir).join(file), &bmp).unwrap();
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&tmp);
