@@ -11,21 +11,19 @@ use crate::{
 use windows::core::Result;
 
 #[test]
-fn selected_icons_use_theme_coral_without_tinting_text_or_inactive_rows() {
-    for (light, accent, neutral, text) in [
-        (true, 0xe52240, 0x4e525c, 0x101624),
-        (false, 0xfa2d48, 0x9a9ea8, 0xffffff),
-    ] {
+fn selected_icons_and_labels_share_theme_coral_only_on_active_rows() {
+    for (light, accent, neutral) in [(true, 0xe52240, 0x4e525c), (false, 0xfa2d48, 0x9a9ea8)] {
         assert_eq!(icon_tone(light, true), accent);
         assert_eq!(icon_tone(light, false), neutral);
-        assert_eq!(nav_text_ink(light, true).0, text);
+        assert_eq!(nav_text_ink(light, true), (accent, 1.));
+        assert_ne!(nav_text_ink(light, false).0, accent);
         assert!(nav_text_ink(light, true).1 > nav_text_ink(light, false).1);
     }
 }
 
 #[test]
 #[ignore = "需要 Windows 图形设备与隐藏窗口，读回侧栏图标像素"]
-fn only_the_selected_navigation_icon_or_playlist_border_is_coral() -> Result<()> {
+fn only_the_selected_navigation_label_and_icon_or_cover_border_are_coral() -> Result<()> {
     let window = create_window()?;
     let mut scene = Scene::new(window.0, 256, 840, 96)?;
     let mut m = Model::fixture();
@@ -73,7 +71,7 @@ fn only_the_selected_navigation_icon_or_playlist_border_is_coral() -> Result<()>
             scene.p.clear(0, 1.);
             scene.sidebar(&mut m)?;
             let bmp = scene.gpu.finish_and_readback(None, false)?;
-            if matches!(page, Page::Wall | Page::Playlist(1)) {
+            if matches!(page, Page::Home | Page::Playlist(1)) && !m.stage.open {
                 if let Some(dir) = std::env::var_os("CODA_QA_FRAMES") {
                     let name = format!("sidebar-{page:?}-{light}.bmp");
                     std::fs::write(std::path::PathBuf::from(dir).join(name), &bmp).unwrap();
@@ -87,6 +85,12 @@ fn only_the_selected_navigation_icon_or_playlist_border_is_coral() -> Result<()>
             for (target, action) in rows {
                 let (r, _) = m.hotspots.iter().find(|(_, a)| *a == action).unwrap();
                 let top = r.top as usize;
+                let red_label = (top + 6..top + 28).any(|y| (54..178).any(|x| pixel(x, y)));
+                assert_eq!(
+                    red_label,
+                    action == selected,
+                    "{light} {selected:?} {action:?}"
+                );
                 // 有封面时只检查图像上方的描边，避免把封面本身的红色计入选中态。
                 let band = if target == Page::Playlist(1) {
                     top + 3..top + 6

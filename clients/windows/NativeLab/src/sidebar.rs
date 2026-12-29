@@ -51,9 +51,8 @@ fn selected_image_border(p: &Paint, r: Rect, radius: f32, light: bool) {
 
 pub(super) fn nav_text_ink(light: bool, active: bool) -> (u32, f32) {
     match (light, active) {
-        (true, true) => (0x101624, 245. / 255.),
+        (_, true) => (icon_tone(light, true), 1.),
         (true, false) => (0x1d2433, 180. / 255.),
-        (false, true) => (0xffffff, 1.),
         (false, false) => (0xffffff, 170. / 255.),
     }
 }
@@ -436,16 +435,17 @@ impl Scene {
                 *clipped = true;
             }
             let has_lists = !plan.groups.is_empty() || plan.show_local;
+            let active = !m.stage.open && m.page == Page::Collection;
+            let (fg, alpha) = if active { nav_text_ink(light, true) } else { (c, 0.52) };
             self.p
-                .text("我的歌单", rect(25., y, 52., 26.), 11., Bold, c, 0.52)?;
+                .text("我的歌单", rect(25., y, 52., 26.), 11., Bold, fg, alpha)?;
             if has_lists {
-                let active = !m.stage.open && m.page == Page::Collection;
                 self.p.text(
                     "\u{e76c}",
                     rect(76., y + 9.5, 8., 8.),
                     8.,
                     Icon,
-                    if active { icon_tone(light, true) } else { c },
+                    fg,
                     if active { 1. } else { 0.50 },
                 )?;
             }
