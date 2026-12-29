@@ -513,14 +513,28 @@ fun TrackItemRow(
                     )
                 }
             }
-            if (song.durationMs > 0L) {
-                Text(
-                    text = listOfNotNull(song.popularity?.let { "热度 $it" }, MusicFormatters.formatDuration(song.durationMs)).joinToString("\n"),
-                    color = inkMuted,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    textAlign = TextAlign.End,
-                )
+            if (song.popularity != null || song.durationMs > 0L) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    song.popularity?.let { pop ->
+                        PopularityMicroBars(
+                            popularity = pop,
+                            litColor = inkSecondary,
+                            unlitColor = inkMuted.copy(alpha = 0.26f),
+                        )
+                    }
+                    if (song.durationMs > 0L) {
+                        Text(
+                            text = MusicFormatters.formatDuration(song.durationMs),
+                            color = inkMuted,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            textAlign = TextAlign.End,
+                        )
+                    }
+                }
             }
             if (onEnqueueNext != null) {
                 IconButton(onClick = onEnqueueNext, modifier = Modifier.size(48.dp)) {

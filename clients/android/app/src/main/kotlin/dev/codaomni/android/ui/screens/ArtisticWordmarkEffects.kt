@@ -1,14 +1,14 @@
-// 海报级艺术字原生 Canvas 字体装配、自动缩放与压印/银盐胶片/写意扫墨/黑曜石光影分发管线。
+// 海报级艺术字原生 Canvas 开源展示字体装配、自动缩放与雕版拓印/银盐胶片/写意扫墨/黑曜石光影管线。
 
 package dev.codaomni.android.ui.screens
 
 import android.graphics.Canvas
+import android.graphics.DiscretePathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -23,45 +23,22 @@ internal data class WordmarkRenderPalette(
     val accentLinked: Boolean,
 )
 
-/** 按模板字形性格装配原生 Android Typeface（纯系统无外部授权依赖，API 26–36 兼容）。 */
-internal fun createWordmarkTypeface(style: WordmarkGlyphStyle): Typeface {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        return when (style) {
-            WordmarkGlyphStyle.TALL_SERIF -> Typeface.create(Typeface.SERIF, 800, false)
-            WordmarkGlyphStyle.HAIRLINE_SERIF -> Typeface.create(Typeface.SERIF, 300, false)
-            WordmarkGlyphStyle.GEOMETRIC_SANS -> Typeface.create(Typeface.SANS_SERIF, 600, false)
-            WordmarkGlyphStyle.ULTRA_THIN_SANS -> Typeface.create(Typeface.SANS_SERIF, 200, false)
-            WordmarkGlyphStyle.HEAVY_POSTER -> Typeface.create(Typeface.SANS_SERIF, 900, false)
-            WordmarkGlyphStyle.SCRATCH_HAND -> Typeface.create(Typeface.SERIF, 600, true)
-            WordmarkGlyphStyle.MONO_TECH -> Typeface.create(Typeface.MONOSPACE, 700, false)
-            WordmarkGlyphStyle.CALLIGRAPHY_SERIF -> Typeface.create(Typeface.SERIF, 700, false)
-            WordmarkGlyphStyle.BOLD_ITALIC -> Typeface.create(Typeface.SANS_SERIF, 900, true)
-            WordmarkGlyphStyle.WIDE_SCULPTED_SERIF -> Typeface.create(Typeface.SERIF, 700, false)
-        }
-    }
-    return when (style) {
-        WordmarkGlyphStyle.TALL_SERIF,
-        WordmarkGlyphStyle.WIDE_SCULPTED_SERIF,
-        WordmarkGlyphStyle.CALLIGRAPHY_SERIF -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
-        WordmarkGlyphStyle.HAIRLINE_SERIF -> Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-        WordmarkGlyphStyle.GEOMETRIC_SANS,
-        WordmarkGlyphStyle.HEAVY_POSTER -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        WordmarkGlyphStyle.ULTRA_THIN_SANS -> Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-        WordmarkGlyphStyle.SCRATCH_HAND -> Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
-        WordmarkGlyphStyle.MONO_TECH -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        WordmarkGlyphStyle.BOLD_ITALIC -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
-    }
-}
+/** 按模板字形性格与语种装配内置 SIL OFL / Apache-2.0 展示字体（自动区分中英文）。 */
+internal fun createWordmarkTypeface(style: WordmarkGlyphStyle, sampleText: String = ""): Typeface =
+    ArtisticWordmarkFonts.resolve(style, sampleText)
 
-internal fun createBaseTextPaint(spec: WordmarkTemplateSpec, textSizePx: Float): Paint =
-    Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = createWordmarkTypeface(spec.glyph)
-        textSize = textSizePx
-        textAlign = Paint.Align.CENTER
-        letterSpacing = spec.letterSpacingEm
-        textScaleX = spec.scaleX
-        if (spec.skewX != 0f) textSkewX = spec.skewX
-    }
+internal fun createBaseTextPaint(
+    spec: WordmarkTemplateSpec,
+    textSizePx: Float,
+    sampleText: String = "",
+): Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+    typeface = createWordmarkTypeface(spec.glyph, sampleText)
+    textSize = textSizePx
+    textAlign = Paint.Align.CENTER
+    letterSpacing = spec.letterSpacingEm
+    textScaleX = spec.scaleX
+    if (spec.skewX != 0f) textSkewX = spec.skewX
+}
 
 /** 二分求最大适配字号，保证任意长度标题完整落入安全区不裁切。 */
 internal fun fitTextSizePx(
@@ -72,7 +49,7 @@ internal fun fitTextSizePx(
     maxSizePx: Float,
 ): Float {
     if (text.isBlank()) return minSizePx
-    val probe = createBaseTextPaint(spec, maxSizePx)
+    val probe = createBaseTextPaint(spec, maxSizePx, text)
     if (probe.measureText(text) <= maxWidthPx) return maxSizePx
     var lo = minSizePx
     var hi = maxSizePx
@@ -93,7 +70,7 @@ internal fun formatWordmarkText(raw: String, spec: WordmarkTemplateSpec): String
     }
 }
 
-/** 将标题按视觉平衡智能拆为两行（对齐 David Bowie 几何双行叠排与瑞士错落网格）。 */
+/** 将标题按视觉平衡智能拆为两行（对齐先锋几何双行叠排与瑞士错落网格）。 */
 internal fun splitBalancedTwoLines(text: String): Pair<String, String> {
     val words = text.split(' ').filter { it.isNotBlank() }
     if (words.size == 2) return words[0] to words[1]
@@ -156,7 +133,7 @@ internal fun drawStyledTextLine(
         WordmarkSurface.VINTAGE_HALATION ->
             drawVintageSilverFilmText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
         WordmarkSurface.LETTERPRESS_OBI ->
-            drawLetterpressDebossText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
+            drawLetterpressWoodblockText(canvas, text, cx, baselineY, textSizePx, spec, palette, density, seedHash)
         WordmarkSurface.CASSETTE_INDEX,
         WordmarkSurface.CLEAN_MATTE ->
             drawCleanMatteText(canvas, text, cx, baselineY, textSizePx, spec, palette, density)
@@ -178,10 +155,10 @@ private fun drawCleanMatteText(
     density: Float,
 ) {
     val ink = if (palette.accentLinked) palette.accentColor else palette.primaryInk
-    val paint = createBaseTextPaint(spec, textSizePx).apply {
+    val paint = createBaseTextPaint(spec, textSizePx, text).apply {
         color = ink.toArgb()
-        val shadowCol = if (palette.isBrightBackdrop) Color.White.copy(alpha = 0.40f) else Color.Black.copy(alpha = 0.52f)
-        setShadowLayer(4.0f * density, 0f, 1.8f * density, shadowCol.toArgb())
+        val shadowCol = if (palette.isBrightBackdrop) Color.White.copy(alpha = 0.40f) else Color.Black.copy(alpha = 0.54f)
+        setShadowLayer(4.2f * density, 0f, 1.8f * density, shadowCol.toArgb())
     }
     canvas.drawText(text, cx, baselineY, paint)
 }
@@ -198,12 +175,12 @@ private fun drawVerticalSheenText(
 ) {
     val topCol = if (palette.accentLinked) lerp(palette.accentColor, Color.White, 0.22f) else palette.primaryInk
     val botCol = if (palette.accentLinked) palette.accentColor else palette.secondaryInk
-    val shadowPaint = createBaseTextPaint(spec, textSizePx).apply {
-        color = (if (palette.isBrightBackdrop) Color.White.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.46f)).toArgb()
+    val shadowPaint = createBaseTextPaint(spec, textSizePx, text).apply {
+        color = (if (palette.isBrightBackdrop) Color.White.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.48f)).toArgb()
     }
     canvas.drawText(text, cx, baselineY + 1.6f * density, shadowPaint)
 
-    val paint = createBaseTextPaint(spec, textSizePx).apply {
+    val paint = createBaseTextPaint(spec, textSizePx, text).apply {
         shader = LinearGradient(
             cx, baselineY - textSizePx * 0.85f,
             cx, baselineY + textSizePx * 0.14f,
@@ -215,8 +192,8 @@ private fun drawVerticalSheenText(
     canvas.drawText(text, cx, baselineY, paint)
 }
 
-/** 东方黑胶打凹压印工艺（聂永真装帧风格：微顶部暗压痕 + 底部纸缘受光边 + 暖羊皮纸墨色）。 */
-private fun drawLetterpressDebossText(
+/** 东方雕版石拓印痕（Path 级微凿边 + 打凹受光 + 碑拓飞白细纹，彻底呈现手工版画质感）。 */
+private fun drawLetterpressWoodblockText(
     canvas: Canvas,
     text: String,
     cx: Float,
@@ -225,20 +202,22 @@ private fun drawLetterpressDebossText(
     spec: WordmarkTemplateSpec,
     palette: WordmarkRenderPalette,
     density: Float,
+    seedHash: Long,
 ) {
-    val pressShadow = createBaseTextPaint(spec, textSizePx).apply {
-        color = Color.Black.copy(alpha = if (palette.isBrightBackdrop) 0.24f else 0.72f).toArgb()
-    }
-    canvas.drawText(text, cx - 0.7f * density, baselineY - 0.9f * density, pressShadow)
-
-    val rimCatch = createBaseTextPaint(spec, textSizePx).apply {
-        color = Color.White.copy(alpha = if (palette.isBrightBackdrop) 0.55f else 0.24f).toArgb()
-    }
-    canvas.drawText(text, cx + 0.6f * density, baselineY + 0.9f * density, rimCatch)
+    val measurePaint = createBaseTextPaint(spec, textSizePx, text).apply { textAlign = Paint.Align.LEFT }
+    val widths = FloatArray(text.length)
+    measurePaint.getTextWidths(text, widths)
+    val totalW = widths.sum()
+    var cursorX = cx - totalW * 0.5f
 
     val inkTop = if (palette.isBrightBackdrop) Color(0xFF1F1B18) else Color(0xFFF4EFE6)
-    val inkBot = if (palette.isBrightBackdrop) Color(0xFF3D352E) else Color(0xFFD6CEC0)
-    val face = createBaseTextPaint(spec, textSizePx).apply {
+    val inkBot = if (palette.isBrightBackdrop) Color(0xFF3E352D) else Color(0xFFD3C9B8)
+    val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.Black.copy(alpha = if (palette.isBrightBackdrop) 0.24f else 0.72f).toArgb()
+        pathEffect = DiscretePathEffect(2.8f * density, 0.55f * density)
+    }
+    val carvedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        pathEffect = DiscretePathEffect(2.6f * density, 0.60f * density)
         shader = LinearGradient(
             cx, baselineY - textSizePx * 0.82f,
             cx, baselineY + textSizePx * 0.14f,
@@ -247,7 +226,47 @@ private fun drawLetterpressDebossText(
             Shader.TileMode.CLAMP,
         )
     }
-    canvas.drawText(text, cx, baselineY, face)
+    val stoneVoid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = palette.canvasBackdrop.copy(alpha = 0.62f).toArgb()
+        strokeWidth = 0.75f * density
+    }
+    val glyphPath = Path()
+
+    for (i in text.indices) {
+        val ch = text[i].toString()
+        val cw = widths[i]
+        if (ch.isNotBlank()) {
+            val h = fnv1a64("wood:$seedHash:$i:$ch")
+            val tilt = ((((h and 0xFF).toInt() / 255f) - 0.5f) * 3.2f)
+            val dy = ((((h ushr 8) and 0xFF).toInt() / 255f) - 0.5f) * 2.2f * density
+
+            canvas.save()
+            canvas.translate(cursorX + cw * 0.5f, baselineY + dy)
+            canvas.rotate(tilt)
+            glyphPath.reset()
+            measurePaint.getTextPath(ch, 0, 1, -cw * 0.5f, 0f, glyphPath)
+            if (!glyphPath.isEmpty) {
+                canvas.save()
+                canvas.translate(-0.7f * density, -0.9f * density)
+                canvas.drawPath(glyphPath, pressPaint)
+                canvas.restore()
+                canvas.drawPath(glyphPath, carvedPaint)
+                // 碑拓石纹微裂与斑驳飞白
+                for (k in 0 until 3) {
+                    val kh = fnv1a64("grain:$h:$k")
+                    val gx = (((kh and 0xFF).toInt() / 255f) - 0.5f) * cw * 0.62f
+                    val gy = -(((kh ushr 8) and 0xFF).toInt() / 255f) * textSizePx * 0.66f
+                    canvas.drawCircle(gx, gy, (0.55f + (((kh ushr 16) and 0x3F).toInt() / 63f) * 0.75f) * density, stoneVoid)
+                }
+                val crackY = -(((h ushr 20) and 0xFF).toInt() / 255f) * textSizePx * 0.52f - textSizePx * 0.14f
+                canvas.drawLine(-cw * 0.28f, crackY, cw * 0.24f, crackY - 1.6f * density, stoneVoid)
+            } else {
+                canvas.drawText(ch, -cw * 0.5f, 0f, measurePaint.apply { color = inkTop.toArgb() })
+            }
+            canvas.restore()
+        }
+        cursorX += cw
+    }
 }
 
 /** 写意干笔扫墨：倾斜毛笔飞白笔触 + 微飞墨点 + 凌厉力量大字。 */
@@ -262,14 +281,14 @@ private fun drawInkBrushSlashText(
     density: Float,
     seedHash: Long,
 ) {
-    val paint = createBaseTextPaint(spec, textSizePx)
+    val paint = createBaseTextPaint(spec, textSizePx, text)
     val textW = paint.measureText(text)
     val inkTone = lerp(palette.accentColor, Color(0xFFD63B2F), 0.35f)
     val midY = baselineY - textSizePx * 0.34f
     val halfW = textW * 0.60f
     val bandH = textSizePx * 0.40f
 
-    val layerAlphas = floatArrayOf(0.34f, 0.24f, 0.16f)
+    val layerAlphas = floatArrayOf(0.36f, 0.26f, 0.16f)
     canvas.save()
     canvas.rotate(-5.5f, cx, midY)
     for (k in 0..2) {
@@ -317,14 +336,14 @@ private fun drawVintageSilverFilmText(
     density: Float,
 ) {
     val filmIvory = if (palette.isBrightBackdrop) Color(0xFF261E17) else Color(0xFFFFF6E4)
-    val main = createBaseTextPaint(spec, textSizePx).apply {
+    val main = createBaseTextPaint(spec, textSizePx, text).apply {
         color = filmIvory.toArgb()
         setShadowLayer(3.2f * density, 0f, 1.4f * density, Color.Black.copy(alpha = 0.48f).toArgb())
     }
     canvas.drawText(text, cx, baselineY, main)
 }
 
-/** 黑曜石斜切阴刻雕塑浮雕。 */
+/** 哥特黑曜石斜切阴刻雕塑浮雕。 */
 private fun drawObsidianCarvedText(
     canvas: Canvas,
     text: String,
@@ -335,13 +354,13 @@ private fun drawObsidianCarvedText(
     palette: WordmarkRenderPalette,
     density: Float,
 ) {
-    val deepShadow = createBaseTextPaint(spec, textSizePx).apply { color = Color.Black.copy(alpha = 0.78f).toArgb() }
+    val deepShadow = createBaseTextPaint(spec, textSizePx, text).apply { color = Color.Black.copy(alpha = 0.80f).toArgb() }
     canvas.drawText(text, cx - 1.2f * density, baselineY - 1.2f * density, deepShadow)
 
-    val rimLight = createBaseTextPaint(spec, textSizePx).apply { color = Color.White.copy(alpha = 0.56f).toArgb() }
+    val rimLight = createBaseTextPaint(spec, textSizePx, text).apply { color = Color.White.copy(alpha = 0.56f).toArgb() }
     canvas.drawText(text, cx + 1.0f * density, baselineY + 1.0f * density, rimLight)
 
-    val core = createBaseTextPaint(spec, textSizePx).apply {
+    val core = createBaseTextPaint(spec, textSizePx, text).apply {
         shader = LinearGradient(
             cx, baselineY - textSizePx * 0.85f,
             cx, baselineY + textSizePx * 0.14f,

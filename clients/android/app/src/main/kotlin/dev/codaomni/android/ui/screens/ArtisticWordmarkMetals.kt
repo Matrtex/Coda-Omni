@@ -27,7 +27,7 @@ internal fun drawChiseledBevel3dWarmText(
 ) {
     val hasSlash = text.contains('/') && text.length <= 12
     val glyphPath = Path()
-    val measurePaint = createBaseTextPaint(spec, textSizePx).apply { textAlign = Paint.Align.LEFT }
+    val measurePaint = createBaseTextPaint(spec, textSizePx, text).apply { textAlign = Paint.Align.LEFT }
 
     if (hasSlash) {
         val parts = text.split('/', limit = 2)
@@ -67,7 +67,7 @@ internal fun drawChiseledBevel3dWarmText(
     }
 
     if (glyphPath.isEmpty) {
-        val fallback = createBaseTextPaint(spec, textSizePx).apply { color = Color(0xFFFF8A18).toArgb() }
+        val fallback = createBaseTextPaint(spec, textSizePx, text).apply { color = Color(0xFFFF8A18).toArgb() }
         canvas.drawText(text, cx, baselineY, fallback)
         return
     }
@@ -191,7 +191,7 @@ internal fun drawLiquidChromeText(
         } else {
             lerp(Color(0xFF3A4960), Color(0xFF0C1018), step / 5f)
         }
-        val extrude = createBaseTextPaint(spec, textSizePx).apply {
+        val extrude = createBaseTextPaint(spec, textSizePx, text).apply {
             color = extCol.toArgb()
             style = Paint.Style.FILL_AND_STROKE
             strokeWidth = 1.1f * density
@@ -216,7 +216,7 @@ internal fun drawLiquidChromeText(
             Color(0xFFF6FAFF).toArgb(),
         )
     }
-    val face = createBaseTextPaint(spec, textSizePx).apply {
+    val face = createBaseTextPaint(spec, textSizePx, text).apply {
         shader = LinearGradient(
             cx, baselineY - textSizePx * 0.88f,
             cx, baselineY + textSizePx * 0.12f,
@@ -227,7 +227,7 @@ internal fun drawLiquidChromeText(
     }
     canvas.drawText(text, cx, baselineY, face)
 
-    val rim = createBaseTextPaint(spec, textSizePx).apply {
+    val rim = createBaseTextPaint(spec, textSizePx, text).apply {
         style = Paint.Style.STROKE
         strokeWidth = 0.8f * density
         color = Color.White.copy(alpha = 0.82f).toArgb()
@@ -267,12 +267,12 @@ internal fun drawGoldLeafEmbossText(
     density: Float,
 ) {
     for (step in 3 downTo 1) {
-        val ext = createBaseTextPaint(spec, textSizePx).apply {
+        val ext = createBaseTextPaint(spec, textSizePx, text).apply {
             color = lerp(Color(0xFF7D5818), Color(0xFF241604), step / 3f).toArgb()
         }
         canvas.drawText(text, cx + step * 0.40f * density, baselineY + step * 0.58f * density, ext)
     }
-    val gold = createBaseTextPaint(spec, textSizePx).apply {
+    val gold = createBaseTextPaint(spec, textSizePx, text).apply {
         shader = LinearGradient(
             cx, baselineY - textSizePx * 0.88f,
             cx, baselineY + textSizePx * 0.14f,

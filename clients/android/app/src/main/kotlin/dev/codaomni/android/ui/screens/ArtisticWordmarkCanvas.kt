@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
-import android.os.Build
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -43,6 +43,8 @@ internal fun ArtisticWordmarkCanvas(
     palette: WordmarkRenderPalette,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    ArtisticWordmarkFonts.initialize(context.assets)
     val heightDp = preferredWordmarkHeightDp(plan.template.layout)
     ComposeCanvas(
         modifier = modifier
@@ -117,7 +119,7 @@ private fun drawSingleLineLayout(
     }
 
     val cx = width * 0.5f
-    val effectiveSafeW = if (spec.id == ArtisticWordmarkId.ULTRA_THIN_MODERN) safeW * 0.86f else safeW
+    val effectiveSafeW = if (spec.id == ArtisticWordmarkId.ULTRA_THIN_MODERN) safeW * 0.78f else safeW
     val maxBaseSize = ((height * 0.74f) / max(spec.scaleY, 1f)).coerceIn(22f * density, 54f * density)
     val fitted = fitTextSizePx(display, spec, effectiveSafeW, 16f * density, maxBaseSize)
 
@@ -156,7 +158,7 @@ private fun drawSingleLineLayout(
     // 动感斜切叠影体：后方两层递减速度感空心残影线框
     if (spec.id == ArtisticWordmarkId.KINETIC_SLANT_GROTESK) {
         for (echo in listOf(2 to 0.14f, 1 to 0.28f)) {
-            val echoPaint = createBaseTextPaint(spec, finalSize).apply {
+            val echoPaint = createBaseTextPaint(spec, finalSize, renderedText).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 0.9f * density
                 color = palette.primaryInk.copy(alpha = echo.second).toArgb()
@@ -167,7 +169,7 @@ private fun drawSingleLineLayout(
 
     // 极简巨石双影线框：上方错位极细建筑线框叠层
     if (spec.id == ArtisticWordmarkId.MINIMAL_MONOLITH_CAPS) {
-        val echoPaint = createBaseTextPaint(spec, finalSize).apply {
+        val echoPaint = createBaseTextPaint(spec, finalSize, renderedText).apply {
             style = Paint.Style.STROKE
             strokeWidth = 0.95f * density
             color = palette.primaryInk.copy(alpha = 0.34f).toArgb()
@@ -247,27 +249,32 @@ private fun drawPoeticDepthStaggeredLayout(
             return
         }
         val leadChar = chars.first().toString()
-        // 1. 底层半透明大号硫酸纸水印字（营造唱片透明内页景深）
-        val ghostSize = (height * 0.92f).coerceIn(46f * density, 86f * density)
-        val ghostPaint = createBaseTextPaint(spec, ghostSize).apply {
-            color = palette.primaryInk.copy(alpha = if (palette.isBrightBackdrop) 0.07f else 0.08f).toArgb()
+        // 1. 底层半透明大号宣纸毛笔水印字（营造唱片透明内页景深）
+        val ghostSize = (height * 0.96f).coerceIn(48f * density, 90f * density)
+        val ghostPaint = createBaseTextPaint(spec, ghostSize, leadChar).apply {
+            color = palette.primaryInk.copy(alpha = if (palette.isBrightBackdrop) 0.08f else 0.10f).toArgb()
         }
-        canvas.drawText(leadChar, cx - safeW * 0.25f, height * 0.74f, ghostPaint)
+        canvas.drawText(leadChar, cx - safeW * 0.24f, height * 0.76f, ghostPaint)
 
-        // 2. 前景逐字错落高低韵律（无任何廉价分隔竖线！）
-        val baseSize = ((safeW * 0.74f) / (chars.size * 1.24f)).coerceIn(22f * density, 38f * density)
-        val scalePattern = floatArrayOf(1.24f, 0.88f, 1.04f, 0.92f, 1.08f, 0.90f)
-        val yShiftPattern = floatArrayOf(-0.11f, 0.10f, -0.05f, 0.08f, -0.07f, 0.05f)
-        val totalSpan = (chars.size - 1) * baseSize * 1.28f
+        // 2. 前景逐字错落高低韵律（毛笔书法逐字轻倾 + 大小节奏，绝无规整平庸感）
+        val baseSize = ((safeW * 0.76f) / (chars.size * 1.18f)).coerceIn(24f * density, 42f * density)
+        val scalePattern = floatArrayOf(1.26f, 0.90f, 1.08f, 0.94f, 1.10f, 0.92f)
+        val yShiftPattern = floatArrayOf(-0.12f, 0.10f, -0.06f, 0.08f, -0.07f, 0.05f)
+        val tiltPattern = floatArrayOf(-4.5f, 3.0f, -2.5f, 3.5f, -3.0f, 2.0f)
+        val totalSpan = (chars.size - 1) * baseSize * 1.24f
         val startX = cx - totalSpan * 0.5f
         val midY = height * 0.58f
 
         chars.forEachIndexed { idx, ch ->
             val sc = scalePattern[idx % scalePattern.size]
             val dy = yShiftPattern[idx % yShiftPattern.size] * height
-            val x = startX + idx * baseSize * 1.28f
+            val tilt = tiltPattern[idx % tiltPattern.size]
+            val x = startX + idx * baseSize * 1.24f
             val charPx = baseSize * sc
+            canvas.save()
+            canvas.rotate(tilt, x, midY + dy)
             drawStyledTextLine(canvas, ch.toString(), x, midY + dy, charPx, spec, palette, density, seedHash xor idx.toLong())
+            canvas.restore()
         }
 
         // 3. 首字左下方极克制朱砂/暖金微短划（如金曲奖唱片装帧坐标落款）
@@ -287,7 +294,7 @@ private fun drawPoeticDepthStaggeredLayout(
     val rest = words.drop(1).joinToString(" ")
     val monogram = lead.take(1).uppercase()
     val ghostSize = (height * 1.02f).coerceIn(52f * density, 96f * density)
-    val ghostPaint = createBaseTextPaint(spec, ghostSize).apply {
+    val ghostPaint = createBaseTextPaint(spec, ghostSize, monogram).apply {
         color = palette.primaryInk.copy(alpha = if (palette.isBrightBackdrop) 0.08f else 0.09f).toArgb()
     }
     canvas.drawText(monogram, cx - safeW * 0.24f, height * 0.80f, ghostPaint)
@@ -362,7 +369,7 @@ private fun drawEditorialAccentedLayout(
     val cx = width * 0.5f
     val maxTextH = if (spec.surface == WordmarkSurface.LETTERPRESS_OBI) height * 0.52f else height * 0.46f
     val fitted = fitTextSizePx(display, spec, safeW * 0.84f, 16f * density, maxTextH)
-    val paint = createBaseTextPaint(spec, fitted)
+    val paint = createBaseTextPaint(spec, fitted, display)
     val textW = min(paint.measureText(display), safeW * 0.84f)
     val accentInk = if (palette.accentLinked) palette.accentColor else palette.primaryInk
 
@@ -524,7 +531,7 @@ private fun drawZineCutoutBlocksLayout(
     }
     val joined = tokens.joinToString("  ")
     val fitted = fitTextSizePx(joined, spec, safeW * 0.84f, 16f * density, height * 0.42f)
-    val probe = createBaseTextPaint(spec, fitted)
+    val probe = createBaseTextPaint(spec, fitted, joined)
     val padX = 10f * density
     val gap = 7f * density
     val boxWidths = tokens.map { probe.measureText(it) + padX * 2f }
@@ -561,12 +568,13 @@ private fun drawZineCutoutBlocksLayout(
         }
         canvas.drawPath(paperPath, bgPaint)
 
-        val fgPaint = createBaseTextPaint(spec, fitted).apply {
+        val fgPaint = createBaseTextPaint(spec, fitted, token).apply {
             color = fgCol.toArgb()
             textAlign = Paint.Align.CENTER
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                typeface = Typeface.create(if (inverted) Typeface.SANS_SERIF else Typeface.SERIF, 900, false)
-            }
+            typeface = createWordmarkTypeface(
+                if (inverted) WordmarkGlyphStyle.HEAVY_POSTER else WordmarkGlyphStyle.GRUNGE_MARKER,
+                token,
+            )
         }
         canvas.drawText(token, 0f, fitted * 0.34f, fgPaint)
         canvas.restore()

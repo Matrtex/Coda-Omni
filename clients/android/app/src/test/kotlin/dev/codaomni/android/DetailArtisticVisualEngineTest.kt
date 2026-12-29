@@ -11,8 +11,10 @@ import android.graphics.Shader
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import dev.codaomni.android.ui.components.computePopularityLitBars
 import dev.codaomni.android.ui.screens.ARTISTIC_WORDMARK_CATALOG
 import dev.codaomni.android.ui.screens.AccentLinkagePolicy
+import dev.codaomni.android.ui.screens.ArtisticWordmarkFonts
 import dev.codaomni.android.ui.screens.ArtisticWordmarkId
 import dev.codaomni.android.ui.screens.CoverVisualMood
 import dev.codaomni.android.ui.screens.DetailEntityKind
@@ -23,6 +25,7 @@ import dev.codaomni.android.ui.screens.computeContrastRatio
 import dev.codaomni.android.ui.screens.drawArtisticWordmarkToNativeCanvas
 import dev.codaomni.android.ui.screens.extractDetailTonePalette
 import dev.codaomni.android.ui.screens.resolveArtisticWordmark
+import dev.codaomni.android.ui.screens.shouldEnableArtisticTitle
 import dev.codaomni.android.ui.screens.shouldTriggerAccentLinkage
 import dev.codaomni.android.ui.screens.wordmarkSpecOf
 import java.io.File
@@ -197,7 +200,26 @@ class DetailArtisticVisualEngineTest {
     }
 
     @Test
+    fun popularChineseAndEnglishArtistsAlwaysEnableHighImpactArtisticTitlesAndPopularityBarsScaleCorrectly() {
+        val hotArtists = listOf("林俊杰", "周杰伦", "薛之谦", "陈奕迅", "王菲", "邓紫棋", "Taylor Swift", "Nirvana", "Korn", "Green Day")
+        for (artist in hotArtists) {
+            assertTrue("热门歌手必须启用高辨识度艺术字: $artist", shouldEnableArtisticTitle(artist))
+        }
+        assertEquals(0, computePopularityLitBars(0))
+        assertEquals(1, computePopularityLitBars(5))
+        assertEquals(3, computePopularityLitBars(50))
+        assertEquals(5, computePopularityLitBars(82))
+        assertEquals(6, computePopularityLitBars(100))
+    }
+
+    @Test
     fun nativeCanvasRendersAllThirtyTemplatesAndExportsFullPreviewSheets() {
+        // 离线单测直接挂载真实内置 assets/fonts 开源展示字体目录，确保导出样张与真机渲染 1:1 一致。
+        val fontDir = File("src/main/assets/fonts").takeIf { it.isDirectory }
+            ?: File("app/src/main/assets/fonts").takeIf { it.isDirectory }
+        if (fontDir != null) {
+            ArtisticWordmarkFonts.overrideFontDirectory(fontDir)
+        }
         val density = 2f
         val allThirtyShowcase = listOf(
             // 1–6: 经典参考图 DNA + 棱面浮雕升级
@@ -264,10 +286,31 @@ class DetailArtisticVisualEngineTest {
             val dir = File(exportDir)
             val sheet1 = File(dir, "detail_gallery_sheet1_01_15.png")
             val sheet2 = File(dir, "detail_gallery_sheet2_16_30.png")
-            renderComparisonGalleryPng(allThirtyShowcase.subList(0, 15), 1, sheet1)
-            renderComparisonGalleryPng(allThirtyShowcase.subList(15, 30), 16, sheet2)
+            val showcase16 = File(dir, "detail_artistic_gallery_16.png")
+            renderComparisonGalleryPng(allThirtyShowcase.subList(0, 15), 1, sheet1, cols = 3)
+            renderComparisonGalleryPng(allThirtyShowcase.subList(15, 30), 16, sheet2, cols = 3)
+            val featured16 = listOf(
+                allThirtyShowcase[0],  // #01 NIRVANA 修长高定古典衬线
+                allThirtyShowcase[1],  // #02 Korn 狂草暗黑刻痕
+                allThirtyShowcase[2],  // #03 AC/DC 哥特棱面熔金浮雕
+                allThirtyShowcase[3],  // #04 DAVID BOWIE 先锋几何双行叠排
+                allThirtyShowcase[4],  // #05 GREEN DAY 粗犷做旧摇滚海报
+                allThirtyShowcase[5],  // #06 RHCP 工业重锤环形徽章
+                allThirtyShowcase[6],  // #07 NEON PULSE 2099 赛博故障切片
+                allThirtyShowcase[7],  // #08 CYBER DRIVE 冷阴极多层霓虹管
+                allThirtyShowcase[8],  // #09 TERMINAL 09 机能模板镂空终端
+                allThirtyShowcase[9],  // #10 OUTRUN 1984 合成波液态铬金属
+                allThirtyShowcase[22], // #23 Midnight Film 35mm 复古银盐字幕
+                allThirtyShowcase[25], // #26 山海经 毛笔竖排朱砂印章
+                Triple("林俊杰", ArtisticWordmarkId.CJK_STAGGERED_POETIC, Color(0xFF134652) to Color(0xFFF0D49B)),
+                allThirtyShowcase[28], // #29 东京夜航 新东京赛博镂空切面
+                allThirtyShowcase[29], // #30 银翼杀手 东方雕版石拓印痕
+                allThirtyShowcase[21], // #22 LUNA ARCHIVE 古典黑胶半弧铭标
+            )
+            renderComparisonGalleryPng(featured16, 1, showcase16, cols = 4)
             assertTrue(sheet1.exists() && sheet1.length() > 20_000L)
             assertTrue(sheet2.exists() && sheet2.length() > 20_000L)
+            assertTrue(showcase16.exists() && showcase16.length() > 20_000L)
         }
     }
 
@@ -275,8 +318,8 @@ class DetailArtisticVisualEngineTest {
         samples: List<Triple<String, ArtisticWordmarkId, Pair<Color, Color>>>,
         startIndex: Int,
         outFile: File,
+        cols: Int = 3,
     ) {
-        val cols = 3
         val rows = (samples.size + cols - 1) / cols
         val cardW = 420
         val cardH = 340
