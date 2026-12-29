@@ -63,7 +63,7 @@ impl Scene {
         let p = &self.p;
         p.layer(r, 24., k)?;
         p.fill(r, 24., if light { 0xfafafc } else { 0x1b1b20 }, 0.74);
-        crate::pages::index::mark(p, m, r.left + 21., r.top + 19., "ACCOUNT / LOGIN")?;
+        crate::pages::index::mark(p, m, r.left + 21., r.top + 19., "LOGIN")?;
         let r = Rect {
             top: r.top + 22.,
             ..r

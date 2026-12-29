@@ -93,7 +93,7 @@ impl Scene {
             )?;
         }
         let group = y + h + SECTION_GAP;
-        self.group_title(m, group, 2, "桌面歌词", "LYRICS / THEME")?;
+        self.group_title(m, group, 2, "桌面歌词", "THEME")?;
         let y = group + SECTION_HEAD_H;
         let narrow = w < 510.;
         let h = if narrow { 96. } else { 48. };

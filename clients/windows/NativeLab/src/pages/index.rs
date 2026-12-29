@@ -185,7 +185,7 @@ impl Scene {
             .text(label, rect(X, y, 200., 42.), 33., Semi, ink(m), 1.)?;
         let x = X + self.p.measure_width(label, 33., Semi) + 22.;
         if self.w - x > 258. {
-            mark(&self.p, m, x, y + 26., "CODA / INDEX")?;
+            mark(&self.p, m, x, y + 26., "INDEX")?;
         }
         Ok(())
     }

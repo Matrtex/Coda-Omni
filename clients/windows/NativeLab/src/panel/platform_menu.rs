@@ -316,7 +316,7 @@ impl Scene {
         let top = r.top + HEADER;
         let bottom = r.bottom - FOOT;
         self.p.text(
-            &format!("AUDIO / QUALITY   {}", p.name),
+            &format!("QUALITY   {}", p.name),
             rect(r.left + 17., r.top + 4., w - 34., 34.),
             12.,
             Bold,
