@@ -27,6 +27,10 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         prefs.edit().putString(key, value).apply()
     }
 
+    override fun commitPluginIndex(value: String) {
+        check(prefs.edit().putString("coda_local_plugins_index_v1", value).commit()) { "插件索引写入失败" }
+    }
+
     override fun remove(key: String) {
         prefs.edit().remove(key).apply()
     }

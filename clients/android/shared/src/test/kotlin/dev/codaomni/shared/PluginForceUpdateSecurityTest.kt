@@ -50,7 +50,7 @@ class PluginForceUpdateSecurityTest {
     }
 
     @Test
-    fun missingShaAndVersionMismatchFailClosedAndPreserveInstalledVersion() {
+    fun missingShaAndVersionMismatchFailClosedAndPreserveInstalledVersion() = runBlocking<Unit> {
         val root = Files.createTempDirectory("coda-android-force-sec").toFile()
         try {
             val storage = TempStorage(root)
@@ -104,7 +104,7 @@ class PluginForceUpdateSecurityTest {
     }
 
     @Test
-    fun zipBombFileCountSingleFileAndTotalSizeLimitsAreEnforcedFailClosed() {
+    fun zipBombFileCountSingleFileAndTotalSizeLimitsAreEnforcedFailClosed() = runBlocking<Unit> {
         val root = Files.createTempDirectory("coda-android-zipbomb").toFile()
         try {
             val storage = TempStorage(root)

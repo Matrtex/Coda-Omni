@@ -20,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 class LocalPluginEngine(
     internal val storage: DirectStorage = MemoryDirectStorage(),
 ) {
+    init { PluginInstallJournal.recover(storage) }
+
     val preferences = PlatformPreferences(storage)
     internal val lxSources = LxRegistry(storage)
     internal val playbackCache = PlaybackCache()
@@ -105,10 +107,7 @@ class LocalPluginEngine(
         requireUpgrade: Boolean = false,
         progress: ((Long, Long) -> Unit)? = null,
     ): InstalledLocalPlugin {
-        val rec = hostMutex.withLock {
-            if (expectedId != null) {
-                retire((hosts.values + pendingQr.values).filter { it.plugin.id == expectedId }.map { it.plugin.sourceId }.toSet())
-            }
+        return hostMutex.withLock {
             PluginZipInstaller.installFromUrl(
                 storage = storage,
                 url = url,
@@ -117,17 +116,13 @@ class LocalPluginEngine(
                 expectedId = expectedId,
                 expectedVersion = expectedVersion,
                 requireUpgrade = requireUpgrade,
+                hooks = installHooks,
             )
         }
-        reloadHost(rec)
-        return rec
     }
 
-    suspend fun installPluginZipBytes(zipBytes: ByteArray, sha256: String? = null): InstalledLocalPlugin {
-        val rec = PluginZipInstaller.installFromZipBytes(storage, zipBytes, sha256)
-        reloadHost(rec)
-        return rec
-    }
+    suspend fun installPluginZipBytes(zipBytes: ByteArray, sha256: String? = null): InstalledLocalPlugin =
+        hostMutex.withLock { PluginZipInstaller.installFromZipBytes(storage, zipBytes, sha256, hooks = installHooks) }
 
     private val pendingQr = mutableMapOf<String, QuickJsPluginHost>()
 
@@ -142,6 +137,7 @@ class LocalPluginEngine(
     }
 
     suspend fun uninstallPlugin(pluginId: String): Boolean = hostMutex.withLock {
+        check(!PluginInstallJournal.pending(storage)) { "插件待恢复，请重启后重试" }
         val installed = listInstalledSources()
         val pkg = installed.find { it.id == pluginId } ?: installed.find { it.sourceId == pluginId } ?: return false
         retire(installed.filter { it.id == pkg.id }.map { it.sourceId }.toSet())
@@ -149,6 +145,7 @@ class LocalPluginEngine(
     }
 
     private suspend fun changeMode(mode: String, matches: (InstalledLocalPlugin) -> Boolean): Boolean = hostMutex.withLock {
+        check(!PluginInstallJournal.pending(storage)) { "插件待恢复，请重启后重试" }
         val list = listInstalledSources()
         val selected = list.filter(matches)
         if (selected.isEmpty()) return false
@@ -162,19 +159,24 @@ class LocalPluginEngine(
     suspend fun togglePlatform(sourceId: String, enabled: Boolean) =
         changeMode(if (enabled) "enabled" else "disabled") { it.sourceId == sourceId }
 
-    private suspend fun reloadHost(rec: InstalledLocalPlugin) {
-        val records = listInstalledSources().filter { it.id == rec.id }
-        hostMutex.withLock {
-            retire((hosts.values + pendingQr.values).filter { it.plugin.id == rec.id }.map { it.plugin.sourceId }.toSet())
-        }
-        for (source in records.filter { it.enabled }) {
-            val host = getOrBootHost(source)
-            restoreSavedSession(host, source.sourceId)
-        }
-    }
+    // 安装全程持有 hostMutex，激活及回滚直接使用已锁定的宿主表。
+    private val installHooks = PluginInstallHooks(
+        stop = { id ->
+            retire((hosts.values + pendingQr.values).filter { it.plugin.id == id }.map { it.plugin.sourceId }.toSet())
+        },
+        boot = { records ->
+            for (source in records.filter { it.enabled }) {
+                val host = QuickJsPluginHost(source, storage)
+                hosts[source.sourceId] = host
+                host.ensureBooted()
+                restoreSavedSession(host, source.sourceId)
+            }
+        },
+    )
 
     private suspend fun getOrBootHost(rec: InstalledLocalPlugin): QuickJsPluginHost {
         val host = hostMutex.withLock {
+            check(!PluginInstallJournal.pending(storage)) { "插件待恢复，请重启后重试" }
             check(rec in listInstalledSources()) { "插件状态已变更" }
             hosts.getOrPut(rec.sourceId) { QuickJsPluginHost(rec, storage) }
         }

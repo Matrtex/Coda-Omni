@@ -163,6 +163,8 @@ pub struct PluginMetadataEntry {
     pub native_addon_revoked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_provenance: Option<PluginInstallProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_publisher: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +198,8 @@ pub struct PluginMetadataFile {
     pub repos: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "pendingRecoveries")]
     pub pending_recoveries: Vec<PendingRecoveryEntry>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", rename = "pendingUninstalls")]
+    pub pending_uninstalls: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

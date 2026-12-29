@@ -296,7 +296,7 @@ pub(super) fn verify_addon_file_cached(
     let actual_sha = read_and_hash_open_file(file)?;
     if !actual_sha.eq_ignore_ascii_case(&decl.sha256) {
         clear_path_cache(&canon_addon);
-        super::pool::kill_worker_by_path(&canon_addon);
+        super::pool::kill_worker_by_path(&canon_addon).map_err(|e| ("native-worker-unreaped", e))?;
         return Err((
             "integrity-error",
             format!("原生扩展 SHA-256 校验失败：期望 {}，实际 {actual_sha}", decl.sha256),

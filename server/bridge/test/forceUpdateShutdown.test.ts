@@ -535,9 +535,9 @@ test('Node Bridge cleanup 立即拒绝、超时后拒绝（含空字符串 rejec
         throw new Error('注册后抛错');
       };`
     );
-    const halfRec = await bridge.pluginManager.installFromZip(halfReg.buf, halfReg.sha);
-    assert.equal(halfRec.active, false);
-    assert.equal(halfRec.registeredSources.length, 0, '激活失败必须撤销 record.registeredSources');
+    await assert.rejects(bridge.pluginManager.installFromZip(halfReg.buf, halfReg.sha), /激活失败/);
+    assert.equal(bridge.pluginManager.listPlugins().some((p) => p.id === 'half-reg'), false);
+    assert.equal(fs.existsSync(path.join(dir, 'plugins', 'half-reg')), false);
     assert.equal(bridge.pluginManager.listSources().some((s) => s.id === 'half-reg'), false, '激活失败必须撤销宿主 sources 注册');
   } finally {
     await bridge.close();

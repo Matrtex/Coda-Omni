@@ -138,7 +138,7 @@ impl PluginManager {
         self.meta
             .read()
             .ok()
-            .is_some_and(|m| m.pending_recoveries.iter().any(|r| r.plugin_id == plugin_id))
+            .is_some_and(|m| m.pending_uninstalls.contains_key(plugin_id) || m.pending_recoveries.iter().any(|r| r.plugin_id == plugin_id))
     }
 
     /// 对单条待恢复记录执行恢复：支持 PendingBackupRestore（先恢复备份）与 DirectoryRestoredPendingRegistry（核验旧版摘要后重提交注册表）。
@@ -203,6 +203,12 @@ impl PluginManager {
         if self.is_registry_read_only() {
             return;
         }
+        let intents = self.meta.read().map(|m| m.pending_uninstalls.clone()).unwrap_or_default();
+        for (id, name) in &intents {
+            if let Err(e) = self.resolve_uninstall(id, name) {
+                crate::runtime::native_addon_pool::quarantine_plugin(id, e);
+            }
+        }
         let pending = self
             .meta
             .read()
@@ -210,6 +216,9 @@ impl PluginManager {
             .unwrap_or_default();
 
         for item in pending {
+            if self.meta.read().map_or(true, |m| m.pending_uninstalls.contains_key(&item.plugin_id)) {
+                continue;
+            }
             if let Err(err) = self.recover_single_pending_entry(&item) {
                 let reason = format!("启动恢复未完成，继续保持隔离与备份: {err}");
                 crate::runtime::native_addon_pool::quarantine_plugin(&item.plugin_id, reason);
@@ -257,7 +266,7 @@ impl PluginManager {
             if !p.is_dir() {
                 continue;
             }
-            if s.starts_with(".staging-") || s.starts_with(".uninstall-") {
+            if s.starts_with(".staging-") {
                 let _ = fs::remove_dir_all(&p);
             } else if s.starts_with(".backup-") {
                 if protected_backups.contains(s.as_ref()) {

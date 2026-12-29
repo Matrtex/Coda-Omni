@@ -305,6 +305,7 @@ pub fn plugin_quarantine_reason(plugin_id: &str) -> Option<String> {
 }
 
 pub fn ensure_plugin_can_start(plugin_id: &str) -> Result<(), String> {
+    crate::runtime::native_addon::confirm_exits(plugin_id)?;
     let tracker = NativeWorkerTracker::global();
     let guard = tracker
         .inner
@@ -323,6 +324,7 @@ pub fn ensure_plugin_can_start(plugin_id: &str) -> Result<(), String> {
 
 /// 启动原生扩展子进程前登记租约；若插件处于排空、隔离或存在未回收子进程则立即拒绝。
 pub fn enter_native_worker(plugin_id: &str) -> Result<NativeWorkerPermit, (&'static str, String)> {
+    crate::runtime::native_addon::confirm_exits(plugin_id).map_err(|e| ("native-worker-unreaped", e))?;
     let tracker = NativeWorkerTracker::global();
     let mut guard = tracker
         .inner

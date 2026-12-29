@@ -295,13 +295,16 @@ async fn execute_single_upgrade(st: &BridgeState, cand: &UpdateCandidate) -> Res
     let Some(sha) = cand.sha256.as_deref().filter(|s| is_valid_sha256_hex(s)) else {
         return Err("插件目录条目缺少有效的 64 位 SHA-256 摘要，已拒绝自动覆盖旧版".to_string());
     };
+    let publisher = bootstrap::resolve_bootstrap_repo_url(st)
+        .and_then(|url| st.plugin_manager.native_publisher(&url, &cand.url))
+        .filter(|id| cand.publisher.as_ref() == Some(id));
     let rec = st
         .plugin_manager
         .install_from_catalog_with_options(
             &cand.url,
             Some(sha),
             Some((&cand.id, Some(&cand.target_version))),
-            true,
+            publisher.as_deref(),
             true,
             true,
             true,

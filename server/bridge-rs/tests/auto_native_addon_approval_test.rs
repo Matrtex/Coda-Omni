@@ -48,7 +48,7 @@ fn build_native_plugin_zip(id: &str, addon_bytes: &[u8]) -> (Vec<u8>, String, St
 }
 
 #[tokio::test]
-async fn catalog_install_auto_approves_migration_stamps_provenance_and_tamper_restore_stays_revoked() {
+async fn catalog_install_auto_approves_unknown_identity_needs_confirmation_and_tamper_restore_stays_revoked() {
     let tmp = std::env::temp_dir().join(format!("coda-auto-native-{}", uuid::Uuid::new_v4()));
     let data_dir = tmp.join("bridge-data");
     std::fs::create_dir_all(&data_dir).unwrap();
@@ -63,7 +63,18 @@ async fn catalog_install_auto_approves_migration_stamps_provenance_and_tamper_re
     let pkg_for_route = pkg_zip.clone();
     let sha_for_route = pkg_zip_sha.clone();
     let t_key = target_key.clone();
+    let second_sha = pkg_zip_sha.clone();
     let cat_app = Router::new()
+        .route("/dist/second.json", get(move || {
+            let sha = second_sha.clone();
+            async move {
+                axum::Json(json!({"name":"另一目录","plugins":[{
+                    "id":"catalog-native","name":"同名源","version":"1.4.2",
+                    "url":"variants/catalog-native.codaplugin","sha256":sha,
+                    "catalogUrl":"https://example.invalid","nativePublisher":"forged"
+                }]}))
+            }
+        }))
         .route("/dist/catalog.json", get(move || {
             let (sha, t) = (sha_for_route.clone(), t_key.clone());
             async move {
@@ -105,7 +116,15 @@ async fn catalog_install_auto_approves_migration_stamps_provenance_and_tamper_re
     assert_eq!(entry1["nativeAddonApproval"]["packageSha256"], entry1["sha256"]);
     assert_eq!(entry1["nativeAddonApproval"]["nativeBinarySha256"], addon_sha);
 
-    // 2. 模拟无 provenance 的历史遗留安装 -> 首次启动迁移补齐授权并写入 installProvenance="legacy-migrated"。
+    // 2. 模拟无 provenance 的历史遗留安装 -> 未知身份要求重新确认。
+    // 同进程模拟重启，先等待初装触发的异步预热结束，不能和下一实例共用进程槽。
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    tokio::task::yield_now().await;
+    while coda_bridge::runtime::native_addon_pool::active_native_worker_count("catalog-native") > 0
+        || coda_bridge::runtime::native_addon::shutdown_plugin_worker_checked("catalog-native").is_err() {
+        assert!(std::time::Instant::now() < until);
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     let mut legacy_reg = reg1.clone();
     {
         let obj = legacy_reg["plugins"][0].as_object_mut().unwrap();
@@ -113,14 +132,16 @@ async fn catalog_install_auto_approves_migration_stamps_provenance_and_tamper_re
         obj.remove("nativeAddonApproval");
         obj.remove("nativeAddonRevoked");
         obj.remove("installProvenance");
+        obj.remove("nativePublisher");
     }
     std::fs::write(&reg_path, serde_json::to_string_pretty(&legacy_reg).unwrap()).unwrap();
     let migrated = BridgeState::new(data_dir.clone()).unwrap();
     migrated.plugin_manager.initialize().await;
-    assert_eq!(migrated.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
+    assert!(!migrated.plugin_manager.list_plugins().is_empty(), "{:?}", migrated.plugin_manager.get_logs(None));
+    assert_eq!(migrated.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
     let reg_after_m: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
-    assert_eq!(reg_after_m["plugins"][0]["installProvenance"], "legacy-migrated");
-    assert_eq!(reg_after_m["plugins"][0]["nativeAddonApproved"], true);
+    assert_eq!(reg_after_m["plugins"][0]["nativeAddonApproved"], false);
+    assert!(migrated.plugin_manager.set_native_addon_approved("catalog-native", true).is_ok());
 
     // 3. 篡改磁盘二进制 -> 重启必须撤销并持久化 nativeAddonRevoked=true；即使恢复原文件再重启也不得再次自动批准！
     let installed_bin = data_dir.join("plugins").join("catalog-native").join(&addon_rel);
@@ -146,7 +167,7 @@ async fn catalog_install_auto_approves_migration_stamps_provenance_and_tamper_re
     assert_eq!(rec_restored.native_addon_approved, Some(false));
     assert!(rec_restored.native_addon_error.is_none());
 
-    // 4. 仅显式重装受控社区新包（force=true）或用户显式确认才可清除 revoked 并重新授权。
+    // 4. 原始会话仍有同源有效授权，可以在目录重装时续期。
     let reinstall: Value = client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["catalog-native"], "force": true })).send().await.unwrap().json().await.unwrap();
     assert_eq!(reinstall["ok"], true);
     let reg_reinstalled: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
@@ -154,6 +175,17 @@ async fn catalog_install_auto_approves_migration_stamps_provenance_and_tamper_re
     assert_eq!(reg_reinstalled["plugins"][0]["installProvenance"], "catalog");
     assert!(reg_reinstalled["plugins"][0].get("nativeAddonRevoked").is_none());
 
+    assert!(client.post(format!("{base}/api/bootstrap/config")).json(&json!({
+        "repoUrl": format!("{cat_base}/dist/second.json")
+    })).send().await.unwrap().status().is_success());
+    for _ in 0..2 {
+        let changed: Value = client.post(format!("{base}/api/bootstrap/connect"))
+            .json(&json!({"ids":["catalog-native"],"force":true})).send().await.unwrap().json().await.unwrap();
+        assert_eq!(changed["ok"], true, "{changed}");
+        let disk: Value = serde_json::from_slice(&std::fs::read(&reg_path).unwrap()).unwrap();
+        assert_ne!(disk["plugins"][0]["nativePublisher"], entry1["nativePublisher"]);
+        assert_eq!(disk["plugins"][0]["nativeAddonApproved"], false);
+    }
     server.abort();
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -406,4 +438,30 @@ async fn revoke_and_uninstall_write_failures_keep_memory_consistent_with_restart
 
     std::fs::set_permissions(&lock_target, orig_perms).unwrap();
     let _ = std::fs::remove_dir_all(&tmp);
+}
+#[tokio::test]
+async fn revoke_in_quarantine_also_revokes_recovery_snapshot() {
+    let root = std::env::temp_dir().join(format!("coda-revoke-{}", uuid::Uuid::new_v4()));
+    let id = "pending-revoke";
+    let (pkg, _, _, _, _) = build_native_plugin_zip(id, b"test-revoke");
+    let state = BridgeState::new(root.clone()).unwrap();
+    state.plugin_manager.install_from_zip(&pkg, None).await.unwrap();
+    state.plugin_manager.set_native_addon_approved(id, true).unwrap();
+    let path = root.join("plugins-registry.json");
+    let mut reg: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let prev = reg["plugins"][0].clone();
+    reg["pendingRecoveries"] = json!([{
+        "pluginId":id, "previousEntry":prev, "reason":"故障注入",
+        "targetDir":prev["directory"], "backupDir":root.join("plugins/.backup-pending-revoke-1")
+    }]);
+    std::fs::write(&path, serde_json::to_vec(&reg).unwrap()).unwrap();
+    let pending = BridgeState::new(root.clone()).unwrap();
+    assert!(pending.plugin_manager.set_native_addon_approved(id, true).is_err());
+    assert_eq!(pending.plugin_manager.set_native_addon_approved(id, false).unwrap().native_addon_approved, Some(false));
+    let disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(disk["pendingRecoveries"][0]["previousEntry"]["nativeAddonRevoked"], true);
+    let next = BridgeState::new(root.clone()).unwrap();
+    next.plugin_manager.initialize().await;
+    assert_eq!(next.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+    let _ = std::fs::remove_dir_all(root);
 }

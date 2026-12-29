@@ -5,6 +5,7 @@ mod lifecycle;
 mod lifecycle_ops;
 mod native_approval;
 mod recovery;
+mod publisher;
 
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
@@ -370,7 +371,7 @@ impl PluginManager {
             expected_sha256,
             None,
             PluginInstallProvenance::LocalZip,
-            false,
+            None,
             false,
             false,
             false,
@@ -379,7 +380,7 @@ impl PluginManager {
     }
 
     pub async fn install_from_url(&self, raw_url: &str, expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
-        self.install_from_catalog(raw_url, expected_sha256, None, false).await
+        self.install_from_catalog(raw_url, expected_sha256, None, None).await
     }
 
     pub(crate) async fn install_from_catalog(
@@ -387,13 +388,13 @@ impl PluginManager {
         raw_url: &str,
         expected_sha256: Option<&str>,
         catalog: Option<(&str, Option<&str>)>,
-        controlled_catalog: bool,
+        publisher: Option<&str>,
     ) -> Result<InstalledPluginRecord, String> {
         self.install_from_catalog_with_options(
             raw_url,
             expected_sha256,
             catalog,
-            controlled_catalog,
+            publisher,
             false,
             false,
             false,
@@ -407,7 +408,7 @@ impl PluginManager {
         raw_url: &str,
         expected_sha256: Option<&str>,
         catalog: Option<(&str, Option<&str>)>,
-        controlled_catalog: bool,
+        publisher: Option<&str>,
         rebuild_native_approval: bool,
         preserve_mode: bool,
         require_installed: bool,
@@ -433,28 +434,20 @@ impl PluginManager {
             if !self.is_allowed_catalog_url(&target) {
                 return Err("不允许从内网或受限地址下载插件（SSRF 防护）".to_string());
             }
-            let allow_auto_native = controlled_catalog && catalog.is_some() && has_valid_sha && self.is_trusted_catalog_download_url(&parsed);
-            let provenance = if allow_auto_native { PluginInstallProvenance::Catalog } else { PluginInstallProvenance::Url };
+            let native_source = publisher.filter(|_| catalog.is_some() && has_valid_sha && self.is_trusted_catalog_download_url(&parsed));
+            let provenance = if native_source.is_some() { PluginInstallProvenance::Catalog } else { PluginInstallProvenance::Url };
             match self.network.get_with_proxy_retry(&target, &[], Duration::from_secs(30)).await {
-                Ok(res) if res.status().is_success() => match res.bytes().await {
-                    Ok(bytes) => match self
-                        .install_checked_zip_atomic(
-                            &bytes,
-                            expected_sha256,
-                            catalog,
-                            provenance,
-                            allow_auto_native,
-                            rebuild_native_approval,
-                            preserve_mode,
-                            require_installed,
-                        )
-                        .await
-                    {
-                        Ok(rec) => return Ok(rec),
-                        Err(e) => last_err = e,
-                    },
-                    Err(e) => last_err = format!("读取插件包失败: {e}"),
-                },
+                Ok(res) if res.status().is_success() => {
+                    let secure = self.is_trusted_catalog_download_url(res.url()) && parsed == *res.url();
+                    match res.bytes().await {
+                        // 镜像只重试传输失败；一旦进入安装事务，必须直接返回提交结果。
+                        Ok(bytes) => return self.install_checked_zip_atomic(
+                            &bytes, expected_sha256, catalog, provenance, native_source.filter(|_| secure),
+                            rebuild_native_approval, preserve_mode, require_installed,
+                        ).await,
+                        Err(e) => last_err = format!("读取插件包失败: {e}"),
+                    }
+                }
                 Ok(res) => last_err = format!("下载插件失败: HTTP {}", res.status().as_u16()),
                 Err(e) => last_err = format!("下载插件失败: {e}"),
             }
@@ -496,7 +489,7 @@ impl PluginManager {
                 id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
                 installed_at: now_ms(), sha256: dir_sha.clone(), directory: resolved.to_string_lossy().into_owned(),
                 is_dev_folder, native_addon_approved: false, native_addon_approval: None,
-                native_addon_revoked: prev_revoked, install_provenance: Some(PluginInstallProvenance::DevFolder),
+                native_publisher: None, native_addon_revoked: prev_revoked, install_provenance: Some(PluginInstallProvenance::DevFolder),
             };
             meta.plugins.retain(|p| p.id != entry.id);
             meta.plugins.push(entry.clone());
@@ -542,17 +535,21 @@ impl PluginManager {
         if !res.status().is_success() {
             return Err(format!("拉取插件源失败: HTTP {}", res.status().as_u16()));
         }
+        let direct = Url::parse(raw_url).is_ok_and(|u| u == *res.url());
         let data: Value = res.json().await.map_err(|e| format!("解析插件源 JSON 失败: {e}"))?;
-        crate::http::discovery::validate_catalog_feed(raw_url, data, |u| self.is_allowed_catalog_url(u))
+        let mut feed = crate::http::discovery::validate_catalog_feed(raw_url, data, |u| self.is_allowed_catalog_url(u))?;
+        feed["directCatalog"] = Value::Bool(direct);
+        Ok(feed)
     }
 
-    pub(super) fn unload_plugin_with_blobs(&self, plugin_id: &str, purge_blobs: bool) {
+    pub(super) fn unload_plugin_with_blobs(&self, plugin_id: &str, purge_blobs: bool) -> Result<(), String> {
         if let Ok(mut actors) = self.actors.write() { actors.remove(plugin_id); }
         if let Ok(mut sources) = self.sources.write() { sources.retain(|_, s| s.plugin_id != plugin_id); }
-        crate::runtime::native_addon::shutdown_plugin_worker(plugin_id);
+        crate::runtime::native_addon::shutdown_plugin_worker_checked(plugin_id)?;
         if purge_blobs {
             self.media_blobs.purge_plugin(plugin_id);
         }
+        Ok(())
     }
 
     async fn load_plugin_from_entry(&self, entry: &PluginMetadataEntry) -> Result<InstalledPluginRecord, String> {

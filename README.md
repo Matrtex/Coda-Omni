@@ -40,7 +40,7 @@
     <img src="docs/images/screenshots/android/lyrics-light.png" width="23%" alt="Android v0.1.2 实机参考，同步歌词">
   </picture>
   <br>
-  <sub>Windows 实机与 Android 早期实机（v0.1.2）<br>在线内容需另装音源插件</sub>
+  <sub>Windows 原生客户端与 Android 历史实机（v0.1.2）<br>在线内容需另装音源插件</sub>
 </p>
 
 ## Windows 实机
@@ -57,6 +57,36 @@
   <a href="docs/images/screenshots/windows/sources-dark.png"><img src="docs/images/screenshots/windows/laptop-sources.png" width="420" alt="音乐平台与插件中心"></a>
   <br>
   <sub>自建歌单与封面 · 音乐平台与插件管理</sub>
+</p>
+
+### 歌手、专辑与播放细节
+
+<p align="center"><sub>以下六张截自 Windows v0.1.20，账号信息已模糊处理。</sub></p>
+
+<p align="center">
+  <img src="docs/images/screenshots/windows/laptop-artist.png" width="100%" alt="Taylor Swift 歌手详情，最新发行、歌曲排行和专辑">
+  <br>
+  <sub>歌手详情 · 最新发行与歌曲排行</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/windows/laptop-album.png" width="100%" alt="Lover 专辑简介、曲目和播放栏">
+  <br>
+  <sub>专辑简介与曲目</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/windows/laptop-flow.png" width="420" alt="3D 封面流">
+  <img src="docs/images/screenshots/windows/laptop-wall.png" width="420" alt="专辑墙">
+  <br>
+  <sub>3D 封面流 · 专辑墙</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/windows/laptop-quality.png" width="420" alt="音质选择">
+  <img src="docs/images/screenshots/windows/laptop-tools.png" width="420" alt="歌词工具">
+  <br>
+  <sub>音质选择 · 歌词工具</sub>
 </p>
 
 ## 支持平台
@@ -77,7 +107,7 @@ Windows 在你确认后校验完整安装包并[覆盖升级](docs/WINDOWS_MIGRA
 
 播放器不内置商业音源。在「平台与账号」中自行添加可信插件源，按需安装插件。在线搜索、完整播放和歌单同步取决于插件能力、账号权限与订阅，禁止绕过付费限制或 DRM。
 
-**目录有新版时，已安装的插件会自动强制更新。** Windows 从受控目录安装插件时，校验通过的原生扩展会自动获得运行授权。请先确认你信任该来源。
+**Windows 和 Android 手机、平板会自动更新已安装的插件。** Windows 首次从你配置的 HTTPS 目录安装插件时，符合校验条件的原生扩展可自动获得执行权限。请只添加你信任的来源。
 
 歌单和听歌记录默认保存在本机，诊断报告不会自动上传。登录前请核对授权网站。若使用远程 Bridge，授权结果会传给该服务。[隐私说明](PRIVACY.md) · [安全反馈](SECURITY.md)
 
@@ -86,7 +116,7 @@ Windows 在你确认后校验完整安装包并[覆盖升级](docs/WINDOWS_MIGRA
 
 支持 `.codaplugin`、`.qplug` 和洛雪脚本。Windows 通过 [Rust Bridge](server/bridge-rs) 运行插件，Android 可在设备内运行。受控目录提供新版时，宿主校验包摘要后切换版本，失败可重试。
 
-桌面端按插件 ID、包摘要与原生库摘要绑定授权。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。后台更新不会恢复已撤销的授权。[插件协议](docs/PLUGIN_PROTOCOL.md) · [Bridge 接口](docs/bridge-api-contract.md)
+只有 Rust Bridge 支持原生扩展。授权绑定目录来源、插件 ID、包摘要和原生库摘要。换源、来源不明或已撤权时，须重新确认。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。[插件协议](docs/PLUGIN_PROTOCOL.md) · [Bridge 接口](docs/bridge-api-contract.md)
 
 </details>
 
@@ -101,7 +131,7 @@ npm run check
 cargo test --manifest-path server/bridge-rs/Cargo.toml
 ```
 
-Windows 正式版使用 Rust 与 Win32，WPF 工程保留作参考。[NativeLab](clients/windows/NativeLab/README.md) 试用版使用单独的安装记录与曲库。
+Windows 正式版和隔离试用版由同一份 [NativeLab 源码](clients/windows/NativeLab/README.md) 构建。正式版使用 Rust 与 Win32，试用版单独保存安装记录与曲库，WPF 工程保留作参考。
 
 ```powershell
 python tools/build_windows.py --test --out-dir "$env:TEMP/coda-full"

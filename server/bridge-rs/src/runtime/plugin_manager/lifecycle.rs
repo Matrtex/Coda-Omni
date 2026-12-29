@@ -332,7 +332,7 @@ impl PluginManager {
         if entry.mode != PluginEnableMode::Disabled {
             self.ensure_plugin_can_start(&entry.id)?;
         }
-        self.unload_plugin_with_blobs(&entry.id, purge_blobs);
+        self.unload_plugin_with_blobs(&entry.id, purge_blobs)?;
         let fail_manifest = |reason: String| -> String {
             match self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG)) {
                 Ok(()) => reason,

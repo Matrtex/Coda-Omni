@@ -20,21 +20,10 @@ import {
   parsePluginRepoFeed,
 } from '../installer/pluginCatalog.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
+import { PluginInstallJournal, writeAtomic, type PluginMetadataFile } from './pluginInstallJournal.js';
 import { PluginShutdownCoordinator } from './pluginShutdown.js';
 
 export { deriveFallbackDownloadUrls, isValidSha256Hex };
-
-interface PluginMetadataFile {
-  plugins: Array<{
-    id: string;
-    mode: PluginEnableMode;
-    installedAt: number;
-    sha256: string;
-    directory: string;
-    isDevFolder?: boolean;
-  }>;
-  repos: string[];
-}
 
 const DEFAULT_CALL_TIMEOUT_MS = 20_000;
 
@@ -71,6 +60,7 @@ export class PluginHostManager {
     this.lifecycleLocks.set(pluginId, tail);
     await prev.catch(() => undefined);
     try {
+      if (new PluginInstallJournal(this.pluginsDir, pluginId).exists()) throw new Error('插件待恢复，请重启后重试');
       return await fn();
     } finally {
       release();
@@ -93,6 +83,11 @@ export class PluginHostManager {
       fs.mkdirSync(dir, { recursive: true });
     }
     this.loadRegistry();
+    for (const journal of PluginInstallJournal.pending(this.pluginsDir)) {
+      journal.restore(this.meta);
+      this.saveRegistry();
+      journal.finish();
+    }
   }
 
   private addLog(pluginId: string, level: PluginLogEntry['level'], args: unknown[]): void {
@@ -119,7 +114,7 @@ export class PluginHostManager {
   }
 
   private saveRegistry(): void {
-    fs.writeFileSync(this.metaPath, JSON.stringify(this.meta, null, 2), 'utf8');
+    writeAtomic(this.metaPath, this.meta);
   }
 
   /** 启动时加载已安装插件及环境变量指定的本机开发插件目录 */
@@ -308,9 +303,9 @@ export class PluginHostManager {
 
       const targetDir = path.join(this.pluginsDir, manifest.id);
       const stagingDir = path.join(this.pluginsDir, `.staging-${manifest.id}-${crypto.randomUUID()}`);
-      const backupDir = path.join(this.pluginsDir, `.backup-${manifest.id}-${crypto.randomUUID()}`);
+      const journal = new PluginInstallJournal(this.pluginsDir, manifest.id);
       fs.mkdirSync(stagingDir, { recursive: true });
-      let hadBackup = false;
+      let stopped = false;
       try {
         for (const entry of entries) {
           if (prefix && !entry.name.startsWith(prefix)) continue;
@@ -324,6 +319,7 @@ export class PluginHostManager {
 
         // 目录替换前必须先完整停止并 await 旧实例 cleanup（带超时 fail-closed）；最后一次 await 后再次复核安装态、版本与启停模式再改名。
         await this.unloadPlugin(manifest.id, true);
+        stopped = true;
         const stillInstalled = this.meta.plugins.find((p) => p.id === manifest.id);
         if (catalog?.requireInstalled && !stillInstalled) {
           throw new Error('插件已在更新途中被卸载，已中止覆盖');
@@ -338,46 +334,40 @@ export class PluginHostManager {
         const modeAfterAwait: PluginEnableMode = catalog?.preserveMode && stillInstalled ? stillInstalled.mode : 'enabled';
 
         this.onBeforeSwapForTest?.(manifest.id);
-        hadBackup = fs.existsSync(targetDir);
-        if (hadBackup) fs.renameSync(targetDir, backupDir);
-        try {
-          fs.renameSync(stagingDir, targetDir);
-        } catch (e) {
-          if (hadBackup && fs.existsSync(backupDir)) fs.renameSync(backupDir, targetDir);
-          throw e;
-        }
+        journal.swap(stagingDir, prevMeta);
         const entryMeta = { id: manifest.id, mode: modeAfterAwait, installedAt: Date.now(), sha256, directory: targetDir, isDevFolder: false };
         this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
         this.meta.plugins.push(entryMeta);
         this.saveRegistry();
+        const rec = await this.loadPluginFromEntry(entryMeta);
+        if (rec.mode !== 'disabled' && !rec.active) {
+          throw new Error(`新版本激活失败: ${rec.lastError || '未知错误'}`);
+        }
+        journal.finish();
+        return rec;
       } catch (err) {
-        fs.rmSync(stagingDir, { recursive: true, force: true });
-        throw err;
-      }
-
-      const entryMeta = this.meta.plugins.find((p) => p.id === manifest.id)!;
-      this.shutdown.clearQuarantine(manifest.id);
-
-      const rec = await this.loadPluginFromEntry(entryMeta);
-      if (hadBackup && prevMeta && rec.mode !== 'disabled' && !rec.active) {
+        if (!stopped) throw err;
         try {
           await this.unloadPlugin(manifest.id, true);
-          if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
-          if (fs.existsSync(backupDir)) fs.renameSync(backupDir, targetDir);
-          else throw new Error('备份目录不存在，无法恢复旧版插件');
-        } catch (rbErr) {
-          const rbMsg = rbErr instanceof Error ? rbErr.message : String(rbErr);
-          this.shutdown.quarantine(manifest.id, `新版本激活失败且回滚失败: ${rbMsg}`);
-          throw new Error(`新版本激活失败且回滚失败（已保留备份并阻止新任务进入）: ${rec.lastError || '未知错误'}; ${rbMsg}`);
+          this.records.delete(manifest.id);
+          if (journal.exists()) {
+            journal.restore(this.meta);
+            this.saveRegistry();
+          }
+          if (prevMeta) {
+            const restored = await this.loadPluginFromEntry(prevMeta);
+            if (restored.mode !== 'disabled' && !restored.active) throw new Error(restored.lastError);
+          }
+          if (journal.exists()) journal.finish();
+        } catch (rollback) {
+          this.shutdown.quarantine(manifest.id, String(rollback));
+          this.removePluginSources(manifest.id);
+          throw new Error(`安装失败且回滚失败，插件已隔离: ${String(err)} / ${String(rollback)}`);
         }
-        this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
-        this.meta.plugins.push(prevMeta);
-        this.saveRegistry();
-        await this.loadPluginFromEntry(prevMeta);
-        throw new Error(`新版本激活失败，已回滚旧版插件: ${rec.lastError || '未知错误'}`);
+        throw err;
+      } finally {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
       }
-      if (hadBackup) fs.rmSync(backupDir, { recursive: true, force: true });
-      return rec;
     });
   }
 
@@ -396,13 +386,17 @@ export class PluginHostManager {
       if (!this.isAllowedCatalogUrl(target)) {
         throw new Error('不允许从内网或受限地址下载插件（SSRF 防护）');
       }
+      let bytes: Buffer;
       try {
         const res = await fetchWithSafeRedirects(target, (u) => this.isAllowedCatalogUrl(u), 30_000);
         if (!res.ok) throw new Error(`下载插件失败: HTTP ${res.status}`);
-        return await this.installFromZip(Buffer.from(await res.arrayBuffer()), expectedSha256, catalog);
+        bytes = Buffer.from(await res.arrayBuffer());
       } catch (err) {
         lastErr = err;
+        continue;
       }
+      // 只对传输失败回退镜像，校验和提交失败直接交给调用方处理。
+      return this.installFromZip(bytes, expectedSha256, catalog);
     }
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }

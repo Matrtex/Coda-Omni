@@ -1,9 +1,9 @@
-// 插件原生扩展（native-addon）三元组授权自动绑定、首次启动迁移与防篡改 fail-closed 核验模块。
+// 插件原生扩展（native-addon）三元组授权自动绑定、旧版授权复核与防篡改 fail-closed 核验模块。
 
 use super::PluginManager;
 use crate::domain::models::{
     parse_and_validate_manifest, InstalledPluginRecord, NativeAddonApproval, ParsedManifest,
-    PluginInstallProvenance, PluginMetadataEntry, PluginMetadataFile,
+    PluginMetadataEntry, PluginMetadataFile,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -98,7 +98,8 @@ impl PluginManager {
             let set_revoked = mark_revoked || integrity_error.is_some();
             self.update_registry(|meta| {
                 let mut changed = false;
-                if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
+                for item in meta.plugins.iter_mut().filter(|p| p.id == plugin_id)
+                    .chain(meta.pending_recoveries.iter_mut().filter(|r| r.plugin_id == plugin_id).map(|r| &mut r.previous_entry)) {
                     if item.native_addon_approved || item.native_addon_approval.is_some() {
                         item.native_addon_approved = false;
                         item.native_addon_approval = None;
@@ -112,7 +113,7 @@ impl PluginManager {
                 Ok((changed, ()))
             })?;
         }
-        crate::runtime::native_addon::shutdown_plugin_worker(plugin_id);
+        let shutdown = crate::runtime::native_addon::shutdown_plugin_worker_checked(plugin_id);
         if let Ok(mut map) = self.native_addon_approvals.write() {
             map.remove(plugin_id);
         }
@@ -126,10 +127,10 @@ impl PluginManager {
                 }
             }
         }
-        Ok(())
+        shutdown
     }
 
-    /// 加载阶段统一核验磁盘包哈希与原生二进制哈希：仅对历史遗留未标记来源且未撤销的完整插件执行一次性迁移，任何篡改立即持久化撤销并 fail-closed。
+    /// 加载阶段统一核验磁盘包哈希与原生二进制哈希：未知来源缺少有效三元组时需重新确认，任何篡改立即持久化撤销并 fail-closed。
     pub(super) fn resolve_load_native_approval(
         &self,
         entry: &PluginMetadataEntry,
@@ -168,51 +169,7 @@ impl PluginManager {
             })
             .cloned();
 
-        // 仅允许无 install_provenance 的历史遗留安装执行一次性启动迁移，落盘并打上 LegacyMigrated 标记；本地导入/URL/已撤销条目绝不自动迁移。
-        let migrated = if existing_valid.is_none()
-            && has_target_addon
-            && !entry.is_dev_folder
-            && entry.install_provenance.is_none()
-            && !entry.native_addon_revoked
-            && entry.native_addon_approval.is_none()
-            && package_hash_matches
-        {
-            match (&disk_package_sha, &verified_binary_sha) {
-                (Some(pkg_sha), Some(bin_sha)) => {
-                    let rec = NativeAddonApproval {
-                        plugin_id: parsed.id.clone(),
-                        package_sha256: pkg_sha.clone(),
-                        native_binary_sha256: bin_sha.clone(),
-                    };
-                    match self.update_registry(|meta| {
-                        let Some(item) = meta.plugins.iter_mut().find(|p| p.id == entry.id) else {
-                            return Ok((false, false));
-                        };
-                        if item.native_addon_revoked || item.install_provenance.is_some() {
-                            return Ok((false, false));
-                        }
-                        item.native_addon_approved = true;
-                        item.native_addon_approval = Some(rec.clone());
-                        item.native_addon_revoked = false;
-                        item.install_provenance = Some(PluginInstallProvenance::LegacyMigrated);
-                        Ok((true, true))
-                    }) {
-                        Ok(true) => Some(rec),
-                        Ok(false) => None,
-                        Err(e) => {
-                            self.push_log(&entry.id, "error", format!("迁移原生扩展授权落盘失败: {e}"));
-                            None
-                        }
-                    }
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-
-        let valid_approval = existing_valid.or(migrated);
-        if let Some(ref rec) = valid_approval {
+        if let Some(ref rec) = existing_valid {
             self.sync_memory_native_approval(&entry.id, Some(rec.clone()));
             Ok((true, None))
         } else {
@@ -256,6 +213,9 @@ impl PluginManager {
             }
         };
 
+        if approved && self.is_plugin_pending_recovery(&plugin_id) {
+            return Err("待恢复插件禁止新授权".to_string());
+        }
         let approval_record = if approved {
             let dir = PathBuf::from(&entry.directory);
             let disk_pkg_sha = match crate::runtime::native_addon::compute_disk_package_sha256(&dir) {
@@ -300,13 +260,32 @@ impl PluginManager {
             item.native_addon_approved = approval_record.is_some();
             item.native_addon_approval = approval_record.clone();
             item.native_addon_revoked = !approved;
+            if !approved {
+                for wal in meta.pending_recoveries.iter_mut().filter(|r| r.plugin_id == plugin_id) {
+                    wal.previous_entry.native_addon_approved = false;
+                    wal.previous_entry.native_addon_approval = None;
+                    wal.previous_entry.native_addon_revoked = true;
+                }
+            }
             Ok((true, ()))
         })?;
         self.sync_memory_native_approval(&plugin_id, approval_record);
-        if !approved {
-            crate::runtime::native_addon::shutdown_plugin_worker(&plugin_id);
-        }
+        let shutdown = if approved { Ok(()) } else {
+            crate::runtime::native_addon::shutdown_plugin_worker_checked(&plugin_id)
+        };
+        let pending_revoke = !approved && self.is_plugin_pending_recovery(&plugin_id);
         let mut recs = self.records.write().map_err(|_| "插件注册表写入失败".to_string())?;
+        // 启动恢复受阻时没有活跃记录，返回已撤权的隔离快照，不能因此再次启动插件。
+        if pending_revoke && !recs.contains_key(&plugin_id) {
+            shutdown?;
+            return Ok(InstalledPluginRecord {
+                id: plugin_id, manifest: serde_json::Value::Null, format: entry.format, mode: entry.mode,
+                installed_at: entry.installed_at, sha256: entry.sha256, directory: entry.directory,
+                is_dev_folder: Some(entry.is_dev_folder), active: false, registered_sources: vec![],
+                last_error: Some("插件待恢复".into()), has_native_addon: true,
+                native_addon_approved: Some(false), native_addon_error: None,
+            });
+        }
         let rec = recs
             .get_mut(&plugin_id)
             .ok_or_else(|| format!("插件未加载: {plugin_id}"))?;
@@ -316,6 +295,7 @@ impl PluginManager {
                 rec.native_addon_error = None;
             }
         }
+        shutdown?;
         Ok(rec.clone())
     }
 }

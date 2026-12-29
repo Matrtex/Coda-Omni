@@ -158,6 +158,7 @@ pub(super) struct UpdateCandidate {
     pub(super) min_version: Option<String>,
     pub(super) required: bool,
     pub(super) force_update: bool,
+    pub(super) publisher: Option<String>,
     pub(super) url: String,
     pub(super) sha256: Option<String>,
 }
@@ -254,6 +255,7 @@ pub(super) fn extract_candidates(
                 .map(str::to_string),
             required: item.get("required").and_then(Value::as_bool).unwrap_or(true),
             force_update: true,
+            publisher: item.get("nativePublisher").and_then(Value::as_str).map(str::to_owned),
             url,
             sha256: item
                 .get("sha256")

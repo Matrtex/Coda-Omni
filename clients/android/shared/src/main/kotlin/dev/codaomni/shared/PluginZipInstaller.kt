@@ -35,7 +35,7 @@ data class InstalledLocalPlugin(
 }
 
 internal object PluginZipInstaller {
-    private const val INDEX_KEY = "coda_local_plugins_index_v1"
+    private const val INDEX_KEY = PluginInstallJournal.INDEX
     private const val HUB_URL_KEY = "coda_local_hub_url_v1"
     internal const val MAX_ZIP_FILES = 512
     internal const val MAX_SINGLE_FILE_BYTES = 16L * 1024L * 1024L
@@ -132,10 +132,10 @@ internal object PluginZipInstaller {
                     .put("localesJson", p.localesJson),
             )
         }
-        storage.putString(INDEX_KEY, arr.toString())
+        storage.commitPluginIndex(arr.toString())
     }
 
-    fun installFromUrl(
+    suspend fun installFromUrl(
         storage: DirectStorage,
         url: String,
         expectedSha256: String? = null,
@@ -143,6 +143,7 @@ internal object PluginZipInstaller {
         expectedId: String? = null,
         expectedVersion: String? = null,
         requireUpgrade: Boolean = false,
+        hooks: PluginInstallHooks = PluginInstallHooks(),
     ): InstalledLocalPlugin {
         if (!CommunityPluginDiscovery.isValidSha256Hex(expectedSha256)) {
             throw IllegalStateException("插件包缺少有效的 64 位 SHA-256 摘要，已拒绝安装")
@@ -174,6 +175,7 @@ internal object PluginZipInstaller {
                     expectedVersion = expectedVersion,
                     requireSha256 = true,
                     requireUpgrade = requireUpgrade,
+                    hooks = hooks,
                 )
             }
             lastError = IllegalStateException(
@@ -195,7 +197,7 @@ internal object PluginZipInstaller {
         return segs.joinToString("/")
     }
 
-    fun installFromZipBytes(
+    suspend fun installFromZipBytes(
         storage: DirectStorage,
         zipBytes: ByteArray,
         expectedSha256: String? = null,
@@ -203,7 +205,9 @@ internal object PluginZipInstaller {
         expectedVersion: String? = null,
         requireSha256: Boolean = false,
         requireUpgrade: Boolean = false,
+        hooks: PluginInstallHooks = PluginInstallHooks(),
     ): InstalledLocalPlugin {
+        check(!PluginInstallJournal.pending(storage)) { "上次插件安装仍需恢复" }
         val actualSha = DirectHttp.sha256Hex(zipBytes)
         val expected = expectedSha256?.trim()?.lowercase().orEmpty()
         if (requireSha256 && !CommunityPluginDiscovery.isValidSha256Hex(expected)) {
@@ -256,7 +260,7 @@ internal object PluginZipInstaller {
             ?: throw IllegalStateException("插件包缺少 plugin.json 清单")
         val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
         val pluginId = manifest.optString("id").trim()
-        if (pluginId == "." || pluginId == ".." || pluginId.isEmpty() || !pluginId.matches(Regex("[a-zA-Z0-9._-]{1,64}"))) {
+        if (pluginId.startsWith(".") || pluginId.isEmpty() || !pluginId.matches(Regex("[a-zA-Z0-9._-]{1,64}"))) {
             throw IllegalStateException("非法插件 ID: $pluginId")
         }
         require(expectedId == null || pluginId == expectedId) { "插件包标识与目录不匹配" }
@@ -306,7 +310,6 @@ internal object PluginZipInstaller {
         val pluginDir = File(pluginsRoot, pluginId)
         val nonce = java.util.UUID.randomUUID().toString()
         val stagingDir = File(pluginsRoot, ".staging-$pluginId-$nonce").apply { mkdirs() }
-        val backupDir = File(pluginsRoot, ".backup-$pluginId-$nonce")
 
         try {
             val canonicalStaging = stagingDir.canonicalFile
@@ -321,85 +324,66 @@ internal object PluginZipInstaller {
                     fos.fd.sync()
                 }
             }
-            val hadBackup = if (pluginDir.exists()) {
-                if (backupDir.exists()) backupDir.deleteRecursively()
-                if (!pluginDir.renameTo(backupDir)) {
-                    throw IllegalStateException("插件目录正被占用，已保留旧版插件")
-                }
-                true
-            } else {
-                false
+            fun localizedText(raw: Any?, fallback: String = ""): String = when (raw) {
+                is JSONObject -> raw.optString("zh-Hans").ifBlank { raw.optString("zh").ifBlank { raw.optString("en", fallback) } }
+                is String -> raw.ifBlank { fallback }
+                else -> fallback
             }
-            if (!stagingDir.renameTo(pluginDir)) {
-                if (hadBackup) backupDir.renameTo(pluginDir)
-                throw IllegalStateException("原子替换新插件目录失败，已回滚旧版插件")
+
+            val srcArr = manifest.optJSONArray("sources")
+            val firstSrc = srcArr?.optJSONObject(0)
+            val firstMark = firstSrc?.optJSONObject("mark")
+            val sourceId = ids.first()
+            val name = localizedText(manifest.opt("name"), pluginId)
+            val shortName = localizedText(firstSrc?.opt("shortName"), "")
+                .ifBlank { localizedText(manifest.opt("shortName"), name) }
+            val desc = localizedText(manifest.opt("description"), "")
+            val paletteArr = firstMark?.optJSONArray("palette")
+                ?: firstSrc?.optJSONArray("palette")
+                ?: manifest.optJSONArray("palette")
+            val brandColor = manifest.optString("brandColor").ifBlank {
+                firstSrc?.optString("brandColor").orEmpty().ifBlank { paletteArr?.optString(0).orEmpty().ifBlank { "#5E9EFF" } }
             }
-            if (hadBackup) runCatching { backupDir.deleteRecursively() }
-        } catch (e: Throwable) {
+            val glyph = manifest.optString("glyph").ifBlank {
+                firstMark?.optString("glyph").orEmpty()
+                    .ifBlank { firstSrc?.optString("glyph").orEmpty() }
+                    .ifBlank { shortName.take(1).ifEmpty { "♪" } }
+            }
+            val iconRel = manifest.optString("icon").ifBlank {
+                firstMark?.optString("image").orEmpty()
+                    .ifBlank { firstSrc?.optString("icon").orEmpty() }
+                    .ifBlank { if (entries.containsKey("assets/icon.png")) "assets/icon.png" else "" }
+            }
+            val iconFile = iconRel.takeIf { it.isNotBlank() }?.let { File(pluginDir, it) }?.takeIf { File(stagingDir, iconRel).isFile }
+            val localesJson = entries["locales/zh-Hans.json"]?.toString(Charsets.UTF_8) ?: "{}"
+
+            val record = InstalledLocalPlugin(
+                id = pluginId,
+                name = name,
+                shortName = shortName,
+                version = manifest.optString("version", "1.0.0"),
+                description = desc,
+                entry = entryFile,
+                sourceId = sourceId,
+                brandColor = brandColor,
+                glyph = glyph,
+                iconPath = iconFile?.absolutePath,
+                overseas = manifest.optBoolean("overseas", false),
+                order = manifest.optInt("order", 100),
+                sha256 = actualSha,
+                mode = "enabled",
+                dirPath = pluginDir.absolutePath,
+                localesJson = localesJson,
+            )
+            val records = expandSources(record, declarations).map { source ->
+                val old = existing.find { it.id == pluginId && it.sourceId == source.sourceId }
+                source.copy(mode = old?.mode ?: "enabled")
+            }
+            PluginInstallJournal.install(storage, hooks, stagingDir, records, existing)
+            return records.first()
+        } finally {
             runCatching { stagingDir.deleteRecursively() }
-            throw e
         }
-
-        fun localizedText(raw: Any?, fallback: String = ""): String = when (raw) {
-            is JSONObject -> raw.optString("zh-Hans").ifBlank { raw.optString("zh").ifBlank { raw.optString("en", fallback) } }
-            is String -> raw.ifBlank { fallback }
-            else -> fallback
-        }
-
-        val srcArr = manifest.optJSONArray("sources")
-        val firstSrc = srcArr?.optJSONObject(0)
-        val firstMark = firstSrc?.optJSONObject("mark")
-        val sourceId = ids.first()
-        val name = localizedText(manifest.opt("name"), pluginId)
-        val shortName = localizedText(firstSrc?.opt("shortName"), "")
-            .ifBlank { localizedText(manifest.opt("shortName"), name) }
-        val desc = localizedText(manifest.opt("description"), "")
-        val paletteArr = firstMark?.optJSONArray("palette")
-            ?: firstSrc?.optJSONArray("palette")
-            ?: manifest.optJSONArray("palette")
-        val brandColor = manifest.optString("brandColor").ifBlank {
-            firstSrc?.optString("brandColor").orEmpty().ifBlank { paletteArr?.optString(0).orEmpty().ifBlank { "#5E9EFF" } }
-        }
-        val glyph = manifest.optString("glyph").ifBlank {
-            firstMark?.optString("glyph").orEmpty()
-                .ifBlank { firstSrc?.optString("glyph").orEmpty() }
-                .ifBlank { shortName.take(1).ifEmpty { "♪" } }
-        }
-        val iconRel = manifest.optString("icon").ifBlank {
-            firstMark?.optString("image").orEmpty()
-                .ifBlank { firstSrc?.optString("icon").orEmpty() }
-                .ifBlank { if (entries.containsKey("assets/icon.png")) "assets/icon.png" else "" }
-        }
-        val iconFile = iconRel.takeIf { it.isNotBlank() }?.let { File(pluginDir, it) }?.takeIf { it.isFile }
-        val localesJson = entries["locales/zh-Hans.json"]?.toString(Charsets.UTF_8) ?: "{}"
-
-        val record = InstalledLocalPlugin(
-            id = pluginId,
-            name = name,
-            shortName = shortName,
-            version = manifest.optString("version", "1.0.0"),
-            description = desc,
-            entry = entryFile,
-            sourceId = sourceId,
-            brandColor = brandColor,
-            glyph = glyph,
-            iconPath = iconFile?.absolutePath,
-            overseas = manifest.optBoolean("overseas", false),
-            order = manifest.optInt("order", 100),
-            sha256 = actualSha,
-            mode = "enabled",
-            dirPath = pluginDir.absolutePath,
-            localesJson = localesJson,
-        )
-        val records = expandSources(record, declarations).map { source ->
-            val old = existing.find { it.id == pluginId && it.sourceId == source.sourceId }
-            source.copy(mode = old?.mode ?: "enabled")
-        }
-        existing.filter { it.id == pluginId && it.sourceId !in ids }.forEach { clearSourceState(storage, it) }
-        existing.removeAll { it.id == pluginId }
-        existing.addAll(records)
-        saveInstalledPlugins(storage, existing)
-        return records.first()
     }
 
     fun uninstall(storage: DirectStorage, pluginId: String): Boolean {

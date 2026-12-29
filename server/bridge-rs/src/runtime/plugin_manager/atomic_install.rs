@@ -116,7 +116,7 @@ impl PluginManager {
         Ok(drain_guard)
     }
 
-    fn mark_record_inactive(&self, plugin_id: &str, reason: String) {
+    pub(super) fn mark_record_inactive(&self, plugin_id: &str, reason: String) {
         if let Ok(mut recs) = self.records.write() {
             if let Some(rec) = recs.get_mut(plugin_id) {
                 rec.active = false;
@@ -133,7 +133,7 @@ impl PluginManager {
         expected_sha256: Option<&str>,
         catalog: Option<(&str, Option<&str>)>,
         provenance: PluginInstallProvenance,
-        allow_auto_native: bool,
+        publisher: Option<&str>,
         rebuild_native_approval: bool,
         preserve_mode: bool,
         require_installed: bool,
@@ -155,6 +155,7 @@ impl PluginManager {
         if require_installed && !verified_pkg_sha {
             return Err("强制更新要求有效的 64 位 SHA-256 摘要，已拒绝安装".to_string());
         }
+        let allow_auto_native = publisher.is_some_and(crate::http::discovery::is_valid_sha256_hex);
         if allow_auto_native && !verified_pkg_sha {
             return Err("受控目录自动授权缺少有效 64 位 SHA-256 摘要，已拒绝安装".to_string());
         }
@@ -276,28 +277,16 @@ impl PluginManager {
         let is_upgrade = previous_entry.is_some();
 
         let prev_revoked = previous_entry.as_ref().is_some_and(|p| p.native_addon_revoked);
-        // 临界区内决策三元组授权与撤销标记：
-        // 1) 后台强制升级（require_installed）：仅当旧版仍已授权且未被撤销时顺延新三元组，绝不重授下载途中被撤销的插件；
-        // 2) 用户显式受控目录安装/重装（allow_auto_native）：自动绑定新三元组并清除旧撤销标记；
-        // 3) 非受控来源（LocalZip / Url）：绝不自动授权或继承，并保留既有撤销标记。
-        let (approval, next_revoked) = if require_installed {
-            let rebuilt = rebuild_native_approval
-                && verified_pkg_sha
-                && previous_entry
-                    .as_ref()
-                    .is_some_and(|p| p.native_addon_approved && !p.native_addon_revoked);
-            let app = rebuilt
-                .then(|| Self::build_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref()))
-                .flatten();
-            (app, prev_revoked)
-        } else if allow_auto_native {
-            (
-                Self::build_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref()),
-                false,
-            )
-        } else {
-            (None, prev_revoked)
+        // 首次安装可由可信目录授权。任何重装和后台更新必须有同源、未撤销且在磁盘上仍完整的旧授权。
+        let renew = match &previous_entry {
+            None => !require_installed,
+            Some(old) => (!require_installed || rebuild_native_approval)
+                && publisher.is_some_and(|key| Self::verified_previous_approval(old, key)),
         };
+        let approval = (allow_auto_native && verified_pkg_sha && renew)
+            .then(|| Self::build_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref()))
+            .flatten();
+        let next_revoked = prev_revoked;
 
         // 临界区内读取此刻最新 enable_mode，绝不覆盖并发停用操作。
         let mode = if preserve_mode {
@@ -385,6 +374,7 @@ impl PluginManager {
             native_addon_approval: approval.clone(),
             native_addon_revoked: next_revoked,
             install_provenance: Some(provenance),
+            native_publisher: publisher.map(str::to_owned),
         };
         if let Err(reg_err) = self.replace_meta_entry(&entry_meta) {
             if had_backup {
@@ -517,7 +507,7 @@ impl PluginManager {
         load_res
     }
 
-    async fn reload_previous_strict(&self, prev: &PluginMetadataEntry) -> Result<(), String> {
+    pub(super) async fn reload_previous_strict(&self, prev: &PluginMetadataEntry) -> Result<(), String> {
         let rec = self.load_record_with_options(prev, true, false).await?;
         if rec.mode != PluginEnableMode::Disabled && !rec.active {
             return Err(rec.last_error.unwrap_or_else(|| "旧版插件重载后未能激活".to_string()));

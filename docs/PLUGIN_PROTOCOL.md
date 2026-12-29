@@ -82,13 +82,13 @@ const blob = coda.media.publishAudio(fullAudioBytes, { mimeType: 'audio/mp4', ex
 
 ### 3.1 目录强制更新契约（通用协议）
 - 外部插件目录（`catalog.json`）中的每条插件记录除标准 `id`、`version`、`url`、`sha256`、`variants` 外，可选声明以下通用字段：
-  - `minVersion?: string`：最低兼容语义化版本号（非法格式在目录校验阶段 fail-closed 拒绝）；当本机已安装版本低于 `minVersion` 时触发强制更新。
-  - `forceUpdate?: boolean` / `required?: boolean`：显式标记该插件版本为必要强制更新。
+  - `minVersion?: string` 表示最低兼容版本。Rust Bridge 在目录校验阶段拒绝数字主体无效的版本号。
+  - `forceUpdate?: boolean` / `required?: boolean` 标记更新的必要性，不允许同版覆盖或降级。
   - `updateMessage?: string`：面向用户的更新说明文案。
 - **默认策略与安全边界**：
-  - 凡目录中已安装插件存在更高版本（或标记 `forceUpdate` / `required` / 低于 `minVersion`），宿主在启动、定时目录刷新及显式刷新时默认自动触发强制更新（按插件 ID 严格并发去重，不并发双下）。
-  - 自动强制更新强制要求有效的 64 位 SHA-256 摘要，并先在独立暂存目录完成解压、清单校验与原生扩展二进制 SHA-256 核验，再原子替换目标目录；校验或激活失败时自动回滚并完整保留旧可用版本，绝不覆盖或加载未校验代码，同时通过统一状态端点向全端暴露「正在更新必要插件…」与「插件更新失败，重试」强提示态。
-  - 热升级期间保留正在播放的 `coda.media` 音频 Blob，并在可信目录强校验通过后重建已授权插件的原生扩展三元组绑定。
+  - 刷新有效目录时，已安装插件有新版或低于 `minVersion` 会触发更新检查。Rust Bridge、Node Bridge 和 Android 本地宿主只自动安装 SHA-256 有效且数字版本严格更高的包。同版本、降级和过期目录不能触发自动覆盖。
+  - Rust Bridge 按点分隔数字逐段比较，缺位补零，忽略开头的 `v` 或 `V` 以及 `-`、`+` 后缀。例如 `v1.2`、`1.2.0-rc1` 与 `1.2.0+build` 比较相等。空段、非数字段或溢出值不可比较。
+  - Rust Bridge 排空运行实例，保留播放中的音频 Blob，用预写日志恢复中断的更新和卸载。Node Bridge 与 Android 本地宿主在索引写入和启用项激活成功后才丢弃旧目录，失败时回滚，进程中断后在启动阶段恢复。
 
 ## 4. 可选的插件账号授权
 
@@ -123,9 +123,8 @@ const auth = {
 插件如需声明原生扩展模块，须同时满足：
 1. 在 `permissions` 中显式声明 `"native-addon"`（默认关闭，未授权时 `coda.native.info()` 返回 `null`，调用抛出 `native-not-approved`）。
 2. 桌面端 Rust Bridge 按插件 ID、插件包 SHA-256 和原生库 SHA-256 绑定授权。插件列表通过 `hasNativeAddon` 与 `nativeAddonApproved` 返回扩展和授权状态。调用 `PATCH /api/plugins/{id}/native-addon` 时，`{"approved": true}` 表示授权，`{"approved": false}` 表示撤销。
-   - 用户主动从受控目录安装或重装时，通过来源与完整性校验的原生扩展会自动获得新授权。主动重装可清除旧撤销标记。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。
-   - 后台强制更新只在提交时原授权仍有效且未撤销的情况下重新绑定摘要，并保留用户的停用状态。检测到篡改会阻止加载并撤销授权。
-   - 首次升级时，未记录安装来源、没有既有授权记录且未撤权的历史插件，只有在插件包和当前平台原生库均通过校验且不属于开发目录时，才能执行一次性迁移并标记为 `LegacyMigrated`。
+   - 只有 Rust Bridge 支持原生扩展。初装时须直接获取本机选定的 HTTPS 目录，包与目录同源或属于同一 GitHub 仓库，经包摘要和原生库摘要验证后方可自动授权。社区发现、临时目录、目录镜像、本地 ZIP、普通 URL 和开发目录不能自动授权。
+   - 重装或更新时，只有目录身份一致、旧三元组有效、旧包和原生库仍与磁盘匹配且未撤权时才续授。换源、未知身份、缺失授权或已撤权时，需通过上述接口确认。撤销会同步到待恢复记录。篡改会阻止原生扩展加载并撤销授权。
 3. 在 `nativeAddons` 字段中按目标架构键（如 `x86_64-pc-windows-msvc` / `x86_64-pc-windows-gnu` / `windows-x86_64` / `x86_64-unknown-linux-gnu` / `aarch64-linux-android`）声明相对路径与强制 64 位小写十六进制 SHA-256 摘要：
 
 ```json

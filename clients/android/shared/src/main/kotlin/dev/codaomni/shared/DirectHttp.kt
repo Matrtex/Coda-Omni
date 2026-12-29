@@ -30,6 +30,10 @@ interface DirectStorage {
     fun putString(key: String, value: String)
     fun remove(key: String)
     fun getPluginsDir(): File? = null
+    fun commitPluginIndex(value: String) {
+        putString(PluginInstallJournal.INDEX, value)
+        check(getString(PluginInstallJournal.INDEX) == value) { "插件索引未写入" }
+    }
 }
 
 class MemoryDirectStorage(

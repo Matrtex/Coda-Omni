@@ -169,7 +169,7 @@ class CatalogAlignmentTest {
     }
 
     @Test
-    fun catalogRejectsFileSchemeMissingShaTamperedCacheAndQueryMirrors() {
+    fun catalogRejectsFileSchemeMissingShaTamperedCacheAndQueryMirrors() = runBlocking<Unit> {
         // 1. 禁止对含 query / userinfo / fragment 的地址派生第三方镜像。
         assertTrue(
             CommunityPluginDiscovery.deriveFallbackDownloadUrls(

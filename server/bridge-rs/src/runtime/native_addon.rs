@@ -6,6 +6,7 @@ mod pool;
 mod verify;
 
 pub use pool::{shutdown_plugin_worker, shutdown_plugin_worker_checked};
+pub(crate) use pool::confirm_exits;
 
 use crate::runtime::host_ops::SandboxState;
 use crate::runtime::js_runtime::CallCancel;

@@ -2,19 +2,20 @@
 
 ### 简体中文
 
-- **全端通用 / 核心与 Bridge**
-  - 从受控目录主动安装或重装插件时，Rust Bridge 校验来源、插件包和原生库后，会按插件 ID、包摘要和原生库摘要自动授权。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。首次启动只为符合条件的旧插件迁移一次授权，要求安装来源未记录、未撤权且完整性校验通过。检测到篡改会阻止加载并撤销授权。（`#171`）
-  - 已安装的插件有新版或低于目录要求的最低版本时，宿主会自动强制更新。更新前会核对 SHA-256 摘要和版本。Rust Bridge 先停止相关运行实例，再切换目录，失败时回滚，中断后根据预写日志恢复。后台更新保留停用和撤权状态，不会重新授权。（`#178`）
-  - Rust Bridge 可预热和复用已授权的原生扩展进程，减少播放等待。取消请求或停用插件时回收进程，并加强动态库加载、进程通信和音频探测检查。修复无头像账号刷新资料时可能中断播放的问题。（`#173`）
-  - 各端优先显示试听状态，再按音源实际返回的音质档位（`actualQuality`）显示音质。（`#172`）
+- **插件宿主与 Bridge**
+  - 仅 Rust Bridge 支持原生扩展。首次从本机配置的 HTTPS 目录安装时，校验目录与包的发布来源、插件 ID、包和原生库摘要后可自动授权。重装或更新只续授同源且仍有效的旧授权。换源、来源不明或已撤权时需重新确认。本地 ZIP、普通 URL 和开发目录不会自动获得或继承授权。
+  - 刷新目录时，已安装插件有新版或低于最低版本会触发检查。只有摘要有效、版本严格更高的包才会自动安装。Rust Bridge 逐段比较数字，缺位补零，忽略 v/V 前缀和预发布、构建后缀。
+  - Rust Bridge 在更新和卸载之前记录恢复信息，确认旧进程退出后才切换目录。Node Bridge 和 Android 本地宿主在写表和激活成功后才删除备份，失败时恢复旧版，进程中断后可继续恢复。原有镜像回退只处理下载失败。
+  - Rust Bridge 可预热和复用已授权的原生扩展进程，减少播放等待。取消请求或停用插件时回收进程，并加强动态库加载、进程通信和音频探测检查。修复无头像账号刷新资料时可能中断播放的问题。
+  - Windows、Android 手机与平板、Linux 和 Web 优先标明试听，再显示音源返回的实际音质（`actualQuality`）。
 - **Windows 桌面端**
-  - 切歌时显示「解析中」，舞台和音乐平台页使用一致的音质名称。播放解析超时调整为 65 秒，避免在 Bridge 返回错误之前断开。音频缓存改为原子写入，自动清理缺少有效元数据的缓存文件。
+  - 正式版与隔离试用版共用 NativeLab 源码。切歌时显示「解析中」，舞台和音乐平台页使用一致的音质名称。播放解析超时调整为 65 秒，避免在 Bridge 返回错误之前断开。音频缓存改为原子写入，自动清理缺少有效元数据的缓存文件。
   - 移除常驻的手动原生扩展授权按钮，遇到未授权或被篡改的扩展时显示拦截原因。侧栏和音乐平台页显示插件更新进度，失败后可重试。
 - **Android 移动端（含 Wear OS）**
   - 手机和平板在前台检查插件更新，校验下载摘要、限制 ZIP 解压规模，失败时回滚并显示重试入口。播放页优先标明试听和实际音质。
-  - Wear OS 随共享模块和版本更新构建，没有单独的界面改动。本版不含 `#174` 的 Android 界面重构。
+  - Wear OS 随共享模块和版本更新构建，没有单独的界面改动。
 - **Linux 桌面端**
-  - 同步试听和实际音质显示，音乐平台页可查看插件更新状态并重试。其余功能随版本构建。
+  - 同步试听和实际音质显示。刷新 Bridge 或目录时，音乐平台页同步插件更新状态，失败后可手动重试。
 - **Web / 小程序**
   - Web 正在播放页保留实际音质、试听和失败状态。Web、微信、支付宝、抖音、快应用和鸿蒙元服务均可查看插件更新提示并重试。其余功能随版本构建。
 - **安装与升级**
@@ -24,19 +25,20 @@
 
 ### English
 
-- **Cross-platform / Core & Bridge**
-  - When you install or reinstall from a controlled catalog, Rust Bridge verifies the source, package and native library. It binds approval to the plugin ID and both digests. Local ZIPs, direct URLs and development folders receive no automatic or inherited approval. A one-time migration covers eligible intact legacy installations with no recorded source or revocation. Tampering blocks loading and revokes approval. (`#171`)
-  - Updates are mandatory and automatic when a newer catalog version is available or an installed plugin falls below the minimum version. The host checks the SHA-256 digest and version. Rust Bridge drains the plugin runtime before switching directories, rolls back failures and recovers interrupted updates from a write-ahead log. Background updates preserve disabled and revoked states. (`#178`)
-  - Rust Bridge can prewarm and reuse approved native workers to reduce playback delays. It stops workers on cancellation or disablement and adds checks for library loading, IPC and audio probing. Refreshing a profile without an avatar no longer interrupts playback. (`#173`)
-  - Players show preview status first, then the actual quality returned by the source (`actualQuality`). (`#172`)
+- **Plugin hosts and Bridge**
+  - Only Rust Bridge runs native extensions. For a first install from a configured HTTPS catalog, it verifies the publisher, plugin ID, package and native library digests before granting approval. Reinstalls and upgrades retain only valid approvals from the same source. A changed or unknown source or revoked permission requires confirmation. Local ZIPs, direct URLs and development folders receive no automatic or inherited approval.
+  - A catalog refresh checks installed plugins for new releases and minimum versions. Automatic installation requires a verified digest and a strictly higher version. Rust Bridge compares numeric segments, pads missing segments with zeros and ignores a leading v/V, prerelease suffixes and build metadata.
+  - Rust Bridge records recovery information before updates and removal and waits for worker exit before switching directories. Node Bridge and the Android local host keep backups until registry writes and activation succeed. Both can resume rollback after a restart. Existing mirrors handle download failures only.
+  - Rust Bridge can prewarm and reuse approved native workers to reduce playback delays. It stops workers on cancellation or disablement and adds checks for library loading, IPC and audio probing. Refreshing a profile without an avatar no longer interrupts playback.
+  - Windows, Android phones and tablets, Linux and Web show preview status first, then actual quality (`actualQuality`).
 - **Windows Desktop**
-  - The player shows a resolving label during track changes and uses consistent quality labels. The 65-second timeout gives Bridge time to return errors. Cache writes are atomic and files without valid metadata are discarded.
+  - The official and isolated test builds share NativeLab source code. The player shows a resolving label during track changes and uses consistent quality labels. The 65-second timeout gives Bridge time to return errors. Cache writes are atomic and files without valid metadata are discarded.
   - The platforms page explains blocked extensions in place of the permanent approval button. The sidebar and platforms page show update progress and offer a retry on failure.
 - **Android Mobile & Wear OS**
   - Phones and tablets check plugins in the foreground, verify digests, limit ZIP extraction, roll back failures and offer a retry. Playback shows preview status and actual quality.
-  - Wear OS ships with the updated shared module and no separate UI changes. This release excludes the Android redesign tracked as `#174`.
+  - Wear OS ships with the updated shared module and no separate UI changes.
 - **Linux Desktop**
-  - Updated preview and quality labels. The platforms page shows plugin update status and offers a retry. Other features are unchanged.
+  - Updated preview and quality labels. Refreshing Bridge or the catalog updates the status on the platforms page. Failed updates can be retried.
 - **Web / Miniapps**
   - Web playback retains actual quality, preview and error states. Web, WeChat, Alipay, Douyin, Quick App and HarmonyOS Atomic Service display update notices and offer retries. Other features are unchanged.
 - **Install and upgrade**
