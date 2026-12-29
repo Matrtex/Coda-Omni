@@ -348,6 +348,7 @@ fn sync_open_failure_and_allocation_timeout_record_failed_state_without_echoing_
         url: "https://invalid.example.test/not-loopback.flac".into(),
         lrc: String::new(),
         quality: "lossless".into(),
+        quality_label: String::new(),
         actual_quality: "alac".into(),
         is_preview: false,
         switching: false,
@@ -366,4 +367,35 @@ fn sync_open_failure_and_allocation_timeout_record_failed_state_without_echoing_
     assert!(m.tick(0.016));
     assert_eq!(m.shell.auto_skip.failed_track, Some(id));
     assert_eq!(quality_trigger_width(&m, id, true, true).0, "演示源");
+}
+
+#[test]
+fn quality_menu_and_badge_share_one_current_row_after_catalog_changes() {
+    let mut m = Model::new();
+    m.online.current_quality_id = " MIX ".into();
+    m.online.current_quality_label = "回执混音".into();
+    m.online.qualities = vec!["hires".into(), "Mix".into()];
+    m.online.quality_options = vec![
+        QualityOption { id: "hires".into(), label: "录音室原版".into(), available: true, selectable: true, ..Default::default() },
+        QualityOption { id: "Mix".into(), label: "动态混音".into(), available: true, selectable: true, ..Default::default() },
+    ];
+    let check = |m: &Model, label: &str, index| {
+        let rows = crate::panel::build_quality_rows(m);
+        let selected: Vec<_> = rows.iter().filter(|r| r.selected).collect();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].label, label);
+        assert_eq!(selected[0].cmd_index, index);
+        assert_eq!(crate::stage::quality_badge_text(m, true).as_deref(), Some(label));
+        assert_eq!(rows.iter().filter_map(|r| r.cmd_index).collect::<Vec<_>>(), [0, 1]);
+    };
+    check(&m, "动态混音", Some(1));
+    m.online.current_quality_id = "HiRes".into();
+    check(&m, "录音室原版", Some(0));
+    m.online.current_quality_id = "extra".into();
+    check(&m, "回执混音", None);
+    m.online.current_quality_label.clear();
+    m.online.current_quality_id = "higher".into();
+    check(&m, "较高", None);
+    m.online.current_actual_quality_id = "mix".into();
+    check(&m, "动态混音", Some(1));
 }

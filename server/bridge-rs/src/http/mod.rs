@@ -19,6 +19,7 @@ mod media_lyrics;
 mod media_match;
 mod media_playback;
 mod media_quality;
+mod quality_labels;
 mod media_recommend;
 mod media_search;
 pub mod network;

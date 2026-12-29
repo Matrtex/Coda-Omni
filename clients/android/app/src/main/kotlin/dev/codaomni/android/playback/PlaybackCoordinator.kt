@@ -4,6 +4,7 @@ package dev.codaomni.android.playback
 
 import android.net.Uri
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -27,6 +28,7 @@ import dev.codaomni.shared.QualityTierOption
 import dev.codaomni.shared.QueueController
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.TrackQualitiesModel
+import dev.codaomni.shared.playingQuality
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,15 +80,18 @@ class PlaybackCoordinator(
         internal set
     var durationMs by mutableLongStateOf(0L)
         internal set
-    var currentQualityId by mutableStateOf("")
-        private set
+    private var resolvedQualityId by mutableStateOf("")
     private var currentActualQualityId by mutableStateOf("")
     private var resolvedQualityLabel by mutableStateOf("")
     private var qualityInfo by mutableStateOf<TrackQualitiesModel?>(null)
+    private val playingQuality by derivedStateOf {
+        qualityInfo?.playingQuality(resolvedQualityId, resolvedQualityLabel, currentActualQualityId)
+    }
+    val currentQualityId get() = playingQuality?.id ?: resolvedQualityId
     val qualityLabel: String
-        get() = qualityInfo?.currentLabel(currentQualityId, resolvedQualityLabel, currentActualQualityId) ?: resolvedQualityLabel
+        get() = playingQuality?.label ?: resolvedQualityLabel
     val availableQualities: List<QualityTierOption>
-        get() = if (isResolvingTrack) emptyList() else qualityInfo?.menuQualities.orEmpty()
+        get() = if (isResolvingTrack) emptyList() else playingQuality?.menu.orEmpty()
     var qualitySourceName by mutableStateOf("")
         private set
     var lyrics by mutableStateOf<List<LyricLineModel>>(emptyList())
@@ -177,7 +182,7 @@ class PlaybackCoordinator(
         currentArtwork = ArtworkCache.preview(song.coverUrl, song.coverReferer)?.asImageBitmap()
         currentAudioUrl = null
         qualityInfo = null
-        currentQualityId = ""
+        resolvedQualityId = ""
         currentActualQualityId = ""
         resolvedQualityLabel = "加载中…"
         qualitySourceName = ""
@@ -250,7 +255,7 @@ class PlaybackCoordinator(
         val item = buildMediaItem(song, Uri.parse(url), artworkBytes, resolved?.mimeType, token)
         OemPlaybackBridge.currentAudioHeaders = resolved?.headers.orEmpty()
         resolvedQualityLabel = resolved?.qualityLabel ?: "本地原声"
-        currentQualityId = resolved?.qualityId.orEmpty()
+        resolvedQualityId = resolved?.qualityId.orEmpty()
         currentActualQualityId = resolved?.actualQualityId.orEmpty()
         qualityInfo = resolved?.catalog
         qualitySourceName = resolved?.sourceName.orEmpty()
@@ -366,7 +371,7 @@ class PlaybackCoordinator(
                 OemPlaybackBridge.currentAudioHeaders = audio.headers
                 currentAudioUrl = audio.url
             }
-            currentQualityId = matched.id
+            resolvedQualityId = matched.id
             currentActualQualityId = audio.actualQualityId
             resolvedQualityLabel = audio.qualityLabel
             localStore?.savePreferredQuality(song.sourceId, matched.id)

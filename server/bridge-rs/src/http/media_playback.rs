@@ -172,11 +172,7 @@ async fn resolve_from_single_plugin(
                 }
                 if audio.get("url").and_then(Value::as_str).map(|u| !u.is_empty()).unwrap_or(false) {
                     if let Some(obj) = audio.as_object_mut() {
-                        let missing_or_same_case = obj
-                            .get("quality")
-                            .and_then(Value::as_str)
-                            .map_or(true, |q| q.trim().is_empty() || q.trim().eq_ignore_ascii_case(&tier));
-                        if missing_or_same_case {
+                        if obj.get("quality").and_then(Value::as_str).is_none_or(|q| q.trim().is_empty()) {
                             obj.insert("quality".to_string(), Value::String(tier));
                         }
                         obj.entry("resolvedBy").or_insert_with(|| Value::String(rt.name.clone()));
@@ -441,7 +437,7 @@ pub(crate) async fn resolve_playback(
     let profile = rt.as_ref().and_then(|r| r.profile.as_ref());
     let (allow_cross, allow_lx) = super::media_quality::fallback_policy(profile, body.allow_cross_source_fallback, body.allow_lx_fallback);
     let available_qualities = qualities_from_profile(profile);
-    let session = PlaybackSession::new(&st, source_id, &source_name, &available_qualities, allow_cross);
+    let session = PlaybackSession::new(&st, source_id, &source_name, &available_qualities, Some(&body.song), allow_cross);
     let mode_tag = match (allow_cross, allow_downgrade) {
         (true, true) => "cross",
         (true, false) => "cross_exact",
@@ -508,6 +504,7 @@ pub(crate) async fn resolve_playback(
             if audio.get("url").and_then(|v| v.as_str()).map(|u| !u.is_empty()).unwrap_or(false) {
                 if let Some(obj) = audio.as_object_mut() {
                     obj.insert("resolvedBy".to_string(), Value::String(src.name));
+                    obj.insert("matchedSourceId".to_string(), Value::String(src.source_id.clone()));
                 }
                 return session.foreign(audio, &src.source_id, None);
             }

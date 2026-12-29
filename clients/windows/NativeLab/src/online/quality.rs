@@ -88,10 +88,7 @@ pub(super) fn parse_options(parent: &Value, key: &str) -> Vec<QualityOption> {
     let mut seen = HashSet::new();
     let mut list = Vec::new();
     for item in items {
-        if !item.is_object() {
-            continue;
-        }
-        let id = string(&item["id"]);
+        let id = if item.is_string() { string(item) } else { string(&item["id"]) };
         if !valid_id(&id) || !seen.insert(id.clone()) {
             continue;
         }
@@ -126,7 +123,7 @@ pub(super) fn parse_catalog(root: &Value) -> QualityCatalog {
         // 动态项只有内部编号时仅补同源名称；静态 profile 中显式不可用且不可选的档位被省略时置灰保留。
         let levels = parse_options(profile, "qualities");
         for opt in options.iter_mut().filter(|q| q.label.eq_ignore_ascii_case(&q.id)) {
-            if let Some(level) = levels.iter().find(|l| l.id == opt.id) {
+            if let Some(level) = super::declared_quality(&levels, &opt.id) {
                 opt.label.clone_from(&level.label);
             }
         }
@@ -353,6 +350,10 @@ impl Online {
             let parsed_options = parse_options(&root, "availableQualities");
             let actual_quality = string(&root["audio"]["quality"]);
             let resolved_actual = string(&root["audio"]["actualQuality"]);
+            let quality_label = super::declared_quality(&parsed_options, &actual_quality)
+                .filter(|q| !q.label.eq_ignore_ascii_case(&actual_quality))
+                .map(|q| q.label.clone())
+                .unwrap_or_else(|| string(&root["audio"]["qualityLabel"]));
             let trial = is_preview(&root);
             let resolved_cover = [
                 &root["song"]["cover"],
@@ -382,6 +383,7 @@ impl Online {
                     lrc: o.lyrics.take().unwrap_or_default(),
                     quality: actual_quality,
                     actual_quality: resolved_actual,
+                    quality_label,
                     is_preview: trial,
                     lx,
                     switching,
@@ -442,6 +444,7 @@ impl Online {
             self.cancel(Group::Qualities);
         }
         self.current_quality_id.clone_from(&p.quality);
+        self.current_quality_label.clone_from(&p.quality_label);
         self.current_actual_quality_id.clone_from(&p.actual_quality);
         self.current_preview = p.is_preview;
         self.resolved = true;
@@ -568,6 +571,8 @@ impl Online {
         self.quality_options.clear();
         self.supports_quality_switch = false;
         self.current_quality_id.clear();
+        self.current_quality_label.clear();
+        self.pending_quality_label = None;
         self.current_actual_quality_id.clear();
         self.current_preview = false;
         self.quality_state.clear();

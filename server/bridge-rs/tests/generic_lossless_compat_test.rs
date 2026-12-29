@@ -482,6 +482,8 @@ async fn native_addon_plugin_gets_extended_qualities_timeout_and_best_available_
         .unwrap();
     assert_eq!(play_res["status"], "playable");
     assert_eq!(play_res["audio"]["quality"], "master-lossless");
+    assert_eq!(play_res["audio"]["qualityLabel"], "动态无损");
+    assert_eq!(play_res["availableQualities"][0]["available"], true);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

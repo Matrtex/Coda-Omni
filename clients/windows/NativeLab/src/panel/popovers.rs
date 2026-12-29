@@ -192,7 +192,7 @@ pub(super) fn render_quality_body(
         let row = rect(x, *t, w, 29.);
         if row.bottom > start && row.top < r.bottom {
             let can_click = item.cmd_index.is_some();
-            let opacity = if can_click { 1. } else { 0.45 };
+            let opacity = if can_click || item.selected { 1. } else { 0.45 };
             let (face, hover, press) = if let Some(cmd_idx) = item.cmd_index {
                 let (_, h, pr) = m.effect(Kind::Row, Action::Do(Cmd::Quality(cmd_idx)), row);
                 (scaled(row, 1. - 0.015 * pr, 0.), h, pr)

@@ -30,7 +30,7 @@ fn tray_subtitle_localizes_playback_quality_without_a_catalog() {
 
     m.shell.streams.insert(0, Song::default());
     for (key, name) in [
-        ("jyeffect", "高清臻音"),
+        ("jyeffect", "音效"),
         ("standard", "标准"),
         ("higher", "较高"),
         ("exhigh", "极高"),
@@ -85,12 +85,12 @@ fn tray_subtitle_prefers_track_then_source_labels_over_raw_keys() {
     m.online.current_quality_id = "jyeffect".into();
     m.online.quality_options[0].id = "jyeffect".into();
     m.online.quality_options[0].label = "jyeffect".into();
-    assert_eq!(subtitle(&m), "远岸 · 高清臻音");
+    assert_eq!(subtitle(&m), "远岸 · 音效");
 
     m.online.current_quality_id = "custom".into();
     m.online.quality_options[0].id = "custom".into();
-    m.online.quality_options[0].label = " JyEffect ".into();
-    assert_eq!(subtitle(&m), "远岸 · 高清臻音");
+    m.online.quality_options[0].label = " Studio Mix ".into();
+    assert_eq!(subtitle(&m), "远岸 · Studio Mix");
 }
 
 #[test]

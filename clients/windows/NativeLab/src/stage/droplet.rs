@@ -190,11 +190,7 @@ pub(super) fn render_droplet(
 
     let (anchor, target) = match kind {
         StageDroplet::Quality => {
-            let count = if !m.online.quality_options.is_empty() {
-                m.online.quality_options.len()
-            } else {
-                m.online.qualities.len().max(1)
-            };
+            let count = crate::panel::build_quality_rows(m).len().max(1);
             (q_anchor, StageLayout::quality_popover(scene.w, scene.h, count))
         }
         StageDroplet::Volume => (layout.volume_trigger, layout.volume_droplet(scene.w, scene.h)),

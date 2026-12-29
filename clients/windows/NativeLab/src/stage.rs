@@ -13,7 +13,7 @@ mod tests;
 mod theme;
 pub(crate) use theme::bright_surface;
 
-pub(crate) use controls::{localized_quality_label, play_mode_glyph, quality_badge_text};
+pub(crate) use controls::{localized_quality_label, play_mode_glyph, playing_quality, quality_badge_text};
 #[cfg(test)]
 pub(crate) use controls::comment_badge_text as comment_badge_text_for_test;
 #[cfg(test)]
