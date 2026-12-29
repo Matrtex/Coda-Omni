@@ -34,28 +34,11 @@ pub fn ink(m: &Model) -> u32 {
     if m.light { 0x141518 } else { 0xffffff }
 }
 
-pub fn button(
-    p: &Paint,
-    m: &mut Model,
-    action: Action,
-    r: Rect,
-    glyph: &str,
-    color: u32,
-    size: f32,
-) -> Result<()> {
+pub fn button(p: &Paint, m: &mut Model, action: Action, r: Rect, glyph: &str, color: u32, size: f32) -> Result<()> {
     m.register(r, action);
     let (face, hover, _) = m.effect(crate::interactions::Kind::Circle, action, r);
-    if hover > 0. {
-        p.fill(face, (face.bottom - face.top) * 0.5, color, hover * 0.11);
-    }
-    p.text(
-        glyph,
-        face,
-        size * (face.right - face.left) / (r.right - r.left).max(1.),
-        Icon,
-        color,
-        0.92 + 0.08 * hover,
-    )
+    if hover > 0. { p.fill(face, (face.bottom - face.top) * 0.5, color, hover * 0.11); }
+    p.text(glyph, face, size * (face.right - face.left) / (r.right - r.left).max(1.), Icon, color, 0.92 + 0.08 * hover)
 }
 
 impl Scene {
@@ -76,17 +59,11 @@ impl Scene {
         let box_w = (r.right - r.left).max(1.);
         let mut offset = 0.0;
         let mut draw_rect = r;
-        let occluded = m.stage.open
-            || m.shell.panel.is_some()
+        let occluded = m.stage.open || m.shell.panel.is_some()
             || m.shell.edit.is_some_and(|k| k.dialog())
-            || m.cursor.0 < 240.
-            || m.cursor.1 < 44.
-            || m.shell
-                .bar
-                .is_some_and(|b| inside(b, m.cursor.0, m.cursor.1))
-            || m.shell
-                .area
-                .is_some_and(|a| inside(a, m.cursor.0, m.cursor.1));
+            || m.cursor.0 < 240. || m.cursor.1 < 44.
+            || m.shell.bar.is_some_and(|b| inside(b, m.cursor.0, m.cursor.1))
+            || m.shell.area.is_some_and(|a| inside(a, m.cursor.0, m.cursor.1));
         let mut no_trim = false;
         if hovered && !occluded && !s.is_empty() {
             let full_w = self.p.measure_width(s, size, font);

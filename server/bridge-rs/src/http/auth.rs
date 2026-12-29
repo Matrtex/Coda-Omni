@@ -4,10 +4,7 @@ use super::{err_resp, ok, BridgeState};
 use crate::runtime::plugin_manager::{LoginAttempt, LoginFailure};
 use crate::domain::auth_store::{render_qr_png_base64, render_qr_svg};
 use crate::domain::models::{ActiveSourceSummary, PluginEnableMode};
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
-use axum::response::Response;
-use axum::Json;
+use axum::{extract::{Path, State}, http::StatusCode, response::Response, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -17,16 +14,11 @@ fn extract_string_map(val: &Value) -> HashMap<String, String> {
     let mut out = HashMap::new();
     if let Some(obj) = val.as_object() {
         for (k, v) in obj {
-            if let Some(s) = v.as_str() {
-                out.insert(k.clone(), s.to_string());
-            } else if !v.is_null() {
-                out.insert(k.clone(), v.to_string());
-            }
+            if let Some(s) = v.as_str() { out.insert(k.clone(), s.to_string()); }
+            else if !v.is_null() { out.insert(k.clone(), v.to_string()); }
         }
-    } else if let Some(s) = val.as_str() {
-        if !s.trim().is_empty() {
-            out.insert("cookie".to_string(), s.trim().to_string());
-        }
+    } else if let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        out.insert("cookie".to_string(), s.to_string());
     }
     out
 }
@@ -71,13 +63,9 @@ async fn finalize_login_session(
     fallback_avatar: Option<String>,
 ) -> Result<Option<(Option<Value>, Option<Value>)>, &'static str> {
     let restoration = login.invoke("restoreSession", &[json!(creds)]).await;
-    if let Err(LoginFailure::Retry(e)) = restoration {
-        return Err(e);
-    }
+    if let Err(LoginFailure::Retry(e)) = restoration { return Err(e); }
     let (mut profile, membership) = login.profile(&creds).await?;
-    if restoration.as_ref().is_ok_and(restore::rejected)
-        && !restore::confirmed(profile.as_ref(), membership.as_ref())
-    {
+    if restoration.as_ref().is_ok_and(restore::rejected) && !restore::confirmed(profile.as_ref(), membership.as_ref()) {
         return Ok(None);
     }
     let fb_nick = fallback_nickname.filter(|s| !s.trim().is_empty());
@@ -107,15 +95,10 @@ fn expired_session() -> Response {
     }))).into_response()
 }
 
-#[cfg(test)]
-#[path = "login_race.rs"]
-mod login_race;
-#[path = "auth_direct.rs"]
-mod direct;
-#[path = "restore.rs"]
-mod restore;
-#[path = "web_grant.rs"]
-mod web_grant;
+#[cfg(test)] #[path = "login_race.rs"] mod login_race;
+#[path = "auth_direct.rs"] mod direct;
+#[path = "restore.rs"] mod restore;
+#[path = "web_grant.rs"] mod web_grant;
 pub(crate) use web_grant::origin as web_grant_origin;
 pub(crate) use direct::{PasswordLoginBody, TwoFactorSendBody};
 pub use restore::restore_saved_sessions;

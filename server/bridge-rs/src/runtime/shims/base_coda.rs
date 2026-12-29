@@ -586,12 +586,9 @@ pub const CODA_SHIM_JS: &str = r#"
         webLoginTokenLabel: auth.webLoginTokenLabel || null,
         loginButtonLabel: auth.loginButtonLabel || null,
         qrChannels: Array.isArray(auth.qrChannels) ? auth.qrChannels : [],
-        hasProfile: typeof auth.getProfile === 'function',
-        hasMembership: typeof auth.getMembership === 'function',
-        hasValidate: typeof auth.validate === 'function',
-        hasRestoreSession: typeof auth.restoreSession === 'function',
-        hasLogout: typeof auth.logout === 'function',
-        hasRevoke: typeof auth.revoke === 'function',
+        hasProfile: typeof auth.getProfile === 'function', hasMembership: typeof auth.getMembership === 'function',
+        hasValidate: typeof auth.validate === 'function', hasRestoreSession: typeof auth.restoreSession === 'function',
+        hasLogout: typeof auth.logout === 'function', hasRevoke: typeof auth.revoke === 'function',
         hasLibrary: !!(src.capabilities['library@1']),
         supportsSetLiked: typeof (src.capabilities['library@1'] || {}).setLiked === 'function'
       }

@@ -142,7 +142,7 @@ class DeviceMatrixAdaptationTest {
             comments = CommentState(total = 128), onMoreComments = {}, sleepMinutesLeft = 0,
             onDismiss = {}, onTogglePlay = {}, onToggleLike = {}, onCycleLoopMode = {},
             onCycleSleepTimer = {}, onSelectQuality = {}, onCommentsVisibilityChanged = {},
-            onSwitchCommentSort = {}, onSubmitCommentNote = {}, onAdjustLyricOffset = {},
+            onSwitchCommentSort = {}, onPostComment = {}, onAdjustLyricOffset = {},
             onSelectQueueIndex = {}, onMoveQueueIndex = { _, _ -> }, onRemoveQueueIndex = {},
             onClearQueue = {}, onPrev = {}, onNext = {}, onSeek = {},
         )

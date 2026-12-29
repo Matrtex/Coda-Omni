@@ -147,6 +147,25 @@ impl PluginManager {
         result
     }
 
+    // 仅用于会话恢复阶段对已保存凭据执行只读身份探活，不依赖当前确认态也不触发撤权。
+    pub(crate) async fn invoke_restore_probe(
+        &self,
+        source: &str,
+        method: &str,
+        scope: &Scope,
+    ) -> Result<Value, String> {
+        let rt = self.get_source_runtime(source).ok_or("音源未启用")?;
+        let slot = self.slot(&rt.plugin_id)?;
+        let (_access, actor) = slot.acquire(self, source, "auth@1", method).await?;
+        let saved = self.auth_store.for_restore(source).ok_or("会话已退出")?;
+        if !self.permits_session(source, &slot.entry, &saved) || !scope.current() {
+            return Err("插件归属或账号已变更，禁止传递旧会话".into());
+        }
+        let creds = serde_json::to_value(saved.credentials).map_err(|e| e.to_string())?;
+        let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
+        actor.invoke_capability_with_cookies(source, "auth@1", method, &[creds], cookies).await
+    }
+
     pub(crate) fn has_uninstall_target(&self, id: &str) -> bool {
         self.meta.read().is_ok_and(|m| {
             m.pending_uninstalls.contains_key(id) || m.plugins.iter().any(|p| p.id == id)

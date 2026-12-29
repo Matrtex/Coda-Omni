@@ -92,8 +92,18 @@ async fn restore(st: &BridgeState, package: Option<&str>) {
                 if !scope.current() {
                     continue;
                 }
-                let (profile, membership, _, _) =
-                    super::fetch_profile_and_membership_selective(st, &id, &scope, true, true).await;
+                let profile = st
+                    .plugin_manager
+                    .invoke_restore_probe(&id, "getProfile", &scope)
+                    .await
+                    .ok()
+                    .filter(|v| !v.is_null());
+                let membership = st
+                    .plugin_manager
+                    .invoke_restore_probe(&id, "getMembership", &scope)
+                    .await
+                    .ok()
+                    .filter(|v| !v.is_null());
                 if confirmed(profile.as_ref(), membership.as_ref()) {
                     Confirmed {
                         profile,
