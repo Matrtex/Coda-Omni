@@ -116,3 +116,98 @@ async fn uninstall_interrupted_by_process_exit() {
         let _ = fs::remove_dir_all(root);
     }
 }
+
+#[tokio::test]
+async fn committed_uninstall_retries_session_and_backup_cleanup() {
+    let id = "committed-exit";
+    let build = |plugin: &str| {
+        let manifest = json!({"coda":1, "id":plugin, "name":plugin, "version":"1.0.0", "main":"main.js",
+            "sources":[{"id":plugin,"name":plugin},{"id":"shared","name":"shared"}]});
+        build_zip(&[("plugin.json", manifest.to_string().as_bytes()),
+            ("main.js", format!("module.exports.activate = c => c.sources.register({{id:'{plugin}',capabilities:{{}}}});").as_bytes())])
+    };
+    if let Some(root) = std::env::var_os("CODA_COMMITTED_UNINSTALL") {
+        let root = PathBuf::from(root);
+        let st = BridgeState::new(root.clone()).unwrap();
+        for plugin in [id, "sibling"] {
+            st.plugin_manager
+                .install_from_zip(&build(plugin), None)
+                .await
+                .unwrap();
+        }
+        for source in [id, "sibling", "shared"] {
+            st.auth_store
+                .save(source, [("token".into(), "old".into())].into(), None, None);
+        }
+        let file = root.join("plugins-registry.json");
+        let mut reg: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let entry = reg["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == id)
+            .unwrap()
+            .clone();
+        let backup = root
+            .join("plugins")
+            .join(format!(".backup-{id}-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&backup).unwrap();
+        reg["pendingRecoveries"] = json!([{"pluginId":id,"backupDir":backup,"targetDir":entry["directory"],
+            "previousEntry":entry,"reason":"test"}]);
+        fs::write(&file, serde_json::to_vec(&reg).unwrap()).unwrap();
+        let st = BridgeState::new(root.clone()).unwrap();
+        let sessions = root.join("auth-sessions.json");
+        fs::rename(&sessions, root.join("saved")).unwrap();
+        fs::create_dir(&sessions).unwrap();
+        let failure = st.plugin_manager.uninstall_plugin(id).await.unwrap_err();
+        assert!(failure.contains("会话"), "{failure}");
+        assert!(st.auth_store.get(id).is_none());
+        std::process::exit(78);
+    }
+    let root = std::env::temp_dir().join(format!("coda-committed-{}", uuid::Uuid::new_v4()));
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "committed_uninstall_retries_session_and_backup_cleanup",
+        ])
+        .env("CODA_COMMITTED_UNINSTALL", &root)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(78));
+    let file = root.join("plugins-registry.json");
+    let registry = || serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap();
+    let reg = registry();
+    assert_eq!(reg["plugins"].as_array().unwrap().len(), 1);
+    let backup = PathBuf::from(reg["uninstallCleanup"][id]["backups"][0].as_str().unwrap());
+    assert!(backup.is_dir());
+    let blocked = BridgeState::new(root.clone()).unwrap();
+    blocked.plugin_manager.initialize().await;
+    assert!(blocked
+        .plugin_manager
+        .install_from_zip(&build(id), None)
+        .await
+        .is_err());
+    assert!(registry()["pendingUninstalls"][id].is_string() && backup.is_dir());
+    let sessions = root.join("auth-sessions.json");
+    fs::remove_dir(&sessions).unwrap();
+    fs::rename(root.join("saved"), &sessions).unwrap();
+    let st = BridgeState::new(root.clone()).unwrap();
+    st.plugin_manager.initialize().await;
+    assert!(registry().get("uninstallCleanup").is_none() && !backup.exists());
+    assert!(registry().get("pendingUninstalls").is_none());
+    st.plugin_manager
+        .install_from_zip(&build(id), None)
+        .await
+        .unwrap();
+    assert!(st.auth_store.get(id).is_none());
+    let reloaded = BridgeState::new(root.clone()).unwrap();
+    assert!(reloaded.auth_store.get(id).is_none());
+    for source in ["shared", "sibling"] {
+        assert!(reloaded.auth_store.get(source).is_some());
+    }
+    st.plugin_manager.uninstall_plugin("sibling").await.unwrap();
+    let after = BridgeState::new(root.clone()).unwrap();
+    assert!(after.auth_store.get("sibling").is_none());
+    assert!(after.auth_store.get("shared").is_some());
+    let _ = fs::remove_dir_all(root);
+}

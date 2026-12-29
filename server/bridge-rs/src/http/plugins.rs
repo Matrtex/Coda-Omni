@@ -176,25 +176,17 @@ pub(crate) async fn uninstall_plugin(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
-    let plugin_id = st
-        .plugin_manager
-        .find_plugin_id_by_source(&id)
-        .unwrap_or_else(|| id.clone());
-    let plugins = st.plugin_manager.list_plugins();
-    let Some(plugin) = plugins.iter().find(|p| p.id == plugin_id) else {
+    let plugin_id = if st.plugin_manager.has_uninstall_target(&id) {
+        id
+    } else if let Some(owner) = st.plugin_manager.find_plugin_id_by_source(&id) {
+        owner
+    } else {
         return err_resp(StatusCode::NOT_FOUND, "插件未安装");
     };
-    let mut ids = plugin_sources(plugin);
-    ids.insert(plugin_id.clone());
-    // 其他包实际持有的来源不可一并撤销，例如来源名恰好与所删包同名。
-    for other in plugins.iter().filter(|p|p.id!=plugin_id) {
-        for s in &other.registered_sources { ids.remove(&s.id); }
-    }
     if let Err(e) = st.plugin_manager.uninstall_plugin(&plugin_id).await {
         return err_resp(StatusCode::CONFLICT, e);
     }
     st.media_cache.remove_prefix("hot:aggregate");
-    st.auth_store.remove_many(ids);
     ok(json!({ "ok": true }))
 }
 

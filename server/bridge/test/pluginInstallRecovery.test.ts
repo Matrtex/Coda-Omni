@@ -9,16 +9,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { createZipBuffer } from '../src/installer/zip.js';
 import { PluginHostManager } from '../src/runtime/pluginHost.js';
+import { PluginInstallJournal, readRegistry } from '../src/runtime/pluginInstallJournal.js';
 
-function zip(version: string, fail = false): Buffer {
+function zip(version: string, fail = false, id = 'resume'): Buffer {
   const manifest = {
-    coda: 1, id: 'resume', name: '恢复', version, main: 'main.js', permissions: [],
-    sources: [{ id: 'resume', name: '恢复', requires: ['recommendations@1'] }],
+    coda: 1, id, name: '恢复', version, main: 'main.js', permissions: [],
+    sources: [{ id, name: '恢复', requires: ['recommendations@1'] }],
   };
   return createZipBuffer([
     { name: 'plugin.json', data: Buffer.from(JSON.stringify(manifest)) },
     { name: 'main.js', data: Buffer.from(`module.exports.activate = coda => {
-      coda.sources.register({ id: 'resume', capabilities: { 'recommendations@1': {} } });
+      coda.sources.register({ id: '${id}', capabilities: { 'recommendations@1': {} } });
       ${fail ? "throw new Error('bad activation')" : ''}
     };`) },
   ]);
@@ -33,6 +34,50 @@ function checkRestored(host: PluginHostManager, root: string): void {
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'plugins/resume/plugin.json'), 'utf8')).version, '1.0.0');
   assert.deepEqual(fs.readdirSync(path.join(root, 'plugins')), ['resume']);
 }
+
+test('注册表读失败冻结目录和索引，重读成功后只恢复有日志的插件', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-frozen-'));
+  try {
+    const file = path.join(root, 'plugins-registry.json');
+    const plugins = path.join(root, 'plugins');
+    const host = new PluginHostManager(root);
+    await host.installFromZip(zip('1.0.0', false, 'sibling'));
+    await host.installFromZip(zip('1.0.0'));
+    host.addRepoUrl('https://example.org/catalog.json');
+    const old = readRegistry(file);
+    const journal = new PluginInstallJournal(plugins, 'resume');
+    const stage = path.join(plugins, '.staging');
+    fs.mkdirSync(stage);
+    fs.writeFileSync(path.join(stage, 'new'), 'pending');
+    journal.swap(stage, old.plugins[1]);
+    fs.unlinkSync(file);
+    fs.mkdirSync(file);
+    const frozen = new PluginHostManager(root);
+    await frozen.initialize();
+    assert.throws(() => frozen.addRepoUrl('https://example.org/other'), /只读/);
+    fs.rmdirSync(file);
+    for (const bad of ['{', '{}', '{"plugins":[],"repos":[1]}', JSON.stringify({
+      ...old, plugins: [old.plugins[0], { ...old.plugins[1], mode: 'bogus' }],
+    })]) {
+      fs.writeFileSync(file, bad);
+      await frozen.initialize();
+      await assert.rejects(frozen.installFromZip(zip('2.0.0', false, 'sibling')), /只读/);
+      assert.throws(() => frozen.removeRepoUrl(old.repos[0]!), /只读/);
+      assert.equal(fs.readFileSync(file, 'utf8'), bad);
+      assert.ok(journal.exists() && fs.existsSync(path.join(plugins, 'resume/new')));
+      assert.equal(frozen.listSources().length, 0);
+    }
+    fs.writeFileSync(file, JSON.stringify(old));
+    await frozen.initialize();
+    assert.deepEqual(readRegistry(file), old);
+    assert.deepEqual(frozen.listRepoUrls(), old.repos);
+    assert.deepEqual(frozen.listSources().map(s => s.id).sort(), ['resume', 'sibling']);
+    assert.equal(journal.exists(), false);
+    assert.deepEqual(fs.readdirSync(plugins).sort(), ['resume', 'sibling']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('写入失败或激活失败立即恢复旧宿主，重启后仍一致', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-rollback-'));

@@ -11,26 +11,39 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 class LocalPluginEngine(
     internal val storage: DirectStorage = MemoryDirectStorage(),
 ) {
-    init { PluginInstallJournal.recover(storage) }
+    @Volatile private var gate = PluginStorageGate.forStorage(storage)
+    init { gate.startup(storage) }
+
+    val recoveryRequired: Boolean get() = gate.blocked(storage)
+
+    suspend fun retryPluginRecovery(): Boolean = withContext(Dispatchers.IO) {
+        if (gate.unavailable) gate = PluginStorageGate.forStorage(storage)
+        val current = gate
+        current.mutex.withLock {
+            if (current.blocked(storage)) {
+                retire((current.hosts.keys + current.pendingQr.keys).toSet())
+            }
+            current.recoverLocked(storage)
+        }
+    }
 
     val preferences = PlatformPreferences(storage)
     internal val lxSources = LxRegistry(storage)
-    internal val playbackCache = PlaybackCache()
-    private val hostMutex = Mutex()
-    private val hosts = linkedMapOf<String, QuickJsPluginHost>()
-    private val authInspectCache = ConcurrentHashMap<String, JSONObject>()
+    internal val playbackCache get() = gate.playbackCache
+    private val hostMutex get() = gate.mutex
+    private val hosts get() = gate.hosts
+    private val pendingQr get() = gate.pendingQr
+    private val authInspectCache get() = gate.authInspectCache
 
     internal fun listInstalledSources(): List<InstalledLocalPlugin> =
-        preferences.sorted(PluginZipInstaller.loadInstalledPlugins(storage)) { it.sourceId }
+        if (recoveryRequired) emptyList() else preferences.sorted(PluginZipInstaller.loadInstalledPlugins(storage)) { it.sourceId }
 
     fun listInstalledPlugins(): List<InstalledLocalPlugin> = listInstalledSources().distinctBy { it.id }
 
@@ -107,24 +120,23 @@ class LocalPluginEngine(
         requireUpgrade: Boolean = false,
         progress: ((Long, Long) -> Unit)? = null,
     ): InstalledLocalPlugin {
-        return hostMutex.withLock {
-            PluginZipInstaller.installFromUrl(
-                storage = storage,
-                url = url,
-                expectedSha256 = sha256,
-                progress = progress,
-                expectedId = expectedId,
-                expectedVersion = expectedVersion,
-                requireUpgrade = requireUpgrade,
-                hooks = installHooks,
-            )
-        }
+        gate.requireReady(storage)
+        return PluginZipInstaller.installFromUrl(
+            storage = storage,
+            url = url,
+            expectedSha256 = sha256,
+            progress = progress,
+            expectedId = expectedId,
+            expectedVersion = expectedVersion,
+            requireUpgrade = requireUpgrade,
+            hooks = installHooks,
+        )
     }
 
-    suspend fun installPluginZipBytes(zipBytes: ByteArray, sha256: String? = null): InstalledLocalPlugin =
-        hostMutex.withLock { PluginZipInstaller.installFromZipBytes(storage, zipBytes, sha256, hooks = installHooks) }
-
-    private val pendingQr = mutableMapOf<String, QuickJsPluginHost>()
+    suspend fun installPluginZipBytes(zipBytes: ByteArray, sha256: String? = null): InstalledLocalPlugin {
+        gate.requireReady(storage)
+        return PluginZipInstaller.installFromZipBytes(storage, zipBytes, sha256, hooks = installHooks)
+    }
 
     private suspend fun retire(ids: Set<String>) {
         playbackCache.invalidate()
@@ -137,7 +149,7 @@ class LocalPluginEngine(
     }
 
     suspend fun uninstallPlugin(pluginId: String): Boolean = hostMutex.withLock {
-        check(!PluginInstallJournal.pending(storage)) { "插件待恢复，请重启后重试" }
+        gate.requireReady(storage)
         val installed = listInstalledSources()
         val pkg = installed.find { it.id == pluginId } ?: installed.find { it.sourceId == pluginId } ?: return false
         retire(installed.filter { it.id == pkg.id }.map { it.sourceId }.toSet())
@@ -145,7 +157,7 @@ class LocalPluginEngine(
     }
 
     private suspend fun changeMode(mode: String, matches: (InstalledLocalPlugin) -> Boolean): Boolean = hostMutex.withLock {
-        check(!PluginInstallJournal.pending(storage)) { "插件待恢复，请重启后重试" }
+        gate.requireReady(storage)
         val list = listInstalledSources()
         val selected = list.filter(matches)
         if (selected.isEmpty()) return false
@@ -176,11 +188,10 @@ class LocalPluginEngine(
 
     private suspend fun getOrBootHost(rec: InstalledLocalPlugin): QuickJsPluginHost {
         val host = hostMutex.withLock {
-            check(!PluginInstallJournal.pending(storage)) { "插件待恢复，请重启后重试" }
+            gate.requireReady(storage)
             check(rec in listInstalledSources()) { "插件状态已变更" }
-            hosts.getOrPut(rec.sourceId) { QuickJsPluginHost(rec, storage) }
+            hosts.getOrPut(rec.sourceId) { QuickJsPluginHost(rec, storage) }.also { it.ensureBooted() }
         }
-        host.ensureBooted()
         return host
     }
 
@@ -324,11 +335,21 @@ class LocalPluginEngine(
     suspend fun createQrLogin(sourceId: String, channel: String? = null): QrSessionModel? {
         // 换码使用独立临时实例，避免插件在 checkLogin 中提前修改当前账号或 Cookie。
         val host = hostMutex.withLock {
+            if (recoveryRequired) return null
             val rec = listInstalledSources().find { it.sourceId == sourceId && it.enabled } ?: return null
             pendingQr.remove(sourceId)?.let { it.invalidate(); it.close() }
             val temporary = MemoryDirectStorage()
             storage.getString("coda_device_id_v1")?.let { temporary.putString("coda_device_id_v1", it) }
-            QuickJsPluginHost(rec, temporary).also { pendingQr[sourceId] = it }
+            QuickJsPluginHost(rec, temporary).also {
+                try {
+                    it.ensureBooted()
+                    pendingQr[sourceId] = it
+                } catch (e: Throwable) {
+                    withContext(NonCancellable) { it.close() }
+                    currentCoroutineContext().ensureActive()
+                    return null
+                }
+            }
         }
         val args = JSONArray().apply { if (!channel.isNullOrBlank()) put(channel) }
         val res = runCatching { host.invoke(sourceId, "auth@1", "createQr", args) as? JSONObject }.getOrNull()
@@ -356,7 +377,10 @@ class LocalPluginEngine(
     }
 
     suspend fun pollQrLogin(sourceId: String, key: String): QrPollModel? {
-        val host = hostMutex.withLock { pendingQr[sourceId]?.takeIf { it.qrKey == key && key.isNotBlank() } }
+        val host = hostMutex.withLock {
+            if (recoveryRequired) return null
+            pendingQr[sourceId]?.takeIf { it.qrKey == key && key.isNotBlank() }
+        }
             ?: return QrPollModel("expired", message = "二维码已失效，请刷新")
         val res = runCatching {
             host.invoke(sourceId, "auth@1", "checkLogin", JSONArray().put(key)) as? JSONObject
@@ -377,6 +401,7 @@ class LocalPluginEngine(
 
     suspend fun cancelQrLogin(sourceId: String, key: String) {
         val host = hostMutex.withLock {
+            if (recoveryRequired) return
             pendingQr[sourceId]?.takeIf { it.qrKey == key }?.also { pendingQr.remove(sourceId) }
         } ?: return
         try {
@@ -484,6 +509,9 @@ class LocalPluginEngine(
         // 等待网络验证期间插件可能已被卸载、替换或停用，旧实例不能写回授权。
         hostMutex.withLock {
             currentCoroutineContext().ensureActive()
+            if (recoveryRequired || listInstalledSources().none {
+                    it.enabled && it.id == host.plugin.id && it.sourceId == sourceId && it.sha256 == host.plugin.sha256
+                }) return AuthActionResult(false)
             if (qr) {
                 if (!pendingQr.remove(sourceId, host)) return AuthActionResult(false)
                 retire(setOf(sourceId))

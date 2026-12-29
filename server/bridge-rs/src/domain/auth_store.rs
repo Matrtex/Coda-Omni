@@ -40,21 +40,20 @@ pub struct AuthSessionStore {
     file_path: PathBuf,
     sessions: RwLock<HashMap<String, SavedAuthSession>>,
     scopes: SessionScopes,
-    persist_lock: std::sync::Mutex<()>,
+    persist_lock: std::sync::Mutex<bool>,
 }
 
 impl AuthSessionStore {
     pub fn new(data_dir: &Path) -> Self {
         let file_path = data_dir.join("auth-sessions.json");
-        let sessions: HashMap<String, SavedAuthSession> = fs::read_to_string(&file_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let loaded = Self::read_sessions(&file_path);
+        let failed = loaded.is_err();
+        let sessions = loaded.unwrap_or_default();
         Self {
             file_path,
             sessions: RwLock::new(sessions),
             scopes: SessionScopes::default(),
-            persist_lock: std::sync::Mutex::default(),
+            persist_lock: std::sync::Mutex::new(failed),
         }
     }
 
@@ -66,13 +65,54 @@ impl AuthSessionStore {
         self.scopes.revoke(source_id);
     }
 
+    fn read_sessions(path: &Path) -> Result<HashMap<String, SavedAuthSession>, String> {
+        match fs::read(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+            Err(e) => Err(format!("读取会话失败: {e}")),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("解析会话失败: {e}")),
+        }
+    }
+
+    fn write_sessions(&self, map: &HashMap<String, SavedAuthSession>) -> std::io::Result<()> {
+        let tmp = self.file_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| {
+            let mut file = fs::File::create_new(&tmp)?;
+            serde_json::to_writer_pretty(&mut file, map)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp, &self.file_path)
+        })();
+        if result.is_err() { let _ = fs::remove_file(&tmp); }
+        result
+    }
+
     fn persist(&self) {
-        let _guard = self.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(map) = self.sessions.read() {
-            if let Ok(text) = serde_json::to_string_pretty(&*map) {
-                let _ = fs::write(&self.file_path, text);
+        let unreadable = self.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !*unreadable {
+            if let Ok(map) = self.sessions.read() {
+                let _ = self.write_sessions(&map);
             }
         }
+    }
+
+    // 会话文件不可读时保留卸载意图。重试合并冷启动未能读入的其他账号。
+    pub(crate) fn remove_uninstalled(&self, ids: &std::collections::BTreeSet<String>) -> Result<(), String> {
+        if ids.is_empty() { return Ok(()); }
+        let mut unreadable = self.persist_lock.lock().map_err(|_| "会话存储锁失败")?;
+        let mut map = self.sessions.write().map_err(|_| "会话锁失败")?;
+        for id in ids {
+            self.invalidate(id);
+            map.remove(id);
+        }
+        let disk = Self::read_sessions(&self.file_path).inspect_err(|_| *unreadable = true)?;
+        if *unreadable {
+            for (id, session) in disk {
+                if !ids.contains(&id) { map.entry(id).or_insert(session); }
+            }
+        }
+        self.write_sessions(&map).map_err(|e| format!("卸载会话删除未落盘: {e}"))?;
+        *unreadable = false;
+        Ok(())
     }
 
     pub fn get(&self, source_id: &str) -> Option<SavedAuthSession> {

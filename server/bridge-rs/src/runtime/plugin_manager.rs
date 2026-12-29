@@ -5,6 +5,7 @@ mod lifecycle;
 mod lifecycle_ops;
 mod native_approval;
 mod recovery;
+mod uninstall_cleanup;
 mod publisher;
 
 use crate::domain::models::{
@@ -45,6 +46,7 @@ pub struct SourceRuntimeEntry {
 }
 
 pub struct PluginManager {
+    pub(crate) auth_store: Arc<crate::domain::auth_store::AuthSessionStore>,
     plugins_dir: PathBuf,
     storage_dir: PathBuf,
     secrets_dir: PathBuf,
@@ -85,6 +87,7 @@ impl PluginManager {
         let (meta, load_error) = Self::read_registry_from_disk(&meta_path);
         let approvals = Self::initial_native_approvals(&meta);
         Ok(Self {
+            auth_store: Arc::new(crate::domain::auth_store::AuthSessionStore::new(data_dir)),
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
             native_addon_approvals: Arc::new(RwLock::new(approvals)),
             meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: RwLock::new(HashMap::new()),
@@ -149,7 +152,7 @@ impl PluginManager {
             }
             return;
         }
-        self.reconcile_pending_recoveries_and_cleanup();
+        self.reconcile_pending_recoveries_and_cleanup().await;
         let entries = self.meta.read().map(|m| m.plugins.clone()).unwrap_or_default();
         for entry in entries {
             if self.is_plugin_pending_recovery(&entry.id)

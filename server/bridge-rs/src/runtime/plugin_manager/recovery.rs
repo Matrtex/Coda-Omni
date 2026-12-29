@@ -199,12 +199,17 @@ impl PluginManager {
     }
 
     /// 启动时先处理所有待恢复条目，再仅按精确 plugin_id 归属与已确认已提交的磁盘摘要清理冗余备份。
-    pub(crate) fn reconcile_pending_recoveries_and_cleanup(&self) {
+    pub(crate) async fn reconcile_pending_recoveries_and_cleanup(&self) {
         if self.is_registry_read_only() {
             return;
         }
         let intents = self.meta.read().map(|m| m.pending_uninstalls.clone()).unwrap_or_default();
         for (id, name) in &intents {
+            let lock = self.plugin_lifecycle_lock(id);
+            let _guard = lock.lock().await;
+            if self.meta.read().ok().and_then(|m| m.pending_uninstalls.get(id).cloned()).as_ref() != Some(name) {
+                continue;
+            }
             if let Err(e) = self.resolve_uninstall(id, name) {
                 crate::runtime::native_addon_pool::quarantine_plugin(id, e);
             }

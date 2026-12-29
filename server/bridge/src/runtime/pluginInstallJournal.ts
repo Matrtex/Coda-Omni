@@ -17,6 +17,35 @@ export interface PluginMetadataFile {
   repos: string[];
 }
 
+function validEntry(value: unknown): value is PluginMetadataFile['plugins'][number] {
+  if (!value || typeof value !== 'object') return false;
+  const p = value as Record<string, unknown>;
+  return typeof p.id === 'string' && /^[a-z0-9-]+$/.test(p.id)
+    && (p.mode === 'enabled' || p.mode === 'match-only' || p.mode === 'disabled')
+    && typeof p.installedAt === 'number' && Number.isSafeInteger(p.installedAt) && p.installedAt >= 0
+    && typeof p.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(p.sha256)
+    && typeof p.directory === 'string' && !!p.directory.trim() && !p.directory.includes('\0')
+    && (p.isDevFolder === undefined || typeof p.isDevFolder === 'boolean');
+}
+
+export function readRegistry(file: string): PluginMetadataFile {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { plugins: [], repos: [] };
+    throw err;
+  }
+  const data = JSON.parse(text) as PluginMetadataFile;
+  if (!Array.isArray(data?.plugins) || !data.plugins.every(validEntry)
+      || new Set(data.plugins.map(p => p.id)).size !== data.plugins.length
+      || !Array.isArray(data.repos) || !data.repos.every(url => typeof url === 'string'
+        && URL.canParse(url) && ['https:', 'http:'].includes(new URL(url).protocol))) {
+    throw new Error('插件注册表字段无效');
+  }
+  return data;
+}
+
 export function writeAtomic(file: string, value: unknown): void {
   const temp = file + '.' + crypto.randomUUID() + '.tmp';
   try {
@@ -66,7 +95,7 @@ export class PluginInstallJournal {
 
   private read(): Intent {
     const data = JSON.parse(fs.readFileSync(this.marker, 'utf8')) as Intent;
-    if (data.id !== this.id || (data.previous && data.previous.id !== this.id) ||
+    if (data.id !== this.id || (data.previous !== undefined && (!validEntry(data.previous) || data.previous.id !== this.id)) ||
         typeof data.hadOld !== 'boolean' || !/^[a-f0-9-]{36}$/.test(data.nonce)) {
       throw new Error('安装恢复记录损坏');
     }

@@ -153,7 +153,7 @@ impl MediaResponseCache {
 pub struct BridgeState {
     pub data_dir: PathBuf,
     pub sync_path: PathBuf,
-    pub auth_store: AuthSessionStore,
+    pub auth_store: Arc<AuthSessionStore>,
     pub plugin_manager: PluginManager,
     pub lx_manager: LxSourceManager,
     pub media_blobs: Arc<MediaBlobStore>,
@@ -199,14 +199,13 @@ impl BridgeState {
         fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
         let network = Arc::new(NetworkProxyManager::new(&data_dir)?);
         let http_client = network.direct_client();
-        let auth_store = AuthSessionStore::new(&data_dir);
         let media_blobs = Arc::new(MediaBlobStore::new(&data_dir)?);
         let plugin_manager = PluginManager::new(&data_dir, network.clone(), media_blobs.clone())?;
         let lx_manager = LxSourceManager::new(&data_dir, network.clone())?;
         Ok(Arc::new(Self {
             sync_path: data_dir.join("sync-snapshot.json"),
             data_dir,
-            auth_store,
+            auth_store: plugin_manager.auth_store.clone(),
             plugin_manager,
             lx_manager,
             media_blobs,

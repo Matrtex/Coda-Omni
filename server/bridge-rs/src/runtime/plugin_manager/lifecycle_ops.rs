@@ -91,8 +91,10 @@ impl PluginManager {
         let Some(entry) = entry else { return Ok(()) };
         let name = format!(".uninstall-{plugin_id}-{}", uuid::Uuid::new_v4());
         let trash = self.plugins_dir.join(&name);
+        let cleanup = self.uninstall_plan(&entry)?;
         // 先落盘意图；插件记录是否仍存在是唯一提交标记。
         self.mutate_meta_atomic(|m| {
+            m.uninstall_cleanup.insert(plugin_id.to_string(), cleanup);
             m.pending_uninstalls.insert(plugin_id.to_string(), name.clone());
         })?;
         let drain = match self.stop_and_wait_plugin_runtime(plugin_id, false).await {
@@ -103,8 +105,6 @@ impl PluginManager {
             }
         };
         let original = Path::new(&entry.directory);
-        let backups = self.meta.read().map_err(|_| "注册表锁失败")?.pending_recoveries.iter()
-            .filter(|r| r.plugin_id == plugin_id).map(|r| r.backup_dir.clone()).collect::<Vec<_>>();
         let result = (|| -> Result<(), String> {
             if !entry.is_dev_folder {
                 match fs::symlink_metadata(original) {
@@ -141,18 +141,16 @@ impl PluginManager {
             set.remove(plugin_id);
         }
         self.media_blobs.purge_plugin(plugin_id);
-        for path in backups {
-            if Path::new(&path).parent() == Some(self.plugins_dir.as_path()) {
-                let _ = fs::remove_dir_all(path);
-            }
-        }
         self.resolve_uninstall(plugin_id, &name)?;
         drop(drain);
         Ok(())
     }
 
     fn finish_uninstall_intent(&self, id: &str) -> Result<(), String> {
-        self.mutate_meta_atomic(|m| { m.pending_uninstalls.remove(id); })
+        self.mutate_meta_atomic(|m| {
+            m.pending_uninstalls.remove(id);
+            m.uninstall_cleanup.remove(id);
+        })
     }
 
     pub(super) fn resolve_uninstall(&self, id: &str, name: &str) -> Result<(), String> {
@@ -173,6 +171,7 @@ impl PluginManager {
                 return Err("插件目录与卸载副本均不可用，保留恢复记录".into());
             }
         } else {
+            self.cleanup_uninstalled(id, &trash)?;
             // 只有注册表已提交删除，才允许清理注册缓存与移出的目录。
             for result in [fs::remove_file(self.registration_path(id)), fs::remove_dir_all(trash)] {
                 if let Err(e) = result {

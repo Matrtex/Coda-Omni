@@ -212,6 +212,9 @@ private fun CodaOmniAndroidApp(
             authPlatforms = emptyList()
         }
         try {
+            if (forceRefresh && bridge.pluginEngine.recoveryRequired &&
+                !bridge.pluginEngine.retryPluginRecovery() && !bridge.hasConfiguredBridge
+            ) playback.showToast("本地插件待恢复，存储可用后请刷新重试")
             val online = bridge.checkHealth()
             if (refreshId != refreshNonce) return
             if (!online && bridge.hasConfiguredBridge && authPlatforms.any { it.authorizationBridgeUrl != null }) {

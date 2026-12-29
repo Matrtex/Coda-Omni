@@ -4,6 +4,7 @@ package dev.codaomni.shared
 
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -18,8 +19,11 @@ internal object PluginInstallJournal {
     const val INDEX = "coda_local_plugins_index_v1"
     private const val INTENT = ".install-intent.json"
 
-    private fun root(storage: DirectStorage) = storage.getPluginsDir()
-        ?: File(System.getProperty("java.io.tmpdir"), "coda-omni-plugins").apply { mkdirs() }
+    fun root(storage: DirectStorage): File {
+        val dir = storage.getPluginsDir() ?: File(System.getProperty("java.io.tmpdir"), "coda-omni-plugins")
+        check((dir.isDirectory || dir.mkdirs()) && dir.canRead() && dir.canExecute()) { "插件目录不可访问" }
+        return dir
+    }
 
     fun pending(storage: DirectStorage) = File(root(storage), INTENT).exists()
 
@@ -34,13 +38,24 @@ internal object PluginInstallJournal {
         val nonce = UUID.fromString(data.getString("nonce"))
         val target = File(dir, id)
         val backup = File(dir, ".backup-$id-$nonce")
-        if (backup.exists() || !data.getBoolean("hadOld")) {
+        val hadOld = data.get("hadOld") as Boolean
+        val index = data.get("index") as String
+        val rows = JSONArray(index)
+        var indexed = false
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            check(row.getString("id").isNotBlank() && row.getString("dirPath").isNotBlank())
+            if (row.getString("id") == id) indexed = true
+        }
+        check(hadOld || !indexed) { "旧版索引与目录记录冲突，保留恢复副本" }
+        if (backup.exists()) check(hadOld && backup.isDirectory) { "旧版目录异常，保留恢复记录" }
+        if (backup.exists() || !hadOld) {
             check(!target.exists() || target.deleteRecursively()) { "新插件目录仍被占用" }
             if (backup.exists()) check(backup.renameTo(target)) { "旧版目录待恢复" }
         } else {
             check(target.isDirectory) { "旧版目录丢失，保留恢复记录" }
         }
-        storage.commitPluginIndex(data.getString("index"))
+        storage.commitPluginIndex(index)
         check(marker.delete()) { "插件恢复记录仍被占用" }
     }
 
@@ -82,7 +97,7 @@ internal object PluginInstallJournal {
                     hooks.boot(old)
                 } catch (rollback: Throwable) {
                     rollback.addSuppressed(failure)
-                    throw IllegalStateException("旧插件恢复失败，请重启后重试", rollback)
+                    throw IllegalStateException("旧插件恢复失败，请刷新重试", rollback)
                 }
             }
             throw failure

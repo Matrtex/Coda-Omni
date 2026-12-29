@@ -2,6 +2,7 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -207,7 +208,17 @@ internal object PluginZipInstaller {
         requireUpgrade: Boolean = false,
         hooks: PluginInstallHooks = PluginInstallHooks(),
     ): InstalledLocalPlugin {
-        check(!PluginInstallJournal.pending(storage)) { "上次插件安装仍需恢复" }
+        val gate = PluginStorageGate.forStorage(storage)
+        return gate.mutex.withLock {
+            gate.requireReady(storage)
+            installLocked(storage, zipBytes, expectedSha256, expectedId, expectedVersion, requireSha256, requireUpgrade, hooks)
+        }
+    }
+
+    private suspend fun installLocked(
+        storage: DirectStorage, zipBytes: ByteArray, expectedSha256: String?, expectedId: String?,
+        expectedVersion: String?, requireSha256: Boolean, requireUpgrade: Boolean, hooks: PluginInstallHooks,
+    ): InstalledLocalPlugin {
         val actualSha = DirectHttp.sha256Hex(zipBytes)
         val expected = expectedSha256?.trim()?.lowercase().orEmpty()
         if (requireSha256 && !CommunityPluginDiscovery.isValidSha256Hex(expected)) {
@@ -521,6 +532,17 @@ internal object PluginZipInstaller {
     /** 将远端扩展目录的最新 order 权重同步至本地已安装插件索引（无需重装即可即时生效）。 */
     fun syncInstalledOrders(storage: DirectStorage, items: List<PluginRepoEntryModel>): Boolean {
         if (items.isEmpty()) return false
+        val gate = PluginStorageGate.forStorage(storage)
+        if (!gate.mutex.tryLock()) return false
+        try {
+            if (gate.blocked(storage)) return false
+            return syncOrdersLocked(storage, items)
+        } finally {
+            gate.mutex.unlock()
+        }
+    }
+
+    private fun syncOrdersLocked(storage: DirectStorage, items: List<PluginRepoEntryModel>): Boolean {
         val orderMap = items.associate { it.id to it.order }
         val installed = loadInstalledPlugins(storage)
         if (installed.isEmpty()) return false

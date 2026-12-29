@@ -54,6 +54,27 @@ class TrackRequestsTest {
     }
 
     @Test
+    fun unreadablePluginJournalDoesNotBlockOfflinePlayback() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("coda-unreadable").toFile()
+        try {
+            val marker = java.io.File(dir, ".install-intent.json").apply { writeText("{") }
+            repeat(2) {
+                val bridge = dev.codaomni.shared.BridgeApiClient(storage = dev.codaomni.shared.MemoryDirectStorage(dir))
+                assertTrue(bridge.pluginEngine.recoveryRequired)
+                assertTrue(!bridge.checkHealth() && bridge.listPlugins().isEmpty())
+                val f = Fixture(this)
+                f.start("local", local = true)
+                f.expect("lyrics-local")
+                assertTrue("audio-local" in f.events)
+                f.requests.cancel()
+                assertEquals("{", marker.readText())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun firstTapIsImmediateAndMetadataCannotCompeteWithAudio() = runBlocking {
         val f = Fixture(this)
         val submitted = CompletableDeferred<Boolean>()

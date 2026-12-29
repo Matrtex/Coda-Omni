@@ -124,7 +124,7 @@ const auth = {
 1. 在 `permissions` 中显式声明 `"native-addon"`（默认关闭，未授权时 `coda.native.info()` 返回 `null`，调用抛出 `native-not-approved`）。
 2. 桌面端 Rust Bridge 按插件 ID、插件包 SHA-256 和原生库 SHA-256 绑定授权。插件列表通过 `hasNativeAddon` 与 `nativeAddonApproved` 返回扩展和授权状态。调用 `PATCH /api/plugins/{id}/native-addon` 时，`{"approved": true}` 表示授权，`{"approved": false}` 表示撤销。
    - 只有 Rust Bridge 支持原生扩展。初装时须直接获取本机选定的 HTTPS 目录，包与目录同源或属于同一 GitHub 仓库，经包摘要和原生库摘要验证后方可自动授权。社区发现、临时目录、目录镜像、本地 ZIP、普通 URL 和开发目录不能自动授权。
-   - 重装或更新时，只有目录身份一致、旧三元组有效、旧包和原生库仍与磁盘匹配且未撤权时才续授。换源、未知身份、缺失授权或已撤权时，需通过上述接口确认。撤销会同步到待恢复记录。篡改会阻止原生扩展加载并撤销授权。
+   - 重装或更新时，只有目录身份一致、旧三元组有效、旧包和原生库仍与磁盘匹配且未撤权时才续授。换源、未知身份、缺失授权或已撤权时，需通过上述接口确认。撤销会同步到待恢复记录。运行时完整性校验失败会拒绝加载，单次拒载不代表授权状态已持久化。Rust Bridge 在加载插件或重新授权时检测到篡改，会尝试撤销授权，注册表写入成功后撤权才会跨重启生效。Windows 上请先重装校验失败的插件，再通过「音乐平台」的「更多」菜单选择「启用原生扩展」。
 3. 在 `nativeAddons` 字段中按目标架构键（如 `x86_64-pc-windows-msvc` / `x86_64-pc-windows-gnu` / `windows-x86_64` / `x86_64-unknown-linux-gnu` / `aarch64-linux-android`）声明相对路径与强制 64 位小写十六进制 SHA-256 摘要：
 
 ```json

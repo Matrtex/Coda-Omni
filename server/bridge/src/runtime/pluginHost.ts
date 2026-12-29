@@ -20,7 +20,7 @@ import {
   parsePluginRepoFeed,
 } from '../installer/pluginCatalog.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
-import { PluginInstallJournal, writeAtomic, type PluginMetadataFile } from './pluginInstallJournal.js';
+import { PluginInstallJournal, readRegistry, writeAtomic, type PluginMetadataFile } from './pluginInstallJournal.js';
 import { PluginShutdownCoordinator } from './pluginShutdown.js';
 
 export { deriveFallbackDownloadUrls, isValidSha256Hex };
@@ -36,6 +36,7 @@ export class PluginHostManager {
   private readonly metaPath: string;
 
   private meta: PluginMetadataFile = { plugins: [], repos: [] };
+  private registryError?: string;
   private records = new Map<string, InstalledPluginRecord>();
   private sources = new Map<string, RegisteredSourceRuntime>();
   private readonly shutdown = new PluginShutdownCoordinator();
@@ -60,6 +61,7 @@ export class PluginHostManager {
     this.lifecycleLocks.set(pluginId, tail);
     await prev.catch(() => undefined);
     try {
+      this.ensureRegistryReady();
       if (new PluginInstallJournal(this.pluginsDir, pluginId).exists()) throw new Error('插件待恢复，请重启后重试');
       return await fn();
     } finally {
@@ -83,11 +85,6 @@ export class PluginHostManager {
       fs.mkdirSync(dir, { recursive: true });
     }
     this.loadRegistry();
-    for (const journal of PluginInstallJournal.pending(this.pluginsDir)) {
-      journal.restore(this.meta);
-      this.saveRegistry();
-      journal.finish();
-    }
   }
 
   private addLog(pluginId: string, level: PluginLogEntry['level'], args: unknown[]): void {
@@ -101,24 +98,35 @@ export class PluginHostManager {
   }
 
   private loadRegistry(): void {
-    if (!fs.existsSync(this.metaPath)) return;
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.metaPath, 'utf8')) as PluginMetadataFile;
-      this.meta = {
-        plugins: Array.isArray(parsed.plugins) ? parsed.plugins : [],
-        repos: Array.isArray(parsed.repos) ? parsed.repos : [],
-      };
-    } catch {
-      this.meta = { plugins: [], repos: [] };
+      // 完整读取并校验后再恢复目录，绝不拿空表覆盖其他插件或仓库。
+      const snapshot = readRegistry(this.metaPath);
+      for (const journal of PluginInstallJournal.pending(this.pluginsDir)) {
+        journal.restore(snapshot);
+        writeAtomic(this.metaPath, snapshot);
+        journal.finish();
+      }
+      this.meta = snapshot;
+      this.registryError = undefined;
+    } catch (err) {
+      this.registryError = '插件注册表只读，恢复暂停: ' + String(err);
+      this.addLog('system', 'error', [this.registryError]);
     }
   }
 
+  private ensureRegistryReady(): void {
+    if (this.registryError) throw new Error(this.registryError);
+  }
+
   private saveRegistry(): void {
+    this.ensureRegistryReady();
     writeAtomic(this.metaPath, this.meta);
   }
 
   /** 启动时加载已安装插件及环境变量指定的本机开发插件目录 */
   public async initialize(): Promise<void> {
+    if (this.registryError) this.loadRegistry();
+    if (this.registryError) return;
     for (const entry of this.meta.plugins) {
       if (!fs.existsSync(entry.directory)) continue;
       await this.loadPluginFromEntry(entry);
@@ -468,8 +476,9 @@ export class PluginHostManager {
   public listRepoUrls(): string[] { return [...this.meta.repos]; }
 
   public addRepoUrl(url: string): string[] {
+    this.ensureRegistryReady();
     const normalized = url.trim();
-    new URL(normalized);
+    if (!['http:', 'https:'].includes(new URL(normalized).protocol)) throw new Error('仓库地址无效');
     if (!this.meta.repos.includes(normalized)) {
       this.meta.repos.push(normalized);
       this.saveRegistry();
@@ -478,6 +487,7 @@ export class PluginHostManager {
   }
 
   public removeRepoUrl(url: string): string[] {
+    this.ensureRegistryReady();
     this.meta.repos = this.meta.repos.filter((r) => r !== url);
     this.saveRegistry();
     return this.listRepoUrls();

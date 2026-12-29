@@ -3,3 +3,9 @@
 pub mod auth_store;
 pub mod models;
 pub(crate) mod session_scope;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct UninstallCleanup {
+    pub sources: std::collections::BTreeSet<String>,
+    pub backups: Vec<String>,
+}

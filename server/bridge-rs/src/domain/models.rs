@@ -200,6 +200,8 @@ pub struct PluginMetadataFile {
     pub pending_recoveries: Vec<PendingRecoveryEntry>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", rename = "pendingUninstalls")]
     pub pending_uninstalls: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", rename = "uninstallCleanup")]
+    pub uninstall_cleanup: std::collections::BTreeMap<String, super::UninstallCleanup>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
