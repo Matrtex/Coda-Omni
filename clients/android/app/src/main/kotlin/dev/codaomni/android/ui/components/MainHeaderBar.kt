@@ -1,4 +1,4 @@
-// Android 主页面可折叠顶栏：支持主页大标题滚动吸顶、统一液态玻璃平台快切浮层、左侧抽屉入口与右侧主题切换。
+// Android 主页面可折叠顶栏：支持主页大标题滚动吸顶、统一液态玻璃平台快切浮层、三种首页菜单入口与主题切换。
 
 package dev.codaomni.android.ui.components
 
@@ -12,7 +12,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
+import dev.codaomni.android.ui.screens.homeHeaderCollapseProgress
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,7 +84,7 @@ data class HeaderPlatformOption(
 fun rememberHeaderPlatformOptions(authPlatforms: List<PlatformAccountModel>): List<HeaderPlatformOption> =
     remember(authPlatforms) {
         buildList {
-            add(HeaderPlatformOption("aggregate", "全部"))
+            add(HeaderPlatformOption("aggregate", "全部平台"))
             authPlatforms.filter { it.enabled }.forEach { pf ->
                 add(HeaderPlatformOption(pf.sourceId, pf.shortName.ifBlank { pf.name }, pf.iconUrl, pf.brandColor, pf.glyph))
             }
@@ -92,8 +96,7 @@ fun rememberHomeHeaderCollapse(listState: LazyListState): Float {
     val rangePx = with(LocalDensity.current) { 52.dp.toPx() }
     val progress by remember(listState, rangePx) {
         derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / rangePx).coerceIn(0f, 1f)
+            homeHeaderCollapseProgress(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, rangePx)
         }
     }
     return progress
@@ -126,19 +129,16 @@ fun MainHeaderBar(
     val narrow = LocalPane.current.width < 360.dp
     val isHomeCollapsible = activeTab == "home"
     val clampedCollapse = if (isHomeCollapsible) collapseProgress.coerceIn(0f, 1f) else 1f
-    val inlineAlpha = if (isHomeCollapsible) ((clampedCollapse - 0.28f) / 0.54f).coerceIn(0f, 1f) else 1f
-    val sourcePillAlpha = if (isHomeCollapsible) ((clampedCollapse - 0.52f) / 0.42f).coerceIn(0f, 1f) else 0f
-    val canSwitchPlatformInHeader = isHomeCollapsible && platformOptions.size > 1 && onSelectSource != null
+    val plan = LocalHomeMenu.current.plan
+    val canSwitchPlatformInHeader = isHomeCollapsible && platformOptions.isNotEmpty() && onSelectSource != null
     val activePlatform = remember(platformOptions, selectedSourceId) {
         platformOptions.firstOrNull { it.id == selectedSourceId } ?: platformOptions.firstOrNull()
     }
     var platformMenuOpen by remember { mutableStateOf(false) }
 
     BackHandler(platformMenuOpen) { platformMenuOpen = false }
-    LaunchedEffect(activeTab, canSwitchPlatformInHeader, sourcePillAlpha < 0.08f) {
-        if (!canSwitchPlatformInHeader || sourcePillAlpha < 0.08f) {
-            platformMenuOpen = false
-        }
+    LaunchedEffect(activeTab, canSwitchPlatformInHeader) {
+        if (!canSwitchPlatformInHeader) platformMenuOpen = false
     }
 
     val headerBackdropAlpha by animateFloatAsState(
@@ -146,7 +146,6 @@ fun MainHeaderBar(
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
         label = "headerBackdropAlpha",
     )
-    val titleSlidePx = with(LocalDensity.current) { 7.dp.toPx() }
     val pageTitle = when (activeTab) {
         "discover" -> "新发现"
         "search" -> "搜索"
@@ -183,56 +182,42 @@ fun MainHeaderBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (chrome) LiquidGlassOrbButton(
-                    size = 40.dp,
-                    isLight = isLight,
-                    onClick = {
-                        platformMenuOpen = false
-                        onOpenDrawer()
-                    },
+                if (chrome && plan == HomeMenuPlan.B) LiquidGlassOrbButton(
+                    size = 44.dp, isLight = isLight,
+                    modifier = Modifier.semantics { contentDescription = "打开导航菜单" },
+                    onClick = { platformMenuOpen = false; onOpenDrawer() },
                 ) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.Menu,
-                        tint = spec.foregroundInk,
-                        size = 18.dp,
-                        contentDescription = "打开导航菜单",
-                    )
+                    Canvas(Modifier.size(22.dp)) {
+                        val ink = spec.foregroundInk
+                        val stroke = 1.8.dp.toPx()
+                        drawRoundRect(ink, Offset(1.dp.toPx(), 3.dp.toPx()), Size(20.dp.toPx(), 16.dp.toPx()),
+                            CornerRadius(4.dp.toPx()), Stroke(stroke))
+                        drawLine(ink, Offset(8.dp.toPx(), 3.dp.toPx()), Offset(8.dp.toPx(), 19.dp.toPx()), stroke)
+                        for (y in listOf(8, 12)) drawCircle(ink, 1.dp.toPx(), Offset(4.6.dp.toPx(), y.dp.toPx()))
+                    }
                 }
 
-                if (chrome) Box(
-                    modifier = (if (inlineContent == null) Modifier.weight(1f) else Modifier)
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (inlineAlpha > 0.01f) {
-                        val titleClickMod = if (onTitleClick != null && inlineAlpha > 0.5f) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onTitleClick,
-                            )
-                        } else {
-                            Modifier
-                        }
-                        Text(
-                            modifier = titleClickMod.graphicsLayer {
-                                alpha = inlineAlpha
-                                translationY = (1f - inlineAlpha) * titleSlidePx
-                            },
-                            text = pageTitle,
-                            color = spec.foregroundInk,
-                            fontSize = if (isHomeCollapsible || compact) {
-                                minOf(19f, 22f / LocalDensity.current.fontScale).sp
-                            } else {
-                                minOf(26f, 30f / LocalDensity.current.fontScale).sp
-                            },
-                            letterSpacing = if (isHomeCollapsible) (-0.25).sp else (-0.45).sp,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (isHomeCollapsible) FontWeight.SemiBold else FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                if (chrome) {
+                    val titleFrame = (if (inlineContent == null) Modifier.weight(1f) else Modifier)
+                        .padding(start = if (plan == HomeMenuPlan.B) 10.dp else 2.dp, end = 6.dp)
+                    val titleSize = when {
+                        compact -> 19f
+                        isHomeCollapsible -> 31f - 11f * clampedCollapse
+                        else -> 27f
                     }
+                    Text(
+                        text = pageTitle,
+                        modifier = if (onTitleClick == null) titleFrame else titleFrame.clickable(
+                            interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTitleClick,
+                        ),
+                        color = spec.foregroundInk,
+                        fontSize = minOf(titleSize, 34f / LocalDensity.current.fontScale).sp,
+                        letterSpacing = (-0.55).sp,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
 
                 if (inlineContent != null) {
@@ -242,24 +227,18 @@ fun MainHeaderBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (canSwitchPlatformInHeader && activePlatform != null && sourcePillAlpha > 0.02f) {
+                    if (canSwitchPlatformInHeader && activePlatform != null) {
                         HeaderPlatformGlassPill(
                             option = activePlatform,
                             expanded = platformMenuOpen,
                             compact = narrow || (compact && LocalPane.current.pageWidth < 600.dp),
                             isLight = isLight,
                             spec = spec,
-                            modifier = Modifier.graphicsLayer {
-                                alpha = sourcePillAlpha
-                                val s = 0.90f + 0.10f * sourcePillAlpha
-                                scaleX = s
-                                scaleY = s
-                            },
                             onClick = { platformMenuOpen = !platformMenuOpen },
                         )
                     }
 
-                    if (activeTab == "plugins" && onOpenPlatformManager != null) {
+                    if (activeTab == "plugins" && plan != HomeMenuPlan.C && onOpenPlatformManager != null) {
                         LiquidGlassOrbButton(
                             size = 40.dp,
                             isLight = isLight,
@@ -274,7 +253,7 @@ fun MainHeaderBar(
                         }
                     }
 
-                    LiquidGlassOrbButton(
+                    if (!isHomeCollapsible) LiquidGlassOrbButton(
                         size = 40.dp,
                         isLight = isLight,
                         modifier = Modifier
@@ -298,6 +277,14 @@ fun MainHeaderBar(
                             tint = spec.foregroundInk,
                             size = 18.dp,
                         )
+                    }
+                    if (plan == HomeMenuPlan.A) {
+                        LiquidGlassOrbButton(
+                            size = 44.dp,
+                            isLight = isLight,
+                            modifier = Modifier.semantics { contentDescription = "打开导航菜单" },
+                            onClick = { platformMenuOpen = false; onOpenDrawer() },
+                        ) { MenuAvatar(spec, 44.dp) }
                     }
                 }
             }
@@ -325,6 +312,7 @@ fun MainHeaderBar(
                 selectedSourceId = selectedSourceId,
                 isLight = isLight,
                 spec = spec,
+                onManage = onOpenPlatformManager?.let { manage -> { platformMenuOpen = false; manage() } },
                 onSelect = { id ->
                     platformMenuOpen = false
                     if (id != selectedSourceId) onSelectSource?.invoke(id)
@@ -351,7 +339,7 @@ private fun HeaderPlatformGlassPill(
     )
     Row(
         modifier = modifier
-            .height(38.dp)
+            .height(44.dp)
             .iosLiquidGlass(
                 cornerRadius = 99.dp,
                 tintAlpha = if (isLight) 0.72f else 0.60f,
@@ -364,9 +352,9 @@ private fun HeaderPlatformGlassPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (option.id == "aggregate") {
+        if (option.id == "aggregate" && compact) {
             CodaIcon(kind = CodaIconKind.AllPlatforms, tint = spec.foregroundInk, size = 15.dp)
-        } else {
+        } else if (option.id != "aggregate") {
             PlatformLogoIcon(
                 sourceId = option.id,
                 name = option.label,
@@ -381,7 +369,7 @@ private fun HeaderPlatformGlassPill(
             Text(
                 text = option.label,
                 color = spec.foregroundInk,
-                fontSize = 12.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.1).sp,
                 maxLines = 1,
@@ -405,6 +393,7 @@ private fun HeaderPlatformPopover(
     selectedSourceId: String,
     isLight: Boolean,
     spec: LiquidGlassSpec,
+    onManage: (() -> Unit)?,
     onSelect: (String) -> Unit,
 ) {
     val activeHighlight = if (isLight) Color(0x0E141518) else Color(0x16FFFFFF)
@@ -474,7 +463,7 @@ private fun HeaderPlatformPopover(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(spec.foregroundInk),
+                            .background(spec.platformAccent),
                     )
                 }
             }
@@ -485,6 +474,11 @@ private fun HeaderPlatformPopover(
                     color = spec.dividerColor,
                 )
             }
+        }
+        if (onManage != null) {
+            HorizontalDivider(color = spec.dividerColor)
+            Text("音乐平台与账号", Modifier.fillMaxWidth().clickable(onClick = onManage).padding(12.dp),
+                color = spec.platformAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

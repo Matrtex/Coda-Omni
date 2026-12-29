@@ -42,7 +42,7 @@ internal fun HomeEmptyStateCard(
     spec: LiquidGlassSpec,
     onOpenPlatforms: () -> Unit,
     onRetry: () -> Unit,
-    onImportLocalAudio: () -> Unit,
+    onOpenLocal: () -> Unit,
 ) {
     val cardShape = IosSquircleShape(24.dp)
     val cardFill = if (isLight) Color(0xFFF3F4F7) else Color(0xFF14151A)
@@ -98,12 +98,12 @@ internal fun HomeEmptyStateCard(
                     colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
                 ) { Text("下载平台插件", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
                 Button(
-                    onClick = onImportLocalAudio,
+                    onClick = onOpenLocal,
                     shape = IosSquircleShape(99.dp),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 42.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
-                ) { Text("导入本地音频", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false) }
+                ) { Text("本地音乐", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false) }
             }
         } else {
             Text(
@@ -135,12 +135,12 @@ internal fun HomeEmptyStateCard(
                     colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
                 ) { Text("重试加载", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
                 Button(
-                    onClick = onImportLocalAudio,
+                    onClick = onOpenLocal,
                     shape = IosSquircleShape(99.dp),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 42.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
-                ) { Text("导入本地音频", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false) }
+                ) { Text("本地音乐", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false) }
             }
         }
     }

@@ -23,14 +23,21 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.rules.ActivityScenarioRule
-import dev.codaomni.android.ui.components.AppNavigationDrawer
+import dev.codaomni.android.ui.components.HomeMenuHost
+import dev.codaomni.android.ui.components.HomeMenu
+import dev.codaomni.android.ui.components.HomeMenuPlan
 import dev.codaomni.android.ui.components.HeaderPlatformOption
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalGlassSpec
 import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.MainHeaderBar
 import dev.codaomni.android.ui.screens.homeHeaderCollapseProgress
-import dev.codaomni.shared.BridgeApiClient
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.assertIsSelected
+import dev.codaomni.android.ui.components.ProfileMenuEntries
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -94,9 +101,9 @@ class HomeHeaderAndDrawerTest {
             }
         }
 
-        // 顶部展开态下顶栏不重复展示紧凑标题和平台快切胶囊。
-        rule.onNodeWithText("主页").assertDoesNotExist()
-        rule.onNodeWithContentDescription("切换音乐平台：全部").assertDoesNotExist()
+        // 展开和吸顶时都保留标题与平台筛选，页面不再重复展示图标排。
+        rule.onNodeWithText("主页").assertIsDisplayed()
+        rule.onNodeWithContentDescription("切换音乐平台：全部").assertIsDisplayed()
 
         // 滚动吸顶后出现紧凑标题与统一液态玻璃平台快切胶囊。
         rule.runOnIdle { collapse = 1f }
@@ -117,18 +124,15 @@ class HomeHeaderAndDrawerTest {
     fun drawerDisplaysGroupedSectionsAndDynamicSummaryCounts() {
         rule.setContent {
             val spec = LiquidGlassSpec.Dark
-            val bridge = remember { BridgeApiClient() }
+            var plan by remember { mutableStateOf(HomeMenuPlan.A) }
             CompositionLocalProvider(LocalGlassSpec provides spec, LocalMotion provides false) {
                 WindowContent(emptyList(), WindowInsets(0)) {
-                    AppNavigationDrawer(
+                    HomeMenuHost(
                         spec = spec,
-                        bridge = bridge,
+                        menu = HomeMenu(plan, enabled = 3, signedIn = 1, local = 12, select = { plan = it }),
                         backdrop = null,
-                        onRefresh = {},
                         onNavigate = {},
                         safeInsets = WindowInsets(0),
-                        enabledPlatformCount = 3,
-                        localTrackCount = 12,
                     ) { open, _ ->
                         TextButton(onClick = open) { Text("打开") }
                     }
@@ -139,10 +143,60 @@ class HomeHeaderAndDrawerTest {
         rule.onNodeWithText("打开").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Coda-Omni").assertIsDisplayed()
-        rule.onNodeWithText("纯净无损播放器").assertIsDisplayed()
-        rule.onNodeWithText("音乐与曲库").assertIsDisplayed()
-        rule.onNodeWithText("偏好与系统").assertIsDisplayed()
-        rule.onNodeWithText("已启用 3 个音乐平台").assertIsDisplayed()
-        rule.onNodeWithText("已导入 12 首曲目").assertIsDisplayed()
+        rule.onNodeWithText("已启用 3 个平台 · 已登录 1 个").assertIsDisplayed()
+        rule.onNodeWithText("12 首").assertIsDisplayed()
+        rule.onNodeWithText("B 全高侧栏").assertIsDisplayed().performClick()
+        rule.onNodeWithText("我的曲库").assertIsDisplayed()
+        rule.onNodeWithText("我喜欢的").assertIsDisplayed()
+        rule.onNodeWithText("C 无抽屉极简").performClick()
+        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
+    }
+
+    @Test
+    fun onlyHomeSidebarAcceptsEdgeGestureAndProfileOffersAllDestinations() {
+        var edge by mutableStateOf(false)
+        var plan by mutableStateOf(HomeMenuPlan.B)
+        rule.setContent {
+            val spec = LiquidGlassSpec.Light
+            HomeMenuHost(spec, null, HomeMenu(plan, select = { plan = it }), {}, edgeEnabled = edge) { open, _ ->
+                if (plan == HomeMenuPlan.C) ProfileMenuEntries(spec, {})
+                else MainHeaderBar(TAB_HOME, false, true, {}, {}, onOpenDrawer = open)
+            }
+        }
+        fun drag(x: Float) {
+            rule.onRoot().performTouchInput { swipe(Offset(x, 320f), Offset(x + 140f, 320f), 240) }
+        }
+        drag(2f)
+        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
+        rule.runOnIdle { edge = true }
+        drag(68f)
+        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
+        drag(2f)
+        rule.onNodeWithText("B 全高侧栏").assertIsSelected()
+        rule.onNodeWithText("C 无抽屉极简").performClick()
+        drag(2f)
+        rule.onNodeWithText("C 无抽屉极简").assertIsSelected()
+        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
+        listOf("音乐平台与账号", "本地音乐", "设置与关于").forEach { rule.onNodeWithText(it).assertIsDisplayed() }
+    }
+
+    @Test
+    fun minimalHomeKeepsFilteringWithoutAccountOrDrawer() {
+        rule.setContent {
+            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(HomeMenuPlan.C), {}) { open, _ ->
+                MainHeaderBar(TAB_HOME, false, true, {}, {}, onOpenDrawer = open,
+                    platformOptions = listOf(HeaderPlatformOption("aggregate", "全部平台")), onSelectSource = {})
+            }
+        }
+        rule.onNodeWithContentDescription("打开导航菜单").assertDoesNotExist()
+        rule.onNodeWithContentDescription("切换音乐平台：全部平台").assertIsDisplayed()
+        rule.onNodeWithText("导入本地").assertDoesNotExist()
+    }
+
+    @Test
+    fun savedChoicesRoundTripAndUnknownValuesUseSheet() {
+        assertEquals(HomeMenuPlan.A, HomeMenuPlan.from(null))
+        assertEquals(HomeMenuPlan.A, HomeMenuPlan.from("future"))
+        HomeMenuPlan.entries.forEach { assertEquals(it, HomeMenuPlan.from(it.name)) }
     }
 }

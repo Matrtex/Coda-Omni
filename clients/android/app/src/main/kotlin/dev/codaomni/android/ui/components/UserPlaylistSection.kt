@@ -26,11 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,12 +35,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.PlaylistGroupSection
-import dev.codaomni.shared.PlaylistItemModel
-import dev.codaomni.shared.groupUserPlaylistsByPlatform
 
 /** 极简杂志风歌单分组文字标签栏：单平台隐藏重复平台标签，选中态使用柔和细指示条替代刺眼实心色块。 */
 @Composable
@@ -147,80 +141,6 @@ private fun EditorialGroupTab(
                 .height(2.4.dp)
                 .clip(RoundedCornerShape(99.dp))
                 .background(if (selected) spec.foregroundInk else Color.Transparent),
-        )
-    }
-}
-
-/** 主页「我的歌单」分组货架：极简轻盈文字标签切组，点击标题进入全屏分组大屏。 */
-@Composable
-fun HomeUserPlaylistsSection(
-    playlists: List<PlaylistItemModel>,
-    activePlaylistKey: String?,
-    isPlaying: Boolean,
-    isLight: Boolean,
-    headerEndPadding: Dp = 0.dp,
-    onOpenAll: () -> Unit,
-    onOpenPlaylist: (PlaylistItemModel) -> Unit,
-    onPlayPlaylist: (PlaylistItemModel) -> Unit,
-) {
-    val spec = LiquidGlassSpec.of(isLight)
-    val groups = remember(playlists) { groupUserPlaylistsByPlatform(playlists) }
-    var selectedGroupKey by remember { mutableStateOf("all") }
-
-    LaunchedEffect(groups) {
-        if (selectedGroupKey != "all" && groups.none { it.key == selectedGroupKey }) {
-            selectedGroupKey = "all"
-        }
-    }
-
-    val visiblePlaylists = remember(groups, selectedGroupKey) {
-        if (selectedGroupKey == "all") {
-            groups.flatMap { it.playlists }
-        } else {
-            groups.firstOrNull { it.key == selectedGroupKey }?.playlists.orEmpty()
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val title: @Composable () -> Unit = {
-            HomeSectionHeader(
-                title = "我的歌单",
-                countBadge = playlists.size.toString(),
-                spec = spec,
-                modifier = Modifier.padding(end = headerEndPadding),
-                onClick = onOpenAll,
-            )
-        }
-        val filters: @Composable () -> Unit = {
-            if (groups.size > 1) {
-                PlaylistGroupFilterBar(
-                    groups = groups,
-                    totalCount = playlists.size,
-                    selectedGroupKey = selectedGroupKey,
-                    spec = spec,
-                    onSelectGroup = { selectedGroupKey = it },
-                    persistKey = "home:my-playlists-groups",
-                )
-            }
-        }
-        if (dev.codaomni.android.LocalPane.current.landscape) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(164.dp)) { title() }
-                Box(Modifier.weight(1f)) { filters() }
-            }
-        } else {
-            title()
-            filters()
-        }
-
-        HorizontalPlaylistRow(
-            playlists = visiblePlaylists,
-            activePlaylistKey = activePlaylistKey,
-            isPlaying = isPlaying,
-            isLight = isLight,
-            onOpenPlaylist = onOpenPlaylist,
-            onPlayPlaylist = onPlayPlaylist,
-            persistKey = "home:my-playlists:$selectedGroupKey",
         )
     }
 }

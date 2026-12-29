@@ -47,7 +47,7 @@ class AdaptivePanelsTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
                 Box(Modifier.size(640.dp, 520.dp)) {
                     WindowContent(hinges, safe) {
-                        AppNavigationDrawer(LiquidGlassSpec.Light, remember { BridgeApiClient() }, null, {}, {}, safe) {
+                        HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(), {}, safeInsets = safe) {
                             open, _ -> TextButton(onClick = open) { Text("打开") }
                         }
                     }
@@ -170,7 +170,7 @@ class AdaptivePanelsTest {
                     WindowContent(emptyList()) {
                         when (page) {
                             0 -> HomeScreen(feed, rememberLazyListState(), emptyList(), emptyList(),
-                                null, null, false, false, {}, {}, { _, _, _ -> }, {}, {}, { page++ })
+                                null, null, false, false, {}, { _, _, _ -> }, {}, {}, { page++ }, {})
                             1 -> DiscoverScreen(bridge, feed, rememberLazyListState(), emptyList(),
                                 null, null, false, false, { _, _, _ -> }, {}, { page++ })
                             2 -> ProfileTrackCollectionSubpage("本地音乐", "暂无音乐", longText,
@@ -181,8 +181,11 @@ class AdaptivePanelsTest {
             }
         }
         rule.onNodeWithText("导入本地").assertDoesNotExist()
-        for (label in listOf("导入本地音频", "前往平台中心", "选择本机音频文件")) {
-            if (page < 2) rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+        for (label in listOf("本地音乐", "前往平台中心", "选择本机音频文件")) {
+            if (page < 2) {
+                val vertical = SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
+                rule.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText(label))
+            }
             rule.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
         }
         rule.runOnIdle { assertEquals(3, page) }

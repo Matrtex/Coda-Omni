@@ -1,4 +1,4 @@
-// 验证左上角抽屉入口打开平台管理、本地音乐与设置时保留原标签，返回后准确回到来源页。
+// 验证账户菜单打开平台管理、本地音乐与设置时保留原标签，返回后准确回到来源页。
 package dev.codaomni.android
 
 import androidx.compose.ui.semantics.Role
@@ -28,8 +28,8 @@ class NavigationDrawerTest {
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
         rule.onNodeWithText("设置与关于").assertIsDisplayed().performClick()
         rule.onNodeWithText("已播放音乐缓存").assertIsDisplayed()
-        rule.onNodeWithContentDescription("返回抽屉菜单").performClick()
-        rule.onNodeWithContentDescription("关闭菜单").performClick()
+        rule.onNodeWithText("首页菜单方案对比").assertIsDisplayed()
+        rule.onNodeWithContentDescription("返回").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
         dockTab("新发现").assertIsSelected()
         dockTab("我的").assertIsNotSelected()

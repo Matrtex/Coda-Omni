@@ -13,6 +13,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import dev.codaomni.android.ui.components.ProfileSubpageHeader
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -126,6 +128,11 @@ internal fun ProfileSubpageHost(
                 .padding(horizontal = 18.dp),
         ) {
             when (subpage) {
+                ProfileSubpage.SETTINGS -> Column {
+                    ProfileSubpageHeader("设置与关于", isLight, spec, onClose)
+                    SettingsScreen(bridge, isLight, onRefreshAll)
+                }
+
                 ProfileSubpage.LIKED -> {
                     var count by remember(listing) { mutableStateOf(50) }
                     val visible = remember(listing, count) { listing.visible(count) }

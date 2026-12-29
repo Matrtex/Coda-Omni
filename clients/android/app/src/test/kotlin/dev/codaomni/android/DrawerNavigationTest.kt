@@ -29,7 +29,8 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.storage.AndroidLocalStore
-import dev.codaomni.android.ui.components.AppNavigationDrawer
+import dev.codaomni.android.ui.components.HomeMenuHost
+import dev.codaomni.android.ui.components.HomeMenu
 import dev.codaomni.android.ui.components.LiquidGlassDock
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalGlassSpec
@@ -88,11 +89,10 @@ class DrawerNavigationTest {
 
             CompositionLocalProvider(LocalGlassSpec provides spec, LocalMotion provides false) {
                 WindowContent(emptyList(), WindowInsets(0)) {
-                    AppNavigationDrawer(
+                    HomeMenuHost(
                         spec = spec,
-                        bridge = bridge,
+                        menu = HomeMenu(),
                         backdrop = null,
-                        onRefresh = {},
                         onNavigate = { destination -> state.openSubpage(destination) },
                         safeInsets = WindowInsets(0),
                     ) { openDrawer, _ ->
@@ -262,7 +262,7 @@ class DrawerNavigationTest {
         dockTab("搜索").assertIsSelected()
         rule.onNodeWithText("tab:search").assertIsDisplayed()
 
-        // 从「搜索」打开「设置与关于」，两次系统返回依次退回抽屉与「搜索」。
+        // 从「搜索」打开「设置与关于」，系统返回直接退回「搜索」。
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
         rule.onNodeWithText("设置与关于").assertIsDisplayed().performClick()
         rule.waitForIdle()
@@ -270,11 +270,8 @@ class DrawerNavigationTest {
         assertEquals(TAB_SEARCH, nav.activeTab)
         dockTab("搜索").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithContentDescription("返回抽屉菜单").assertIsDisplayed()
-
-        pressSystemBack()
-        rule.onNodeWithText("Coda-Omni").assertIsDisplayed()
-        assertEquals(TAB_SEARCH, nav.activeTab)
+        rule.onNodeWithText("首页菜单方案对比").assertIsDisplayed()
+        assertEquals(ProfileSubpage.SETTINGS, nav.activeSubpage)
 
         pressSystemBack()
         assertEquals(TAB_SEARCH, nav.activeTab)

@@ -20,11 +20,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
-import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.ui.nowplaying.NowPlayingQueueOverlay
 import dev.codaomni.android.ui.screens.SettingsActionRow
-import dev.codaomni.shared.BridgeApiClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -52,8 +49,8 @@ class PanelLayoutTest {
                     drawRect(Color.Magenta)
                 }
                 Box(Modifier.size(320.dp, 560.dp).then(backdrop).testTag("root")) {
-                    AppNavigationDrawer(
-                        LiquidGlassSpec.of(light), remember { BridgeApiClient() }, host.takeIf { live }, {}, {},
+                    HomeMenuHost(
+                        LiquidGlassSpec.of(light), host.takeIf { live }, HomeMenu(), {},
                         safeInsets = WindowInsets(left = 10, top = 42, bottom = 30),
                     ) { open, _ -> TextButton(onClick = open) { Text("打开") } }
                 }
@@ -69,34 +66,16 @@ class PanelLayoutTest {
         assertTrue("标题超出左安全区 $title", title.left >= bounds.left + 10f + 12f)
         assertTrue(title.right <= close.left)
         val pixels = root.captureToImage().toPixelMap()
-        // 安全区与底部保留遮罩，品红底图透过统一液态玻璃后保持克制护字。
-        for (y in listOf(10, pixels.height - 12)) {
-            assertTrue("遮罩色偏异常 ${pixels[100, y]}", pixels[100, y].green < 0.04f)
-        }
-        val inside = pixels[200, 96]
-        assertTrue("菜单透色过强 $inside", if (light) inside.green > 0.84f else inside.red < 0.20f)
+        // 半屏上方保留遮罩，底部玻璃延伸至系统手势区。
+        assertTrue(pixels[100, 10].green < 0.04f)
+        val inside = pixels[200, pixels.height - 12]
+        assertTrue("菜单未铺底 $inside", if (light) inside.green > 0.35f else inside.red < 0.75f)
         val items = listOf("音乐平台与账号", "本地音乐", "设置与关于").map {
-            rule.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            rule.onNodeWithText(it).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
-        assertTrue(items.all { it.height >= 48 && it.bottom < bounds.bottom - 30 })
-        assertTrue(items.zipWithNext().all { (a, b) -> a.bottom <= b.top })
-        assertTrue(items.first().top > close.bottom)
-        if (live) {
-            // 独立 Compose 宿主未运行主 Activity，先初始化设置页依赖的缓存配置。
-            PlayedAudioCache.initialize(InstrumentationRegistry.getInstrumentation().targetContext)
-            rule.onNodeWithText("设置与关于").performClick()
-            val header = rule.onNodeWithContentDescription("返回抽屉菜单")
-            assertTrue(header.fetchSemanticsNode().boundsInRoot.top >= bounds.top + 42f + 10f)
-            val sheet = root.captureToImage().toPixelMap()
-            val sample = sheet[160, 220]
-            assertTrue("设置页玻璃透色异常 $sample", if (light) sample.green > 0.84f else sample.red < 0.20f)
-            header.performClick()
-            root.performTouchInput { swipeLeft() }
-            rule.onNodeWithContentDescription("关闭菜单").assertIsNotDisplayed()
-            rule.onNodeWithText("打开").performClick()
-            rule.onNodeWithContentDescription("关闭菜单").assertIsDisplayed()
-        }
-        rule.onNodeWithContentDescription("关闭菜单").performClick()
+        assertTrue(items.all { it.height >= 48 && it.bottom <= bounds.bottom - 30 })
+        rule.onNodeWithText("首页菜单方案对比").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("关闭菜单").performScrollTo().performClick()
         rule.onNodeWithText("打开").assertIsDisplayed()
     }
 

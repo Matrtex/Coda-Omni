@@ -41,12 +41,18 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlaylistGroupFilterBar
 import dev.codaomni.android.ui.components.ProfileIdentityStrip
+import dev.codaomni.android.ui.components.HomeMenuComparison
+import dev.codaomni.android.ui.components.ProfileLibraryEntries
+import dev.codaomni.android.ui.components.ProfileManagementEntries
+import dev.codaomni.android.ui.components.LocalHomeMenu
+import dev.codaomni.android.ui.components.HomeMenuPlan
+import dev.codaomni.android.ui.components.ProfileMenuEntries
 import dev.codaomni.android.ui.components.ProfilePlaylistListRow
 import dev.codaomni.android.ui.components.ProfileQuickAssetStrip
 import dev.codaomni.android.ui.components.ProfileSubpage
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
-import dev.codaomni.android.ui.components.rememberPersistentLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.groupUserPlaylistsByPlatform
@@ -55,6 +61,7 @@ import dev.codaomni.shared.groupUserPlaylistsByPlatform
 fun PlatformsScreen(
     feedState: AppFeedState,
     initialPlatforms: List<PlatformAccountModel>,
+    listState: LazyListState,
     onOpenSubpage: (ProfileSubpage) -> Unit,
     localTracks: List<SongModel>,
     recentTracks: List<SongModel>,
@@ -83,7 +90,8 @@ fun PlatformsScreen(
         if (selectedGroupKey == "all") userPlaylists
         else playlistGroups.firstOrNull { it.key == selectedGroupKey }?.playlists ?: userPlaylists
     }
-    val listState = rememberPersistentLazyListState("profile:main")
+    val hasLocalLists = dev.codaomni.android.LocalActions.current?.store?.lists?.isNotEmpty() == true
+    val minimal = LocalHomeMenu.current.plan == HomeMenuPlan.C
     SyncLiquidGlassScroll(listState)
     val scrollPadding = rememberPageScrollPadding()
 
@@ -121,7 +129,16 @@ fun PlatformsScreen(
         verticalArrangement = Arrangement.spacedBy(if (twoColumns) 8.dp else 16.dp),
     ) {
         item(key = "profile-identity-strip") {
-            if (twoColumns) {
+            if (twoColumns && minimal) {
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        identity()
+                        HomeMenuComparison(spec)
+                        ProfileLibraryEntries(spec, onOpenSubpage)
+                    }
+                    Box(Modifier.weight(1f)) { ProfileManagementEntries(spec, onOpenSubpage) }
+                }
+            } else if (twoColumns) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Box(Modifier.weight(1f)) { identity() }
                     Box(Modifier.weight(1f)) { assets() }
@@ -129,8 +146,17 @@ fun PlatformsScreen(
             } else identity()
         }
 
-        if (!twoColumns) item(key = "profile-quick-assets") {
+        if (minimal && !twoColumns) item(key = "profile-management") {
+            ProfileMenuEntries(spec, onOpenSubpage)
+        } else if (!twoColumns) item(key = "profile-quick-assets") {
             assets()
+        }
+
+        if (minimal && (userPlaylists.isNotEmpty() || hasLocalLists)) {
+            item(key = "profile-gallery") {
+                MagazinePlaylists(feedState, userPlaylists, activePlaylistKey, isPlaying, spec,
+                    onOpenAll = null, onNavigate = onOpenSubpage, profile = true)
+            }
         }
 
         item(key = "local-playlists") {
@@ -164,7 +190,7 @@ fun PlatformsScreen(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
-                            text = "我的歌单",
+                            text = if (minimal && (userPlaylists.isNotEmpty() || hasLocalLists)) "平台歌单" else "我的歌单",
                             color = spec.foregroundInk,
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,

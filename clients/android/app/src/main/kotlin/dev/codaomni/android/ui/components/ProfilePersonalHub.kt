@@ -48,6 +48,7 @@ enum class ProfileSubpage {
     RECENT,
     LOCAL,
     PLATFORM_MANAGER,
+    SETTINGS,
 }
 
 /** 二级跳转屏统一顶栏：紧贴状态栏下方，圆形返回球 + 页面标题 + 可选右侧操作胶囊（杜绝与主壳「我的」双标题叠层）。 */
@@ -172,7 +173,7 @@ fun ProfileIdentityStrip(
                 }
             } else {
                 Text(
-                    text = if (installedPlatformCount > 0) "登录账号同步云端歌单" else "点击右上角添加音乐平台",
+                    text = if (installedPlatformCount > 0) "登录账号同步云端歌单" else "添加音乐平台，连接你的曲库",
                     color = spec.secondaryInk,
                     fontSize = 12.sp,
                     maxLines = 1,
