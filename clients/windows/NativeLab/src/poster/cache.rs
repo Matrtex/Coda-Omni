@@ -43,6 +43,11 @@ pub struct WordmarkCache {
 }
 
 impl WordmarkCache {
+    #[cfg(test)]
+    pub(crate) fn bitmap_count(&self) -> usize {
+        self.bitmaps.borrow().len()
+    }
+
     pub fn clear_bitmaps(&self) {
         self.bitmaps.borrow_mut().clear();
         self.bitmap_order.borrow_mut().clear();
@@ -62,11 +67,15 @@ impl WordmarkCache {
         title: &str,
         kind: DetailEntityKind,
         is_light: bool,
+        artist_bio: &str,
     ) -> DetailTonePalette {
         let mut h = DefaultHasher::new();
         kind.hash(&mut h);
         entity_key.hash(&mut h);
         title.hash(&mut h);
+        // 语义只参考开头 240 字，避免每帧散列整篇简介。
+        let artist_bio = &artist_bio[..artist_bio.floor_char_boundary(960)];
+        artist_bio.hash(&mut h);
         is_light.hash(&mut h);
         grid.map(|g| g.hash).hash(&mut h);
         let key = h.finish();
@@ -74,7 +83,7 @@ impl WordmarkCache {
         if let Some(hit) = self.palettes.borrow().get(&key) {
             return hit.clone();
         }
-        let computed = build_detail_tone_palette(grid, entity_key, title, kind, is_light);
+        let computed = build_detail_tone_palette(grid, entity_key, title, kind, is_light, artist_bio);
         let mut map = self.palettes.borrow_mut();
         let mut order = self.palette_order.borrow_mut();
         if order.len() >= MAX_PALETTE_CACHE {
@@ -127,6 +136,14 @@ impl WordmarkCache {
         let Some(fonts) = self.fonts(dw_factory) else {
             return Ok(None);
         };
+        // 任一字形缺失时整行交回 DirectWrite，避免逐字绘制留下空洞。
+        let spec = plan.template;
+        let display = super::render::format_wordmark_text(title, spec);
+        if display.chars().any(|ch| {
+            !ch.is_whitespace() && fonts.resolve_glyph(ch, spec.glyph, spec.cjk_focused).is_none()
+        }) {
+            return Ok(None);
+        }
 
         let px_w = (w_q as f32 * scale).round().max(1.0) as u32;
         let px_h = (h_q as f32 * scale).round().max(1.0) as u32;

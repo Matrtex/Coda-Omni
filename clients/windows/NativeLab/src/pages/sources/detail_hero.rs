@@ -1,4 +1,4 @@
-// 歌手/专辑/歌单三页统一电影级 Hero、封面主色无缝融底画布、缓存艺术字绘制与克制点缀色三键交互。
+// 详情页封面主色融底、常规标题排版与歌手专用艺术字。
 use super::{
     super::{
         badges::estimate_text_width,
@@ -12,7 +12,7 @@ use crate::{
     model::{Action, Model, Page},
     paint::{rect, rgba, Font::*, Rect},
     poster::{
-        preferred_wordmark_height, render::WordmarkRenderPalette, should_enable_artistic_title,
+        preferred_wordmark_height, render::WordmarkRenderPalette,
         CoverGrid, DetailEntityKind, DetailTonePalette,
     },
     shell::Cmd,
@@ -127,10 +127,13 @@ impl Scene {
         tone: &DetailTonePalette,
         width_dip: f32,
     ) -> Result<Option<(ID2D1Bitmap1, f32)>> {
-        if !should_enable_artistic_title(title) {
+        let Some(plan) = tone.plan.as_ref() else {
+            return Ok(None);
+        };
+        if width_dip < plan.text_profile.visual_length * 24. {
             return Ok(None);
         }
-        let h_dip = preferred_wordmark_height(tone.plan.template.layout);
+        let h_dip = preferred_wordmark_height(plan.template.layout);
         let render_pal = WordmarkRenderPalette {
             primary_ink: tone.ink_primary,
             secondary_ink: tone.artistic_secondary,
@@ -143,7 +146,7 @@ impl Scene {
             &self.p.dc,
             self.p.dw_factory(),
             title,
-            &tone.plan,
+            plan,
             render_pal,
             width_dip,
             h_dip,
@@ -151,7 +154,26 @@ impl Scene {
         Ok(bmp.map(|b| (b, h_dip)))
     }
 
-    /// 绘制缓存的艺术字位图（稳态单次 DrawBitmap 零开销）；超长标题回落为自动反色粗体标题。
+    /// 短标题保持单行，长标题用较小字号预留两行，超出后由 DirectWrite 省略。
+    pub(super) fn detail_title_layout(
+        &self,
+        title: &str,
+        width: f32,
+        cached: Option<&(ID2D1Bitmap1, f32)>,
+        size: f32,
+    ) -> (f32, f32) {
+        if let Some((_, height)) = cached {
+            return (size, *height);
+        }
+        let measured = self.p.measure_width(title, size, DetailTitle);
+        if measured <= width && !title.contains(['\n', '\r']) {
+            (size, (size * 1.4).ceil())
+        } else {
+            let smaller = (size * 0.82).round();
+            (smaller, (smaller * 2.8).ceil())
+        }
+    }
+
     pub(in crate::pages) fn draw_wordmark_or_fallback(
         &self,
         title: &str,
@@ -173,25 +195,12 @@ impl Scene {
             }
             return Ok(());
         }
-        let shadow_col = if tone.is_bright_backdrop { 0xffffff } else { 0x000000 };
         self.p.text(
-            title,
-            Rect {
-                top: area.top + 2.,
-                bottom: area.bottom + 2.,
-                ..area
-            },
-            fallback_size,
-            CenterBold,
-            shadow_col,
-            0.38,
-        )?;
-        self.p.text(
-            title,
+            title.trim(),
             area,
             fallback_size,
-            CenterBold,
-            tone.artistic_primary,
+            DetailTitle,
+            tone.ink_primary,
             tone.ink_primary_a,
         )
     }
@@ -331,7 +340,7 @@ impl Scene {
         }
     }
 
-    /// 专辑/歌单统一电影级通顶封面海报 Hero：氛围柔焦融底 + G² 方图封面 + 缓存艺术字 + 元信息 + 联动主操钮。
+    /// 专辑、歌单及本地歌手共用的方图封面、标题与操作区。
     pub(in crate::pages) fn cinematic_card_hero(
         &mut self,
         m: &mut Model,
@@ -344,7 +353,7 @@ impl Scene {
         let wordmark_w = (banner_w - 72.).clamp(200., 760.);
         // 必须在进入裁切栈前完成艺术字位图烘焙/缓存命中。
         let cached_wordmark = self.prepare_wordmark_bitmap(spec.title, tone, wordmark_w)?;
-        let wm_h = cached_wordmark.as_ref().map_or(46., |(_, h)| *h);
+        let (size, wm_h) = self.detail_title_layout(spec.title, wordmark_w, cached_wordmark.as_ref(), 28.);
 
         let cover_s = 136.;
         let has_sub = !spec.subtitle.trim().is_empty();
@@ -421,9 +430,9 @@ impl Scene {
             }
             cy += cover_s + 12.;
 
-            // 缓存海报级艺术字大标题。
+            // 标题高度与下方元信息、操作区共享同一布局结果。
             let wm_r = rect(cx - wordmark_w * 0.5, cy, wordmark_w, wm_h);
-            self.draw_wordmark_or_fallback(spec.title, cached_wordmark.as_ref(), tone, wm_r, 34.)?;
+            self.draw_wordmark_or_fallback(spec.title, cached_wordmark.as_ref(), tone, wm_r, size)?;
             cy += wm_h + 4.;
 
             if has_sub {
@@ -509,7 +518,7 @@ impl Scene {
             .text(glyph, r, 46., Icon, tone.ink_primary, 0.42)
     }
 
-    /// 本地歌手 / 本地专辑详情页（Page::Artist / Page::Album）统一接入主色融底、自动反色与艺术字引擎。
+    /// 本地歌手与专辑共用主色融底，只有歌手名参与艺术字匹配。
     pub(in crate::pages) fn local_detail_page(
         &mut self,
         m: &mut Model,
@@ -535,7 +544,7 @@ impl Scene {
         let tone = self
             .p
             .poster
-            .resolve_palette(grid.as_ref(), &format!("local:{title}"), &title, kind, m.light);
+            .resolve_palette(grid.as_ref(), &format!("local:{title}"), &title, kind, m.light, "");
         let pal = Palette::from_detail_tone(&tone);
         self.paint_detail_backdrop(&tone)?;
 

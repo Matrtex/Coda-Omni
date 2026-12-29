@@ -17,7 +17,7 @@ pub use cache::WordmarkCache;
 pub use catalog::preferred_wordmark_height;
 pub use color_math::compute_relative_luminance;
 pub use mood::{
-    analyze_cover_grid, analyze_title_text, CoverGrid, CoverMoodAnalysis, CoverVisualMood,
+    analyze_cover_grid, CoverGrid, CoverMoodAnalysis, CoverVisualMood,
     DetailEntityKind,
 };
 pub use resolver::{resolve_artistic_wordmark, ResolvedWordmarkPlan};
@@ -56,20 +56,9 @@ pub struct DetailTonePalette {
     pub accent_color: u32,
     pub accent_linked: bool,
     pub mood: CoverVisualMood,
-    pub plan: ResolvedWordmarkPlan,
+    pub plan: Option<ResolvedWordmarkPlan>,
     pub top_luminance: f32,
     pub canvas_luminance: f32,
-}
-
-/// 判定当前标题是否默认启用海报级艺术字（涵盖单字与常见中英文艺人/专辑/歌单名，仅超长标题回落清晰粗体）。
-pub fn should_enable_artistic_title(title: &str) -> bool {
-    let trimmed = title.trim();
-    let len = trimmed.chars().count();
-    if !(1..=44).contains(&len) {
-        return false;
-    }
-    let profile = analyze_title_text(trimmed);
-    (1.0..=44.0).contains(&profile.visual_length)
 }
 
 /// 基于封面 24×24 像素情绪分析与名称特征，构建主色融底画布、自动反色对比度与克制点缀联动色板。
@@ -79,10 +68,11 @@ pub fn build_detail_tone_palette(
     title: &str,
     kind: DetailEntityKind,
     is_light: bool,
+    artist_bio: &str,
 ) -> DetailTonePalette {
     let seed = format!("{}:{entity_key}", kind.as_str());
     let analysis = analyze_cover_grid(grid, &seed, is_light);
-    build_tone_palette_from_analysis(&analysis, entity_key, title, kind, is_light)
+    build_tone_palette_from_analysis(&analysis, entity_key, title, kind, is_light, artist_bio)
 }
 
 pub fn build_tone_palette_from_analysis(
@@ -91,6 +81,7 @@ pub fn build_tone_palette_from_analysis(
     title: &str,
     kind: DetailEntityKind,
     is_light: bool,
+    artist_bio: &str,
 ) -> DetailTonePalette {
     let base_h = analysis.dominant_hue;
     let base_s = analysis.dominant_sat;
@@ -125,9 +116,9 @@ pub fn build_tone_palette_from_analysis(
     );
     let is_bright = canvas_lum >= BRIGHT_BACKDROP_THRESHOLD;
 
-    let plan = resolve_artistic_wordmark(title, entity_key, kind, analysis);
+    let plan = resolve_artistic_wordmark(title, entity_key, kind, analysis, artist_bio);
     let tuned_accent = tune_accent_for_backdrop(analysis.accent_color, canvas_top, 3.6);
-    let accent_linked = plan.accent_linked;
+    let accent_linked = plan.as_ref().is_some_and(|p| p.accent_linked);
 
     let (ink_primary, ink_primary_a, ink_secondary, ink_secondary_a, ink_tertiary, ink_tertiary_a) =
         if is_bright {
@@ -141,7 +132,7 @@ pub fn build_tone_palette_from_analysis(
         (0xFFFFFF, 0.11, 0xFFFFFF, 0.09, 0xFFFFFF, 0.12, 0xFFFFFF, 0.10)
     };
 
-    // 克制的点缀色联动：仅黑白高反差或赛博/暗黑精选模板触发彩色联动，其余保持纯净高反差按钮。
+    // 仅符合曲风和封面条件的歌手模板联动点缀色，其余页面使用反色按钮。
     let neutral_play_bg = if is_bright { 0x141620 } else { 0xFFFFFF };
     let neutral_play_fg = if is_bright {
         0xFFFFFF

@@ -12,7 +12,7 @@ use super::{
     },
     render::{draw_wordmark, RenderCtx, WordmarkRenderPalette},
     resolver::should_trigger_accent_linkage,
-    resolve_artistic_wordmark, should_enable_artistic_title, ResolvedWordmarkPlan,
+    resolve_artistic_wordmark, ResolvedWordmarkPlan,
 };
 use std::collections::HashSet;
 use windows::Win32::{
@@ -86,8 +86,10 @@ fn fnv1a_resolver_is_deterministic_and_diverse_across_entities() {
     assert_eq!(fnv1a64("ARTIST:nirvana"), fnv1a64("ARTIST:nirvana"));
     let analysis = analyze_cover_pixels(&split_grid([16, 16, 16], [240, 240, 240]), 24, 24, "seed", false);
 
-    let p1 = resolve_artistic_wordmark("Nirvana", "a1", DetailEntityKind::Artist, &analysis);
-    let p2 = resolve_artistic_wordmark("Nirvana", "a1", DetailEntityKind::Artist, &analysis);
+    let p1 = resolve_artistic_wordmark("Nirvana", "a1", DetailEntityKind::Artist, &analysis, "")
+        .unwrap();
+    let p2 = resolve_artistic_wordmark("Nirvana", "a1", DetailEntityKind::Artist, &analysis, "")
+        .unwrap();
     assert_eq!(p1.template.id, p2.template.id);
     assert_eq!(p1.seed_hash, p2.seed_hash);
 
@@ -105,8 +107,8 @@ fn fnv1a_resolver_is_deterministic_and_diverse_across_entities() {
     ];
     let mut chosen = HashSet::new();
     for (name, id) in names {
-        let tone = build_detail_tone_palette(None, id, name, DetailEntityKind::Artist, false);
-        chosen.insert(tone.plan.template.id);
+        let tone = build_detail_tone_palette(None, id, name, DetailEntityKind::Artist, false, "");
+        chosen.insert(tone.plan.unwrap().template.id);
     }
     assert!(chosen.len() >= 5, "不同对象应具备千人千面多样性，当前仅命中 {} 种", chosen.len());
 }
@@ -142,6 +144,7 @@ fn restrained_accent_linkage_and_wcag_contrast_guarantees() {
         "Sunlight",
         DetailEntityKind::Album,
         true,
+        "",
     );
     assert!(bright_tone.is_bright_backdrop);
     assert_eq!(bright_tone.ink_primary, 0x141518);
@@ -154,6 +157,7 @@ fn restrained_accent_linkage_and_wcag_contrast_guarantees() {
         "Midnight",
         DetailEntityKind::Album,
         false,
+        "",
     );
     assert!(!dark_tone.is_bright_backdrop);
     assert_eq!(dark_tone.ink_primary, 0xFFFFFF);
@@ -162,12 +166,17 @@ fn restrained_accent_linkage_and_wcag_contrast_guarantees() {
 
 #[test]
 fn title_profile_and_artistic_enable_cover_cjk_latin_and_short_artist_names() {
+    let enabled = |name| {
+        build_detail_tone_palette(None, "a", name, DetailEntityKind::Artist, false, "")
+            .plan
+            .is_some()
+    };
     let cjk = analyze_title_text("林俊杰");
     assert_eq!(cjk.script, TitleScript::Cjk);
     assert!(cjk.vertical_cjk_friendly);
-    assert!(should_enable_artistic_title("林俊杰"));
-    assert!(should_enable_artistic_title("V"));
-    assert!(should_enable_artistic_title("Red Hot Chili Peppers"));
+    assert!(enabled("林俊杰"));
+    assert!(enabled("V"));
+    assert!(enabled("Red Hot Chili Peppers"));
 
     let rhcp = analyze_title_text("Red Hot Chili Peppers");
     assert_eq!(rhcp.script, TitleScript::Latin);
@@ -177,8 +186,27 @@ fn title_profile_and_artistic_enable_cover_cjk_latin_and_short_artist_names() {
     let acdc = analyze_title_text("AC/DC");
     assert!(acdc.has_slash_or_symbol);
 
-    let long_title = "This Is An Exceptionally Long Classical Symphony Album Title Exceeding Limits";
-    assert!(!should_enable_artistic_title(long_title));
+    let long_title =
+        "This Is An Exceptionally Long Classical Symphony Album Title Exceeding Limits";
+    assert!(!enabled(long_title));
+    for name in [
+        "",
+        "歌手",
+        "Unknown Artist",
+        "林A",
+        "A周杰伦",
+        "歌手（现场版）",
+        "Live (Deluxe)",
+        "星空下的很长组合名",
+        "Title feat. Name",
+        "DJ🎧",
+        "東京カフェ",
+        "한글",
+        "A\nB",
+        "1234",
+    ] {
+        assert!(!enabled(name), "{name}");
+    }
 
     // 验证 CoverGrid 从原始 BGRA 像素提取 24×24 且哈希稳定。
     let px = crate::covers::Pixels {
@@ -190,6 +218,50 @@ fn title_profile_and_artistic_enable_cover_cjk_latin_and_short_artist_names() {
     let g2 = CoverGrid::from_pixels(&px).unwrap();
     assert_eq!(g1.hash, g2.hash);
     assert_eq!(g1.rgb[0], [210, 120, 40]);
+}
+
+#[test]
+fn only_artists_get_wordmarks_and_strong_styles_need_both_genre_and_artwork() {
+    use DetailEntityKind::*;
+    let mut art = analyze_cover_pixels(&solid_grid([44, 18, 150]), 24, 24, "seed", false);
+    art.mood = CoverVisualMood::NeonCyber;
+    for kind in [Album, Playlist] {
+        for title in ["V", "电子乐", "Code (Live Edition)", "Electronic"] {
+            let tone = build_tone_palette_from_analysis(&art, "id", title, kind, true, "techno");
+            assert!(tone.plan.is_none() && !tone.accent_linked);
+            assert_eq!(tone.side_orb_icon_tint, tone.ink_primary);
+        }
+    }
+    for i in 0..64 {
+        let key = i.to_string();
+        let resolve = |name, bio, cover: &super::CoverMoodAnalysis| {
+            resolve_artistic_wordmark(name, &key, Artist, cover, bio).unwrap()
+        };
+        let plain = resolve("Echo", "acoustic folk", &art);
+        assert_eq!(plain.template.deform, super::catalog::GlyphDeform::None);
+        let neon = resolve("星河", "电子音乐制作人", &art);
+        assert_eq!(neon.template.id, ArtisticWordmarkId::CjkNeonTokyoPop);
+        let folk = resolve("星河", "民谣", &art);
+        assert!(folk.template.cjk_focused && !folk.template.latin_focused);
+        assert_ne!(folk.template.id, neon.template.id);
+        let mut dark = art;
+        dark.mood = CoverVisualMood::DarkDramatic;
+        assert_eq!(
+            resolve("Echo", "techno", &dark).template.deform,
+            super::catalog::GlyphDeform::None
+        );
+        assert!(matches!(
+            resolve("Echo", "metal band", &dark).template.id,
+            ArtisticWordmarkId::KornScratchDark
+                | ArtisticWordmarkId::ObsidianCarvedEmboss
+                | ArtisticWordmarkId::InkBrushSlash
+                | ArtisticWordmarkId::MinimalMonolithCaps
+        ));
+        dark.from_artwork = false;
+        let missing = resolve("Echo", "metal band", &dark);
+        assert_eq!(missing.template.deform, super::catalog::GlyphDeform::None);
+        assert!(!missing.accent_linked);
+    }
 }
 
 #[test]

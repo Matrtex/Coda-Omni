@@ -78,7 +78,7 @@ impl Scene {
             let body_h = wrapped_text_height(&bio_text, w - 36., 12.5, 20., 16).max(20.);
             let card_h = 14. + 22. + 6. + body_h + 14.;
             let card = rect(X, t, w, card_h);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(tone.is_bright_backdrop, card)?;
             self.p.text(
                 "关于歌手",
                 rect(X + 18., t + 14., 120., 22.),
@@ -109,7 +109,7 @@ impl Scene {
         // 3. 首屏加载态与空态重试卡片。
         if m.shell.busy && m.online.songs.is_empty() && album_indices.is_empty() {
             let card = rect(X, t, w, 136.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(m.light, card)?;
             self.p.loading_full(
                 m,
                 card,
@@ -120,7 +120,7 @@ impl Scene {
         }
         if !m.shell.busy && m.online.songs.is_empty() && album_indices.is_empty() {
             let card = rect(X, t, w, 146.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(tone.is_bright_backdrop, card)?;
             self.p.text(
                 "暂时未能从对应平台加载该歌手详情",
                 rect(X + 20., t + 26., w - 40., 24.),

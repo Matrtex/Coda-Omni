@@ -10,7 +10,6 @@ use crate::{
     paint::{inside, rect, rgba, Font::*, Paint, Rect},
     shell::Cmd,
     view::{ink, Scene},
-    widgets::water_card,
 };
 use windows::{
     core::Result,
@@ -436,9 +435,9 @@ impl Scene {
         }
     }
 
-    /// 详情页通用水波玻璃状态卡片（加载态 / 空态）。
-    pub(in crate::pages) fn detail_status_card(&self, m: &Model, r: Rect) -> Result<()> {
-        water_card(&self.p, m, r, 16.)
+    /// 卡片底色跟随内容文字的明暗来源，避免封面反色与系统主题冲突。
+    pub(in crate::pages) fn detail_status_card(&self, light: bool, r: Rect) -> Result<()> {
+        self.p.water(r, 16., light, 0.7)
     }
 
     /// 详情页统一按需分页页脚：距底 360 DIP 自动预取、紧凑加载条或手动「加载更多」按钮。

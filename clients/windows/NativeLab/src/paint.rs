@@ -64,6 +64,7 @@ pub enum Font {
     Bold,
     Center,
     CenterBold,
+    DetailTitle,
     Paragraph,
     CardTitle,
     Icon,

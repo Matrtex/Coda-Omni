@@ -1,4 +1,4 @@
-// 收藏与歌单详情视图：歌单详情统一采用电影级通顶封面主色融底、海报艺术字与自动反色曲目矩阵。
+// 收藏与歌单详情视图：封面主色融底、常规标题与自动反色曲目矩阵。
 use super::{
     sources::{
         detail_hero::{DetailCoverSource, PosterHeroSpec},
@@ -93,7 +93,7 @@ impl Scene {
         let w = self.w - X - 36.;
         let mut detail_pal: Option<Palette> = None;
         let mut start = if !liked {
-            // 在线歌单与本地自建歌单统一进入电影级主色融底 + 海报艺术字 Hero。
+            // 在线歌单与本地歌单共用封面取色与标题排版。
             let (title, summary) = header(m);
             let local_custom_cover = match m.page {
                 Page::Playlist(i) => m.media.playlists.get(i).and_then(|p| p.cover_image.clone()),
@@ -138,6 +138,7 @@ impl Scene {
                 &title,
                 DetailEntityKind::Playlist,
                 m.light,
+                "",
             );
             let pal = Palette::from_detail_tone(&tone);
             detail_pal = Some(pal);
@@ -193,7 +194,7 @@ impl Scene {
                     .max(20.);
                     let card_h = 14. + 22. + 6. + body_h + 14.;
                     let card = rect(X, next_y, w, card_h);
-                    self.detail_status_card(m, card)?;
+                    self.detail_status_card(tone.is_bright_backdrop, card)?;
                     self.p.text(
                         "歌单简介",
                         rect(X + 18., next_y + 14., 120., 22.),

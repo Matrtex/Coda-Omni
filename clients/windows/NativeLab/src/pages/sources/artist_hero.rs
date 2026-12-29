@@ -117,6 +117,7 @@ impl Scene {
             title,
             DetailEntityKind::Artist,
             m.light,
+            &item.bio,
         );
         (portrait_key, tone)
     }
@@ -415,16 +416,16 @@ impl Scene {
         let btn_cy = hero_r.bottom - 18. - 26.;
 
         let title_w = (banner_w - 56.).clamp(180., 760.);
-        let wm_h = cached_wordmark.as_ref().map_or(50., |(_, h)| *h);
         let tag_h = 21.;
-        let title_y = btn_cy - 26. - 12. - tag_h - 6. - wm_h;
         let title = if item.name.trim().is_empty() {
             "歌手"
         } else {
             item.name.trim()
         };
+        let (size, wm_h) = self.detail_title_layout(title, title_w, cached_wordmark, 36.);
+        let title_y = btn_cy - 26. - 12. - tag_h - 6. - wm_h;
         let title_r = rect(cx - title_w * 0.5, title_y, title_w, wm_h);
-        self.draw_wordmark_or_fallback(title, cached_wordmark, tone, title_r, 40.)?;
+        self.draw_wordmark_or_fallback(title, cached_wordmark, tone, title_r, size)?;
 
         let tag = platform_label(m, &item.source);
         let tag_w = (estimate_text_width(&tag, 11.) + 20.).clamp(42., 180.);

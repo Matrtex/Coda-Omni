@@ -223,7 +223,7 @@ pub fn analyze_title_text(title: &str) -> TitleTextProfile {
         }
     }
 
-    let script = if cjk_count > 0 && latin_count >= 2 {
+    let script = if cjk_count > 0 && latin_count > 0 {
         TitleScript::Mixed
     } else if cjk_count > 0 {
         TitleScript::Cjk

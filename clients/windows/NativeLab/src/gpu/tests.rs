@@ -1,5 +1,6 @@
 // 隐藏窗口实测 D2D 与 D3D 交接、玻璃取景、波纹首尾及中断连续性。
 use super::*;
+mod detail_titles;
 mod optical;
 mod phase2;
 mod profile_bench;

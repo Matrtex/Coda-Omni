@@ -1,4 +1,4 @@
-// 在线专辑详情页：电影级通顶封面主色融底 Hero、30 套海报艺术字、可点击歌手、克制点缀联动三正圆钮与自动反色编号曲目列表。
+// 在线专辑详情页：封面主色融底、常规标题、歌手链接与自动反色曲目列表。
 use super::{
     super::{
         badges::{estimate_text_width, tight_text_rect},
@@ -60,6 +60,7 @@ impl Scene {
             album_title,
             DetailEntityKind::Album,
             m.light,
+            "",
         );
         let pal = Palette::from_detail_tone(&tone);
         self.paint_detail_backdrop(&tone)?;
@@ -83,7 +84,7 @@ impl Scene {
         let artist_song_idx = find_album_artist_song_index(&m.online.songs, &artist_name);
         let desc = item.bio.trim();
 
-        // 2. 电影级通顶专辑封面海报 Hero（氛围柔焦融底 + G² 封面 + 缓存海报艺术字 + 点缀联动三键）。
+        // 2. 专辑封面、常规标题与播放操作。
         let mut t = self.cinematic_card_hero(
             m,
             y,
@@ -108,7 +109,7 @@ impl Scene {
             let body_h = wrapped_text_height(desc, w - 36., 12.5, 20., 12).max(20.);
             let card_h = 14. + 22. + 6. + body_h + 14.;
             let card = rect(X, t, w, card_h);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(tone.is_bright_backdrop, card)?;
             self.p.text(
                 "专辑简介",
                 rect(X + 18., t + 14., 120., 22.),
@@ -130,7 +131,7 @@ impl Scene {
         // 3. 首屏加载态与空态重试卡片。
         if m.shell.busy && m.online.songs.is_empty() {
             let card = rect(X, t, w, 136.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(m.light, card)?;
             self.p.loading_full(
                 m,
                 card,
@@ -141,7 +142,7 @@ impl Scene {
         }
         if !m.shell.busy && m.online.songs.is_empty() {
             let card = rect(X, t, w, 114.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(tone.is_bright_backdrop, card)?;
             self.p.text(
                 "暂时未能加载到该专辑曲目，请返回重试",
                 rect(X + 20., t + 20., w - 40., 24.),

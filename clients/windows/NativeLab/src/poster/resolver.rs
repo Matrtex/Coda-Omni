@@ -1,16 +1,17 @@
-// 艺术字模板确定性评分匹配与克制点缀色联动决策器（同一对象稳定一致，不同对象千人千面）。
+// 仅为短歌手名匹配艺术字，装饰模板同时要求真实封面和对应的曲风语义。
 use super::{
     catalog::{
-        wordmark_spec, AccentLinkagePolicy, ArtisticWordmarkId, WordmarkLayout, WordmarkSurface,
+        AccentLinkagePolicy, ArtisticWordmarkId as Id, WordmarkLayout as Layout,
         WordmarkTemplateSpec, ARTISTIC_WORDMARK_CATALOG,
     },
     mood::{
-        analyze_title_text, fnv1a64, positive_index, CoverMoodAnalysis, CoverVisualMood,
+        analyze_title_text, fnv1a64, positive_index, CoverMoodAnalysis, CoverVisualMood as Mood,
         DetailEntityKind, TitleScript, TitleTextProfile,
     },
 };
 
-#[allow(dead_code)]
+const EXPRESSIVE_MATCH: u8 = 3;
+
 #[derive(Clone, Debug)]
 pub struct ResolvedWordmarkPlan {
     pub template: &'static WordmarkTemplateSpec,
@@ -19,193 +20,215 @@ pub struct ResolvedWordmarkPlan {
     pub seed_hash: u64,
 }
 
-/// 结合封面视觉情绪、名称语种长度与实体唯一键，确定性匹配海报级艺术字模板与点缀色联动策略。
+fn artist_profile(title: &str) -> Option<TitleTextProfile> {
+    let name = title.trim();
+    if name.is_empty()
+        || name.chars().count() > 22
+        || name.chars().any(char::is_control)
+        || matches!(name, "歌手" | "未知" | "未知歌手" | "群星" | "佚名")
+    {
+        return None;
+    }
+    let p = analyze_title_text(name);
+    let compatible = match p.script {
+        // 只有纯汉字使用书刻字面。混排、假名、韩文等交给系统文本引擎整行塑形。
+        TitleScript::Cjk => {
+            name.chars().count() <= 6
+                && name
+                    .chars()
+                    .all(|c| matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'))
+        }
+        TitleScript::Latin => {
+            p.word_count <= 4
+                && p.visual_length <= 20.5
+                && p.words.iter().all(|w| w.len() <= 14)
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " -'&./+".contains(c))
+                && !matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "unknown" | "unknown artist" | "various artists" | "artist"
+                )
+                && !p.words.iter().any(|w| {
+                    matches!(
+                        w.trim_end_matches('.').to_ascii_lowercase().as_str(),
+                        "feat" | "featuring" | "ft"
+                    )
+                })
+        }
+        TitleScript::Mixed | TitleScript::Other => false,
+    };
+    compatible.then_some(p)
+}
+
+#[derive(Default)]
+struct StyleHints {
+    electronic: bool,
+    heavy: bool,
+    punk: bool,
+    retro: bool,
+    classical: bool,
+}
+
+impl StyleHints {
+    fn from_text(name: &str, bio: &str) -> Self {
+        // 只读展示名称和简介开头，避免把平台 ID、URL 或长篇履历当成曲风。
+        let text =
+            format!("{name} {}", bio.chars().take(240).collect::<String>()).to_ascii_lowercase();
+        let has = |en: &[&str], zh: &[&str]| {
+            text.split(|c: char| !c.is_alphabetic())
+                .any(|w| en.contains(&w))
+                || zh.iter().any(|s| text.contains(s))
+        };
+        Self {
+            electronic: has(
+                &[
+                    "electronic",
+                    "techno",
+                    "synthwave",
+                    "cyberpunk",
+                    "edm",
+                    "synthpop",
+                ],
+                &["电子音乐", "电子乐", "电音", "合成波", "赛博朋克"],
+            ),
+            heavy: has(
+                &["metal", "metalcore", "gothic", "darkwave", "deathcore"],
+                &["重金属", "黑金属", "死亡金属", "哥特", "暗潮"],
+            ),
+            punk: has(
+                &["punk", "grunge", "hardcore"],
+                &["朋克", "垃圾摇滚", "硬核摇滚"],
+            ),
+            retro: has(
+                &["retro", "vinyl", "disco", "funk", "jazz"],
+                &["复古", "黑胶", "爵士", "迪斯科"],
+            ),
+            classical: has(
+                &["classical", "baroque", "orchestra", "opera"],
+                &["古典", "国风", "民乐", "戏曲", "交响"],
+            ),
+        }
+    }
+}
+
 pub fn resolve_artistic_wordmark(
     title: &str,
     entity_key: &str,
     kind: DetailEntityKind,
-    mood_analysis: &CoverMoodAnalysis,
-) -> ResolvedWordmarkPlan {
-    let profile = analyze_title_text(title);
-    let canonical_seed = format!(
-        "{}:{}:{}",
-        kind.as_str(),
+    art: &CoverMoodAnalysis,
+    artist_bio: &str,
+) -> Option<ResolvedWordmarkPlan> {
+    if kind != DetailEntityKind::Artist {
+        return None;
+    }
+    let profile = artist_profile(title)?;
+    let seed_hash = fnv1a64(&format!(
+        "ARTIST:{}:{}",
         entity_key.trim().to_lowercase(),
         profile.normalized.to_lowercase()
-    );
-    let seed_hash = fnv1a64(&canonical_seed);
-
-    let mut scored: Vec<(&'static WordmarkTemplateSpec, i32)> = ARTISTIC_WORDMARK_CATALOG
-        .iter()
-        .filter_map(|spec| {
-            let s = score_template(spec, &profile, kind, mood_analysis);
-            (s > 0).then_some((spec, s))
-        })
-        .collect();
-
-    let max_score = scored.iter().map(|(_, s)| *s).max().unwrap_or(1);
-    scored.retain(|(_, s)| *s >= max_score - 22);
-    scored.sort_by_key(|(spec, _)| spec.id);
-
-    let chosen = if scored.is_empty() {
-        wordmark_spec(ArtisticWordmarkId::RegalWideSerif)
+    ));
+    let hints = if art.from_artwork {
+        StyleHints::from_text(&profile.normalized, artist_bio)
     } else {
-        scored[positive_index(seed_hash, scored.len())].0
+        StyleHints::default()
     };
-    let accent_linked = should_trigger_accent_linkage(chosen.linkage, mood_analysis.mood);
-
-    ResolvedWordmarkPlan {
+    let mut best = Vec::new();
+    let mut highest = 0;
+    for spec in &ARTISTIC_WORDMARK_CATALOG {
+        let Some(score) = score_template(spec, &profile, art, &hints) else {
+            continue;
+        };
+        if score > highest {
+            highest = score;
+            best.clear();
+        }
+        if score == highest {
+            best.push(spec);
+        }
+    }
+    let chosen = *best.get(positive_index(seed_hash, best.len()))?;
+    let accent_linked =
+        highest == EXPRESSIVE_MATCH && should_trigger_accent_linkage(chosen.linkage, art.mood);
+    Some(ResolvedWordmarkPlan {
         template: chosen,
         text_profile: profile,
         accent_linked,
         seed_hash,
-    }
+    })
 }
 
-/// 克制的点缀色联动判定：仅黑白高反差或赛博/暗黑精选模板触发，其余一律保持纯净反色播放键。
-pub fn should_trigger_accent_linkage(policy: AccentLinkagePolicy, mood: CoverVisualMood) -> bool {
+pub fn should_trigger_accent_linkage(policy: AccentLinkagePolicy, mood: Mood) -> bool {
     match policy {
         AccentLinkagePolicy::RestrainedNeutral => false,
-        AccentLinkagePolicy::MonochromeLink => matches!(
-            mood,
-            CoverVisualMood::MonochromeHighContrast | CoverVisualMood::MonochromeSoft
-        ),
-        AccentLinkagePolicy::CyberOrDarkLink => matches!(
-            mood,
-            CoverVisualMood::NeonCyber
-                | CoverVisualMood::DarkDramatic
-                | CoverVisualMood::MonochromeHighContrast
-        ),
+        AccentLinkagePolicy::MonochromeLink => mood == Mood::MonochromeHighContrast,
+        AccentLinkagePolicy::CyberOrDarkLink => mood == Mood::NeonCyber,
     }
 }
 
 fn score_template(
     spec: &WordmarkTemplateSpec,
-    profile: &TitleTextProfile,
-    kind: DetailEntityKind,
-    mood_analysis: &CoverMoodAnalysis,
-) -> i32 {
-    if spec.layout == WordmarkLayout::VerticalCjkSeal && !profile.vertical_cjk_friendly {
-        return 0;
+    p: &TitleTextProfile,
+    art: &CoverMoodAnalysis,
+    hints: &StyleHints,
+) -> Option<u8> {
+    let cjk = p.script == TitleScript::Cjk;
+    if cjk != spec.cjk_focused || (cjk && spec.latin_focused) {
+        return None;
     }
-    if spec.layout == WordmarkLayout::CircularEmblem && !profile.badge_friendly {
-        return 0;
-    }
-    if spec.layout == WordmarkLayout::DualLineStack && !profile.dual_line_friendly {
-        return 0;
-    }
-    if spec.layout == WordmarkLayout::AsymmetricGrid && !profile.dual_line_friendly {
-        return 0;
-    }
-    if spec.cjk_focused && profile.script == TitleScript::Latin {
-        return 0;
-    }
-    if spec.latin_focused && profile.script == TitleScript::Cjk {
-        return 0;
+    let len = p.normalized.chars().count();
+    let fits = match spec.layout {
+        Layout::DualLineStack | Layout::AsymmetricGrid => {
+            p.dual_line_friendly && p.words.iter().all(|w| w.len() <= 12)
+        }
+        Layout::CircularEmblem => p.badge_friendly && len <= 16,
+        Layout::VerticalCjkSeal => p.vertical_cjk_friendly,
+        Layout::StaggeredDropCap => {
+            if cjk {
+                (2..=4).contains(&len)
+            } else {
+                p.word_count == 2 && len <= 14
+            }
+        }
+        Layout::FramedCinema | Layout::ArchCrest | Layout::CutoutBlocks => (3..=10).contains(&len),
+        Layout::SingleLine => len <= 14,
+    };
+    if !fits {
+        return None;
     }
 
-    let mut score = 40;
-    let norm_len = profile.normalized.chars().count();
-    match profile.script {
-        TitleScript::Cjk => {
-            if spec.cjk_focused {
-                score += 34;
-            }
-            if spec.layout == WordmarkLayout::VerticalCjkSeal && profile.vertical_cjk_friendly {
-                score += 12;
-            }
+    let matches_cover = art.from_artwork && spec.preferred_moods & art.mood.bit() != 0;
+    // 先剔除不合适的模板再做稳定选择，避免随机种子绕过语义、语种和长度门槛。
+    let expressive = match spec.id {
+        Id::CyberGlitchSplit
+        | Id::CyberNeonTube
+        | Id::CyberHudTerminal
+        | Id::SynthwaveChrome
+        | Id::CjkNeonTokyoPop
+        | Id::KineticSlantGrotesk
+        | Id::ChromeLiquidMetal => hints.electronic && art.mood == Mood::NeonCyber,
+        Id::KornScratchDark
+        | Id::ObsidianCarvedEmboss
+        | Id::InkBrushSlash
+        | Id::MinimalMonolithCaps => {
+            hints.heavy && matches!(art.mood, Mood::DarkDramatic | Mood::MonochromeHighContrast)
         }
-        TitleScript::Latin => {
-            if spec.latin_focused {
-                score += 14;
-            }
-            if profile.has_slash_or_symbol && spec.id == ArtisticWordmarkId::AcDcWarmBevel3d {
-                score += 26;
-            }
-            if profile.word_count == 1
-                && (4..=8).contains(&norm_len)
-                && spec.id == ArtisticWordmarkId::NirvanaTallSerif
-            {
-                score += 12;
-            }
-            if profile.word_count == 1
-                && (3..=6).contains(&norm_len)
-                && spec.id == ArtisticWordmarkId::KornScratchDark
-            {
-                score += 12;
-            }
-        }
-        TitleScript::Mixed => {
-            if spec.cjk_focused && spec.layout != WordmarkLayout::VerticalCjkSeal {
-                score += 16;
-            }
-            if !spec.latin_focused {
-                score += 10;
-            }
-        }
-        TitleScript::Other => score += 6,
-    }
-
-    if (spec.preferred_moods & mood_analysis.mood.bit()) != 0 {
-        score += 36;
-    }
-    if spec.layout == WordmarkLayout::CircularEmblem && profile.badge_friendly {
-        score += 14;
-    }
-    if spec.layout == WordmarkLayout::DualLineStack && profile.dual_line_friendly {
-        score += 12;
-    }
-    if spec.layout == WordmarkLayout::StaggeredDropCap
-        && (5.0..=18.0).contains(&profile.visual_length)
-    {
-        score += 10;
-    }
-    if spec.layout == WordmarkLayout::ArchCrest && (6.0..=22.0).contains(&profile.visual_length) {
-        score += 8;
-    }
-    if spec.layout == WordmarkLayout::FramedCinema
-        && (4.0..=22.0).contains(&profile.visual_length)
-    {
-        score += 8;
-    }
-
-    match kind {
-        DetailEntityKind::Artist => {
-            if matches!(
-                spec.layout,
-                WordmarkLayout::SingleLine
-                    | WordmarkLayout::DualLineStack
-                    | WordmarkLayout::CircularEmblem
-                    | WordmarkLayout::VerticalCjkSeal
-            ) {
-                score += 6;
-            }
-        }
-        DetailEntityKind::Album => {
-            if matches!(
-                spec.layout,
-                WordmarkLayout::FramedCinema
-                    | WordmarkLayout::ArchCrest
-                    | WordmarkLayout::StaggeredDropCap
-            ) || matches!(
-                spec.surface,
-                WordmarkSurface::Bevel3dWarm | WordmarkSurface::LiquidChrome
-            ) {
-                score += 6;
-            }
-        }
-        DetailEntityKind::Playlist => {
-            if matches!(
-                spec.layout,
-                WordmarkLayout::AsymmetricGrid
-                    | WordmarkLayout::DualLineStack
-                    | WordmarkLayout::FramedCinema
-                    | WordmarkLayout::CutoutBlocks
-            ) || spec.surface == WordmarkSurface::NeonTubeGlow
-            {
-                score += 6;
-            }
-        }
-    }
-    score
+        Id::GreenDayGrungePoster | Id::PunkCutoutRansom => hints.punk,
+        Id::AcDcWarmBevel3d => hints.heavy && p.has_slash_or_symbol,
+        Id::BaroqueGoldLeaf | Id::CjkVerticalSeal | Id::CjkRetroWoodblock => hints.classical,
+        Id::RhcpCircularEmblem
+        | Id::VinylArcCrest
+        | Id::VintageFilm35mm
+        | Id::RetroCassetteLabel => hints.retro,
+        Id::NirvanaTallSerif
+        | Id::VogueHairlineSerif
+        | Id::RegalWideSerif
+        | Id::UltraThinModern
+        | Id::EditorialDropCap
+        | Id::BowieGeometricStack
+        | Id::SwissAsymmetricGrid
+        | Id::CjkCalligraphySong
+        | Id::CjkStaggeredPoetic => return Some(1 + u8::from(matches_cover)),
+    };
+    (matches_cover && expressive && len <= 12).then_some(EXPRESSIVE_MATCH)
 }

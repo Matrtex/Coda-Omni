@@ -204,10 +204,10 @@ impl PosterFontBank {
         let candidates: [Option<&IDWriteFontFace>; 5] = if is_cjk || prefer_cjk {
             [
                 self.cjk_face(style),
-                self.latin_face(style),
+                self.system.get("SimHei"),
                 self.system.get("Microsoft YaHei UI"),
                 self.system.get("SimSun"),
-                self.system.get("Segoe UI"),
+                self.system.get("KaiTi"),
             ]
         } else {
             [
