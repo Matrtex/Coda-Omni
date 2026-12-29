@@ -30,10 +30,14 @@ export class PluginShutdownCoordinator {
   }
 
   public getBlockingReason(pluginId: string): string | null {
-    const q = this.quarantined.get(pluginId);
-    if (q) return `插件处于故障隔离保护态，禁止进入新任务: ${q}`;
-    const failed = this.failedShutdowns.get(pluginId);
-    if (failed) return `旧插件实例清理已失败，明确恢复前禁止进入新任务或替换目录: ${failed}`;
+    if (this.quarantined.has(pluginId)) {
+      const q = this.quarantined.get(pluginId)?.trim() || '未知故障原因';
+      return `插件处于故障隔离保护态，禁止进入新任务: ${q}`;
+    }
+    if (this.failedShutdowns.has(pluginId)) {
+      const failed = this.failedShutdowns.get(pluginId)?.trim() || '未知清理异常';
+      return `旧插件实例清理已失败，明确恢复前禁止进入新任务或替换目录: ${failed}`;
+    }
     if (this.shutdownPromises.has(pluginId)) return '插件正在停机排空中，暂禁止进入新任务或重启';
     return null;
   }
@@ -89,8 +93,8 @@ export class PluginShutdownCoordinator {
       return existing;
     }
 
-    const prevFailed = this.failedShutdowns.get(pluginId);
-    if (prevFailed) {
+    if (this.failedShutdowns.has(pluginId)) {
+      const prevFailed = this.failedShutdowns.get(pluginId)?.trim() || '未知清理异常';
       onBegin();
       return Promise.reject(new Error(`旧插件实例清理已失败，明确恢复前禁止替换目录: ${prevFailed}`));
     }
@@ -121,12 +125,13 @@ export class PluginShutdownCoordinator {
         cleanupProm,
       ]);
       if (cleanupOutcome.status === 'rejected') {
-        const msg =
+        const rawMsg =
           cleanupOutcome.reason instanceof Error
             ? cleanupOutcome.reason.message
-            : String(cleanupOutcome.reason);
+            : String(cleanupOutcome.reason ?? '');
+        const msg = rawMsg.trim() || '未知清理异常';
         this.failedShutdowns.set(pluginId, msg);
-        throw cleanupOutcome.reason instanceof Error
+        throw cleanupOutcome.reason instanceof Error && cleanupOutcome.reason.message.trim()
           ? cleanupOutcome.reason
           : new Error(msg);
       }
@@ -140,12 +145,13 @@ export class PluginShutdownCoordinator {
         }
       },
       (err) => {
-        const msg = err instanceof Error ? err.message : String(err);
+        const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+        const msg = rawMsg.trim() || '未知清理异常';
         this.failedShutdowns.set(pluginId, msg);
         if (this.shutdownPromises.get(pluginId) === tracked) {
           this.shutdownPromises.delete(pluginId);
         }
-        throw err;
+        throw err instanceof Error && err.message.trim() ? err : new Error(msg);
       }
     );
     // 挂接空 catch 避免首次调用超时返回后，后台仍在运行的停机 Promise 最终拒绝导致未处理异常。

@@ -1,19 +1,66 @@
-// 插件回滚待恢复记录持久化与启动恢复协调器：重启时优先恢复或继续隔离，仅清理确认无须恢复的暂存与冗余备份。
+// 插件回滚待恢复记录（WAL）与启动恢复协调器：按阶段恢复备份或重提交注册表，并仅按精确归属与已提交摘要清理备份。
 
 use super::PluginManager;
-use crate::domain::models::PendingRecoveryEntry;
-use std::collections::HashSet;
+use crate::domain::models::{PendingRecoveryEntry, RecoveryStage};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+/// 从 `.backup-<plugin_id>-<uuid>` 精确解析归属 plugin_id，避免相近前缀（如 foo 与 foo-bar）误归属。
+pub(super) fn parse_backup_owner(dir_name: &str) -> Option<&str> {
+    let rest = dir_name.strip_prefix(".backup-")?;
+    if rest.len() <= 37 {
+        return None;
+    }
+    let split_idx = rest.len() - 37;
+    if rest.as_bytes().get(split_idx) != Some(&b'-') {
+        return None;
+    }
+    let uuid_part = &rest[split_idx + 1..];
+    if uuid::Uuid::parse_str(uuid_part).is_err() {
+        return None;
+    }
+    let owner = &rest[..split_idx];
+    (!owner.is_empty()).then_some(owner)
+}
+
 impl PluginManager {
-    /// 持久化待恢复/隔离条目至注册表，确保进程重启后仍保留旧版备份并延续隔离守卫。
-    pub(super) fn persist_pending_recovery(&self, entry: PendingRecoveryEntry) {
-        crate::runtime::native_addon_pool::quarantine_plugin(&entry.plugin_id, entry.reason.clone());
-        let _ = self.mutate_meta_atomic(|meta| {
-            meta.pending_recoveries.retain(|r| r.plugin_id != entry.plugin_id);
+    /// 切换前严格原子持久化待恢复记录；落盘失败直接返回 Err，绝不吞错。
+    pub(super) fn persist_pending_recovery_strict(
+        &self,
+        entry: PendingRecoveryEntry,
+    ) -> Result<(), String> {
+        self.mutate_meta_atomic(|meta| {
+            meta.pending_recoveries
+                .retain(|r| r.plugin_id != entry.plugin_id);
             meta.pending_recoveries.push(entry.clone());
-        });
+        })
+    }
+
+    /// 标记指定待恢复记录进入「目录已恢复、注册表待提交」阶段（尽力落盘，同时更新内存阶段并维持隔离）。
+    pub(super) fn mark_recovery_directory_restored(
+        &self,
+        entry: &PendingRecoveryEntry,
+        reason: String,
+    ) {
+        let mut updated = entry.clone();
+        updated.stage = RecoveryStage::DirectoryRestoredPendingRegistry;
+        updated.reason = reason.clone();
+        crate::runtime::native_addon_pool::quarantine_plugin(&updated.plugin_id, reason);
+        if self.persist_pending_recovery_strict(updated.clone()).is_err() {
+            if let Ok(mut meta) = self.meta.write() {
+                meta.pending_recoveries
+                    .retain(|r| r.plugin_id != updated.plugin_id);
+                meta.pending_recoveries.push(updated);
+            }
+        }
+    }
+
+    pub(super) fn clear_pending_recovery_strict(&self, plugin_id: &str) -> Result<(), String> {
+        self.mutate_meta_atomic(|meta| {
+            meta.pending_recoveries
+                .retain(|r| r.plugin_id != plugin_id);
+        })
     }
 
     pub(super) fn is_plugin_pending_recovery(&self, plugin_id: &str) -> bool {
@@ -23,7 +70,64 @@ impl PluginManager {
             .is_some_and(|m| m.pending_recoveries.iter().any(|r| r.plugin_id == plugin_id))
     }
 
-    /// 启动时先处理所有待恢复条目（成功则恢复旧版并解除隔离，失败则保留备份并继续隔离），再只清理确认无须恢复的目录。
+    /// 对单条待恢复记录执行恢复：支持 PendingBackupRestore（先恢复备份）与 DirectoryRestoredPendingRegistry（核验旧版摘要后重提交注册表）。
+    fn recover_single_pending_entry(&self, item: &PendingRecoveryEntry) -> Result<(), String> {
+        let target = Path::new(&item.target_dir);
+        let backup = Path::new(&item.backup_dir);
+        let prev = item.previous_entry.clone();
+        let pid = item.plugin_id.clone();
+
+        let dir_already_restored = item.stage == RecoveryStage::DirectoryRestoredPendingRegistry
+            || (!backup.exists()
+                && target.is_dir()
+                && crate::runtime::native_addon::compute_disk_package_sha256(target)
+                    .ok()
+                    .is_some_and(|sha| sha.eq_ignore_ascii_case(&prev.sha256)));
+
+        if dir_already_restored {
+            let actual_sha = crate::runtime::native_addon::compute_disk_package_sha256(target)
+                .map_err(|e| format!("核验已恢复旧版目录摘要失败: {e}"))?;
+            if !actual_sha.eq_ignore_ascii_case(&prev.sha256) {
+                return Err(format!(
+                    "目标目录摘要（{actual_sha}）与待恢复旧版摘要（{}）不匹配，继续保持隔离",
+                    prev.sha256
+                ));
+            }
+        } else {
+            self.run_rollback_backup(target, backup)?;
+            let actual_sha = crate::runtime::native_addon::compute_disk_package_sha256(target)
+                .map_err(|e| format!("备份恢复后核验旧版目录摘要失败: {e}"))?;
+            if !actual_sha.eq_ignore_ascii_case(&prev.sha256) {
+                return Err(format!(
+                    "恢复后目录摘要（{actual_sha}）与旧版摘要（{}）不匹配，继续保持隔离",
+                    prev.sha256
+                ));
+            }
+        }
+
+        // 目录已确认恢复为旧版，尝试原子提交旧版注册表并清除待恢复条目；若写表失败则进入 DirectoryRestoredPendingRegistry 并维持隔离。
+        if let Err(reg_err) = self.mutate_meta_atomic(|meta| {
+            meta.plugins.retain(|p| p.id != prev.id);
+            meta.plugins.push(prev.clone());
+            meta.pending_recoveries.retain(|r| r.plugin_id != pid);
+        }) {
+            let msg = format!("旧版目录已恢复，但原子提交注册表失败（待下次核验摘要重提交）: {reg_err}");
+            self.mark_recovery_directory_restored(item, msg.clone());
+            return Err(msg);
+        }
+
+        if let Ok(mut map) = self.native_addon_approvals.write() {
+            if let Some(ref rec) = prev.native_addon_approval {
+                map.insert(prev.id.clone(), rec.clone());
+            } else {
+                map.remove(&prev.id);
+            }
+        }
+        crate::runtime::native_addon_pool::clear_plugin_quarantine(&pid);
+        Ok(())
+    }
+
+    /// 启动时先处理所有待恢复条目，再仅按精确 plugin_id 归属与已确认已提交的磁盘摘要清理冗余备份。
     pub(crate) fn reconcile_pending_recoveries_and_cleanup(&self) {
         let pending = self
             .meta
@@ -32,65 +136,40 @@ impl PluginManager {
             .unwrap_or_default();
 
         for item in pending {
-            let target = Path::new(&item.target_dir);
-            let backup = Path::new(&item.backup_dir);
-            match self.run_rollback_backup(target, backup) {
-                Ok(()) => {
-                    let prev = item.previous_entry.clone();
-                    let pid = item.plugin_id.clone();
-                    let commit_res = self.mutate_meta_atomic(|meta| {
-                        meta.plugins.retain(|p| p.id != prev.id);
-                        meta.plugins.push(prev.clone());
-                        meta.pending_recoveries.retain(|r| r.plugin_id != pid);
-                    });
-                    if let Err(e) = commit_res {
-                        let reason = format!("启动恢复旧版目录后写入注册表失败，继续保持隔离: {e}");
-                        crate::runtime::native_addon_pool::quarantine_plugin(&pid, reason);
-                    } else {
-                        if let Ok(mut map) = self.native_addon_approvals.write() {
-                            if let Some(ref rec) = prev.native_addon_approval {
-                                map.insert(prev.id.clone(), rec.clone());
-                            } else {
-                                map.remove(&prev.id);
-                            }
-                        }
-                        crate::runtime::native_addon_pool::clear_plugin_quarantine(&pid);
-                    }
-                }
-                Err(rb_err) => {
-                    let reason = format!(
-                        "启动尝试恢复旧版备份失败，继续保持隔离并保留备份: {} ({rb_err})",
-                        item.reason
-                    );
-                    crate::runtime::native_addon_pool::quarantine_plugin(&item.plugin_id, reason);
-                }
+            if let Err(err) = self.recover_single_pending_entry(&item) {
+                let reason = format!("启动恢复未完成，继续保持隔离与备份: {err}");
+                crate::runtime::native_addon_pool::quarantine_plugin(&item.plugin_id, reason);
             }
         }
 
-        // 仅清理 .staging-* 以及确认不再需要的 .backup-* 目录；凡待恢复或目标目录缺失/损坏的备份一律保留。
-        let protected_backups: HashSet<String> = self
+        let (protected_backups, pending_ids, committed_shas): (
+            HashSet<String>,
+            HashSet<String>,
+            HashMap<String, (String, String)>,
+        ) = self
             .meta
             .read()
             .map(|m| {
-                m.pending_recoveries
+                let b_names = m
+                    .pending_recoveries
                     .iter()
-                    .filter_map(|r| Path::new(&r.backup_dir).file_name().map(|n| n.to_string_lossy().into_owned()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let healthy_plugin_ids: HashSet<String> = self
-            .meta
-            .read()
-            .map(|m| {
-                m.plugins
-                    .iter()
-                    .filter(|p| {
-                        !m.pending_recoveries.iter().any(|r| r.plugin_id == p.id)
-                            && crate::runtime::native_addon_pool::plugin_quarantine_reason(&p.id).is_none()
-                            && Path::new(&p.directory).join("plugin.json").is_file()
+                    .filter_map(|r| {
+                        Path::new(&r.backup_dir)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
                     })
-                    .map(|p| p.id.clone())
-                    .collect()
+                    .collect();
+                let p_ids = m
+                    .pending_recoveries
+                    .iter()
+                    .map(|r| r.plugin_id.clone())
+                    .collect();
+                let c_map = m
+                    .plugins
+                    .iter()
+                    .map(|p| (p.id.clone(), (p.directory.clone(), p.sha256.clone())))
+                    .collect();
+                (b_names, p_ids, c_map)
             })
             .unwrap_or_default();
 
@@ -106,15 +185,25 @@ impl PluginManager {
             }
             if s.starts_with(".staging-") {
                 let _ = fs::remove_dir_all(&p);
-            } else if let Some(rest) = s.strip_prefix(".backup-") {
+            } else if s.starts_with(".backup-") {
                 if protected_backups.contains(s.as_ref()) {
                     continue;
                 }
-                // 仅当该备份对应的插件在注册表中已有完整可用的 target/plugin.json 且未处于待恢复/隔离态时才允许清理。
-                let owner_is_healthy = healthy_plugin_ids
-                    .iter()
-                    .any(|pid| rest.starts_with(&format!("{pid}-")));
-                if owner_is_healthy {
+                let Some(owner) = parse_backup_owner(&s) else {
+                    continue;
+                };
+                if pending_ids.contains(owner)
+                    || crate::runtime::native_addon_pool::plugin_quarantine_reason(owner).is_some()
+                {
+                    continue;
+                }
+                // 仅当精确归属插件已存在已提交注册表记录、且磁盘目标目录实算摘要与注册表一致时才回收冗余备份。
+                let committed_ok = committed_shas.get(owner).is_some_and(|(dir, sha)| {
+                    crate::runtime::native_addon::compute_disk_package_sha256(Path::new(dir))
+                        .ok()
+                        .is_some_and(|actual| actual.eq_ignore_ascii_case(sha))
+                });
+                if committed_ok {
                     let _ = fs::remove_dir_all(&p);
                 }
             }

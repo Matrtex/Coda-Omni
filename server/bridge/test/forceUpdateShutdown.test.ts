@@ -400,9 +400,9 @@ test('Node Bridge 调用跨过 3s 超时后底层 Promise 仍在途：即使 cle
   }
 });
 
-test('Node Bridge cleanup 立即拒绝与超时后拒绝均保留失败态不误返成功，且激活抛错撤销已注册来源', async () => {
+test('Node Bridge cleanup 立即拒绝、超时后拒绝（含空字符串 reject）均保留失败态不误返成功，且激活抛错撤销已注册来源', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-node-cleanup-rej-'));
-  const makeRej = (id: string, delayed: boolean) =>
+  const makeRej = (id: string, delayed: boolean, emptyReason = false) =>
     makePluginZip(
       id,
       '1.0.0',
@@ -419,19 +419,25 @@ test('Node Bridge cleanup 立即拒绝与超时后拒绝均保留失败态不误
         return async () => {
           if (onCall) onCall();
           ${delayed ? 'if (gate) await gate;' : ''}
-          throw new Error('cleanup 拒绝-${id}');
+          ${emptyReason ? 'return Promise.reject("");' : `throw new Error('cleanup 拒绝-${id}');`}
         };
       };`
     );
 
-  const immV1 = makeRej('rej-imm', false);
+  const immV1 = makeRej('rej-imm', false, false);
   const immV2 = makePluginZip('rej-imm', '1.2.0', `module.exports.activate = coda => { coda.sources.register({ id: 'rej-imm', capabilities: { 'recommendations@1': {}, 'auth@1': {} } }); };`);
-  const delV1 = makeRej('rej-del', true);
+  const delV1 = makeRej('rej-del', true, false);
   const delV2 = makePluginZip('rej-del', '1.2.0', `module.exports.activate = coda => { coda.sources.register({ id: 'rej-del', capabilities: { 'recommendations@1': {}, 'auth@1': {} } }); };`);
+  const emptyImmV1 = makeRej('rej-empty-imm', false, true);
+  const emptyImmV2 = makePluginZip('rej-empty-imm', '1.2.0', `module.exports.activate = coda => { coda.sources.register({ id: 'rej-empty-imm', capabilities: { 'recommendations@1': {}, 'auth@1': {} } }); };`);
+  const emptyDelV1 = makeRej('rej-empty-del', true, true);
+  const emptyDelV2 = makePluginZip('rej-empty-del', '1.2.0', `module.exports.activate = coda => { coda.sources.register({ id: 'rej-empty-del', capabilities: { 'recommendations@1': {}, 'auth@1': {} } }); };`);
 
   let pkgs: Record<string, { version: string; pkg: { buf: Buffer; sha: string } }> = {
     'rej-imm': { version: '1.0.0', pkg: immV1 },
     'rej-del': { version: '1.0.0', pkg: delV1 },
+    'rej-empty-imm': { version: '1.0.0', pkg: emptyImmV1 },
+    'rej-empty-del': { version: '1.0.0', pkg: emptyDelV1 },
   };
   const hub = http.createServer((req, res) => {
     if (req.url === '/catalog.json') {
@@ -460,21 +466,24 @@ test('Node Bridge cleanup 立即拒绝与超时后拒绝均保留失败态不误
   try {
     await fetch(`${base}/api/bootstrap/config`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repoUrl: `${hubBase}/catalog.json` }) });
     const conn = await (
-      await fetch(`${base}/api/bootstrap/connect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: ['rej-imm', 'rej-del'] }) })
+      await fetch(`${base}/api/bootstrap/connect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: ['rej-imm', 'rej-del', 'rej-empty-imm', 'rej-empty-del'] }) })
     ).json();
     assert.equal(conn.ok, true);
 
-    let immCalls = 0;
-    let delCalls = 0;
+    let immCalls = 0, delCalls = 0, emptyImmCalls = 0, emptyDelCalls = 0;
     const delGate = createGate();
+    const emptyDelGate = createGate();
     await bridge.pluginManager.invokeCapability('rej-imm', 'auth@1', 'configure', [{ onCall: () => { immCalls += 1; } }]);
     await bridge.pluginManager.invokeCapability('rej-del', 'auth@1', 'configure', [{ onCall: () => { delCalls += 1; }, gate: delGate.promise }]);
+    await bridge.pluginManager.invokeCapability('rej-empty-imm', 'auth@1', 'configure', [{ onCall: () => { emptyImmCalls += 1; } }]);
+    await bridge.pluginManager.invokeCapability('rej-empty-del', 'auth@1', 'configure', [{ onCall: () => { emptyDelCalls += 1; }, gate: emptyDelGate.promise }]);
 
     let swapAttempted = false;
     bridge.pluginManager.onBeforeSwapForTest = () => { swapAttempted = true; };
 
-    // 1. 立即拒绝：第 1 次和第 2 次重试均必须失败且不替换目录、不重复调用 cleanup
+    // 1. 立即拒绝（含空字符串 reject）：第 1 次和第 2 次重试均必须失败且保留旧目录 v1.0.0
     pkgs['rej-imm'] = { version: '1.2.0', pkg: immV2 };
+    pkgs['rej-empty-imm'] = { version: '1.2.0', pkg: emptyImmV2 };
     for (const round of [1, 2]) {
       const upd = await (
         await fetch(`${base}/api/plugins/force-update`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refresh: true }) })
@@ -482,27 +491,40 @@ test('Node Bridge cleanup 立即拒绝与超时后拒绝均保留失败态不误
       assert.equal(upd.state, 'failed', `立即拒绝第 ${round} 次必须失败`);
       assert.equal(swapAttempted, false);
       assert.equal(immCalls, 1);
-      const dm = JSON.parse(fs.readFileSync(path.join(dir, 'plugins', 'rej-imm', 'plugin.json'), 'utf8')) as { version: string };
-      assert.equal(dm.version, '1.0.0');
+      assert.equal(emptyImmCalls, 1);
+      for (const pid of ['rej-imm', 'rej-empty-imm']) {
+        const dm = JSON.parse(fs.readFileSync(path.join(dir, 'plugins', pid, 'plugin.json'), 'utf8')) as { version: string };
+        assert.equal(dm.version, '1.0.0');
+      }
+      const emptyItem = (upd.items as Array<{ id: string; error?: string }>).find((i) => i.id === 'rej-empty-imm');
+      assert.match(String(emptyItem?.error ?? ''), /未知清理异常/);
     }
 
-    // 2. 超时后延迟拒绝：首次超时 -> 随后 cleanup 拒绝 -> 再次重试仍必须失败且不替换目录
+    // 2. 超时后延迟拒绝（含空字符串 reject）：首次超时 -> 随后 cleanup 拒绝 -> 再次重试仍必须失败且不替换目录
     pkgs['rej-del'] = { version: '1.2.0', pkg: delV2 };
+    pkgs['rej-empty-del'] = { version: '1.2.0', pkg: emptyDelV2 };
     const delFirst = await (
       await fetch(`${base}/api/plugins/force-update`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refresh: true }) })
     ).json();
     assert.equal(delFirst.state, 'failed');
     assert.equal(delCalls, 1);
+    assert.equal(emptyDelCalls, 1);
     delGate.resolve();
-    await new Promise((r) => setTimeout(r, 30));
+    emptyDelGate.resolve();
+    await new Promise((r) => setTimeout(r, 40));
     const delRetry = await (
       await fetch(`${base}/api/plugins/force-update`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refresh: true }) })
     ).json();
-    assert.equal(delRetry.state, 'failed', '超时后 cleanup 拒绝后的重试绝不可误返成功');
+    assert.equal(delRetry.state, 'failed', '超时后 cleanup 拒绝（含空字符串）后的重试绝不可误返成功');
     assert.equal(swapAttempted, false);
     assert.equal(delCalls, 1);
-    const dmDel = JSON.parse(fs.readFileSync(path.join(dir, 'plugins', 'rej-del', 'plugin.json'), 'utf8')) as { version: string };
-    assert.equal(dmDel.version, '1.0.0');
+    assert.equal(emptyDelCalls, 1);
+    for (const pid of ['rej-del', 'rej-empty-del']) {
+      const dmDel = JSON.parse(fs.readFileSync(path.join(dir, 'plugins', pid, 'plugin.json'), 'utf8')) as { version: string };
+      assert.equal(dmDel.version, '1.0.0');
+    }
+    const emptyDelItem = (delRetry.items as Array<{ id: string; error?: string }>).find((i) => i.id === 'rej-empty-del');
+    assert.match(String(emptyDelItem?.error ?? ''), /未知清理异常/);
 
     // 3. 激活在注册来源后抛错：必须撤销本次已注册来源
     const halfReg = makePluginZip(

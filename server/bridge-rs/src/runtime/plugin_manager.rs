@@ -2,6 +2,7 @@
 
 mod atomic_install;
 mod lifecycle;
+mod lifecycle_ops;
 mod recovery;
 
 use crate::domain::models::{
@@ -458,6 +459,14 @@ impl PluginManager {
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
         let lock = self.plugin_lifecycle_lock(&parsed.id);
         let _guard = lock.lock().await;
+        if self.is_plugin_pending_recovery(&parsed.id)
+            || crate::runtime::native_addon_pool::plugin_quarantine_reason(&parsed.id).is_some()
+        {
+            return Err(format!(
+                "插件 {} 正处于待恢复/故障隔离状态，禁止普通安装或覆盖，请先完成恢复或卸载后再重装",
+                parsed.id
+            ));
+        }
         if self.actors.read().ok().is_some_and(|m| m.contains_key(&parsed.id)) {
             let drain = self.stop_and_wait_plugin_runtime(&parsed.id, false).await?;
             drop(drain);

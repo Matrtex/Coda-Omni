@@ -149,6 +149,17 @@ pub struct PluginMetadataEntry {
     pub native_addon_approval: Option<NativeAddonApproval>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecoveryStage {
+    PendingBackupRestore,
+    DirectoryRestoredPendingRegistry,
+}
+
+fn default_recovery_stage() -> RecoveryStage {
+    RecoveryStage::PendingBackupRestore
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingRecoveryEntry {
@@ -157,6 +168,8 @@ pub struct PendingRecoveryEntry {
     pub target_dir: String,
     pub previous_entry: PluginMetadataEntry,
     pub reason: String,
+    #[serde(default = "default_recovery_stage")]
+    pub stage: RecoveryStage,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
