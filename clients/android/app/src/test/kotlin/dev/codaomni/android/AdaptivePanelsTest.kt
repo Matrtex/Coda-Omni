@@ -1,4 +1,4 @@
-// 验证低高度播放舞台、登录和确认弹窗、搜索键盘与评论随笔。
+// 验证低高度播放舞台、登录和确认弹窗、搜索键盘与评论输入。
 package dev.codaomni.android
 
 import androidx.compose.foundation.layout.*
@@ -94,8 +94,8 @@ class AdaptivePanelsTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f), LocalMotion provides false) {
                 if (showComments) {
                     Column(Modifier.size(280.dp, 128.dp)) {
-                        NowPlayingCommentsPanel(longText, songKey = "local", comments = CommentState(total = 999999),
-                            onMore = {}, onSwitchSort = {}, onSubmitNote = { sent = it }, onClose = {})
+                        NowPlayingCommentsPanel(longText, songKey = "local", comments = CommentState(total = 999999, canPostComment = true),
+                            onMore = {}, onSwitchSort = {}, onPostComment = { sent = it }, onClose = {})
                     }
                 } else {
                     Box(Modifier.size(232.dp, 480.dp)) {
@@ -111,7 +111,7 @@ class AdaptivePanelsTest {
         rule.onNodeWithText("获取验证码").assertIsDisplayed().assertIsEnabled().performClick()
         rule.runOnIdle { assertTrue(showComments) }
         rule.onNode(hasSetTextAction()).performTextInput(longText)
-        rule.onNodeWithContentDescription("发送随笔").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("发送评论").assertIsDisplayed().performClick()
         assertEquals(longText, sent)
     }
 
@@ -226,7 +226,7 @@ class AdaptivePanelsTest {
                             comments = CommentState(), onMoreComments = {}, sleepMinutesLeft = 0,
                             onDismiss = {}, onTogglePlay = { playing = !playing }, onToggleLike = {},
                             onCycleLoopMode = {}, onCycleSleepTimer = {}, onSelectQuality = {},
-                            onCommentsVisibilityChanged = {}, onSwitchCommentSort = {}, onSubmitCommentNote = {},
+                            onCommentsVisibilityChanged = {}, onSwitchCommentSort = {}, onPostComment = {},
                             onAdjustLyricOffset = {}, onSelectQueueIndex = {}, onMoveQueueIndex = { _, _ -> },
                             onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = {}, onNext = {}, onSeek = {},
                         )

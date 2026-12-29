@@ -156,6 +156,10 @@ export async function tryHandlePluginRoutes(
   if (method === 'POST' && invokeMatch) {
     const sourceId = decodeURIComponent(invokeMatch[1]!);
     const body = await readJson<{ capability: string; method: string; args?: unknown[] }>(req);
+    if (typeof body.method !== 'string' || body.method === 'postComment') {
+      sendJson(res, 403, { error: '请使用曲目评论专用接口' });
+      return true;
+    }
     const result = await pluginManager.invokeCapability(
       sourceId,
       body.capability,

@@ -24,6 +24,7 @@ pub struct RegisteredSourceMeta {
     pub id: String,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
+    pub post_capability: String,
 }
 
 pub struct SandboxState {
@@ -161,7 +162,10 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
             let foreign = args.get("foreignSongs").and_then(|v| v.as_bool()).unwrap_or(false);
             if let Ok(mut list) = state.registered_sources.lock() {
                 list.retain(|s| s.id != id);
-                list.push(RegisteredSourceMeta { id, capabilities: caps, foreign_songs: foreign });
+                let post_capability = args["postCapability"].as_str()
+                    .filter(|key| matches!(*key, "coda.comments@1" | "comments@1"))
+                    .unwrap_or_default().to_owned();
+                list.push(RegisteredSourceMeta { id, capabilities: caps, foreign_songs: foreign, post_capability });
             }
             Ok(Value::Bool(true))
         }

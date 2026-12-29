@@ -1,4 +1,4 @@
-// 应用搜索范围、曲目笔记和歌单名称等原生编辑结果。
+// 应用搜索范围、在线评论和歌单名称等原生编辑结果。
 use super::*;
 impl Model {
     pub fn switch_search_scope(&mut self, local: bool) {
@@ -16,15 +16,17 @@ impl Model {
             self.online.ensure_query(&self.shell.query, local);
         }
     }
+    pub(super) fn send_comment(&mut self, id: usize) {
+        if let Some((_, song)) = self.shell.current.as_ref().filter(|(i, _)| *i == id && id == self.index()) {
+            self.online.post_comment(song);
+        }
+    }
     pub fn submit(&mut self, kind: Edit, text: &str) {
         let text = text.trim();
         match kind {
-            Edit::Note(id) if self.index() == id && !text.is_empty() => {
-                self.online
-                    .local_notes
-                    .insert(0, format!("我的听歌笔记 · 仅本机可见    {text}"));
-                self.shell.scroll_to = 0.;
-                self.shell.notice("已添加本机听歌笔记");
+            Edit::Comment(id) if self.index() == id => {
+                self.online.composer.draft = text.to_owned();
+                self.command(Cmd::PostComment(id));
             }
             Edit::Search => {
                 self.shell.fetch = None;

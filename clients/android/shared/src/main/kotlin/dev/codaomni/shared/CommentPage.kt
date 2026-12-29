@@ -19,6 +19,7 @@ data class CommentPage(
     val supported: Boolean,
     val matchedSourceId: String,
     val next: Int? = null,
+    val canPostComment: Boolean = false,
 )
 
 internal data class CommentQuery(val sort: String, val offset: Int, val countOnly: Boolean) {
@@ -67,7 +68,7 @@ internal fun parseCommentPage(
     val next = if (more) root.optInt("nextOffset", query.offset + raw) else null
     require(next == null || next > query.offset) { "评论游标没有前进" }
     val unique = items.distinctBy { it.id.ifBlank { "${it.nickname}\u0000${it.timeLabel}\u0000${it.content}" } }
-    return CommentPage(unique, total, raw, more, true, source, next)
+    return CommentPage(unique, total, raw, more, true, source, next, root.opt("canPostComment") == true)
 }
 
 internal fun matchCommentSong(song: SongModel, source: String, hits: List<SongModel>): SongModel? {
@@ -115,7 +116,10 @@ internal suspend fun LocalPluginEngine.commentPage(
     } else {
         CommentPage(emptyList(), null, 0, false, false, original)
     }
-    if (!allowFallback || pinnedSource == original || first.rawCount > 0 || (first.total ?: 0) > 0) return first
+    val writable = primary != null && primary.first.mode == "enabled" && first.supported &&
+        primary.second.commentWriter(original) != null
+    val page = first.copy(canPostComment = writable)
+    if (!allowFallback || pinnedSource == original || first.rawCount > 0 || (first.total ?: 0) > 0) return page
     currentCoroutineContext().ensureActive()
     val keyword = "${song.title} ${song.artistText.substringBefore('/').trim()}".trim()
     val results = coroutineScope {
@@ -129,7 +133,7 @@ internal suspend fun LocalPluginEngine.commentPage(
                         val source = rec.sourceId
                         val target = matchCommentSong(song, source, searchSongs(keyword, source))
                             ?: return@withTimeoutOrNull first
-                        host.readComments(source, target, query)
+                        host.readComments(source, target, query).copy(canPostComment = false)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -143,5 +147,5 @@ internal suspend fun LocalPluginEngine.commentPage(
         it.matchedSourceId == pinnedSource || it.rawCount > 0 || (it.total ?: 0) > 0
     }?.let { return it }
     check(pinnedSource == null && null !in results) { "未能读取匹配来源的评论" }
-    return first
+    return page
 }

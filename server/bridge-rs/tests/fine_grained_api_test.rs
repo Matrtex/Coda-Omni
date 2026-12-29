@@ -36,6 +36,10 @@ module.exports.activate = function (coda) {
     id: 'rich',
     capabilities: {
       'coda.comments@1': {
+        postComment({trackId, content, replyToCommentId}) {
+          if (content === '拒绝') return {ok:false};
+          return {id: trackId + ':' + replyToCommentId, content, user: {nickname: '听友'}, time: 1};
+        },
         getComments(song, sort, offset, limit) {
           commentCalls++;
           if (song.id === 'empty-track') {
@@ -119,6 +123,7 @@ module.exports.activate = function (coda) {
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    let auth = state.auth_store.clone();
     let server = tokio::spawn(async move { axum::serve(listener, create_router(state)).await.unwrap() });
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
 
@@ -132,6 +137,17 @@ module.exports.activate = function (coda) {
         .await
         .unwrap();
     assert_eq!(c1["supported"], true);
+    assert_eq!(c1["canPostComment"], true);
+    let submit = |source: &str, content: &str| http.post(format!("{base}/api/tracks/{source}/t-1/comments"))
+        .json(&json!({"content":content,"replyToCommentId":"r1","trackId":"wrong"})).send();
+    assert_eq!(submit("rich", " ").await.unwrap().status(), 400);
+    assert_eq!(submit("nocomment", "测试").await.unwrap().status(), 501);
+    assert_eq!(submit("rich", "测试").await.unwrap().status(), 401);
+    assert!(auth.save("rich", [("cookie".into(), "fixture".into())].into(), None, None));
+    assert_eq!(submit("rich", "拒绝").await.unwrap().status(), 502);
+    let posted: Value = submit("rich", " 中文 ").await.unwrap().json().await.unwrap();
+    assert_eq!(posted["comment"]["id"], "t-1:r1");
+    assert_eq!(posted["comment"]["content"], "中文");
     assert_eq!(c1["total"], 321);
     assert_eq!(c1["items"].as_array().unwrap().len(), 1);
     assert_eq!(c1["items"][0]["user"]["avatarUrl"], "https://img.example.test/400/u.jpg");

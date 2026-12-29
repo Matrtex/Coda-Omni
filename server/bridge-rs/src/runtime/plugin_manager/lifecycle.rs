@@ -298,6 +298,7 @@ impl PluginSlot {
                         || parsed.permissions.iter().any(|p| p == "native-addon"),
                     capabilities: source.capabilities.clone(),
                     foreign_songs: source.foreign_songs,
+                    post_capability: source.post_capability.clone(),
                     profile: profile.clone(),
                 },
             );

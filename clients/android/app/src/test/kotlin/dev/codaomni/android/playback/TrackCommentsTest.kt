@@ -22,6 +22,8 @@ class TrackCommentsTest {
         val events = mutableListOf<String>()
         var account = "one"
         var fail = false
+        var writable = false
+        var posts = 0
         var timer = 0L
         var suspendBody = false
         var cancellations = 0
@@ -40,7 +42,12 @@ class TrackCommentsTest {
                 val id = if (it == 25) 24 else it
                 CommentItemModel("$id", "用户", "$sort-$id")
             }
-            CommentPage(items, 61, items.size, end < 61, true, pinned ?: "matched")
+            CommentPage(items, 61, items.size, end < 61, true, if (writable) "demo" else pinned ?: "matched",
+                canPostComment = writable)
+        }, publish = { _, content, _ ->
+            posts++
+            if (fail) throw dev.codaomni.shared.CommentPostException("请先登录该平台账号后再发表评论")
+            CommentItemModel("new", "听友", content)
         }, now = { timer })
 
         fun start(id: String, gate: CompletableDeferred<Boolean>? = null) {
@@ -86,12 +93,11 @@ class TrackCommentsTest {
     }
 
     @Test
-    fun paginatesBothSortsByRawCountAndKeepsNotesSeparate() = runBlocking {
+    fun paginatesBothSortsByRawCountAndDisablesCrossSourcePosts() = runBlocking {
         val f = Fixture(this)
         f.feed.showStage(true)
         f.start("a")
         f.until { f.feed.state.total == 61L }
-        f.feed.addNote("随笔")
         f.feed.showPanel(true)
         for (sort in listOf("hot", "latest")) {
             f.feed.sort(sort)
@@ -112,9 +118,33 @@ class TrackCommentsTest {
             assertEquals(60, f.feed.state.items.size)
             assertEquals(61L, f.feed.state.total)
             assertEquals("matched", f.feed.state.source)
-            assertEquals("随笔", f.feed.state.notes.single().content)
+            f.feed.post("跨源")
+            assertEquals(0, f.posts)
             assertEquals(listOf("$sort-0", "$sort-25", "$sort-25", "$sort-50"), f.events.filter { it.startsWith(sort) })
         }
+    }
+
+    @Test
+    fun postRequiresReceiptAndIgnoresDuplicateSubmission() = runBlocking {
+        val f = Fixture(this)
+        f.writable = true
+        f.feed.showStage(true)
+        f.start("a")
+        f.feed.showPanel(true)
+        f.until { f.feed.state.canPostComment }
+        f.fail = true
+        f.feed.post("失败")
+        f.until { !f.feed.state.posting }
+        assertEquals("请先登录该平台账号后再发表评论", f.feed.state.postError)
+        assertEquals(61L, f.feed.state.total)
+        f.fail = false
+        f.feed.post(" 成功 ")
+        f.feed.post("重复")
+        f.until { f.feed.state.posted == 1 }
+        assertEquals(2, f.posts)
+        assertEquals("成功", f.feed.state.items.first().content)
+        assertEquals(62L, f.feed.state.total)
+        assertNull(f.feed.state.postError)
     }
 
     @Test

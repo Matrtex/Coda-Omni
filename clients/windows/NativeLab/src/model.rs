@@ -363,7 +363,7 @@ impl Model {
             _ => {}
         }
         if old != self.index() {
-            self.online.local_notes.clear();
+            self.online.reset_composer();
             self.shell.micro.interrupt(old, self.crossfade);
             self.previous = old;
             self.crossfade = 0.;
@@ -503,7 +503,7 @@ impl Model {
         dirty |= self.update_shell(dt);
         dirty |= self.poll_auto_skip();
         if old != self.index() {
-            self.online.local_notes.clear();
+            self.online.reset_composer();
             self.up(0., 0., true);
             self.shell.micro.interrupt(old, self.crossfade);
             self.previous = old;

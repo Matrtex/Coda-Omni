@@ -252,3 +252,64 @@ fn shared_input_dialogs() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn inline_comment_edit_uses_ime_and_preserves_draft_on_failed_send() -> Result<()> {
+    use windows::Win32::UI::Input::Ime::*;
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let name = w!("CodaOmni.InlineCommentTest");
+        let hwnd = window_loop::create_window(instance, name, Some(procedure), false)?;
+        let mut host = Host::new(hwnd);
+        let mut m = Model::fixture();
+        m.stage.set_open(true);
+        m.shell.panel = Some(Panel::Comments);
+        m.online.composer.writable = true;
+        let id = m.index();
+        let mut song = crate::online::Song::default();
+        song.id = "one".into();
+        song.source = "mock".into();
+        m.shell.current = Some((id, song));
+        let kind = Edit::Comment(id);
+        assert!(!kind.dialog());
+        m.register(crate::paint::rect(520., 610., 420., 40.), Action::Do(Cmd::Input(kind)));
+        m.register(crate::paint::rect(950., 611., 38., 38.), Action::Do(Cmd::PostComment(id)));
+        for dpi in [96, 144, 192] {
+            let bounds = search::active_geometry(kind, &m, RECT::default(), dpi, 0).unwrap();
+            assert_eq!(bounds, [536, 620, 388, 22].map(|v| v * dpi / 96));
+        }
+        host.field(kind, &m)?;
+        m.shell.edit = Some(kind);
+        let edit = host.field.as_ref().unwrap().hwnd;
+        assert_eq!(GetFocus(), edit);
+        let imc = ImmGetContext(edit);
+        assert!(!imc.is_invalid());
+        let _ = ImmReleaseContext(edit, imc);
+        for ch in "中文🎧".encode_utf16() {
+            SendMessageW(edit, WM_CHAR, Some(WPARAM(ch as usize)), None);
+        }
+        assert!(host.editing(&MSG {
+            hwnd: edit, message: WM_KEYDOWN, wParam: WPARAM(VK_RETURN.0 as usize), ..Default::default()
+        }, &mut m));
+        assert_eq!(m.online.composer.draft, "中文🎧");
+        assert_eq!(m.online.composer.error.take(), Some("评论服务暂不可用"));
+        assert!(host.field.is_none() && m.shell.edit.is_none());
+        host.field(kind, &m)?;
+        m.shell.edit = Some(kind);
+        let dpi = GetDpiForWindow(hwnd) as i32;
+        let x = 960 * dpi / 96;
+        let y = 625 * dpi / 96;
+        assert!(!host.editing(&MSG {
+            hwnd, message: WM_LBUTTONDOWN, lParam: LPARAM((x | (y << 16)) as isize), ..Default::default()
+        }, &mut m));
+        assert!(host.field.is_none());
+        m.down(960., 625.);
+        m.up(960., 625., false);
+        assert_eq!(m.online.composer.error, Some("评论服务暂不可用"));
+        assert_eq!(m.online.composer.draft, "中文🎧");
+        drop(host);
+        DestroyWindow(hwnd)?;
+        UnregisterClassW(name, Some(instance))?;
+    }
+    Ok(())
+}

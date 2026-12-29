@@ -113,7 +113,7 @@ fun NowPlayingScreen(
     onUnavailableQuality: (QualityTierOption) -> Unit = {},
     onCommentsVisibilityChanged: (Boolean) -> Unit,
     onSwitchCommentSort: (String) -> Unit,
-    onSubmitCommentNote: (String) -> Unit,
+    onPostComment: (String) -> Unit,
     onAdjustLyricOffset: (Long) -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onMoveQueueIndex: (Int, Int) -> Unit,
@@ -521,7 +521,7 @@ fun NowPlayingScreen(
             songKey = song.songKey,
             onMore = onMoreComments,
             onSwitchSort = onSwitchCommentSort,
-            onSubmitNote = onSubmitCommentNote,
+            onPostComment = onPostComment,
             onClose = { overlaySheet = null },
         )
 

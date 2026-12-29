@@ -77,7 +77,7 @@ impl Scene {
         let mut draw_rect = r;
         let occluded = m.stage.open
             || m.shell.panel.is_some()
-            || m.shell.edit.is_some_and(|k| k != crate::shell::Edit::Search)
+            || m.shell.edit.is_some_and(|k| k.dialog())
             || m.cursor.0 < 240.
             || m.cursor.1 < 44.
             || m.shell
@@ -573,7 +573,7 @@ impl Scene {
         }
         self.gpu.set_frame_push_layers(self.p.take_push_layers());
         self.gpu.set_theme(m.light);
-        if m.shell.edit.is_some_and(|kind| kind != crate::shell::Edit::Search) {
+        if m.shell.edit.is_some_and(|kind| kind.dialog()) {
             // EDIT 是独立子窗口，底板也要在主题波纹之上，避免过渡时露出矩形文字区。
             let draw = || crate::panel::draw_dialog_input(&self.p, m, self.w, self.h);
             if m.wave.is_some() && !sync_resize {

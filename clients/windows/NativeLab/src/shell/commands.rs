@@ -406,6 +406,7 @@ impl Model {
                 self.lyrics.reset(self.active() as f32 * crate::model::ROW);
                 self.save();
             }
+            PostComment(id) => self.send_comment(id),
             Input(Edit::Search) => {
                 if !matches!(self.page, Page::Search | Page::Wall) || self.stage.open {
                     self.navigate(if self.shell.query.is_empty() {

@@ -16,6 +16,11 @@ interface SavedSession {
 export class NodeAuthSessionStore {
   private readonly filePath: string;
   private sessions: Record<string, SavedSession> = {};
+  private readonly failedRestores = new Set<string>();
+
+  markRestoreFailed(sourceId: string): void {
+    this.failedRestores.add(sourceId);
+  }
 
   constructor(dataDir: string) {
     this.filePath = path.join(dataDir, 'auth-sessions.json');
@@ -37,7 +42,7 @@ export class NodeAuthSessionStore {
   }
 
   get(sourceId: string): SavedSession | undefined {
-    return this.sessions[sourceId];
+    return !this.failedRestores.has(sourceId) && Object.hasOwn(this.sessions, sourceId) ? this.sessions[sourceId] : undefined;
   }
 
   listIds(): string[] {
@@ -45,6 +50,7 @@ export class NodeAuthSessionStore {
   }
 
   save(sourceId: string, credentials: Record<string, string>, profile?: unknown, membership?: unknown): void {
+    this.failedRestores.delete(sourceId);
     this.sessions[sourceId] = { credentials, profile, membership, updatedAt: Date.now() };
     this.persist();
   }
@@ -80,7 +86,11 @@ export async function restoreNodeSavedSessions(
   for (const id of authStore.listIds()) {
     const sess = authStore.get(id);
     if (!sess || !pluginManager.getSourceRuntime(id)) continue;
-    await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [sess.credentials]).catch(() => undefined);
+    const restored = await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [sess.credentials])
+      .catch(() => false);
+    if (restored === false || (restored as { ok?: boolean } | null)?.ok === false) {
+      authStore.markRestoreFailed(id);
+    }
   }
 }
 

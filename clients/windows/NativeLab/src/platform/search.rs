@@ -20,6 +20,27 @@ pub(super) fn field_geometry(kind: Edit, client: RECT, dpi: i32, inset: i32) -> 
     [x, y, right - x, bottom - y]
 }
 
+pub(super) fn field_light(kind: Edit, m: &Model) -> bool {
+    if matches!(kind, Edit::Comment(_)) { m.online.composer.light } else { m.light }
+}
+
+pub(super) fn active_geometry(kind: Edit, m: &Model, client: RECT, dpi: i32, inset: i32) -> Option<[i32; 4]> {
+    let Edit::Comment(id) = kind else {
+        return Some(field_geometry(kind, client, dpi, inset));
+    };
+    if !m.stage.open || m.shell.panel != Some(Panel::Comments) || m.shell.leaving
+        || id != m.index() || !m.online.composer.writable || m.online.composer.sending
+    {
+        return None;
+    }
+    // 跟随当前帧输入胶囊的位置，包括舞台过渡和窗口缩放。
+    let (r, _) = m.hotspots.iter().find(|(_, action)| *action == Action::Do(Cmd::Input(kind)))?;
+    let scale = dpi.max(96) as f32 / 96.;
+    let [x, y, width, height] = [r.left + 16., r.top + 10., r.right - r.left - 32., 22.]
+        .map(|v| (v * scale).round() as i32);
+    Some([x + inset, y + inset, width, height])
+}
+
 pub(super) unsafe fn layer(hwnd: HWND, empty: bool) -> Result<()> {
     SetLayeredWindowAttributes(
         hwnd,
@@ -65,14 +86,20 @@ impl Host {
         }
         let mut r = RECT::default();
         let _ = GetClientRect(self.hwnd, &mut r);
-        let bounds = field_geometry(field.kind, r, dpi, margin(self.hwnd));
+        let Some(bounds) = active_geometry(field.kind, m, r, dpi, margin(self.hwnd)) else {
+            self.field = None;
+            m.shell.edit = None;
+            m.shell.edit_focused = false;
+            return true;
+        };
         let changed = bounds != field.geometry;
         if changed {
             let [x, y, w, h] = bounds;
             let _ = SetWindowPos(field.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             field.geometry = bounds;
         }
-        let theme_changed = FIELD_LIGHT.replace(m.light) != m.light;
+        let light = field_light(field.kind, m);
+        let theme_changed = FIELD_LIGHT.replace(light) != light;
         let blurred = GetFocus() != field.hwnd;
         if field.kind != Edit::Search {
             if theme_changed {

@@ -151,7 +151,7 @@ impl Scene {
                 r.bottom += TOAST_TRAVEL;
                 r
             }
-            None if m.shell.ttl > 0. || m.shell.edit.is_some_and(|kind| kind != Edit::Search) => {
+            None if m.shell.ttl > 0. || m.shell.edit.is_some_and(|kind| kind.dialog()) => {
                 rect(self.w * 0.14, self.h * 0.48 - 134., self.w * 0.72, 276.)
             }
             None if m.shell.chrome.v > 0. => rect(self.w - 192., 1., 191., 48.),
@@ -192,7 +192,7 @@ impl Scene {
             m.shell.track_menu_rect = None;
             m.shell.track_menu_hotspot_base = None;
         }
-        if let Some(kind) = m.shell.edit.filter(|kind| *kind != Edit::Search) {
+        if let Some(kind) = m.shell.edit.filter(|kind| kind.dialog()) {
             let create = kind == Edit::Create;
             let r = if create {
                 rect((self.w - 492.) / 2., (self.h - 160.) / 2., 492., 224.)
@@ -201,8 +201,7 @@ impl Scene {
             };
             self.gpu.surface(r, 22., m.light, 1., Variant::Panel, 0.)?;
             let heading = match kind {
-                Edit::Search => "搜索歌曲、歌手、专辑",
-                Edit::Note(_) => "听歌笔记 · 仅本机本次播放可见",
+                Edit::Search | Edit::Comment(_) => unreachable!(),
                 Edit::LxUrl => "导入洛雪音源 · 输入可信的 HTTPS 脚本直链",
                 Edit::Hub => "输入插件源地址",
                 Edit::Proxy => "输入代理地址",
@@ -471,16 +470,9 @@ impl Scene {
                         "清空",
                         Cmd::Clear,
                     )?;
-                } else if panel == Comments
-                    && (m.online.comment_total > 0 || !m.online.local_notes.is_empty())
-                {
+                } else if panel == Comments && m.online.comment_total > 0 {
                     p.text(
-                        &format!(
-                            "{} 条",
-                            m.online
-                                .comment_total
-                                .saturating_add(m.online.local_notes.len())
-                        ),
+                        &format!("{} 条", m.online.comment_total),
                         rect(x + 76., y + 2., 64., 28.),
                         11.5,
                         Text,
@@ -521,15 +513,6 @@ impl Scene {
                 c,
                 0.12,
             );
-            if m.count() > 0 {
-                label(
-                    p,
-                    m,
-                    rect(x + w - 108., start + 1., 108., 28.),
-                    "写听歌笔记",
-                    Cmd::Input(Edit::Note(m.index())),
-                )?;
-            }
             label(
                 p,
                 m,

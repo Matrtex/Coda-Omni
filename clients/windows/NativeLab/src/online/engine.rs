@@ -169,6 +169,7 @@ pub enum Group {
     Playback,
     Lyrics,
     Comments,
+    PostComment,
     Image,
     PriorityImage,
     Login,
@@ -548,7 +549,7 @@ impl Online {
         } else {
             let lane = match group {
                 Group::Playback => 1,
-                Group::Mutation => 2,
+                Group::Mutation | Group::PostComment => 2,
                 Group::Image => 3,
                 Group::PriorityImage => 4,
                 // 搜索、详情、评论与音质查询使用独立交互通道，不被后台首页/资料库拖慢。

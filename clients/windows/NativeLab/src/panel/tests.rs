@@ -1,4 +1,4 @@
-// 核对音量胶囊位置、听歌笔记及音质选项与命令的映射。
+// 核对音量胶囊位置、评论草稿及音质选项与命令的映射。
 use super::*;
 use crate::online::QualityOption;
 
@@ -76,15 +76,15 @@ fn quality_rows_map_selectable_ids_and_dim_unavailable_options() {
     assert_eq!(rows[2].right, "128k");
 }
 #[test]
-fn note_is_local_and_cannot_move_to_a_new_track() {
+fn comment_draft_cannot_move_to_a_new_track() {
     let mut m = Model::fixture();
     let current = m.index();
-    m.submit(Edit::Note(current), "第一句");
-    m.submit(Edit::Note(current + 1), "不应显示");
-    assert_eq!(m.online.local_notes.len(), 1);
+    m.submit(Edit::Comment(current), "第一句");
+    m.submit(Edit::Comment(current + 1), "不应显示");
+    assert_eq!(m.online.composer.draft, "第一句");
     assert!(m.online.comments.is_empty());
     m.online.cancel_playback();
-    assert!(m.online.local_notes.is_empty());
+    assert!(m.online.composer.draft.is_empty());
 }
 
 #[test]

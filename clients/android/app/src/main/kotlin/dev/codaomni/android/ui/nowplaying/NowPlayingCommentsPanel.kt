@@ -1,4 +1,4 @@
-// Android 正在播放页评论面板：顶部独立收起按钮仅关闭评论不退出播放大屏、同心圆角热门/最新排序、听友头像与随笔输入栏。
+// Android 正在播放页评论面板：顶部独立收起按钮仅关闭评论不退出播放大屏、同心圆角热门/最新排序、听友头像与在线评论输入栏。
 
 package dev.codaomni.android.ui.nowplaying
 
@@ -86,7 +86,7 @@ internal fun FullScreenCommentsOverlay(
     comments: CommentState,
     onMore: () -> Unit,
     onSwitchSort: (String) -> Unit,
-    onSubmitNote: (String) -> Unit,
+    onPostComment: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
@@ -195,7 +195,7 @@ internal fun FullScreenCommentsOverlay(
                     songKey = songKey,
                     onMore = onMore,
                     onSwitchSort = onSwitchSort,
-                    onSubmitNote = onSubmitNote,
+                    onPostComment = onPostComment,
                     onClose = onClose,
                 )
             }
@@ -212,19 +212,15 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
     comments: CommentState,
     onMore: () -> Unit,
     onSwitchSort: (String) -> Unit,
-    onSubmitNote: (String) -> Unit,
+    onPostComment: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
-    var draftNote by remember(songKey) { mutableStateOf("") }
-    key(songKey, comments.sort) {
+    var draft by remember(songKey, comments.posted) { mutableStateOf("") }
+    key(songKey, comments.sort, comments.posted) {
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
             item(key = "header") {
                 CommentHeader(songTitle, songArtist, artwork, comments, onSwitchSort, onClose)
-            }
-            if (comments.notes.isNotEmpty()) {
-                item { Text("本机随笔", color = panel.foregroundInk, modifier = Modifier.padding(top = 12.dp)) }
-                itemsIndexed(comments.notes) { _, note -> CommentRowItem(note) }
             }
             if (comments.supported && comments.source != null) {
                 item {
@@ -262,6 +258,11 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
         }
     }
 
+    if (!comments.canPostComment) return
+    comments.postError?.let {
+        Text(it, color = panel.foregroundInk, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+    val canSend = draft.isNotBlank() && !comments.posting
     val inputShape = IosSquircleShape(20.dp)
     Row(
         modifier = Modifier
@@ -276,9 +277,9 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (draftNote.isEmpty()) {
+            if (draft.isEmpty()) {
                 Text(
-                    text = "写下此刻听歌随笔…",
+                    text = "写下你的感受…",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = panel.secondaryInk,
@@ -286,20 +287,14 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 )
             }
             BasicTextField(
-                value = draftNote,
-                onValueChange = { draftNote = it },
+                value = draft,
+                readOnly = comments.posting,
+                onValueChange = { draft = it },
                 singleLine = true,
                 textStyle = TextStyle(color = panel.activeAccent, fontSize = 13.sp),
                 cursorBrush = SolidColor(panel.activeAccent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(
-                    onSend = {
-                        if (draftNote.isNotBlank()) {
-                            onSubmitNote(draftNote)
-                            draftNote = ""
-                        }
-                    },
-                ),
+                keyboardActions = KeyboardActions(onSend = { if (canSend) onPostComment(draft) }),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -307,18 +302,15 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
             modifier = Modifier
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(if (draftNote.isNotBlank()) panel.activeAccent else panel.activeAccent.copy(alpha = 0.14f))
-                .clickable(enabled = draftNote.isNotBlank()) {
-                    onSubmitNote(draftNote)
-                    draftNote = ""
-                },
+                .background(if (canSend) panel.activeAccent else panel.activeAccent.copy(alpha = 0.14f))
+                .clickable(enabled = canSend) { onPostComment(draft) },
             contentAlignment = Alignment.Center,
         ) {
             CodaSfIcon(
                 glyph = CodaSfGlyph.SendUp,
-                tint = if (draftNote.isNotBlank()) panel.primaryCtaFg else panel.activeAccent.copy(alpha = 0.45f),
+                tint = if (canSend) panel.primaryCtaFg else panel.activeAccent.copy(alpha = 0.45f),
                 size = 15.dp,
-                contentDescription = "发送随笔",
+                contentDescription = "发送评论",
             )
         }
     }

@@ -49,13 +49,18 @@ impl Panel {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Edit {
-    Note(usize),
+    Comment(usize),
     Proxy,
     Search,
     Create,
     Rename(usize),
     Hub,
     LxUrl,
+}
+impl Edit {
+    pub fn dialog(self) -> bool {
+        !matches!(self, Self::Search | Self::Comment(_))
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Cmd {
@@ -166,6 +171,7 @@ pub enum Cmd {
     Shelf(usize, bool),
     Quality(usize),
     Comments(bool),
+    PostComment(usize),
     Preferences(u8),
     AnimationFps(crate::gpu::AnimationFps),
     CloudPlaylistReadOnly,

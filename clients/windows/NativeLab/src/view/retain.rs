@@ -7,7 +7,6 @@ use crate::{
     gpu::Gpu,
     model::{Action, Model, Page},
     paint::{inside, rect, Paint, Rect},
-    shell::Edit,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -107,7 +106,7 @@ pub(crate) struct PrevBackdrop {
 
 fn hover_sig_for(m: &Model, zone: Option<Rect>) -> u64 {
     let over_overlay = m.shell.panel.is_some()
-        || m.shell.edit.is_some_and(|k| k != Edit::Search)
+        || m.shell.edit.is_some_and(|k| k.dialog())
         || m.cursor.0 < 240.
         || m.shell
             .bar
@@ -171,7 +170,7 @@ pub(crate) fn sync_backdrop_regions(
     hash_common_backdrop(m, p, w, h_dip, dpi, eco_glass, &mut h);
     m.shell.panel.hash(&mut h);
     m.shell.leaving.hash(&mut h);
-    m.shell.edit.filter(|k| *k != Edit::Search).hash(&mut h);
+    m.shell.edit.filter(|k| k.dialog()).hash(&mut h);
     (m.shell.ttl > 0.).hash(&mut h);
     let base_version = h.finish() & !(1u64 << 63);
 
@@ -274,7 +273,7 @@ pub(crate) fn sidebar_cache_key(
         || f.opacity > 0.001
         || m.wave.is_some()
         || m.shell.panel.is_some()
-        || m.shell.edit.is_some_and(|k| k != Edit::Search)
+        || m.shell.edit.is_some_and(|k| k.dialog())
         || m.shell.ttl > 0.0
         || m.shell.focus.is_some()
     {

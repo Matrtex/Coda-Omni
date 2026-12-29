@@ -205,6 +205,11 @@ pub const CODA_SHIM_JS: &str = r#"
   var meta = rpc.syncCall('get_manifest_info', {});
   var sources = {};
 
+  function postCapability(caps) {
+    return ['coda.comments@1', 'comments@1'].find(function (key) {
+      return caps[key] && typeof caps[key].postComment === 'function';
+    }) || '';
+  }
   function createCodaHost() {
     return {
       version: '0.2.0',
@@ -215,7 +220,7 @@ pub const CODA_SHIM_JS: &str = r#"
           sources[def.id] = { id: def.id, capabilities: caps, getAvailability: def.getAvailability };
           rpc.syncCall('register_source', {
             id: def.id,
-            capabilities: Object.keys(caps),
+            capabilities: Object.keys(caps), postCapability: postCapability(caps),
             foreignSongs: !!(caps['playback.audio@1'] && caps['playback.audio@1'].foreignSongs)
           });
           return {
@@ -223,7 +228,7 @@ pub const CODA_SHIM_JS: &str = r#"
             changed: function () {
               rpc.syncCall('register_source', {
                 id: def.id,
-                capabilities: Object.keys(sources[def.id].capabilities || {}),
+                capabilities: Object.keys(sources[def.id].capabilities || {}), postCapability: postCapability(caps),
                 foreignSongs: !!(sources[def.id].capabilities['playback.audio@1'] && sources[def.id].capabilities['playback.audio@1'].foreignSongs)
               });
             }

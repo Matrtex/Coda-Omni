@@ -87,6 +87,28 @@ impl PluginManager {
             .is_some_and(|slot| self.permits_session(source, &slot.entry, saved))
     }
 
+    // 等待插件唤醒或登录任务结束后再次核对会话，防止旧请求在新账号下发表。
+    pub(crate) async fn invoke_post_comment(
+        &self,
+        source: &str,
+        capability: &str,
+        args: Value,
+        scope: &Scope,
+    ) -> Result<Value, String> {
+        let rt = self.get_source_runtime(source).ok_or("comment_unsupported")?;
+        let slot = self.slot(&rt.plugin_id)?;
+        let (_access, actor) = slot.acquire(self, source, capability, "postComment").await?;
+        let saved = self.auth_store.get(source).ok_or("login_required")?;
+        if !self.permits_session(source, &slot.entry, &saved) || !scope.current() {
+            return Err("login_required".into());
+        }
+        if !self.get_source_runtime(source).is_some_and(|s| s.post_capability == capability) {
+            return Err("comment_unsupported".into());
+        }
+        let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
+        actor.invoke_capability_with_cookies(source, capability, "postComment", &[args], cookies).await
+    }
+
     // 取得宿主后再核对身份和会话代次。校验与调用使用同一个 actor，避免等待中来源被接管。
     pub(crate) async fn invoke_saved_auth(
         &self,

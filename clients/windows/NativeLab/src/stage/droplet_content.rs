@@ -247,11 +247,7 @@ pub(super) fn render_tools_droplet(
     let queue_open = m.shell.panel == Some(Panel::Queue) && !m.shell.leaving;
     let lyrics_active = !comments_open && !queue_open;
     let desktop_on = m.shell.prefs.desktop;
-    let comment_badge = comment_badge_text(
-        m.online
-            .comment_total
-            .saturating_add(m.online.local_notes.len()),
-    );
+    let comment_badge = comment_badge_text(m.online.comment_total);
 
     let tile_y = r.top + 12.;
     let tile_h = 54.;

@@ -1,4 +1,4 @@
-// 主舞台右栏内联歌曲评论视图，含热门/最新排序切换、结构化评论列表与底部听歌笔记入口。
+// 主舞台右栏内联歌曲评论视图，含热门/最新排序切换、结构化评论列表与底部在线评论输入框。
 use super::{
     inline::{clamp_clipped_hotspots, draw_overlay_scrollbar, push_bottom_fade_mask},
     theme::Theme,
@@ -10,63 +10,6 @@ use crate::{
     shell::{Cmd, Edit},
 };
 use windows::core::Result;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CommentEntry<'a> {
-    pub author: &'a str,
-    pub subtitle: Option<&'a str>,
-    pub body: &'a str,
-    pub initial: char,
-}
-
-/// 解析本地听歌笔记或在线评论条目，保留昵称、可见范围提示与正文结构。
-pub(super) fn parse_comment_entry(raw: &str, is_note: bool) -> CommentEntry<'_> {
-    if let Some((head, body)) = raw.split_once("    ") {
-        let head = head.trim();
-        let body = body.trim();
-        if is_note {
-            let (author, subtitle) = head
-                .split_once(" · ")
-                .map(|(a, s)| (a.trim(), Some(s.trim())))
-                .unwrap_or((
-                    if head.is_empty() {
-                        "我的听歌笔记"
-                    } else {
-                        head
-                    },
-                    None,
-                ));
-            return CommentEntry {
-                author,
-                subtitle,
-                body,
-                initial: '笔',
-            };
-        }
-        let author = if head.is_empty() { "听友" } else { head };
-        return CommentEntry {
-            author,
-            subtitle: None,
-            body,
-            initial: author.chars().next().unwrap_or('评'),
-        };
-    }
-    let trimmed = raw.trim();
-    CommentEntry {
-        author: if is_note {
-            "我的听歌笔记"
-        } else {
-            "听友"
-        },
-        subtitle: is_note.then_some("仅本机可见"),
-        body: trimmed,
-        initial: if is_note {
-            '笔'
-        } else {
-            trimmed.chars().next().unwrap_or('评')
-        },
-    }
-}
 
 /// 格式化评论点赞数为克制中文数字（如 `128`、`1.2万`、`1.2亿`），0 赞不展示。
 pub(super) fn format_like_count(likes: u64) -> Option<String> {
@@ -116,10 +59,7 @@ pub(super) fn render_comments(
     let x = col.left + 4.;
     let w = (col.right - col.left - 8.).max(1.);
     let header_y = col.top + 6.;
-    let total = m
-        .online
-        .comment_total
-        .saturating_add(m.online.local_notes.len());
+    let total = m.online.comment_total;
 
     // 1. 顶栏：歌曲评论标题、总数与热门/最新分段切换胶囊。
     p.text(
@@ -201,10 +141,10 @@ pub(super) fn render_comments(
 
     // 2. 评论列表区：底部柔和羽化遮罩 + 加载/空态提示。
     let list_top = col.top + 50.;
-    let show_composer = current && m.count() > 0;
+    let show_composer = current && m.count() > 0 && m.online.composer.writable;
     let composer_y = col.bottom - 40.;
     let list_bottom = if show_composer {
-        (composer_y - 10.).max(list_top + 1.)
+        (composer_y - if m.online.composer.error.is_some() { 32. } else { 10. }).max(list_top + 1.)
     } else {
         col.bottom.max(list_top + 1.)
     };
@@ -219,13 +159,13 @@ pub(super) fn render_comments(
 
     p.clip(clip);
     let masked = push_bottom_fade_mask(p, clip)?;
-    let has_items = !m.online.local_notes.is_empty() || !m.online.comments.is_empty();
+    let has_items = !m.online.comments.is_empty();
     if !has_items {
         let mid_y = (clip.top + clip.bottom) * 0.5 - 18.;
         let msg = if m.online.loading_comments() {
             "正在加载歌曲评论..."
         } else {
-            "当前曲目暂无公开听友评论，写下你的第一条听歌笔记吧"
+            "当前曲目暂无公开听友评论"
         };
         p.text(
             msg,
@@ -237,22 +177,9 @@ pub(super) fn render_comments(
         )?;
     } else {
         let body_w = (w - 56.).max(80.);
-        let note_count = m.online.local_notes.len();
-        let total_rows = note_count + m.online.comments.len();
-        for idx in 0..total_rows {
-            let (author, subtitle, body, avatar_url, initial, likes) = if idx < note_count {
-                let raw = m.online.local_notes[idx].clone();
-                let parsed = parse_comment_entry(&raw, true);
-                (
-                    parsed.author.to_string(),
-                    parsed.subtitle.map(str::to_string),
-                    parsed.body.to_string(),
-                    String::new(),
-                    parsed.initial,
-                    0u64,
-                )
-            } else {
-                let c = &m.online.comments[idx - note_count];
+        for idx in 0..m.online.comments.len() {
+            let (author, subtitle, body, avatar_url, initial, likes) = {
+                let c = &m.online.comments[idx];
                 let author = if c.author.is_empty() {
                     "听友".to_string()
                 } else {
@@ -415,10 +342,17 @@ fn render_composer(
     theme: Theme,
     interactive: bool,
 ) -> Result<()> {
-    let note_action = Action::Do(Cmd::Input(Edit::Note(m.index())));
+    let edit = Edit::Comment(m.index());
+    let focused = m.shell.edit == Some(edit);
+    let input_action = Action::Do(Cmd::Input(edit));
+    let send_action = Action::Do(Cmd::PostComment(m.index()));
+    m.online.composer.light = theme.light;
+    if let Some(message) = m.online.composer.error {
+        p.text(message, rect(x + 12., composer_y - 26., w - 12., 22.), 12., Text, theme.ink, theme.secondary)?;
+    }
     let pill = rect(x, composer_y, (w - 48.).max(80.), 40.);
     let (_, pill_hover, pill_press) = if interactive {
-        m.effect(Kind::Row, note_action, pill)
+        m.effect(Kind::Row, input_action, pill)
     } else {
         (pill, 0., 0.)
     };
@@ -433,26 +367,33 @@ fn render_composer(
     if border_a > 0.005 {
         p.edge(pill_face, 20., theme.ink, border_a);
     }
-    p.text(
-        "写下你的感受...",
-        rect(
-            pill_face.left + 16.,
-            pill_face.top,
-            (pill_face.right - pill_face.left - 32.).max(1.),
-            40.,
-        ),
-        13.,
-        Text,
-        theme.muted,
-        (theme.small + 0.18 * pill_hover).min(1.),
-    )?;
-    if interactive {
-        m.register(pill, note_action);
+    if focused {
+        let palette = crate::wall::hub::SearchHubPalette::for_theme(theme.light);
+        p.fill(pill, 20., palette.input_bg.0, 1.);
+        p.edge(pill, 20., theme.ink, 0.28);
+    } else {
+        let draft = &m.online.composer.draft;
+        let text = if m.online.composer.sending {
+            "正在发表…"
+        } else if draft.is_empty() {
+            "写下你的感受..."
+        } else {
+            draft
+        };
+        p.text(
+            text,
+            rect(pill.left + 16., pill.top, (pill.right - pill.left - 32.).max(1.), 40.),
+            13., Text, theme.ink,
+            if draft.is_empty() { theme.small } else { theme.primary },
+        )?;
+    }
+    if interactive && !m.online.composer.sending {
+        m.register(pill, input_action);
     }
 
     let send = rect(pill.right + 10., composer_y + 1., 38., 38.);
     let (_, send_hover, send_press) = if interactive {
-        m.effect(Kind::Button, note_action, send)
+        m.effect(Kind::Button, send_action, send)
     } else {
         (send, 0., 0.)
     };
@@ -472,8 +413,8 @@ fn render_composer(
         theme.ink,
         theme.primary,
     )?;
-    if interactive {
-        m.register(send, note_action);
+    if interactive && !m.online.composer.sending {
+        m.register(send, send_action);
     }
     Ok(())
 }
