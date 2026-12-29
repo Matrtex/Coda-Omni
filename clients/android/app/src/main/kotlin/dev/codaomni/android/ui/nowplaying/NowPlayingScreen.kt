@@ -1,43 +1,32 @@
-// Android 原生 Apple Music 风格正在播放主舞台：保留防误触顶部收起抓手条、封面与歌词弹簧平滑形变、全屏独立评论页与高质感队列浮层。
+// Android 原生 iOS 27 音乐大屏主舞台：图 1 同款全出血融底封面与封面点缀色 + 银盐颗粒，歌词态纯享歌词隐藏全部菜单并配备角落黏性三级环形菜单。
 
 package dev.codaomni.android.ui.nowplaying
 
-import dev.codaomni.android.ui.components.LocalRenderEffects
-import dev.codaomni.android.LocalPane
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import dev.codaomni.android.ui.components.LocalForeground
-import dev.codaomni.android.ui.components.LocalMotion
-import dev.codaomni.android.ui.components.KeepPlayerAwake
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.animation.Crossfade
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,25 +39,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.LocalPane
 import dev.codaomni.android.playback.CommentState
 import dev.codaomni.android.ui.components.CodaSfGlyph
-import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
+import dev.codaomni.android.ui.components.IOS27_ACCENT_RED
 import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.KeepPlayerAwake
+import dev.codaomni.android.ui.components.LocalForeground
+import dev.codaomni.android.ui.components.LocalMotion
+import dev.codaomni.android.ui.components.LocalRenderEffects
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.LyricParser
@@ -131,11 +124,17 @@ fun NowPlayingScreen(
     val isLandscape = pane.landscapePlayer
     val compact = pane.height < (300 + 80 * density.fontScale).dp || pane.width < 320.dp
     val audioOutputLabel = rememberLiveAudioOutputLabel(song.songKey)
+    val accentPalette = remember(fluidColors) { deriveNowPlayingPalette(fluidColors) }
 
     KeepPlayerAwake(hostView)
 
     var isLyricsMode by remember { mutableStateOf(false) }
+    var radialMenuOpen by remember { mutableStateOf(false) }
     var overlaySheet by remember { mutableStateOf<PlayerOverlaySheet?>(null) }
+
+    LaunchedEffect(isLyricsMode) {
+        if (!isLyricsMode) radialMenuOpen = false
+    }
     if (overlaySheet == PlayerOverlaySheet.COMMENTS) {
         DisposableEffect(onCommentsVisibilityChanged) {
             onCommentsVisibilityChanged(true)
@@ -148,26 +147,22 @@ fun NowPlayingScreen(
     }
     val qualityMenuOpen = overlaySheet == PlayerOverlaySheet.QUALITY
     val audioOutputMenuOpen = overlaySheet == PlayerOverlaySheet.OUTPUT
+
     BackHandler {
         when {
             overlaySheet != null -> overlaySheet = null
+            radialMenuOpen -> radialMenuOpen = false
             isLyricsMode -> isLyricsMode = false
             else -> onDismiss()
         }
     }
 
-    // 封面与歌词主舞台连续弹簧形变进度（0f = 封面大屏，1f = Apple Music 歌词大头舞台）
+    // 封面大屏 <-> 纯享歌词态连贯弹簧形变进度（0f = 图 1 全出血封面舞台，1f = 隐藏全部菜单的纯歌词舞台）
     val lyricsProgress by animateFloatAsState(
         targetValue = if (isLyricsMode) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 290f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 280f),
         visibilityThreshold = 0.0005f,
         label = "lyricsStageMorph",
-    )
-    val playScaleState = animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0.93f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
-        visibilityThreshold = 0.0005f,
-        label = "coverPlayScale",
     )
 
     val dragOffsetY = remember { Animatable(0f) }
@@ -179,7 +174,6 @@ fun NowPlayingScreen(
     fun finishDragDismiss() {
         scope.launch {
             if (dragOffsetY.value >= dismissThresholdPx) {
-                // 从松手位置顺势滑出屏幕底部后再触发卸载，彻底杜绝 snapTo(0f) 闪回顶部重播收起动画的闪烁 Bug
                 dragOffsetY.animateTo(
                     targetValue = dismissTargetPx,
                     animationSpec = tween(durationMillis = 190, easing = CubicBezierEasing(0.32f, 0f, 0.85f, 0.55f)),
@@ -198,6 +192,8 @@ fun NowPlayingScreen(
     val activeCursor = if (preview != null) {
         LyricParser.findCursor(lyrics, displayedPos, lyricOffsetMs)
     } else cursor
+    val commentBadge = comments.total?.let(MusicFormatters::formatCommentCountCompact).orEmpty()
+
     val deck: @Composable () -> Unit = {
         key(song.songKey) {
             NowPlayingDeck(
@@ -215,6 +211,12 @@ fun NowPlayingScreen(
                 onPlay = onTogglePlay,
                 onNext = onNext,
                 onMore = { overlaySheet = PlayerOverlaySheet.TOOLS },
+                accentPalette = accentPalette,
+                onOpenLyrics = if (isLandscape || compact) null else ({ isLyricsMode = true }),
+                onOpenOutput = if (isLandscape || compact) null else ({ overlaySheet = PlayerOverlaySheet.OUTPUT }),
+                onOpenQueue = if (isLandscape || compact) null else ({ overlaySheet = PlayerOverlaySheet.QUEUE }),
+                onOpenComments = if (isLandscape || compact) null else ({ overlaySheet = PlayerOverlaySheet.COMMENTS }),
+                commentBadge = commentBadge,
             )
         }
     }
@@ -239,7 +241,6 @@ fun NowPlayingScreen(
         detectDragGestures(
             onDragStart = { startOffset ->
                 totalDx = 0f; totalDy = 0f; lockedAxis = 0
-                // 避让左右屏幕边缘 48dp 系统侧滑返回热区，防止返回手势与切歌误触
                 allowHorizontalSkip = startOffset.x > edgeGuardPx && startOffset.x < (size.width - edgeGuardPx)
             },
             onDrag = { change, dragAmount ->
@@ -271,285 +272,296 @@ fun NowPlayingScreen(
     val effects = LocalMotion.current && android.os.Build.VERSION.SDK_INT >= 31
     val animate = LocalMotion.current && overlaySheet == null
     val viewport = remember(song.songKey, lyrics) { LyricViewport() }
-    CompositionLocalProvider(LocalMotion provides animate, LocalLyricViewport provides viewport, LocalRenderEffects provides effects) {
-    NowPlayingBackdropStage(
-        driftEnabled = isPlaying && !isLyricsMode,
-        artwork = artwork,
-        fluidColors = fluidColors,
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val off = dragOffsetY.value
-                val s = 1f - (off / 1800f).coerceIn(0f, 0.08f)
-                translationY = off
-                scaleX = s
-                scaleY = s
-                clip = off > 0.5f
-                if (off > 0.5f) {
-                    shape = IosSquircleShape((off / 12f).coerceIn(0f, 34f).dp)
-                }
-            }
-            .background(Color(0xFF101118)),
+    val hasAnyTranslation = remember(lyrics) { lyrics.any { !it.translation.isNullOrBlank() } }
+
+    CompositionLocalProvider(
+        LocalMotion provides animate,
+        LocalLyricViewport provides viewport,
+        LocalRenderEffects provides effects,
     ) {
-        if (isLandscape) {
-            Box(modifier = Modifier.fillMaxSize().blur(if (effects && overlaySheet == PlayerOverlaySheet.QUEUE) 14.dp else 0.dp)) {
-                LandscapeNowPlayingStage(
-                    song = song,
-                    artwork = artwork,
-                    queue = queue,
-                    currentQueueIndex = currentQueueIndex,
-                    isPlaying = isPlaying && preview == null,
-                    isLiked = isLiked,
-                    isLyricsMode = isLyricsMode,
-                    lyricStatus = lyricStatus,
-                    positionMs = displayedPos,
-                    deck = deck,
-                    lyrics = lyrics,
-                    cursor = activeCursor,
-                    lyricOffsetMs = lyricOffsetMs,
-                    onDismiss = onDismiss,
-                    onSelectQueueIndex = onSelectQueueIndex,
-                    onToggleLike = onToggleLike,
-                    onToggleLyrics = { isLyricsMode = !isLyricsMode },
-                    onAdjustLyricOffset = onAdjustLyricOffset,
-                    onSeek = onSeek,
-                )
-            }
-        } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(if (effects && overlaySheet == PlayerOverlaySheet.QUEUE) 14.dp else 0.dp)
-                .safeDrawingPadding()
-                .padding(horizontal = if (compact) 6.dp else 24.dp)
-                .padding(top = if (compact) 0.dp else 6.dp, bottom = if (compact) 0.dp else 14.dp),
-        ) {
-            // 顶部收起抓手条：支持轻点或按住下拉收起播放大屏，避免与系统侧滑返回/左滑切歌误触
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "收起播放大屏" }
-                    .then(grabberDismissModifier)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(modifier = Modifier.width(42.dp).height(5.dp).clip(IosSquircleShape(99.dp)).background(Color.White.copy(alpha = 0.38f)))
-            }
-
-            // 上半核心变形舞台：平滑插值 封面大屏 <-> Apple Music 歌词大头布局
-            BoxWithConstraints(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .then(artworkGestureModifier),
-            ) {
-                val p = lyricsProgress.coerceIn(0f, 1f)
-                val titleSpace = (70 * density.fontScale + 24).dp
-                val inline = maxHeight < titleSpace + 84.dp
-                val bigCoverSize = if (inline) 54.dp else minOf(maxWidth - 10.dp, maxHeight - titleSpace).coerceIn(48.dp, 338.dp)
-                val smallCoverSize = 54.dp
-
-                val coverStartX = if (inline) 0.dp else (maxWidth - bigCoverSize) * 0.5f
-                val coverStartY = if (inline) 2.dp else ((maxHeight - bigCoverSize - titleSpace) * 0.52f).coerceAtLeast(8.dp)
-                val coverEndX = 0.dp
-                val coverEndY = 2.dp
-
-                val curCoverSize = lerp(bigCoverSize, smallCoverSize, p)
-                val curCoverX = lerp(coverStartX, coverEndX, p)
-                val curCoverY = lerp(coverStartY, coverEndY, p)
-                val curCoverCorner = lerp(22.dp, 11.dp, p)
-
-                val titleStartY = if (inline) 6.dp else coverStartY + bigCoverSize + 20.dp
-                val titleEndX = smallCoverSize + 12.dp
-                val titleEndY = 6.dp
-
-                val curTitleX = if (inline) titleEndX else lerp(0.dp, titleEndX, p)
-                val curTitleY = lerp(titleStartY, titleEndY, p)
-                val curTitleWidth = (maxWidth - curTitleX).coerceAtLeast(0.dp)
-                val curTitleSp = if (inline) 16.sp else (22f + (16.5f - 22f) * p).sp
-                val curArtistSp = if (inline) 13.sp else (15f + (13.5f - 15f) * p).sp
-
-                // 歌词主舞台（随形变进度平滑浮现并占据大头视野）
-                if (p > 0.02f && overlaySheet == null && LocalForeground.current) {
-                    val lyricsAlpha = ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
-                    val lyricsSlidePx = with(density) { (1f - p) * 44.dp.toPx() }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = maxOf(smallCoverSize + 10.dp, (42 * density.fontScale + 10).dp))
-                            .graphicsLayer {
-                                alpha = lyricsAlpha
-                                translationY = lyricsSlidePx
-                            },
-                    ) {
-                        NowPlayingLyricsPanel(
-                            lyrics = lyrics,
-                            cursor = activeCursor,
-                            status = lyricStatus,
-                            isPlaying = isPlaying && preview == null,
-                            lyricOffsetMs = lyricOffsetMs,
-                            positionMs = displayedPos,
-                            onAdjustLyricOffset = onAdjustLyricOffset,
-                            onSeek = onSeek,
-                        )
-                    }
-                }
-
-                // 连续形变封面卡片（轻点平滑切换歌词/封面，零瞬跳）
-                val coverShape = IosSquircleShape(curCoverCorner)
-                Box(
-                    modifier = Modifier
-                        .offset(x = curCoverX, y = curCoverY)
-                        .size(curCoverSize)
-                        .graphicsLayer {
-                            val ps = playScaleState.value
-                            val s = ps + (1f - ps) * p
-                            scaleX = s
-                            scaleY = s
-                        }
-                        .shadow(
-                            elevation = lerp(22.dp, 8.dp, p),
-                            shape = coverShape,
-                            clip = false,
-                            ambientColor = Color.Black.copy(alpha = 0.42f),
-                            spotColor = Color.Black.copy(alpha = 0.45f),
-                        )
-                        .clip(coverShape)
-                        .background(Color(0xFF1A1C24))
-                        .clickable {
-                            isLyricsMode = !isLyricsMode
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (artwork != null) {
-                        androidx.compose.runtime.key(song.songKey) { Crossfade(artwork, label = "coverResolution") { frame ->
-                            Image(
-                                bitmap = frame,
-                                contentDescription = song.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } }
-                    } else {
-                        CodaSfIcon(
-                            glyph = CodaSfGlyph.MusicNote,
-                            tint = Color.White.copy(alpha = 0.40f),
-                            size = lerp(64.dp, 24.dp, p),
-                        )
-                    }
-                }
-
-                // 连续形变标题/歌手 + 喜欢心形行
-                Row(
-                    modifier = Modifier
-                        .offset(x = curTitleX, y = curTitleY)
-                        .width(curTitleWidth)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            enabled = isLyricsMode,
-                            onClick = { isLyricsMode = false },
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = song.title,
-                            color = Color.White,
-                            fontSize = curTitleSp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        dev.codaomni.android.SongLinks(song, Color.White.copy(alpha = 0.72f), curArtistSp)
-                    }
-                    IconButton(onClick = onToggleLike) {
-                        CodaSfIcon(
-                            glyph = if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline,
-                            contentDescription = "喜欢",
-                            tint = if (isLiked) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.90f),
-                            size = 22.dp,
-                        )
-                    }
-                }
-            }
-
-            deck()
-        }
-        }
-
-        if (overlaySheet == PlayerOverlaySheet.TOOLS) {
-            PlaybackTools(
-                mode = loopModeLabel,
-                minutes = sleepMinutesLeft,
-                output = audioOutputLabel,
-                lyrics = isLyricsMode,
-                badge = comments.total?.let(MusicFormatters::formatCommentCountCompact).orEmpty(),
-                queueSize = queue.size,
-                onMode = onCycleLoopMode,
-                onTimer = onCycleSleepTimer,
-                onOutput = { overlaySheet = PlayerOverlaySheet.OUTPUT },
-                onLyrics = { overlaySheet = null; isLyricsMode = !isLyricsMode },
-                onComments = { overlaySheet = PlayerOverlaySheet.COMMENTS },
-                onQueue = { overlaySheet = PlayerOverlaySheet.QUEUE },
-                onClose = { overlaySheet = null },
-            )
-        }
-
-        NowPlayingQueueOverlay(
-            visible = overlaySheet == PlayerOverlaySheet.QUEUE,
-            queue = queue,
-            currentQueueIndex = currentQueueIndex,
-            isPlaying = isPlaying,
-            loopModeLabel = loopModeLabel,
-            onCycleLoopMode = onCycleLoopMode,
-            onClearQueue = onClearQueue,
-            onSelectQueueIndex = onSelectQueueIndex,
-            onMoveQueueIndex = onMoveQueueIndex,
-            onRemoveQueueIndex = onRemoveQueueIndex,
-            onClose = { overlaySheet = null },
-        )
-
-        FullScreenCommentsOverlay(
-            visible = overlaySheet == PlayerOverlaySheet.COMMENTS,
-            songTitle = song.title,
-            songArtist = song.artistText,
+        NowPlayingBackdropStage(
+            driftEnabled = isPlaying,
             artwork = artwork,
             fluidColors = fluidColors,
-            comments = comments,
-            songKey = song.songKey,
-            onMore = onMoreComments,
-            onSwitchSort = onSwitchCommentSort,
-            onSubmitNote = onSubmitCommentNote,
-            onClose = { overlaySheet = null },
-        )
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val off = dragOffsetY.value
+                    val s = 1f - (off / 1800f).coerceIn(0f, 0.08f)
+                    translationY = off
+                    scaleX = s
+                    scaleY = s
+                    clip = off > 0.5f
+                    if (off > 0.5f) {
+                        shape = IosSquircleShape((off / 12f).coerceIn(0f, 34f).dp)
+                    }
+                }
+                .background(Color(0xFF101118)),
+        ) {
+            val blurActive = effects && overlaySheet == PlayerOverlaySheet.QUEUE
+            val coverUiAlpha = (1f - lyricsProgress * 2.1f).coerceIn(0f, 1f)
+            val lyricsUiAlpha = ((lyricsProgress - 0.16f) / 0.84f).coerceIn(0f, 1f)
 
-        if (qualityMenuOpen || audioOutputMenuOpen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                        overlaySheet = null
-                    },
+            Box(modifier = Modifier.fillMaxSize().blur(if (blurActive) 14.dp else 0.dp)) {
+                if (isLandscape && !isLyricsMode) {
+                    LandscapeNowPlayingStage(
+                        song = song,
+                        artwork = artwork,
+                        queue = queue,
+                        currentQueueIndex = currentQueueIndex,
+                        isPlaying = isPlaying && preview == null,
+                        isLiked = isLiked,
+                        isLyricsMode = false,
+                        lyricStatus = lyricStatus,
+                        positionMs = displayedPos,
+                        deck = deck,
+                        lyrics = lyrics,
+                        cursor = activeCursor,
+                        lyricOffsetMs = lyricOffsetMs,
+                        onDismiss = onDismiss,
+                        onSelectQueueIndex = onSelectQueueIndex,
+                        onToggleLike = onToggleLike,
+                        onToggleLyrics = { isLyricsMode = true },
+                        onAdjustLyricOffset = onAdjustLyricOffset,
+                        onSeek = onSeek,
+                    )
+                } else {
+                    // 1. 图 1 全出血融底封面层（随进入歌词态丝滑溶退，露出多彩流体光幕 + 银盐颗粒）
+                    if (!isLandscape && coverUiAlpha > 0.01f) {
+                        FullBleedCoverBackdrop(
+                            songKey = song.songKey,
+                            artwork = artwork,
+                            palette = accentPalette,
+                            coverVisibility = coverUiAlpha,
+                        )
+                    }
+
+                    // 2. 封面态前景：顶部轻抓手 + 上半点击切歌词触区 + 封面主色点缀标题行 + 无胶囊播控台
+                    if (coverUiAlpha > 0.02f) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = coverUiAlpha
+                                    translationY = with(density) { (-lyricsProgress * 22.dp.toPx()) }
+                                }
+                                .safeDrawingPadding()
+                                .padding(horizontal = if (compact) 10.dp else 24.dp)
+                                .padding(top = if (compact) 0.dp else 4.dp, bottom = if (compact) 4.dp else 14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = "收起播放大屏" }
+                                    .then(grabberDismissModifier)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(42.dp)
+                                        .height(4.5.dp)
+                                        .clip(IosSquircleShape(99.dp))
+                                        .background(Color.White.copy(alpha = 0.42f)),
+                                )
+                            }
+
+                            // 上半全出血封面交互区：轻点平滑进入纯歌词态，左右滑切歌，下滑收起
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .then(artworkGestureModifier)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        enabled = !isLyricsMode,
+                                    ) {
+                                        isLyricsMode = true
+                                    },
+                            )
+
+                            // 图 1 标题与主色点缀歌手名 + 右侧液态玻璃模糊变色双圆钮（喜欢 + 更多）
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = if (compact) 4.dp else 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = song.title,
+                                        color = Color.White,
+                                        fontSize = if (compact) 17.sp else 21.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    dev.codaomni.android.SongLinks(
+                                        song,
+                                        accentPalette.subtitleAccent,
+                                        if (compact) 13.sp else 15.sp,
+                                    )
+                                }
+                                NowPlayingGlassIconOrb(
+                                    glyph = if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.StarOutline,
+                                    contentDescription = "喜欢",
+                                    palette = accentPalette,
+                                    active = isLiked,
+                                    tintOverride = if (isLiked) IOS27_ACCENT_RED else accentPalette.iconTint,
+                                    size = 34.dp,
+                                    iconSize = 16.dp,
+                                    onClick = onToggleLike,
+                                )
+                                NowPlayingGlassIconOrb(
+                                    glyph = CodaSfGlyph.More,
+                                    contentDescription = "更多选项",
+                                    palette = accentPalette,
+                                    size = 34.dp,
+                                    iconSize = 16.dp,
+                                    onClick = { overlaySheet = PlayerOverlaySheet.TOOLS },
+                                )
+                            }
+
+                            deck()
+                        }
+                    }
+
+                    // 3. 歌词纯享态：隐藏全部底部/顶部菜单，只显示全屏歌词 + 右上角唯一三点黏性三级环形菜单
+                    if (lyricsUiAlpha > 0.02f && overlaySheet == null && LocalForeground.current) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .safeDrawingPadding()
+                                .padding(horizontal = if (compact) 10.dp else 18.dp)
+                                .graphicsLayer {
+                                    alpha = lyricsUiAlpha
+                                    translationY = with(density) { (1f - lyricsProgress) * 36.dp.toPx() }
+                                },
+                        ) {
+                            NowPlayingLyricsPanel(
+                                lyrics = lyrics,
+                                cursor = activeCursor,
+                                status = lyricStatus,
+                                isPlaying = isPlaying && preview == null,
+                                lyricOffsetMs = lyricOffsetMs,
+                                positionMs = displayedPos,
+                                onAdjustLyricOffset = onAdjustLyricOffset,
+                                onSeek = onSeek,
+                                showInlineTools = false,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 歌词纯享态右上角唯一三点按钮与黏性三级环形菜单（置于最顶层以便圆球无遮挡分裂）
+            if (isLyricsMode && overlaySheet == null) {
+                val centerAligned = viewport.alignment.value ?: true
+                LyricsRadialGooeyMenu(
+                    menuOpen = radialMenuOpen,
+                    onMenuOpenChange = { radialMenuOpen = it },
+                    palette = accentPalette,
+                    isPlaying = isPlaying,
+                    isLiked = isLiked,
+                    loopModeLabel = loopModeLabel,
+                    sleepMinutesLeft = sleepMinutesLeft,
+                    qualityLabel = qualityLabel,
+                    canSwitchQuality = availableQualities.size >= 2,
+                    hasTranslation = hasAnyTranslation,
+                    showTranslation = viewport.translation.value,
+                    centerAligned = centerAligned,
+                    lyricOffsetMs = lyricOffsetMs,
+                    onBackToCover = { isLyricsMode = false },
+                    onPrev = onPrev,
+                    onTogglePlay = onTogglePlay,
+                    onNext = onNext,
+                    onCycleLoopMode = onCycleLoopMode,
+                    onCycleSleepTimer = onCycleSleepTimer,
+                    onToggleTranslation = { viewport.translation.value = !viewport.translation.value },
+                    onToggleAlign = { viewport.alignment.value = !centerAligned },
+                    onAdjustLyricOffset = onAdjustLyricOffset,
+                    onToggleLike = onToggleLike,
+                    onOpenComments = { overlaySheet = PlayerOverlaySheet.COMMENTS },
+                    onOpenQueue = { overlaySheet = PlayerOverlaySheet.QUEUE },
+                    onOpenQuality = { overlaySheet = PlayerOverlaySheet.QUALITY },
+                    onOpenOutput = { overlaySheet = PlayerOverlaySheet.OUTPUT },
+                )
+            }
+
+            if (overlaySheet == PlayerOverlaySheet.TOOLS) {
+                PlaybackTools(
+                    mode = loopModeLabel,
+                    minutes = sleepMinutesLeft,
+                    output = audioOutputLabel,
+                    lyrics = isLyricsMode,
+                    badge = commentBadge,
+                    queueSize = queue.size,
+                    onMode = onCycleLoopMode,
+                    onTimer = onCycleSleepTimer,
+                    onOutput = { overlaySheet = PlayerOverlaySheet.OUTPUT },
+                    onLyrics = { overlaySheet = null; isLyricsMode = !isLyricsMode },
+                    onComments = { overlaySheet = PlayerOverlaySheet.COMMENTS },
+                    onQueue = { overlaySheet = PlayerOverlaySheet.QUEUE },
+                    onClose = { overlaySheet = null },
+                )
+            }
+
+            NowPlayingQueueOverlay(
+                visible = overlaySheet == PlayerOverlaySheet.QUEUE,
+                queue = queue,
+                currentQueueIndex = currentQueueIndex,
+                isPlaying = isPlaying,
+                loopModeLabel = loopModeLabel,
+                onCycleLoopMode = onCycleLoopMode,
+                onClearQueue = onClearQueue,
+                onSelectQueueIndex = onSelectQueueIndex,
+                onMoveQueueIndex = onMoveQueueIndex,
+                onRemoveQueueIndex = onRemoveQueueIndex,
+                onClose = { overlaySheet = null },
+            )
+
+            FullScreenCommentsOverlay(
+                visible = overlaySheet == PlayerOverlaySheet.COMMENTS,
+                songTitle = song.title,
+                songArtist = song.artistText,
+                artwork = artwork,
+                fluidColors = fluidColors,
+                comments = comments,
+                songKey = song.songKey,
+                onMore = onMoreComments,
+                onSwitchSort = onSwitchCommentSort,
+                onSubmitNote = onSubmitCommentNote,
+                onClose = { overlaySheet = null },
+            )
+
+            if (qualityMenuOpen || audioOutputMenuOpen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            overlaySheet = null
+                        },
+                )
+            }
+
+            QualityPickerDropdown(
+                visible = qualityMenuOpen,
+                preferredQuality = preferredQuality,
+                qualities = availableQualities,
+                sourceName = qualitySourceName,
+                onSelectQuality = { tierId -> overlaySheet = null; onSelectQuality(tierId) },
+                onUnavailableQuality = onUnavailableQuality,
+                modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (pane.short) 8.dp else if (isLandscape) 40.dp else 100.dp),
+            )
+
+            AudioOutputPickerDropdown(
+                visible = audioOutputMenuOpen,
+                onDismiss = { overlaySheet = null },
+                modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (pane.short) 8.dp else if (isLandscape) 40.dp else 100.dp),
             )
         }
-
-        QualityPickerDropdown(
-            visible = qualityMenuOpen,
-            preferredQuality = preferredQuality,
-            qualities = availableQualities,
-            sourceName = qualitySourceName,
-            onSelectQuality = { tierId -> overlaySheet = null; onSelectQuality(tierId) },
-            onUnavailableQuality = onUnavailableQuality,
-            modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (pane.short) 8.dp else if (isLandscape) 40.dp else 100.dp),
-        )
-
-        AudioOutputPickerDropdown(
-            visible = audioOutputMenuOpen,
-            onDismiss = { overlaySheet = null },
-            modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (pane.short) 8.dp else if (isLandscape) 40.dp else 100.dp),
-        )
-    }
     }
 }

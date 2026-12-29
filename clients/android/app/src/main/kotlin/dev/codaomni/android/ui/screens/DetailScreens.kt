@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.AdaptiveContrast
 import dev.codaomni.android.ui.components.ArtistHeader
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
@@ -260,7 +261,9 @@ fun ArtistDetailScreen(
     val latestAlbum = albums.firstOrNull()
 
     val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-$followKey", 320, referer)
+    val artistTone = rememberArtistTonePalette(avatarBmp, followKey, isLight)
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
+    var artisticTitleEnabled by remember(followKey) { mutableStateOf(shouldEnableArtisticTitle(displayName)) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }
 
     val listState = rememberPersistentLazyListState("artist:$followKey:main")
@@ -269,13 +272,21 @@ fun ArtistDetailScreen(
     val visibleSongs = hotSongs.take(8)
     val bars = WindowInsets.statusBars
     val density = LocalDensity.current
-    // 头图下段已溶入页面，系统栏进入这一区域时切回页面配色。
+    // 顶部头图与下段主色画布各自按背景亮度向系统状态栏上报明暗，确保全屏自动反色清晰易读。
     val threshold = with(density) { (ArtistPortraitHeight * 0.84f).roundToPx() } - bars.getTop(density)
     val portrait by remember(listState, threshold) {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < threshold }
     }
-    DisposableEffect(setImmersiveHero, portrait) {
-        setImmersiveHero?.invoke(if (portrait) ArtistHeader.Portrait else ArtistHeader.List)
+    val portraitIsLight = artistTone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
+    val canvasIsLight = artistTone.contrast.isBrightBackdrop
+    DisposableEffect(setImmersiveHero, portrait, portraitIsLight, canvasIsLight) {
+        val mode = when {
+            portrait && portraitIsLight -> ArtistHeader.PortraitLight
+            portrait -> ArtistHeader.PortraitDark
+            canvasIsLight -> ArtistHeader.CanvasLight
+            else -> ArtistHeader.CanvasDark
+        }
+        setImmersiveHero?.invoke(mode)
         onDispose { setImmersiveHero?.invoke(ArtistHeader.Hidden) }
     }
 
@@ -283,11 +294,21 @@ fun ArtistDetailScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .pageBackground(spec)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to artistTone.canvasTop,
+                    0.55f to artistTone.canvasTop,
+                    1.0f to artistTone.canvasBottom,
+                ),
+            )
             .drawWithCache {
                 val inset = bars.getTop(this).toFloat()
                 val height = inset + 24.dp.toPx()
-                val tint = if (portrait) Color.Black.copy(alpha = 0.52f) else spec.pageCanvas
+                val tint = if (portrait) {
+                    (if (portraitIsLight) Color.White else Color.Black).copy(alpha = 0.28f)
+                } else {
+                    artistTone.canvasTop
+                }
                 val shade = Brush.verticalGradient(
                     0f to tint, (inset / height) to tint, 1f to tint.copy(alpha = 0f), endY = height,
                 )
@@ -305,11 +326,13 @@ fun ArtistDetailScreen(
                 ArtistDetailHeroCard(
                     artistName = displayName,
                     avatarBmp = avatarBmp,
+                    tone = artistTone,
+                    artisticTitleEnabled = artisticTitleEnabled,
                     canPlay = hotSongs.isNotEmpty(),
                     infoExpanded = infoExpanded,
                     followed = followed,
-                    isLight = isLight,
                     onBack = onBack,
+                    onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
                     onToggleInfo = { infoExpanded = !infoExpanded },
                     onPlayAll = { onPlayTracks(hotSongs, 0) },
                     onToggleFollow = { followed = toggleArtistFollowed(context, followKey) },
@@ -317,24 +340,25 @@ fun ArtistDetailScreen(
                 ArtistBioCollapsibleCard(
                     visible = infoExpanded,
                     detail = detail,
-                    isLight = isLight,
-                    spec = spec,
+                    tone = artistTone,
                     modifier = Modifier.padding(horizontal = 18.dp),
                 )
             }
         }
 
         if (loading && hotSongs.isEmpty() && albums.isEmpty()) {
-            item(key = "artist-loading") { TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) }
+            item(key = "artist-loading") { TrackListSkeleton(count = 6, isLight = artistTone.contrast.isBrightBackdrop, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) }
         } else {
             if (latestAlbum != null) {
                 item(key = "artist-latest-release") {
                     ArtistLatestReleaseCard(
                         album = latestAlbum,
-                        isLight = isLight,
+                        isLight = artistTone.contrast.isBrightBackdrop,
                         spec = spec,
                         onOpenAlbum = onOpenAlbum,
                         modifier = Modifier.padding(horizontal = 18.dp),
+                        showLabel = false,
+                        tone = artistTone,
                     )
                 }
             }
@@ -355,13 +379,13 @@ fun ArtistDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("歌曲排行", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = spec.mutedInk, size = 14.dp)
+                            Text("歌曲排行", color = artistTone.contrast.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = artistTone.contrast.inkMuted, size = 14.dp)
                         }
                         if (hotSongs.isNotEmpty()) {
                             Text(
                                 text = "全部 ${detail?.musicSize?.takeIf { it > 0 } ?: hotSongs.size} 首",
-                                color = spec.secondaryInk,
+                                color = artistTone.contrast.inkSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                             )
@@ -374,10 +398,11 @@ fun ArtistDetailScreen(
                             song = song,
                             isActive = activeSongKey == song.songKey,
                             isPlaying = isPlaying,
-                            isLight = isLight,
+                            isLight = artistTone.contrast.isBrightBackdrop,
                             onPlay = { onPlayTracks(hotSongs, idx) },
                             onEnqueueNext = { onEnqueueNext(song) },
                             showDivider = idx + 1 < visibleSongs.size,
+                            contrastOverride = artistTone.contrast,
                         )
                     }
                 }
@@ -385,7 +410,7 @@ fun ArtistDetailScreen(
                 item(key = "artist-empty") {
                     Text(
                         text = "暂未获取到该歌手的公开热门曲目，点按重试",
-                        color = spec.secondaryInk,
+                        color = artistTone.contrast.inkSecondary,
                         fontSize = 13.sp,
                         modifier = Modifier.clickable(onClick = onRetry).padding(horizontal = 18.dp, vertical = 24.dp),
                     )
@@ -402,8 +427,8 @@ fun ArtistDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("全部 ${detail?.albumSize?.takeIf { it > 0 } ?: albums.size} 张专辑", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = spec.mutedInk, size = 14.dp)
+                            Text("全部 ${detail?.albumSize?.takeIf { it > 0 } ?: albums.size} 张专辑", color = artistTone.contrast.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = artistTone.contrast.inkMuted, size = 14.dp)
                         }
                         val albumRowState = rememberPersistentLazyListState("artist:$followKey:albums")
                         LazyRow(
@@ -424,20 +449,20 @@ fun ArtistDetailScreen(
                                         modifier = Modifier
                                             .size(132.dp)
                                             .clip(shape)
-                                            .background(spec.surfaceCardBg)
-                                            .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, shape) else Modifier),
+                                            .background(artistTone.cardFill)
+                                            .border(0.75.dp, artistTone.cardBorder, shape),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (thumb != null) {
                                             Image(bitmap = thumb!!, contentDescription = alb.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                         } else {
-                                            CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = spec.mutedInk, size = 28.dp)
+                                            CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = artistTone.contrast.inkMuted, size = 28.dp)
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Text(alb.name, color = spec.foregroundInk, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(alb.name, color = artistTone.contrast.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (alb.publishDate.isNotBlank()) {
-                                        Text(alb.publishDate, color = spec.secondaryInk, fontSize = 11.sp, maxLines = 1)
+                                        Text(alb.publishDate, color = artistTone.contrast.inkSecondary, fontSize = 11.sp, maxLines = 1)
                                     }
                                 }
                             }

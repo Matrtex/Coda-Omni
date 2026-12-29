@@ -21,12 +21,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
@@ -117,7 +113,12 @@ internal fun AppNavigationDrawer(
                         ) {
                             if (settings) {
                                 IconButton(onClick = { settings = false }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回抽屉菜单", tint = spec.foregroundInk)
+                                    CodaSfIcon(
+                                        CodaSfGlyph.ChevronLeft,
+                                        tint = spec.foregroundInk,
+                                        size = 18.dp,
+                                        contentDescription = "返回抽屉菜单",
+                                    )
                                 }
                             }
                             Text(
@@ -129,11 +130,17 @@ internal fun AppNavigationDrawer(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             IconButton(onClick = ::close, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    Icons.Default.Close, "关闭菜单",
-                                    modifier = Modifier.size(26.dp).background(spec.trackBg, CircleShape).padding(5.dp),
-                                    tint = spec.secondaryInk,
-                                )
+                                Box(
+                                    modifier = Modifier.size(26.dp).background(spec.trackBg, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CodaSfIcon(
+                                        CodaSfGlyph.Close,
+                                        tint = spec.secondaryInk,
+                                        size = 13.dp,
+                                        contentDescription = "关闭菜单",
+                                    )
+                                }
                             }
                         }
                         HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = spec.dividerColor)

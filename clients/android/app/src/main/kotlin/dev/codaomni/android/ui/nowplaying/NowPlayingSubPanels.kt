@@ -106,6 +106,7 @@ internal fun NowPlayingLyricsPanel(
     positionMs: Long = -1L,
     onAdjustLyricOffset: (Long) -> Unit,
     onSeek: (Long) -> Unit,
+    showInlineTools: Boolean = true,
 ) {
     val density = LocalDensity.current
     val viewport = LocalLyricViewport.current ?: remember(lyrics) { LyricViewport() }
@@ -310,9 +311,9 @@ internal fun NowPlayingLyricsPanel(
             }
         }
 
-        // 歌词视口底部悬浮角标：翻译开关 + 居中/左对齐切换 + 偏移微调
+        // 歌词视口底部悬浮角标：沉浸纯歌词态由右上角环形黏球菜单接管，独立预览/测试模式保留内联入口
         AnimatedVisibility(
-            visible = lyrics.firstOrNull()?.synced == true,
+            visible = showInlineTools && lyrics.firstOrNull()?.synced == true,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier

@@ -238,18 +238,20 @@ class AdaptivePanelsTest {
         rule.runOnIdle { assertTrue(playing) }
         rule.onNodeWithContentDescription("更多").performClick()
         rule.onNodeWithText("歌词").performScrollTo().performClick()
+        // 纯歌词态隐藏全部底部播控菜单，右上角仅保留三点菜单并可连续分裂至三级环形黏球菜单
+        rule.onNodeWithContentDescription("上一首").assertDoesNotExist()
         for ((w, h) in listOf(320 to 360, 890 to 626, 466 to 678, 640 to 240, 800 to 660, 320 to 480)) {
             rule.runOnIdle {
                 width = w
                 height = h
                 folds = if (w == 800) listOf(IntRect(380, 0, 420, h)) else emptyList()
             }
-            val buttons = listOf("上一首", "暂停", "下一首", "更多").map {
-                rule.onNodeWithContentDescription(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            }
-            assertTrue("$w x $h $buttons", buttons.zipWithNext().all { (a, b) -> a.right <= b.left })
-            assertTrue(buttons.last().right <= if (w == 800) 380f else w.toFloat())
-            rule.onNodeWithContentDescription("切换歌词对齐").assertIsDisplayed()
+            val trigger = rule.onNodeWithContentDescription("歌词更多菜单").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("$w x $h $trigger", trigger.right <= if (w == 800) 380f else w.toFloat())
         }
+        rule.onNodeWithContentDescription("歌词更多菜单").performClick()
+        rule.onNodeWithContentDescription("歌词").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("偏移").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("+0.5s").assertIsDisplayed()
     }
 }

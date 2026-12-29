@@ -87,9 +87,9 @@ half4 main(float2 fragCoord) {
     if (uIsLight > 0.5) {
         rgb = lightGlass(rgb, luma, uTintAlpha, edgeDistPx / uPxPerDp);
     } else {
-        float adaptiveShade = clamp(0.55 + uTintAlpha + 0.08 * smoothstep(0.32, 0.88, luma), 0.78, 0.90);
-        rgb = mix(rgb, float3(0.050, 0.055, 0.070), adaptiveShade);
-        rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
+        float adaptiveShade = clamp(0.68 + uTintAlpha * 0.50 + 0.08 * smoothstep(0.32, 0.88, luma), 0.84, 0.94);
+        rgb = mix(rgb, float3(0.062, 0.068, 0.086), adaptiveShade);
+        rgb += float3(0.024, 0.028, 0.038) * (1.0 - bevelSlope * 0.5);
     }
 
     float crispRim = smoothstep(1.35 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);

@@ -2,6 +2,8 @@
 
 package dev.codaomni.android.ui.components
 
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -26,6 +28,9 @@ class IosSquircleShape(private val cornerRadius: Dp) : Shape {
         }
         val halfMin = min(w, h) * 0.5f
         val r = with(density) { cornerRadius.toPx() }.coerceIn(0f, halfMin)
+        if (r >= halfMin - 0.5f) {
+            return Outline.Rounded(RoundRect(0f, 0f, w, h, CornerRadius(halfMin, halfMin)))
+        }
         if (r <= 0.05f) {
             path.moveTo(0f, 0f)
             path.lineTo(w, 0f)

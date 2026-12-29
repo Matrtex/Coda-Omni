@@ -387,7 +387,7 @@ fun ReportStatCard(
     }
 }
 
-/** 统一曲目行组件：支持深浅主题、在播声波指示与“下一首播放”快捷操作。 */
+/** 统一曲目行组件：支持深浅主题、歌手主色自动反色、在播声波指示与“下一首播放”快捷操作。 */
 @Composable
 fun TrackItemRow(
     song: SongModel,
@@ -400,8 +400,14 @@ fun TrackItemRow(
     showDivider: Boolean = false,
     sourceBadge: PlatformAccountModel? = null,
     showSourceBadge: Boolean = false,
+    contrastOverride: AdaptiveContrastPalette? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val inkPrimary = contrastOverride?.inkPrimary ?: spec.foregroundInk
+    val inkSecondary = contrastOverride?.inkSecondary ?: spec.secondaryInk
+    val inkMuted = contrastOverride?.inkMuted ?: spec.mutedInk
+    val activeBg = contrastOverride?.surface ?: spec.activePillBg
+    val dividerTint = contrastOverride?.border ?: spec.dividerColor
     val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, referer = song.coverReferer)
     val thumbShape = IosSquircleShape(10.dp)
     Column {
@@ -410,7 +416,7 @@ fun TrackItemRow(
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
                 .clip(IosSquircleShape(13.dp))
-                .background(if (isActive) spec.activePillBg else Color.Transparent)
+                .background(if (isActive) activeBg else Color.Transparent)
                 .clickable(onClick = onPlay)
                 .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -454,13 +460,13 @@ fun TrackItemRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = song.title,
-                    color = spec.foregroundInk,
+                    color = inkPrimary,
                     fontSize = 14.5.sp,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                dev.codaomni.android.SongLinks(song, spec.secondaryInk, fallback = onOpenArtist)
+                dev.codaomni.android.SongLinks(song, inkSecondary, fallback = onOpenArtist)
             }
             if (showSourceBadge) {
                 val badgeLabel = if (song.sourceId == "local") {
@@ -500,13 +506,17 @@ fun TrackItemRow(
                     onClick = { actions.store.actions = song },
                     modifier = Modifier.size(48.dp).semantics { contentDescription = "曲目操作" },
                 ) {
-                    Text(if (liked) "♥" else "•••", color = if (liked) spec.activeAccent else spec.secondaryInk, maxLines = 1)
+                    CodaSfIcon(
+                        glyph = if (liked) CodaSfGlyph.HeartFill else CodaSfGlyph.More,
+                        tint = if (liked) IOS27_ACCENT_RED else inkSecondary,
+                        size = 16.dp,
+                    )
                 }
             }
             if (song.durationMs > 0L) {
                 Text(
                     text = listOfNotNull(song.popularity?.let { "热度 $it" }, MusicFormatters.formatDuration(song.durationMs)).joinToString("\n"),
-                    color = spec.mutedInk,
+                    color = inkMuted,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     textAlign = TextAlign.End,
@@ -516,7 +526,7 @@ fun TrackItemRow(
                 IconButton(onClick = onEnqueueNext, modifier = Modifier.size(48.dp)) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.PlaylistAdd,
-                        tint = spec.secondaryInk,
+                        tint = inkSecondary,
                         size = 18.dp,
                         contentDescription = "下一首播放",
                     )
@@ -527,7 +537,7 @@ fun TrackItemRow(
             HorizontalDivider(
                 modifier = Modifier.padding(start = 64.dp),
                 thickness = 0.5.dp,
-                color = spec.dividerColor,
+                color = dividerTint,
             )
         }
     }

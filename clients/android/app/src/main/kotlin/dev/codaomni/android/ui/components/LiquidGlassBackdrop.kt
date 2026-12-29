@@ -40,15 +40,19 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** 深浅双模式与播放胶囊同步的统一液态玻璃光学参数基准。 */
+/** iOS 27 标志性点缀红（用于导航激活态、搜索图标与喜欢红心）。 */
+internal val IOS27_ACCENT_RED = Color(0xFFFA2D48)
+
+/** 深浅双模式与播放胶囊同步的统一液态玻璃光学参数基准（v0.1.22 iOS 27 加重磨砂、降透增强层次）。 */
 internal object LiquidGlassOpticalParams {
-    fun blurRadiusDp(isLight: Boolean): Dp = if (isLight) 7.5.dp else 12.dp
-    fun tintAlpha(isLight: Boolean, requested: Float = 0.52f): Float =
-        if (isLight) (0.44f + requested * 0.28f).coerceIn(0.58f, 0.78f) else 0.25f
-    const val saturation: Float = 1.35f
-    val bevelDp: Dp = 7.5.dp
-    fun refractDp(isLight: Boolean): Dp = if (isLight) 8.dp else 6.5.dp
-    val dispersionDp: Dp = 0.75.dp
+    fun blurRadiusDp(isLight: Boolean): Dp = if (isLight) 15.dp else 19.dp
+    fun tintAlpha(isLight: Boolean, requested: Float = 0.62f): Float =
+        if (isLight) (0.62f + requested * 0.24f).coerceIn(0.72f, 0.91f)
+        else (0.42f + requested * 0.18f).coerceIn(0.46f, 0.64f)
+    const val saturation: Float = 1.28f
+    val bevelDp: Dp = 8.dp
+    fun refractDp(isLight: Boolean): Dp = if (isLight) 8.0.dp else 6.8.dp
+    val dispersionDp: Dp = 0.72.dp
 }
 
 /** 实时液态玻璃背景取景宿主：由主壳页面层或播放页背景层录制，供悬浮胶囊与控制球实时取景折射（零自递归、零空闲重绘）。 */
@@ -70,23 +74,87 @@ val LocalLiquidGlassBackdrop = staticCompositionLocalOf<LiquidGlassBackdropHost?
 /** 向页面内部滚动列表提供的轻通知句柄（仅触发悬浮玻璃重采样，不暴露取景绘制能力）。 */
 val LocalBackdropScrollNotifier = staticCompositionLocalOf<(() -> Unit)?> { null }
 
-// 歌手页头图滚出后仍隐藏主标题，只切换状态栏的图标和底色。
-internal enum class ArtistHeader { Hidden, Portrait, List }
+/** 向主壳底栏上报当前页纵向滚动事件（dp 归一化距离、真实位移、滚动活跃态与触底标记）。 */
+internal val LocalDockScrollReporter = staticCompositionLocalOf<((DockScrollEvent) -> Unit)?> { null }
+
+// 歌手页头图与主色背景滚动状态，用于自动反色切换系统状态栏图标明暗。
+internal enum class ArtistHeader { Hidden, PortraitDark, PortraitLight, CanvasDark, CanvasLight }
 internal val LocalImmersiveHeroSetter = staticCompositionLocalOf<((ArtistHeader) -> Unit)?> { null }
 
-/** 将 LazyColumn 滚动与布局变化实时同步至悬浮液态玻璃取景器（零重组、仅在滚动帧触发）。 */
+/** 将 LazyColumn 滚动与布局变化实时同步至悬浮液态玻璃取景器，并按真实像素位移驱动底栏融合状态（无跨项跳变伪脉冲）。 */
 @Composable
 fun SyncLiquidGlassScroll(listState: LazyListState) {
-    val notify = LocalBackdropScrollNotifier.current ?: return
-    LaunchedEffect(listState, notify) {
+    val notify = LocalBackdropScrollNotifier.current
+    val reportDockScroll = LocalDockScrollReporter.current
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
+    if (notify == null && reportDockScroll == null) return
+    LaunchedEffect(listState, notify, reportDockScroll, density) {
+        val knownTopSizes = HashMap<Int, Int>(4)
+        var prevIndex = listState.firstVisibleItemIndex
+        var prevVisibleOffsets = listState.layoutInfo.visibleItemsInfo.associate { it.index to it.offset }
         snapshotFlow {
+            val info = listState.layoutInfo
+            val offsets = HashMap<Int, Int>(info.visibleItemsInfo.size)
+            for (item in info.visibleItemsInfo) {
+                offsets[item.index] = item.offset
+                if (item.index < 4 && item.size > 0) {
+                    knownTopSizes[item.index] = item.size
+                }
+            }
             Triple(
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-                listState.layoutInfo.totalItemsCount,
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress to !listState.canScrollForward,
+                offsets,
             )
-        }.collect {
-            notify()
+        }.collect { (pos, flags, curOffsets) ->
+            notify?.invoke()
+            if (reportDockScroll != null) {
+                val (idx, off) = pos
+                val (isScrolling, atBottomEdge) = flags
+                // 使用前后帧共同可见项的真实 offset 差值计算滚动增量，彻底消除跨 item 边界产生的假 ±120px 脉冲。
+                var deltaPx = 0f
+                var matched = false
+                for ((itemIndex, curOff) in curOffsets) {
+                    val prevOff = prevVisibleOffsets[itemIndex]
+                    if (prevOff != null) {
+                        deltaPx = (prevOff - curOff).toFloat()
+                        matched = true
+                        break
+                    }
+                }
+                if (!matched && isScrolling && prevVisibleOffsets.isNotEmpty() && curOffsets.isNotEmpty()) {
+                    deltaPx = when {
+                        idx > prevIndex -> 72f * density
+                        idx < prevIndex -> -72f * density
+                        else -> 0f
+                    }
+                }
+                prevIndex = idx
+                prevVisibleOffsets = curOffsets
+
+                val distanceFromTopPx = if (idx < 4) {
+                    var sum = off.toFloat()
+                    for (i in 0 until idx) {
+                        sum += (knownTopSizes[i] ?: 0).toFloat()
+                    }
+                    sum
+                } else {
+                    Float.MAX_VALUE
+                }
+                val distanceFromTopDp = if (distanceFromTopPx == Float.MAX_VALUE) {
+                    Float.MAX_VALUE
+                } else {
+                    distanceFromTopPx / density
+                }
+                reportDockScroll(
+                    DockScrollEvent(
+                        distanceFromTopDp = distanceFromTopDp,
+                        deltaDp = deltaPx / density,
+                        isScrolling = isScrolling,
+                        atBottomEdge = atBottomEdge,
+                    ),
+                )
+            }
         }
     }
 }
@@ -112,24 +180,42 @@ fun rememberPageBottomInset(extraBottom: Dp = 12.dp): Dp {
     return if (dock > 0.dp) dock else extraBottom
 }
 
-/** 将普通 ScrollState 滚动同步至悬浮液态玻璃取景器。 */
+/** 将普通 ScrollState 滚动同步至悬浮液态玻璃取景器，并按 dp 归一化驱动底栏下滑融合状态。 */
 @Composable
 fun SyncLiquidGlassScroll(scrollState: ScrollState) {
-    val notify = LocalBackdropScrollNotifier.current ?: return
-    LaunchedEffect(scrollState, notify) {
-        snapshotFlow { scrollState.value to scrollState.maxValue }.collect {
-            notify()
+    val notify = LocalBackdropScrollNotifier.current
+    val reportDockScroll = LocalDockScrollReporter.current
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
+    if (notify == null && reportDockScroll == null) return
+    LaunchedEffect(scrollState, notify, reportDockScroll, density) {
+        var prev = scrollState.value
+        snapshotFlow {
+            Triple(scrollState.value, scrollState.maxValue, scrollState.isScrollInProgress)
+        }.collect { (value, maxValue, isScrolling) ->
+            notify?.invoke()
+            if (reportDockScroll != null) {
+                val deltaPx = (value - prev).toFloat()
+                prev = value
+                reportDockScroll(
+                    DockScrollEvent(
+                        distanceFromTopDp = value / density,
+                        deltaDp = deltaPx / density,
+                        isScrolling = isScrolling,
+                        atBottomEdge = maxValue > 0 && value >= maxValue,
+                    ),
+                )
+            }
         }
     }
 }
 
-// 抽屉和胶囊共用同一套亮度补偿与边缘阴影。
+// 抽屉和胶囊共用同一套亮度补偿与边缘阴影（iOS 27 加重磨砂与低透明护字）。
 internal const val LIGHT_GLASS_AGSL = """
     float3 lightGlass(float3 rgb, float luma, float tint, float edgeDp) {
-        // 深色封面上增加遮光，亮部保留透色。只在窄边缘压暗以衬托高光。
-        float veil = clamp(tint + 0.18 * (1.0 - luma), 0.58, 0.84);
-        float shade = (1.0 - smoothstep(0.0, 1.5, edgeDp)) * 0.065;
-        return mix(rgb, float3(0.960, 0.968, 0.980), veil) - float3(shade);
+        // 深色封面上加重遮光，亮部维持丝滑磨砂透色；窄边缘微压暗以衬托斜角高光。
+        float veil = clamp(tint + 0.18 * (1.0 - luma), 0.72, 0.92);
+        float shade = (1.0 - smoothstep(0.0, 1.5, edgeDp)) * 0.075;
+        return mix(rgb, float3(0.962, 0.968, 0.982), veil) - float3(shade);
     }
 """
 
@@ -190,11 +276,11 @@ internal const val ORIGIN_LIQUID_GLASS_AGSL = """
         if (uIsLight > 0.5) {
             rgb = lightGlass(rgb, luma, uTintAlpha, edgeDistPx / uPxPerDp);
         } else {
-            // 深色液态水晶：与浅色模式和播放胶囊共享统一光学参数基准
-            float adaptiveShade = clamp(0.55 + uTintAlpha + 0.08 * smoothstep(0.32, 0.88, luma), 0.78, 0.90);
-            float3 obsidianTint = float3(0.050, 0.055, 0.070);
+            // 深色 iOS 27 重磨砂液态水晶：降低通透度、增强文字层次与银盐质感
+            float adaptiveShade = clamp(0.68 + uTintAlpha * 0.50 + 0.08 * smoothstep(0.32, 0.88, luma), 0.84, 0.94);
+            float3 obsidianTint = float3(0.062, 0.068, 0.086);
             rgb = mix(rgb, obsidianTint, adaptiveShade);
-            rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
+            rgb += float3(0.024, 0.028, 0.038) * (1.0 - bevelSlope * 0.5);
         }
 
         // 统一柔和边缘光（深浅双模式与播放胶囊同步，无孤立亮斑）
@@ -304,12 +390,12 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
         return true
     }
 
-    // API 31–32 回退：轻透空间模糊 + 动态透彩半透，彻底零死白边
+    // API 31–32 回退：重磨砂空间模糊 + 低透明护字遮罩，彻底零死白边
     translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
         drawLayer(blurLayer)
     }
     drawRoundRect(
-        color = if (spec.isLight) Color(0xC2F6F8FC) else Color(0xD80E1016),
+        color = if (spec.isLight) Color(0xE8F6F8FC) else Color(0xEE10121A),
         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
     )
     drawRoundRect(

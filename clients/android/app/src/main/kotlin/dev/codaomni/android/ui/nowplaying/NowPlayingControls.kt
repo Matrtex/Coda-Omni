@@ -269,7 +269,7 @@ internal fun NowPlayingBackdrop(
 }
 
 /** 一次生成并缓存的 256×256 三角分布纯银盐胶片颗粒纹理（与 Windows FilmGrainHelper.CreateStageGrainBrush 算法 1:1 对齐）。 */
-private val AndroidFilmGrainTile: ImageBitmap by lazy {
+internal val AndroidFilmGrainTile: ImageBitmap by lazy {
     val size = 256
     val pixels = IntArray(size * size)
     var state = 0x5A17C93D

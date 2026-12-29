@@ -134,6 +134,7 @@ private fun CodaOmniAndroidApp(
     val playback = rememberPlaybackCoordinator(context, bridge, localStore, foreground, eco, nowPlayingOpen)
     var queueSheetOpen by remember { mutableStateOf(false) }
     var miniPlayerExpanded by rememberSaveable { mutableStateOf(true) }
+    val dockMerge = rememberDockMergeController()
     val themeWaveController = rememberThemeWaveController()
     val rootCaptureLayer = rememberGraphicsLayer()
     val pageBackdropLayer = rememberGraphicsLayer()
@@ -178,18 +179,29 @@ private fun CodaOmniAndroidApp(
     val immersiveHeroActive = artistHeader != ArtistHeader.Hidden
     val loggedInAccount = remember(authPlatforms) { authPlatforms.firstOrNull { it.enabled && it.loggedIn } }
 
-    LaunchedEffect(activeTab) {
+    LaunchedEffect(activeTab, navState.activeSubpage, navigation.stack.size) {
         if (activeTab != TAB_SEARCH) search.cancel()
-        artistHeader = ArtistHeader.Hidden
+        dockMerge.reset()
+        if (navigation.stack.isEmpty()) artistHeader = ArtistHeader.Hidden
     }
 
-    // 浅色评论面板覆盖深色播放页时，系统图标也要同步切换。
+    LaunchedEffect(miniPlayerExpanded) {
+        dockMerge.onPlayerExpandedChanged(miniPlayerExpanded)
+    }
+
+    // 浅色评论面板或歌手亮色主调背景时，系统状态栏图标同步自适应反色。
     val lightSurface = isLight && (!nowPlayingOpen || playback.commentFeed.opened)
+    val lightStatusBar = when {
+        nowPlayingOpen -> lightSurface
+        artistHeader == ArtistHeader.PortraitLight || artistHeader == ArtistHeader.CanvasLight -> true
+        artistHeader == ArtistHeader.PortraitDark || artistHeader == ArtistHeader.CanvasDark -> false
+        else -> lightSurface
+    }
     SideEffect {
         val act = context as? Activity ?: return@SideEffect
         runCatching {
             val ctrl = WindowCompat.getInsetsController(act.window, view)
-            ctrl.isAppearanceLightStatusBars = lightSurface && (nowPlayingOpen || artistHeader != ArtistHeader.Portrait)
+            ctrl.isAppearanceLightStatusBars = lightStatusBar
             ctrl.isAppearanceLightNavigationBars = lightSurface
         }
     }
@@ -347,6 +359,9 @@ private fun CodaOmniAndroidApp(
                     ) {
                         CompositionLocalProvider(
                             LocalBackdropScrollNotifier provides if (pageMotion) backdropHost::notifyChanged else null,
+                            LocalDockScrollReporter provides { event ->
+                                dockMerge.onScroll(event, miniPlayerExpanded)
+                            },
                             LocalImmersiveHeroSetter provides { artistHeader = it },
                             LocalScrollPositionRegistry provides feedState.scrollRegistry,
                             LocalPageDockHeight provides if (keyboard) 0.dp else with(density) { (dockHeightPx - dockOverlap.roundToPx()).coerceAtLeast(0).toDp() },
@@ -524,8 +539,10 @@ private fun CodaOmniAndroidApp(
                         if (!keyboard) LiquidGlassDock(
                             onCompactPlayer = { if (playback.currentSong != null) nowPlayingOpen = true else queueSheetOpen = true },
                             playerExpanded = miniPlayerExpanded,
+                            dockMerged = dockMerge.merged,
+                            onExpandDockNav = { dockMerge.expandNav() },
                             activeTab = activeTab,
-                            onSelectTab = { navigation.stack.clear(); navState.selectTab(it) },
+                            onSelectTab = { navigation.stack.clear(); dockMerge.reset(); navState.selectTab(it) },
                             spec = spec,
                             modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeightPx = it.height },
                         ) {
