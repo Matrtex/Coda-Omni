@@ -15,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -270,12 +271,28 @@ private fun PickLabel(item: HomePick, spec: LiquidGlassSpec, large: Boolean) {
 @Composable
 private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: LiquidGlassSpec) {
     val pane = LocalPane.current
-    HorizontalPager(pager, Modifier.fillMaxWidth().padding(end = HomeGutter), pageSpacing = 16.dp) { index ->
+    val turn = LocalTurn.current
+    val locked = turn?.locked == true
+    if (turn != null) {
+        SideEffect { turn.scrolling = pager.isScrollInProgress }
+        DisposableEffect(turn, pager) {
+            onDispose { turn.scrolling = false; turn.candidate = null }
+        }
+    }
+    HorizontalPager(pager, Modifier.fillMaxWidth().padding(end = HomeGutter), pageSpacing = 16.dp,
+        key = { records[it].id }, userScrollEnabled = !locked) { index ->
         val item = records[index]
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val side = if (pane.landscape) minOf(maxWidth * 0.84f, (pane.height - 222.dp).coerceIn(145.dp, 288.dp))
                 else (maxWidth * 0.84f).coerceAtMost(440.dp)
-            Column(Modifier.fillMaxWidth().iosTactileClickable(pressedScale = 0.985f, onClick = item.open)) {
+            val art = rememberCachedArtwork(item.cover, item.id, side.value.toInt(), item.referer)
+            val current = index == pager.settledPage
+            val fits = side >= 292.dp && !pane.landscape && LocalDensity.current.fontScale <= 1.2f
+            if (current && turn != null) {
+                SideEffect { turn.candidate = item.id.takeIf { fits && art != null } }
+            }
+            Column(Modifier.fillMaxWidth().then(if (locked) Modifier else
+                Modifier.iosTactileClickable(pressedScale = 0.985f, onClick = item.open))) {
                 Box(Modifier.width(side / 0.84f).height(side)) {
                     // 将固定的 88 圈唱纹合成一层，横划时只移动这一层。
                     Canvas(Modifier.align(Alignment.CenterEnd).size(side * 0.97f).graphicsLayer {
@@ -292,7 +309,11 @@ private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: Liqui
                             r * (0.55f + it * 0.005f), style = Stroke(0.65f)) }
                         drawCircle(Color(0xFF424245), r, style = Stroke(1.dp.toPx()))
                     }
-                    Box(Modifier.shadow(5.dp, IosSquircleShape(6.dp))) { PickCover(item, index, side, 6.dp) }
+                    if (current && fits && turn != null && art != null) RecordSleeve(art, side, spec, turn)
+                    else Box(Modifier.size(side).shadow(5.dp, IosSquircleShape(6.dp))) {
+                        if (art == null) RecordArtwork(index)
+                        else Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {

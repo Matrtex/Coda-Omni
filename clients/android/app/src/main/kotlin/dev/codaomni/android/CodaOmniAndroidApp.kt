@@ -127,9 +127,7 @@ internal fun CodaOmniAndroidApp(
     }
     val homeListState = rememberLazyListState()
     val profileListState = rememberLazyListState()
-    val wideProfile = dev.codaomni.android.ui.screens.useTwoColumns()
     val collection = remember { mutableStateOf<HomeCollectionSection?>(null) }
-    var plan by remember { mutableStateOf(HomeMenuPlan.from(localStore.getString(HomeMenuPlan.KEY))) }
     val discoverListState = rememberLazyListState()
     val isLight = !isDarkTheme
     val spec = LiquidGlassSpec.of(isLight)
@@ -277,22 +275,11 @@ internal fun CodaOmniAndroidApp(
     }
     HomeMenuHost(
         spec = spec, backdrop = backdropHost.takeIf { foreground && !eco },
-        menu = HomeMenu(plan, headerAvatarBmp, loggedInAccount?.nickname.orEmpty(), authPlatforms.count { it.enabled },
-            authPlatforms.count { it.enabled && it.loggedIn }, localTracks.size, library.listing.total,
-            library.playlists.size + actions.store.lists.size) { selected ->
-            plan = selected
-            localStore.putString(HomeMenuPlan.KEY, selected.name)
-            if (selected == HomeMenuPlan.C) profileListState.requestScrollToItem(0)
-            goTo(if (selected == HomeMenuPlan.C) TAB_PROFILE else TAB_HOME)
-        },
-        layout = rememberHomeLayout(localStore) {
-            homeListState.requestScrollToItem(0)
-            goTo(TAB_HOME)
-            backdropHost.notifyChanged()
-        },
-        edgeEnabled = homeRoot && !nowPlayingOpen && !queueSheetOpen && !navPopoverOpen && !actions.store.open,
-        onProfile = { profileListState.requestScrollToItem(0); goTo(TAB_PROFILE) },
-        onPlaylists = { profileListState.requestScrollToItem(if (wideProfile) 1 else 2); goTo(TAB_PROFILE) },
+        menu = HomeMenu(signedIn = authPlatforms.count { it.loggedIn },
+            local = localTracks.size, theme = onThemeChange,
+            available = feedState.hubCatalog.items.takeIf { it.isNotEmpty() }?.count { !it.installed }),
+        home = homeRoot, foreground = foreground, motion = !eco,
+        atTop = { homeListState.firstVisibleItemIndex == 0 && homeListState.firstVisibleItemScrollOffset < 16 },
         onNavigate = { destination -> navigation.stack.clear(); navState.openSubpage(destination) },
     ) { openDrawer, drawerVisible ->
         // 菜单打开时暂停底层页面动画，浮层从静止页面取景。
@@ -324,7 +311,6 @@ internal fun CodaOmniAndroidApp(
                 onOpenPlatformManager = { navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) },
                 onOpenDrawer = openDrawer,
                 onOpenLocal = { navState.openSubpage(ProfileSubpage.LOCAL) },
-                onOpenSettings = { navState.openSubpage(ProfileSubpage.SETTINGS) },
                 onToggleTheme = {
                     val nextDark = !isDarkTheme
                     scope.launch {

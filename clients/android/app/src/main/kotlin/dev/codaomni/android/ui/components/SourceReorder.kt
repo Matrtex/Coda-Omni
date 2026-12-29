@@ -127,7 +127,7 @@ internal fun SourceList(
             last = now
         }
     }
-    Column(Modifier.fillMaxWidth().platformGlass(spec)) {
+    Column(Modifier.fillMaxWidth().background(spec.groupPaper, IosSquircleShape(18.dp))) {
         sources.forEachIndexed { index, source ->
             val id = source.account?.sourceId
             key(id, source.id) {
@@ -152,7 +152,7 @@ internal fun SourceList(
                         .then(if (active) Modifier.platformGlass(spec, 16.dp, 6.dp)
                             .background(spec.platformAccent.copy(alpha = 0.08f)) else Modifier)
                         .drawBehind {
-                            if (index > 0 && !active) drawLine(spec.dividerColor,
+                            if (index > 0 && !active) drawLine(spec.rule,
                                 Offset(70.dp.toPx(), 0f), Offset(size.width, 0f), 0.5.dp.toPx())
                         },
                     verticalAlignment = Alignment.CenterVertically,

@@ -79,11 +79,10 @@ private data class QrStageState(
 )
 
 @Composable
-fun PlatformAuthDialog(
+internal fun PlatformAuthContent(
     bridge: BridgeApiClient,
     platform: PlatformAccountModel,
     isLight: Boolean = false,
-    onDismiss: () -> Unit,
     onLoggedIn: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -103,11 +102,11 @@ fun PlatformAuthDialog(
             if (platform.supportsCookie && !platform.supportsWebLogin) {
                 add(AuthModeOption("cookie", "Cookie"))
             }
-        }.ifEmpty { listOf(AuthModeOption("cookie", "Cookie")) }
+        }
     }
 
     var mode by remember(platform) {
-        mutableStateOf(if (platform.webLoginAuthorizeUrl != null && platform.supportsWebLogin) "web" else modeOptions.first().id)
+        mutableStateOf(if (platform.webLoginAuthorizeUrl != null && platform.supportsWebLogin) "web" else modeOptions.firstOrNull()?.id.orEmpty())
     }
     var authorization by remember(platform) { mutableStateOf<PluginWebAuthorization?>(null) }
     var selectedChannel by remember(platform.sourceId) { mutableStateOf(platform.qrChannels.firstOrNull()?.id.orEmpty()) }
@@ -219,315 +218,268 @@ fun PlatformAuthDialog(
         unfocusedPlaceholderColor = spec.mutedInk,
     )
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (isLight) 0.36f else 0.62f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                )
-                .windowInsetsPadding(LocalPane.current.margins)
-                .safeDrawingPadding()
-                .padding(horizontal = 16.dp, vertical = 20.dp),
-            contentAlignment = Alignment.Center,
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. 顶部平台身份头栏
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 420.dp)
-                    .fillMaxWidth()
-                    .iosLiquidGlass(
-                        cornerRadius = 28.dp,
-                        tintAlpha = if (isLight) 0.94f else 0.88f,
-                        elevation = 24.dp,
-                        isLight = isLight,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                // 1. 顶部平台身份头栏
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    PlatformLogoIcon(
-                        sourceId = platform.sourceId,
-                        name = platform.name,
-                        size = 42.dp,
-                        radius = 11.dp,
-                        iconUrl = platform.iconUrl,
-                        brandColorHex = platform.brandColor,
-                        glyph = platform.glyph,
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "登录 ${platform.name}",
-                            color = spec.foregroundInk,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (bridge.remoteBridgeOnline) "凭据将交给当前连接的 Bridge 验证" else "凭据由本机插件验证，用于同步个人歌单",
-                            color = spec.secondaryInk,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .iosTactileClickable(onClick = onDismiss)
-                            .padding(8.dp)
-                            .compactGlass(spec.isLight),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = spec.foregroundInk, modifier = Modifier.size(17.dp))
-                    }
-                }
+            PlatformLogoIcon(
+                sourceId = platform.sourceId,
+                name = platform.name,
+                size = 42.dp,
+                radius = 11.dp,
+                iconUrl = platform.iconUrl,
+                brandColorHex = platform.brandColor,
+                glyph = platform.glyph,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "登录 ${platform.name}",
+                    color = spec.foregroundInk,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (bridge.remoteBridgeOnline) "凭据将交给当前连接的 Bridge 验证" else "凭据由本机插件验证，用于同步个人歌单",
+                    color = spec.secondaryInk,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+        }
 
-                // 2. 液态玻璃紧凑分段切换栏
-                if (modeOptions.size > 1) {
+        // 2. 液态玻璃紧凑分段切换栏
+        if (modeOptions.isEmpty()) Text("此音源没有可用的登录方式", color = spec.indexMuted)
+        if (modeOptions.size > 1) {
+            AuthSegmentedBar(
+                options = modeOptions,
+                selectedId = mode,
+                spec = spec,
+                onSelect = { next ->
+                    mode = next
+                    noticeMsg = ""
+                    noticeIsError = false
+                },
+            )
+        }
+
+        // 3. 登录主体内容区
+        when (mode) {
+            "qr" -> {
+                if (platform.qrChannels.size > 1) {
                     AuthSegmentedBar(
-                        options = modeOptions,
-                        selectedId = mode,
+                        options = platform.qrChannels.map { AuthModeOption(it.id, it.label) },
+                        selectedId = selectedChannel,
                         spec = spec,
-                        onSelect = { next ->
-                            mode = next
-                            noticeMsg = ""
-                            noticeIsError = false
-                        },
+                        onSelect = { selectedChannel = it },
                     )
                 }
 
-                // 3. 登录主体内容区
-                when (mode) {
-                    "qr" -> {
-                        if (platform.qrChannels.size > 1) {
-                            AuthSegmentedBar(
-                                options = platform.qrChannels.map { AuthModeOption(it.id, it.label) },
-                                selectedId = selectedChannel,
-                                spec = spec,
-                                onSelect = { selectedChannel = it },
+                // 固定尺寸零重排二维码卡片，彻底根除加载闪现
+                Box(
+                    modifier = Modifier
+                        .size(214.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .clip(IosSquircleShape(22.dp))
+                        .background(Color.White)
+                        .border(1.dp, Color.Black.copy(alpha = 0.06f), IosSquircleShape(22.dp))
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Crossfade(
+                        targetState = qrStage.rendered,
+                        animationSpec = tween(180),
+                        label = "qrFade",
+                    ) { rendered ->
+                        if (rendered != null) {
+                            Image(
+                                bitmap = rendered.compose,
+                                contentDescription = "登录二维码",
+                                filterQuality = FilterQuality.None,
+                                modifier = Modifier.size(190.dp),
                             )
-                        }
-
-                        // 固定尺寸零重排二维码卡片，彻底根除加载闪现
-                        Box(
-                            modifier = Modifier
-                                .size(214.dp)
-                                .align(Alignment.CenterHorizontally)
-                                .clip(IosSquircleShape(22.dp))
-                                .background(Color.White)
-                                .border(1.dp, Color.Black.copy(alpha = 0.06f), IosSquircleShape(22.dp))
-                                .padding(12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Crossfade(
-                                targetState = qrStage.rendered,
-                                animationSpec = tween(180),
-                                label = "qrFade",
-                            ) { rendered ->
-                                if (rendered != null) {
-                                    Image(
-                                        bitmap = rendered.compose,
-                                        contentDescription = "登录二维码",
-                                        filterQuality = FilterQuality.None,
-                                        modifier = Modifier.size(190.dp),
-                                    )
-                                } else if (qrStage.loading) {
-                                    CircularProgressIndicator(
-                                        color = Color(0xFF141518),
-                                        strokeWidth = 2.4.dp,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                } else {
-                                    Text("二维码已失效", color = Color(0xFF6B7280), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = qrStage.status,
-                            color = spec.secondaryInk,
-                            fontSize = 12.5.sp,
-                            textAlign = TextAlign.Center,
-                            minLines = 2,
-                            maxLines = 2,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                        )
-
-                        // 一键保存二维码并打开官方授权链接
-                        PrimaryAuthActionPill(
-                            text = PlatformAuthHelpers.quickJumpButtonLabel(platform, !qrStage.qrUrl.isNullOrBlank()),
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            enabled = !qrStage.loading,
-                            spec = spec,
-                            onClick = {
-                                scope.launch {
-                                    val raw = qrStage.rendered?.raw
-                                    if (raw != null) {
-                                        PlatformAuthHelpers.saveQrToGallery(context, raw, platform.sourceId)
-                                    }
-                                    noticeMsg = PlatformAuthHelpers.launchOfficialUrl(
-                                        context = context,
-                                        qrUrl = qrStage.qrUrl,
-                                        webLoginUrl = platform.webLoginUrl,
-                                    )
-                                    noticeIsError = false
-                                }
-                            },
-                        )
-
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            SecondaryAuthActionPill(
-                                text = "保存二维码",
-                                icon = Icons.Rounded.Download,
-                                enabled = qrStage.rendered != null,
-                                spec = spec,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    val raw = qrStage.rendered?.raw ?: return@SecondaryAuthActionPill
-                                    scope.launch {
-                                        val ok = PlatformAuthHelpers.saveQrToGallery(context, raw, platform.sourceId)
-                                        noticeMsg = if (ok) "二维码已保存到系统相册（Pictures/CodaOmni）" else "保存二维码失败"
-                                        noticeIsError = !ok
-                                    }
-                                },
+                        } else if (qrStage.loading) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF141518),
+                                strokeWidth = 2.4.dp,
+                                modifier = Modifier.size(28.dp),
                             )
-                            SecondaryAuthActionPill(
-                                text = if (qrStage.expired) "重新生成" else "刷新二维码",
-                                icon = Icons.Rounded.Refresh,
-                                enabled = true,
-                                spec = spec,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = { qrReloadToken += 1 },
-                            )
+                        } else {
+                            Text("二维码已失效", color = Color(0xFF6B7280), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         }
                     }
-
-                    "sms" -> SmsLoginTabContent(
-                        phone = phone,
-                        onPhoneChange = { phone = it },
-                        smsCode = smsCode,
-                        onSmsCodeChange = { smsCode = it },
-                        smsCooldown = smsCooldown,
-                        busy = busy,
-                        spec = spec,
-                        fieldColors = fieldColors,
-                        onSendCode = {
-                            scope.launch {
-                                busy = true
-                                val res = bridge.sendSmsCodeDetailed(platform.sourceId, phone, countryCode = "86")
-                                noticeMsg = res.message
-                                noticeIsError = !res.ok
-                                if (res.ok) smsCooldown = 60
-                                busy = false
-                            }
-                        },
-                        onSubmit = {
-                            scope.launch {
-                                busy = true
-                                val res = bridge.smsLoginDetailed(platform.sourceId, phone, smsCode, countryCode = "86")
-                                busy = false
-                                if (res.ok) onLoggedIn(res.nickname ?: "已认证听友")
-                                else {
-                                    noticeMsg = res.message
-                                    noticeIsError = true
-                                }
-                            }
-                        },
-                    )
-
-                    "password" -> PasswordLoginTabContent(
-                        platform = platform,
-                        countryCode = countryCode,
-                        onCountryCodeChange = { countryCode = it },
-                        accountInput = accountInput,
-                        onAccountChange = { accountInput = it },
-                        passwordInput = passwordInput,
-                        onPasswordChange = { passwordInput = it },
-                        passwordVisible = passwordVisible,
-                        onTogglePasswordVisible = { passwordVisible = !passwordVisible },
-                        busy = busy,
-                        spec = spec,
-                        fieldColors = fieldColors,
-                        onSubmit = {
-                            scope.launch {
-                                busy = true
-                                val res = bridge.passwordLogin(platform.sourceId, accountInput, passwordInput, countryCode)
-                                busy = false
-                                if (res.ok) onLoggedIn(res.nickname ?: "已认证听友")
-                                else {
-                                    noticeMsg = res.message
-                                    noticeIsError = true
-                                }
-                            }
-                        },
-                    )
-
-                    else -> WebOrCookieLoginTabContent(
-                        platform = platform,
-                        isWebMode = mode == "web",
-                        cookieInput = cookieInput,
-                        onCookieChange = { cookieInput = it },
-                        busy = busy,
-                        spec = spec,
-                        fieldColors = fieldColors,
-                        onQuickJump = {
-                            val targetUrl = platform.webLoginUrl
-                            if (targetUrl == null || PluginWebAuthorization.originOf(targetUrl) == null ||
-                                runCatching { uriHandler.openUri(targetUrl) }.isFailure
-                            ) {
-                                noticeMsg = "无法打开插件提供的登录页，请检查网页地址或浏览器"
-                                noticeIsError = true
-                            }
-                        },
-                        onAuthorize = {
-                            authorization = PluginWebAuthorization.open(bridge, platform)
-                            noticeIsError = authorization == null
-                            noticeMsg = if (noticeIsError) "授权地址无效，请检查插件配置" else ""
-                        },
-                        onPasteClipboard = {
-                            clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { cookieInput = it }
-                        },
-                        onSubmitCookie = { verifyCredential(cookieInput) },
-                    )
                 }
 
-                if (noticeMsg.isNotBlank()) {
-                    Text(
-                        text = noticeMsg,
-                        color = if (noticeIsError) Color(0xFFEF4444) else if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80),
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(IosSquircleShape(12.dp))
-                            .background(
-                                if (noticeIsError) Color(0x18EF4444) else Color(0x1822C55E),
+                Text(
+                    text = qrStage.status,
+                    color = spec.secondaryInk,
+                    fontSize = 12.5.sp,
+                    textAlign = TextAlign.Center,
+                    minLines = 2,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                )
+
+                // 一键保存二维码并打开官方授权链接
+                PrimaryAuthActionPill(
+                    text = PlatformAuthHelpers.quickJumpButtonLabel(platform, !qrStage.qrUrl.isNullOrBlank()),
+                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    enabled = !qrStage.loading,
+                    spec = spec,
+                    onClick = {
+                        scope.launch {
+                            val raw = qrStage.rendered?.raw
+                            if (raw != null) {
+                                PlatformAuthHelpers.saveQrToGallery(context, raw, platform.sourceId)
+                            }
+                            noticeMsg = PlatformAuthHelpers.launchOfficialUrl(
+                                context = context,
+                                qrUrl = qrStage.qrUrl,
+                                webLoginUrl = platform.webLoginUrl,
                             )
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            noticeIsError = false
+                        }
+                    },
+                )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SecondaryAuthActionPill(
+                        text = "保存二维码",
+                        icon = Icons.Rounded.Download,
+                        enabled = qrStage.rendered != null,
+                        spec = spec,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            val raw = qrStage.rendered?.raw ?: return@SecondaryAuthActionPill
+                            scope.launch {
+                                val ok = PlatformAuthHelpers.saveQrToGallery(context, raw, platform.sourceId)
+                                noticeMsg = if (ok) "二维码已保存到系统相册（Pictures/CodaOmni）" else "保存二维码失败"
+                                noticeIsError = !ok
+                            }
+                        },
+                    )
+                    SecondaryAuthActionPill(
+                        text = if (qrStage.expired) "重新生成" else "刷新二维码",
+                        icon = Icons.Rounded.Refresh,
+                        enabled = true,
+                        spec = spec,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { qrReloadToken += 1 },
                     )
                 }
             }
+
+            "sms" -> SmsLoginTabContent(
+                phone = phone,
+                onPhoneChange = { phone = it },
+                smsCode = smsCode,
+                onSmsCodeChange = { smsCode = it },
+                smsCooldown = smsCooldown,
+                busy = busy,
+                spec = spec,
+                fieldColors = fieldColors,
+                onSendCode = {
+                    scope.launch {
+                        busy = true
+                        val res = bridge.sendSmsCodeDetailed(platform.sourceId, phone, countryCode = "86")
+                        noticeMsg = res.message
+                        noticeIsError = !res.ok
+                        if (res.ok) smsCooldown = 60
+                        busy = false
+                    }
+                },
+                onSubmit = {
+                    scope.launch {
+                        busy = true
+                        val res = bridge.smsLoginDetailed(platform.sourceId, phone, smsCode, countryCode = "86")
+                        busy = false
+                        if (res.ok) onLoggedIn(res.nickname ?: "已认证听友")
+                        else {
+                            noticeMsg = res.message
+                            noticeIsError = true
+                        }
+                    }
+                },
+            )
+
+            "password" -> PasswordLoginTabContent(
+                platform = platform,
+                countryCode = countryCode,
+                onCountryCodeChange = { countryCode = it },
+                accountInput = accountInput,
+                onAccountChange = { accountInput = it },
+                passwordInput = passwordInput,
+                onPasswordChange = { passwordInput = it },
+                passwordVisible = passwordVisible,
+                onTogglePasswordVisible = { passwordVisible = !passwordVisible },
+                busy = busy,
+                spec = spec,
+                fieldColors = fieldColors,
+                onSubmit = {
+                    scope.launch {
+                        busy = true
+                        val res = bridge.passwordLogin(platform.sourceId, accountInput, passwordInput, countryCode)
+                        busy = false
+                        if (res.ok) onLoggedIn(res.nickname ?: "已认证听友")
+                        else {
+                            noticeMsg = res.message
+                            noticeIsError = true
+                        }
+                    }
+                },
+            )
+
+            "web", "cookie" -> WebOrCookieLoginTabContent(
+                platform = platform,
+                isWebMode = mode == "web",
+                cookieInput = cookieInput,
+                onCookieChange = { cookieInput = it },
+                busy = busy,
+                spec = spec,
+                fieldColors = fieldColors,
+                onQuickJump = {
+                    val targetUrl = platform.webLoginUrl
+                    if (targetUrl == null || PluginWebAuthorization.originOf(targetUrl) == null ||
+                        runCatching { uriHandler.openUri(targetUrl) }.isFailure
+                    ) {
+                        noticeMsg = "无法打开插件提供的登录页，请检查网页地址或浏览器"
+                        noticeIsError = true
+                    }
+                },
+                onAuthorize = {
+                    authorization = PluginWebAuthorization.open(bridge, platform)
+                    noticeIsError = authorization == null
+                    noticeMsg = if (noticeIsError) "授权地址无效，请检查插件配置" else ""
+                },
+                onPasteClipboard = {
+                    clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { cookieInput = it }
+                },
+                onSubmitCookie = { verifyCredential(cookieInput) },
+            )
+        }
+
+        if (noticeMsg.isNotBlank()) {
+            Text(
+                text = noticeMsg,
+                color = if (noticeIsError) Color(0xFFEF4444) else if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80),
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(IosSquircleShape(12.dp))
+                    .background(
+                        if (noticeIsError) Color(0x18EF4444) else Color(0x1822C55E),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
         }
     }
 

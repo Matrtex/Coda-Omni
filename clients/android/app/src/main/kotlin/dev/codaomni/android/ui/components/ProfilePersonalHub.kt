@@ -2,6 +2,9 @@
 
 package dev.codaomni.android.ui.components
 
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.*
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,6 +87,11 @@ fun ProfileSubpageHeader(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (title in listOf("设置与关于", "音乐平台与账号", "系统权限", "关于与更新")) {
+            Box(Modifier.size(68.dp, 44.dp).clipToBounds().grooves(spec), contentAlignment = Alignment.Center) {
+                IndexMark(spec)
+            }
+        }
         trailingAction?.invoke()
     }
 }

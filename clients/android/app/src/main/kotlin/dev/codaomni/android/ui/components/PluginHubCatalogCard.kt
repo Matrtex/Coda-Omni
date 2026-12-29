@@ -6,7 +6,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
@@ -48,7 +48,7 @@ internal fun PluginHubCatalogCard(
     onResetDiscovery: () -> Unit,
     onDownloadAll: () -> Unit,
     onDownloadOne: (PluginRepoEntryModel) -> Unit,
-    onLoginAccount: (PlatformAccountModel) -> Unit,
+    loginContent: @Composable (PlatformAccountModel, () -> Unit) -> Unit,
     onSyncLikedAccount: (PlatformAccountModel) -> Unit,
     onLogoutAccount: (PlatformAccountModel) -> Unit,
     onUninstallById: (pluginId: String, name: String) -> Unit,
@@ -58,7 +58,8 @@ internal fun PluginHubCatalogCard(
     val installed = remember(installedAccounts, entries) {
         installedSources(installedAccounts, entries)
     }
-    var store by rememberSaveable { mutableStateOf(installed.isEmpty()) }
+    val initialStore = LocalHomeMenu.current.store
+    var store by rememberSaveable { mutableStateOf(initialStore || installed.isEmpty()) }
     var query by rememberSaveable(catalog.repoUrl) { mutableStateOf("") }
     var editSource by rememberSaveable { mutableStateOf(false) }
     var pending by remember(catalog.repoUrl, catalog.items) { mutableStateOf<(() -> Unit)?>(null) }
@@ -91,35 +92,20 @@ internal fun PluginHubCatalogCard(
         }
     }
 
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp).platformGlass(spec, 99.dp, 2.dp)
-            .selectableGroup().padding(4.dp),
-    ) {
-        listOf("我的音源", "插件商店").forEachIndexed { index, title ->
-            val selected = store == (index == 1)
-            Box(
-                Modifier.weight(1f)
-                    .tactileSelectable(selected, role = Role.Tab, onClick = {
-                        focus.clearFocus()
-                        store = index == 1
-                    })
-                    .then(if (selected) Modifier.platformGlass(spec, 99.dp, 3.dp)
-                        .background(spec.platformAccent.copy(alpha = 0.085f)) else Modifier)
-                    .clip(CircleShape).heightIn(min = 44.dp).padding(vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(title, color = if (selected) spec.platformAccent else spec.secondaryInk,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp)
-            }
-        }
+    IndexSegments(listOf("我的音源", "插件商店"), if (store) 1 else 0, spec, Modifier.fillMaxWidth()) {
+        focus.clearFocus()
+        store = it == 1
     }
     LazyColumn(
         state = currentList,
         modifier = Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(top = 8.dp, bottom = rememberPageBottomInset() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (store) 0.dp else 12.dp),
     ) {
         if (!store) {
+            if (installed.isNotEmpty()) item("sources-title") {
+                IndexHeading(1, "已安装", spec, "${installed.size} SOURCES")
+            }
             item("installed") {
                 if (installed.isEmpty()) {
                     Column(
@@ -132,15 +118,20 @@ internal fun PluginHubCatalogCard(
                         PlatformPill("浏览插件商店", spec) { store = true }
                     }
                 } else {
+                    val primary = installed.indexOfFirst { it.account?.enabled == true }
                     SourceList(installed, myList, spec, idle, onMove) { index, source ->
                         InstalledSourceRow(
-                            source, index, preferences, spec,
+                            source, index, index == primary, preferences, spec,
                             messages[source.account?.sourceId], progress, busyPluginId,
-                            onMove, onToggle, download, onLoginAccount, onSyncLikedAccount,
+                            onMove, onToggle, download, loginContent, onSyncLikedAccount,
                             onLogoutAccount, onUninstallById,
                         )
                     }
                 }
+            }
+            if (installedAccounts.size > 1) item("hint") {
+                Text("拖动右侧把手调整优先级，首个启用的平台为主音源。", Modifier.padding(horizontal = 12.dp),
+                    color = spec.indexMuted, fontSize = 12.sp)
             }
             item("advanced") { advanced() }
         } else {
@@ -181,8 +172,17 @@ internal fun PluginHubCatalogCard(
                     }
                 }
             }
-            items(matches, key = { "plugin:" + it.id }) { entry ->
-                StorePluginCard(entry, entry.installed || entry.id in localIds, spec, progress, busyPluginId, download)
+            val groups = matches.groupBy { it.installed || it.id in localIds }.toSortedMap()
+            groups.entries.forEachIndexed { i, (present, rows) ->
+                item("group-$present") {
+                    Spacer(Modifier.height(if (i == 0) 8.dp else 24.dp))
+                    IndexHeading(i + 1, if (present) "已安装" else "可获取", spec, "${rows.size} PLUGINS")
+                    Spacer(Modifier.height(8.dp))
+                }
+                itemsIndexed(rows, key = { _, item -> "plugin:" + item.id }, contentType = { _, _ -> "plugin" }) { index, entry ->
+                    StorePluginCard(entry, present, spec, progress, busyPluginId, download,
+                        installedAccounts.firstOrNull { it.pluginId == entry.id }, index == 0, index == rows.lastIndex)
+                }
             }
         }
     }

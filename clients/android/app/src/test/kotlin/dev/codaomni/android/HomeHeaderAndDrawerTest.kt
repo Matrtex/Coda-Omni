@@ -1,4 +1,4 @@
-// 验证主页大标题滚动吸顶收起、顶栏液态玻璃平台快切浮层与左上角抽屉分组结构。
+// 验证主页大标题滚动吸顶收起、顶栏液态玻璃平台快切浮层与唱片背面目录。
 
 package dev.codaomni.android
 
@@ -25,12 +25,15 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.HomeLayout
-import dev.codaomni.android.ui.components.rememberHomeLayout
+import dev.codaomni.android.ui.components.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.*
 import dev.codaomni.android.ui.components.HomeMenuHost
 import dev.codaomni.android.ui.screens.HomeShowcase
 import dev.codaomni.shared.SongModel
 import dev.codaomni.android.ui.components.HomeMenu
-import dev.codaomni.android.ui.components.HomeMenuPlan
+
 import dev.codaomni.android.ui.components.HeaderPlatformOption
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalGlassSpec
@@ -46,7 +49,6 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import dev.codaomni.android.ui.components.HomeLayoutChoice
-import dev.codaomni.android.ui.components.ProfileMenuEntries
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -131,12 +133,10 @@ class HomeHeaderAndDrawerTest {
 
     @Test
     fun sourcePopoverTracksActualTriggerAcrossMenusAndLayouts() {
-        var layout by mutableStateOf(HomeLayout.G)
-        var plan by mutableStateOf(HomeMenuPlan.A)
         var collapsed by mutableStateOf(false)
         rule.setContent {
             WindowContent(emptyList(), WindowInsets(0)) {
-                HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(plan), {}, layout = HomeLayoutChoice(layout)) { open, _ ->
+                HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(), {}) { open, _ ->
                     MainHeaderBar(TAB_HOME, false, true, {}, {}, onOpenDrawer = open,
                         collapseProgress = if (collapsed) 1f else 0f,
                         platformOptions = listOf(HeaderPlatformOption("aggregate", "全部平台"),
@@ -157,113 +157,87 @@ class HomeHeaderAndDrawerTest {
             rule.onNodeWithText("全部平台").performClick()
             rule.waitForIdle()
         }
-        HomeMenuPlan.entries.forEach { menu ->
-            HomeLayout.entries.forEach { design ->
-                rule.runOnIdle { plan = menu; layout = design }
-                checkAnchor()
-            }
-        }
+        checkAnchor()
         rule.runOnIdle { collapsed = true }
         checkAnchor()
     }
 
     @Test
-    fun drawerDisplaysGroupedSectionsAndDynamicSummaryCounts() {
+    fun fallbackShowsLiveCountsAndOpensStoreOnce() {
+        val pages = mutableListOf<ProfileSubpage>()
         rule.setContent {
-            val spec = LiquidGlassSpec.Dark
-            var plan by remember { mutableStateOf(HomeMenuPlan.A) }
-            CompositionLocalProvider(LocalGlassSpec provides spec, LocalMotion provides false) {
-                WindowContent(emptyList(), WindowInsets(0)) {
-                    HomeMenuHost(
-                        spec = spec,
-                        menu = HomeMenu(plan, enabled = 3, signedIn = 1, local = 12, select = { plan = it }),
-                        backdrop = null,
-                        onNavigate = {},
-                        safeInsets = WindowInsets(0),
-                    ) { open, _ ->
-                        TextButton(onClick = open) { Text("打开") }
-                    }
+            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(local = 12, signedIn = 1), { pages.add(it) }) { open, _ ->
+                HomeMenuButton(LiquidGlassSpec.Light, open)
+            }
+        }
+        rule.onNodeWithText("目录").performClick()
+        rule.onNodeWithText("1 个已登录").assertIsDisplayed()
+        rule.onNodeWithText("12 首").assertIsDisplayed()
+        rule.onNodeWithText("插件商店").performClick()
+        assertEquals(listOf(ProfileSubpage.PLATFORM_MANAGER), pages)
+    }
+
+    @Test
+    fun reverseAndBackUseSamePhaseAndRemoveHiddenRows() {
+        lateinit var turn: SleeveTurn
+        rule.setContent {
+            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(), {}) { open, _ ->
+                turn = LocalTurn.current!!
+                androidx.compose.runtime.SideEffect { turn.candidate = "album" }
+                Column {
+                    HomeMenuButton(LiquidGlassSpec.Light, open)
+                    RecordSleeve(androidx.compose.ui.graphics.ImageBitmap(8, 8), 310.dp, LiquidGlassSpec.Light, turn)
                 }
             }
         }
-
-        rule.onNodeWithText("打开").performClick()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("目录").performClick()
+        rule.mainClock.advanceTimeBy(96)
+        rule.runOnUiThread {
+            val previous = turn.phase.value
+            check(previous > 0 && previous < 1)
+            turn.toggle { true }
+            assertEquals(previous, turn.phase.value, .001f)
+        }
+        rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        rule.onNodeWithText("Coda-Omni").assertIsDisplayed()
-        rule.onNodeWithText("已启用 3 个平台 · 已登录 1 个").assertIsDisplayed()
-        rule.onNodeWithText("12 首").assertIsDisplayed()
-        rule.onNodeWithText("B 全高侧栏").assertIsDisplayed().performClick()
-        rule.onNodeWithText("我的曲库").assertIsDisplayed()
-        rule.onNodeWithText("我喜欢的").assertIsDisplayed()
-        rule.onNodeWithText("C 无抽屉极简").performClick()
-        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
+        rule.onNodeWithText("音乐平台与账号").assertDoesNotExist()
+        rule.onNodeWithText("目录").performClick()
+        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed()
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onNodeWithText("目录").assertIsDisplayed()
+        rule.onNodeWithText("音乐平台与账号").assertDoesNotExist()
     }
 
     @Test
-    fun onlyHomeSidebarAcceptsEdgeGestureAndProfileOffersAllDestinations() {
-        var edge by mutableStateOf(false)
-        var plan by mutableStateOf(HomeMenuPlan.B)
+    fun reducedMotionFadesAndControlsCommitOnce() {
+        lateinit var turn: SleeveTurn
+        var changes = 0
+        var value by mutableStateOf(false)
+        var cap by mutableStateOf(1)
         rule.setContent {
-            val spec = LiquidGlassSpec.Light
-            HomeMenuHost(spec, null, HomeMenu(plan, select = { plan = it }), {}, edgeEnabled = edge) { open, _ ->
-                if (plan == HomeMenuPlan.C) ProfileMenuEntries(spec, {})
-                else MainHeaderBar(TAB_HOME, false, true, {}, {}, onOpenDrawer = open)
+            HomeMenuHost(LiquidGlassSpec.Dark, null, HomeMenu(), {}, motion = false) { open, _ ->
+                turn = LocalTurn.current!!
+                androidx.compose.runtime.SideEffect { turn.candidate = "album" }
+                Column {
+                    HomeMenuButton(LiquidGlassSpec.Dark, open)
+                    IndexToggle("保持常亮", value, LiquidGlassSpec.Dark) { value = it; changes++ }
+                    IndexSegments(listOf("256 MB", "512 MB", "1 GB", "2 GB"), cap, LiquidGlassSpec.Dark,
+                        Modifier.fillMaxWidth(), numeric = true) { cap = it }
+                }
             }
         }
-        fun drag(x: Float) {
-            rule.onRoot().performTouchInput { swipe(Offset(x, 320f), Offset(x + 140f, 320f), 240) }
-        }
-        drag(2f)
-        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
-        rule.runOnIdle { edge = true }
-        drag(68f)
-        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
-        drag(2f)
-        rule.onNodeWithText("B 全高侧栏").assertIsSelected()
-        rule.onNodeWithText("C 无抽屉极简").performClick()
-        drag(2f)
-        rule.onNodeWithText("C 无抽屉极简").assertIsSelected()
-        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
-        listOf("音乐平台与账号", "本地音乐", "设置与关于").forEach { rule.onNodeWithText(it).assertIsDisplayed() }
-    }
-
-    @Test
-    fun minimalHomeKeepsFilteringWithoutAccountOrDrawer() {
-        rule.setContent {
-            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(HomeMenuPlan.C), {}) { open, _ ->
-                MainHeaderBar(TAB_HOME, false, true, {}, {}, onOpenDrawer = open,
-                    platformOptions = listOf(HeaderPlatformOption("aggregate", "全部平台")), onSelectSource = {})
-            }
-        }
-        rule.onNodeWithContentDescription("打开导航菜单").assertDoesNotExist()
-        rule.onNodeWithContentDescription("切换音乐平台：全部平台").assertIsDisplayed()
-        rule.onNodeWithText("导入本地").assertDoesNotExist()
-    }
-
-    @Test
-    fun layoutChoiceClosesMenuAndPersistsIndependentlyOfDrawerPlan() {
-        val store = AndroidLocalStore(rule.activity)
-        store.putString(HomeMenuPlan.KEY, "B")
-        store.putString(HomeLayout.KEY, "H")
-        var visits = 0
-        rule.setContent {
-            val choice = rememberHomeLayout(store) { visits++ }
-            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(HomeMenuPlan.B), {}, layout = choice) { open, _ ->
-                TextButton(onClick = open) { Text("当前排版${choice.current.name}") }
-            }
-        }
-        rule.onNodeWithText("当前排版G").performClick()
-        rule.onNodeWithText("G 黑胶唱片室").assertIsSelected()
-        rule.onNodeWithText("F 六格快选").performClick()
-        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
-        rule.onNodeWithText("当前排版F").performClick()
-        rule.onNodeWithText("G 黑胶唱片室").performClick()
-        rule.onNodeWithText("当前排版G").assertIsDisplayed()
-        assertEquals("G", store.getString(HomeLayout.KEY))
-        assertEquals("B", store.getString(HomeMenuPlan.KEY))
-        assertEquals(2, visits)
-        assertEquals(HomeLayout.G, HomeLayout.from(null))
-        HomeLayout.entries.forEach { assertEquals(it, HomeLayout.from(it.name)) }
+        rule.onNodeWithText("保持常亮").performClick().assertIsOn()
+        assertEquals(1, changes)
+        rule.onNodeWithText("1 GB").performClick().assertIsSelected()
+        assertEquals(2, cap)
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("目录").performClick()
+        rule.mainClock.advanceTimeBy(80)
+        rule.runOnUiThread { check(turn.reduced && turn.phase.value in .3f.. .65f) }
+        rule.mainClock.advanceTimeBy(96)
+        rule.runOnUiThread { assertEquals(1f, turn.phase.value, .001f) }
+        rule.mainClock.autoAdvance = true
     }
 
     @Test
@@ -288,9 +262,12 @@ class HomeHeaderAndDrawerTest {
     }
 
     @Test
-    fun savedChoicesRoundTripAndUnknownValuesUseSheet() {
-        assertEquals(HomeMenuPlan.A, HomeMenuPlan.from(null))
-        assertEquals(HomeMenuPlan.A, HomeMenuPlan.from("future"))
-        HomeMenuPlan.entries.forEach { assertEquals(it, HomeMenuPlan.from(it.name)) }
+    fun edgeIsOnePixelAndRowsStaggerInBothDirections() {
+        assertEquals(0, sleeveSide(.5f, 800f))
+        assertEquals(0, sleeveSide(.5001f, 800f))
+        assertEquals(-1, sleeveSide(89f / 180, 800f))
+        assertEquals(1, sleeveSide(91f / 180, 800f))
+        check(rowReveal(.8f, 0) > rowReveal(.8f, 4))
+        assertEquals(1f, rowReveal(1f, 4), .001f)
     }
 }

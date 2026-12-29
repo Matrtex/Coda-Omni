@@ -66,7 +66,11 @@ class PlatformManagerTest {
                             onResetDiscovery = { actions.add("reset") },
                             onDownloadAll = { actions.add("all") },
                             onDownloadOne = { selected = it },
-                            onLoginAccount = { actions.add("login:${it.sourceId}") },
+                            loginContent = { target, close ->
+                                androidx.compose.material3.TextButton(onClick = { actions.add("login:${target.sourceId}"); close() }) {
+                                    androidx.compose.material3.Text("确认登录")
+                                }
+                            },
                             onSyncLikedAccount = { actions.add("sync:${it.sourceId}") },
                             onLogoutAccount = { actions.add("logout:${it.sourceId}") },
                             onUninstallById = { id, _ -> actions.add("remove:$id") },
@@ -150,10 +154,10 @@ class PlatformManagerTest {
         rule.onNodeWithContentDescription("搜索插件").performTextInput("现场")
         rule.onNodeWithText("云朵音乐").assertDoesNotExist()
         rule.onNodeWithText("v1.2").assertIsDisplayed()
-        rule.onNodeWithText("下载").performClick()
+        rule.onNodeWithText("获取").performClick()
         rule.onNodeWithText("取消").performClick()
         assertNull(selected)
-        rule.onNodeWithText("下载").performClick()
+        rule.onNodeWithText("获取").performClick()
         rule.onNodeWithText("同意并下载").performClick()
         assertSame(available, selected)
         rule.onNodeWithContentDescription("清空搜索").performClick()
@@ -187,17 +191,19 @@ class PlatformManagerTest {
         val second = account.copy(sourceId = "second", name = "云朵电台")
         catalog = catalog.copy(disclaimerAccepted = true)
         mount(listOf(account, second), light = false)
+        rule.onNodeWithContentDescription("管理云朵音乐").performClick()
         rule.onNodeWithText("更新").performClick()
         assertSame(installed, selected)
-        rule.onNodeWithText("登录").performClick()
         rule.onNodeWithText("云朵电台").performClick()
+        rule.onNodeWithText("确认登录").performClick()
+        rule.onNodeWithContentDescription("管理云朵电台").performClick()
         rule.onNodeWithText("上移").assertDoesNotExist()
         rule.onNodeWithText("下移").assertDoesNotExist()
         rule.onNodeWithText("设为主音源").performClick()
-        rule.onNodeWithText("优先音质 · 自动最高").performClick()
+        rule.onNodeWithText("优先音质").performClick()
         rule.onNodeWithText("受限").assertIsNotEnabled()
         rule.onNodeWithText("无损").performClick()
-        rule.onNodeWithText("优先音质 · 无损").assertIsDisplayed()
+        rule.onNodeWithText("无损").assertIsDisplayed()
         assertEquals("hi", preferences.quality("second"))
         assertEquals("", preferences.quality("cloud"))
         rule.onNodeWithText("卸载整包").performClick()
@@ -225,8 +231,8 @@ class PlatformManagerTest {
         catalog = catalog.copy(items = listOf(available))
         mount(listOf(account.copy(enabled = false)))
         rule.onNodeWithText("已停用", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("管理").performClick()
-        rule.onNodeWithText("启用").performClick()
+        rule.onNodeWithText("云朵音乐").performClick()
+        rule.onNodeWithText("启用音源").performClick()
         rule.onNodeWithText("完成").performClick()
         rule.onNodeWithText("插件商店").performClick()
         rule.onNodeWithText("社区源").performClick()
@@ -242,13 +248,17 @@ class PlatformManagerTest {
         catalog = catalog.copy(items = listOf(installed.copy(updateAvailable = false)))
         mount(listOf(account.copy(loggedIn = true, nickname = "晨星")))
         rule.onNodeWithText("晨星", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("管理").performClick()
-        rule.onNodeWithText("同步资料库").performClick()
-        rule.onNodeWithText("管理").performClick()
+        rule.onNodeWithText("云朵音乐").performClick()
+        rule.onNodeWithText("立即同步").performClick()
+        rule.onNodeWithText("云朵音乐").performClick()
         rule.onNodeWithText("退出登录").performClick()
+        rule.onNodeWithText("取消").performClick()
+        assertEquals(listOf("sync:cloud"), actions)
+        rule.onNodeWithText("退出登录").performClick()
+        rule.onNodeWithText("退出").performClick()
         rule.onNodeWithText("插件商店").performClick()
-        rule.onNodeWithText("已安装").assertIsDisplayed()
-        rule.onNodeWithText("下载").assertDoesNotExist()
+        rule.onAllNodesWithText("已安装")[0].assertIsDisplayed()
+        rule.onNodeWithText("获取").assertDoesNotExist()
         assertEquals(listOf("sync:cloud", "logout:cloud"), actions)
     }
 }

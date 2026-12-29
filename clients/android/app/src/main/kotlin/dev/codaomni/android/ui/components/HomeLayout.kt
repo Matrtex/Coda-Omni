@@ -1,4 +1,4 @@
-// 首页排版独立持久化，展开态按排版呈现音源入口，菜单方案仍决定账户入口。
+// 唱片室展开标题与音源筛选，目录和收折标题共享翻面状态。
 package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.background
@@ -23,29 +23,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.codaomni.android.storage.AndroidLocalStore
 
-internal enum class HomeLayout(val label: String) {
-    E("E 编辑画廊"), F("F 六格快选"), G("G 黑胶唱片室");
 
-    companion object {
-        const val KEY = "home_layout_comparison"
-        fun from(value: String?) = entries.firstOrNull { it.name == value } ?: G
-    }
-}
-
-internal data class HomeLayoutChoice(val current: HomeLayout = HomeLayout.G, val select: (HomeLayout) -> Unit = {})
+internal enum class HomeLayout { E, F, G }
+internal data class HomeLayoutChoice(val current: HomeLayout = HomeLayout.G)
 internal val LocalHomeLayout = compositionLocalOf { HomeLayoutChoice() }
-
-@Composable
-internal fun rememberHomeLayout(store: AndroidLocalStore, showHome: () -> Unit): HomeLayoutChoice {
-    var layout by remember(store) { mutableStateOf(HomeLayout.from(store.getString(HomeLayout.KEY))) }
-    return HomeLayoutChoice(layout) {
-        layout = it
-        store.putString(HomeLayout.KEY, it.name)
-        showHome()
-    }
-}
 
 @Composable
 internal fun HomeSourceTabs(
@@ -103,17 +85,13 @@ internal fun ExpandedHomeHeader(
     layout: HomeLayout, spec: LiquidGlassSpec, collapse: Float,
     options: List<HeaderPlatformOption>, selected: HeaderPlatformOption,
     onSelect: (String) -> Unit, onOpenLocal: (() -> Unit)?, onExpand: () -> Unit,
-    anchor: Modifier, onOpenDrawer: () -> Unit, onSettings: () -> Unit, onTitle: () -> Unit,
+    anchor: Modifier, onOpenDrawer: () -> Unit, onTitle: () -> Unit,
 ) {
-    val plan = LocalHomeMenu.current.plan
     val quick = layout == HomeLayout.F
     val vinyl = layout == HomeLayout.G
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp)) {
-        Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (plan == HomeMenuPlan.B || (quick && plan == HomeMenuPlan.A)) {
-                HomeMenuButton(plan, spec, onOpenDrawer)
-            }
             if (quick) {
                 HomeSourceTabs(options, selected, spec, true, onSelect, onOpenLocal, onExpand, anchor, Modifier.weight(1f))
             } else {
@@ -121,13 +99,7 @@ internal fun ExpandedHomeHeader(
                     .iosTactileClickable(pressedScale = 0.99f, onClick = onTitle),
                     fontSize = minOf(33f - 13f * collapse, 35f / LocalDensity.current.fontScale).sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = spec.foregroundInk, maxLines = 1)
-                if (vinyl) {
-                    val menu = plan == HomeMenuPlan.A
-                    LiquidGlassOrbButton(42.dp, if (menu) onOpenDrawer else onSettings, isLight = spec.isLight,
-                        modifier = Modifier.semantics { contentDescription = if (menu) "打开导航菜单" else "设置与关于" }) {
-                        CodaIcon(CodaIconKind.Settings, spec.foregroundInk, 21.dp)
-                    }
-                } else if (plan == HomeMenuPlan.A) HomeMenuButton(plan, spec, onOpenDrawer)
+                HomeMenuButton(spec, onOpenDrawer)
             }
         }
         if (!quick) Column(Modifier.height(46.dp * (1f - collapse)).graphicsLayer { alpha = 1f - collapse }) {

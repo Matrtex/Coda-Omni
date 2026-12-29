@@ -30,7 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.ui.components.LiquidGlassSpec
-import dev.codaomni.android.ui.components.PlatformAuthDialog
+import dev.codaomni.android.ui.components.PlatformAuthContent
+import dev.codaomni.android.ui.components.LocalHomeMenu
+import androidx.compose.runtime.CompositionLocalProvider
 import dev.codaomni.android.ui.components.ProfileSubpage
 import dev.codaomni.android.ui.components.ProfileTrackCollectionSubpage
 import dev.codaomni.android.ui.components.pageBackground
@@ -79,7 +81,6 @@ internal fun ProfileSubpageHost(
     var lxScriptInput by remember { mutableStateOf("") }
     val library = feedState.library
     val listing = library.listing
-    var loginTarget by remember { mutableStateOf<PlatformAccountModel?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     val hubCatalog = feedState.hubCatalog
 
@@ -87,10 +88,13 @@ internal fun ProfileSubpageHost(
         onDispose { feedState.hubBusy = null }
     }
 
-    BackHandler(enabled = activeSubpage != ProfileSubpage.NONE) { onClose() }
+    var quality by remember(activeSubpage) { mutableStateOf(false) }
+    val screen = if (quality) ProfileSubpage.PLATFORM_MANAGER else activeSubpage
+    val back = { if (quality) quality = false else onClose() }
+    BackHandler(enabled = activeSubpage != ProfileSubpage.NONE) { back() }
 
-    LaunchedEffect(activeSubpage, bridge.baseUrl, bridge.remoteBridgeOnline) {
-        if (activeSubpage != ProfileSubpage.PLATFORM_MANAGER) return@LaunchedEffect
+    LaunchedEffect(screen, bridge.baseUrl, bridge.remoteBridgeOnline) {
+        if (screen != ProfileSubpage.PLATFORM_MANAGER) return@LaunchedEffect
         val cat = feedState.loadCatalog(bridge)
         if (cat.repoUrl.isNotBlank() && hubUrlInput.isBlank()) hubUrlInput = cat.repoUrl
     }
@@ -104,7 +108,7 @@ internal fun ProfileSubpageHost(
     }
 
     AnimatedContent(
-        targetState = activeSubpage,
+        targetState = screen,
         transitionSpec = {
             if (targetState != ProfileSubpage.NONE) {
                 (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
@@ -126,12 +130,14 @@ internal fun ProfileSubpageHost(
                     indication = null,
                     onClick = {},
                 )
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 16.dp),
         ) {
             when (subpage) {
                 ProfileSubpage.SETTINGS -> Column {
-                    ProfileSubpageHeader("设置与关于", isLight, spec, onClose)
-                    SettingsScreen(bridge, isLight, onRefreshAll)
+                    val menu = LocalHomeMenu.current
+                    CompositionLocalProvider(LocalHomeMenu provides menu.copy(sources = { quality = true })) {
+                        SettingsScreen(bridge, isLight, onRefreshAll, onClose)
+                    }
                 }
 
                 ProfileSubpage.LIKED -> {
@@ -147,7 +153,7 @@ internal fun ProfileSubpageHost(
                             isPlaying = isPlaying,
                             isLight = isLight,
                             spec = spec,
-                            onBack = onClose,
+                            onBack = back,
                             onPlayTrack = { idx -> onPlayTracks(listing.all, idx, null) },
                             onMore = if (visible.size < listing.total) ({ count += 50 }) else null,
                             headerContent = {
@@ -171,7 +177,7 @@ internal fun ProfileSubpageHost(
                         isPlaying = isPlaying,
                         isLight = isLight,
                         spec = spec,
-                        onBack = onClose,
+                        onBack = back,
                         onPlayTrack = { idx -> onPlayTracks(recentTracks, idx, null) },
                         onEnqueueNext = onEnqueueNext,
                     )
@@ -187,7 +193,7 @@ internal fun ProfileSubpageHost(
                         isPlaying = isPlaying,
                         isLight = isLight,
                         spec = spec,
-                        onBack = onClose,
+                        onBack = back,
                         onPlayTrack = { idx -> onPlayTracks(localTracks, idx, null) },
                         onEnqueueNext = onEnqueueNext,
                         onImportLocal = onImportLocalAudio,
@@ -216,7 +222,7 @@ internal fun ProfileSubpageHost(
                         plugins = plugins,
                         isLight = isLight,
                         spec = spec,
-                        onBack = onClose,
+                        onBack = back,
                         onRefreshDiscovery = {
                             scope.launch {
                                 feedState.hubBusy = "__refresh__"
@@ -278,7 +284,13 @@ internal fun ProfileSubpageHost(
                             download(hubCatalog.items.filter { it.id in failedIds && (!it.installed || it.updateAvailable) })
                         },
                         onDownloadOne = { download(listOf(it)) },
-                        onLoginAccount = { pf -> loginTarget = pf },
+                        loginContent = { target, close ->
+                            PlatformAuthContent(bridge, target, isLight) { nick ->
+                                close()
+                                onStatusMessage("已登录「${target.name}」（$nick）")
+                                onAuthChanged(target.sourceId)
+                            }
+                        },
                         onSyncLikedAccount = { pf ->
                             if (!library.syncing) scope.launch {
                                 val ticket = library.beginSync()
@@ -335,19 +347,5 @@ internal fun ProfileSubpageHost(
                 ProfileSubpage.NONE -> Unit
             }
         }
-    }
-
-    loginTarget?.let { target ->
-        PlatformAuthDialog(
-            bridge = bridge,
-            platform = target,
-            isLight = isLight,
-            onDismiss = { loginTarget = null },
-            onLoggedIn = { nick ->
-                loginTarget = null
-                onStatusMessage("已登录「${target.name}」（$nick）")
-                onAuthChanged(target.sourceId)
-            },
-        )
     }
 }

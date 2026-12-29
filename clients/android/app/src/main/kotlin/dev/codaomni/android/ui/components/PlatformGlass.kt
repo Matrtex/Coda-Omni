@@ -9,7 +9,19 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontFamily
+import dev.codaomni.android.LocalPane
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,9 +66,9 @@ internal fun PlatformPill(
     ) {
         val tint = if (enabled) ink else spec.mutedInk.copy(alpha = 0.55f)
         Row(
-            Modifier.platformGlass(spec, 99.dp, 1.dp)
-                .background(ink.copy(alpha = if (accent && enabled) 0.075f else 0.045f))
-                .padding(horizontal = 15.dp, vertical = 7.dp),
+            Modifier.clip(IosSquircleShape(9.dp)).background(ink.copy(alpha =
+                if (!accent || !enabled) .045f else if (spec.isLight) .085f else .15f))
+                .heightIn(min = 30.dp).padding(horizontal = 14.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -82,7 +94,7 @@ internal fun PlatformField(
     BasicTextField(
         value = value,
         onValueChange = onChange,
-        modifier = modifier.fillMaxWidth().platformGlass(spec, if (lines == 1) 99.dp else 16.dp, 2.dp)
+        modifier = modifier.fillMaxWidth().clip(IosSquircleShape(14.dp)).background(spec.groupPaper)
             .semantics { contentDescription = hint },
         textStyle = TextStyle(color = spec.foregroundInk, fontSize = 15.sp, lineHeight = 21.sp),
         cursorBrush = SolidColor(spec.platformAccent),
@@ -128,21 +140,91 @@ internal fun PlatformDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlatformConfirm(
-    title: String,
-    message: String,
-    confirmLabel: String,
-    spec: LiquidGlassSpec,
-    dismiss: () -> Unit,
-    confirm: () -> Unit,
+    title: String, message: String, confirmLabel: String, spec: LiquidGlassSpec,
+    dismiss: () -> Unit, confirm: () -> Unit,
 ) {
-    PlatformDialog(title, spec, dismiss) {
-        Text(message, fontSize = 15.sp, lineHeight = 22.sp, color = spec.secondaryInk)
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            PlatformPill("取消", spec, accent = false, onClick = dismiss)
-            PlatformPill(confirmLabel, spec, onClick = confirm)
+    PaneDialog(dismiss) {
+        val cancel = remember { FocusRequester() }
+        val vertical = LocalDensity.current.fontScale > 1.2f
+        Column(Modifier.widthIn(max = 310.dp).fillMaxWidth().platformGlass(spec, 24.dp, 10.dp)
+            .verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, Modifier.padding(18.dp), color = spec.foregroundInk, fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text(message, Modifier.padding(horizontal = 18.dp).padding(bottom = 20.dp), fontSize = 14.sp,
+                lineHeight = 21.sp, textAlign = TextAlign.Center, color = spec.indexMuted)
+            Spacer(Modifier.fillMaxWidth().height(.5.dp).background(spec.rule))
+            @Composable fun action(no: Boolean, modifier: Modifier) {
+                Box(modifier.then(if (no) Modifier.focusRequester(cancel) else Modifier)
+                    .iosTactileClickable(role = Role.Button, onClick = if (no) dismiss else confirm)
+                    .heightIn(min = 50.dp), contentAlignment = Alignment.Center) {
+                    Text(if (no) "取消" else confirmLabel, color = if (no) spec.foregroundInk else spec.platformAccent,
+                        fontSize = 16.sp, fontWeight = if (no) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+            if (vertical) {
+                action(true, Modifier.fillMaxWidth())
+                action(false, Modifier.fillMaxWidth())
+            } else Row {
+                action(true, Modifier.weight(1f))
+                Spacer(Modifier.width(.5.dp).height(48.dp).background(spec.rule))
+                action(false, Modifier.weight(1f))
+            }
+        }
+        LaunchedEffect(Unit) { cancel.requestFocus() }
+    }
+}
+
+@Composable
+internal fun IndexSheet(label: String, spec: LiquidGlassSpec, dismiss: () -> Unit,
+    back: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val state = remember { MutableTransitionState(false).also { it.targetState = true } }
+    val close = { state.targetState = false }
+    val latest by rememberUpdatedState(back ?: close)
+    val motion = LocalMotion.current
+    if (state.isIdle && !state.targetState) LaunchedEffect(Unit) { dismiss() }
+    Dialog({ latest() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        // 全屏对话框由内容消化系统栏，避免 Android 15 的窗口偏移再次挤压底部。
+        LaunchedEffect(window, spec.isLight) {
+            window?.setDimAmount(if (spec.isLight) .30f else .50f)
+            if (window != null && android.os.Build.VERSION.SDK_INT >= 30) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    setFitInsetsTypes(0)
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { close() } })
+            AnimatedVisibility(state, enter = if (motion) slideInVertically(tween(240, easing = indexEase)) { it }
+                else fadeIn(tween(140)), exit = if (motion) slideOutVertically(tween(180, easing = indexEase)) { it }
+                else fadeOut(tween(140))) {
+                Column(Modifier.windowInsetsPadding(LocalPane.current.margins).imePadding()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .widthIn(max = 540.dp).fillMaxWidth().menuGlass(spec, 30.dp)
+                    .background(if (spec.isLight) Color(0xADE5E6EB) else Color(0xB323242A), IosSquircleShape(30.dp))
+                    .pointerInput(Unit) { detectTapGestures {} }.grooves(spec)
+                    .navigationBarsPadding().verticalScroll(key(label) { rememberScrollState() }).padding(horizontal = 20.dp)
+                    .padding(top = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).size(38.dp, 4.dp)
+                        .background(spec.foregroundInk.copy(.22f), IosSquircleShape(2.dp)))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IndexMark(spec)
+                        if (LocalDensity.current.fontScale <= 1.2f)
+                            Text(label, Modifier.padding(start = 8.dp), fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp, letterSpacing = .55.sp, color = spec.indexMuted)
+                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .iosTactileClickable { latest() }, contentAlignment = Alignment.CenterEnd) {
+                            Text(if (back == null) "完成" else "返回", color = spec.platformAccent,
+                                fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        }
+                    }
+                    content()
+                }
+            }
         }
     }
 }

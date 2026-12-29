@@ -93,7 +93,7 @@ class PanelLayoutTest {
         val close = rule.onNodeWithContentDescription("关闭菜单").fetchSemanticsNode().boundsInRoot
         assertTrue("关闭按钮未避让安全区 $close", close.top >= bounds.top + 42f + 10f)
         assertTrue("关闭触区 $close", close.height >= 48f && close.width >= 48f)
-        val title = rule.onNodeWithText("Coda-Omni").fetchSemanticsNode().boundsInRoot
+        val title = rule.onNodeWithText("目录").fetchSemanticsNode().boundsInRoot
         assertTrue("标题超出左安全区 $title", title.left >= bounds.left + 10f + 12f)
         assertTrue(title.right <= close.left)
         val pixels = root.captureToImage().toPixelMap()
@@ -105,7 +105,7 @@ class PanelLayoutTest {
             rule.onNodeWithText(it).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
         assertTrue(items.all { it.height >= 48 && it.bottom <= bounds.bottom - 30 })
-        rule.onNodeWithText("首页菜单方案对比").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("插件商店").performScrollTo().assertIsDisplayed()
         rule.onNodeWithContentDescription("关闭菜单").performScrollTo().performClick()
         rule.onNodeWithText("打开").assertIsDisplayed()
     }
@@ -142,7 +142,9 @@ class PanelLayoutTest {
         fun bounds(text: String) = rule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue(bounds("导出脱敏诊断").bottom <= bounds("保存到文件").top)
         assertTrue(bounds("待播队列").bottom <= bounds("列表循环").top)
-        assertTrue(bounds("手机号").bottom <= bounds("Cookie").top)
+        // 大字时分段器收为带勾菜单，保留完整选项和当前值。
+        rule.onNodeWithText("手机号").performClick()
+        rule.onNodeWithText("✓").assertIsDisplayed()
         rule.onNodeWithText("Cookie").assertIsDisplayed().performClick()
         rule.runOnIdle { assertEquals("Cookie", selected) }
     }

@@ -1,205 +1,219 @@
-// 首页菜单宿主负责切换方案、边缘手势与同窗口玻璃浮层，页面和播放栏始终保留。
+// 目录和唱片封套共用单相位。翻面期间不拦截顶栏，返回先交给更高层的弹窗。
 package dev.codaomni.android.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Text
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.systemGestureExclusion
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 
-internal enum class HomeMenuPlan(val label: String) {
-    A("A 底部半屏"), B("B 全高侧栏"), C("C 无抽屉极简");
-
-    companion object {
-        const val KEY = "home_menu_comparison"
-        fun from(value: String?) = entries.firstOrNull { it.name == value } ?: A
-    }
-}
-
 internal data class HomeMenu(
-    val plan: HomeMenuPlan = HomeMenuPlan.A,
-    val avatar: ImageBitmap? = null,
-    val name: String = "",
-    val enabled: Int = 0,
-    val signedIn: Int = 0,
-    val local: Int = 0,
-    val liked: Int = 0,
-    val playlists: Int = 0,
-    val select: (HomeMenuPlan) -> Unit = {},
+    val signedIn: Int = 0, val local: Int = 0,
+    val available: Int? = null, val store: Boolean = false, val theme: (Boolean) -> Unit = {},
+    val sources: () -> Unit = {},
 )
 
 internal val LocalHomeMenu = compositionLocalOf { HomeMenu() }
+internal val LocalTurn = compositionLocalOf<SleeveTurn?> { null }
+
+internal class SleeveTurn(private val scope: CoroutineScope) {
+    val phase = Animatable(0f, visibilityThreshold = .0025f)
+    val trigger = FocusRequester()
+    var wantsB by mutableStateOf(false)
+        private set
+    var sheet by mutableStateOf(false)
+    var reduced by mutableStateOf(false)
+    var candidate: String? by mutableStateOf(null)
+    var bound by mutableStateOf<String?>(null)
+    var scrolling by mutableStateOf(false)
+    var navigate: (Int) -> Unit = {}
+    private var pending: Job? = null
+    val ready by derivedStateOf {
+        abs(phase.value - (if (wantsB) 1f else 0f)) <= .01f && abs(phase.velocity) <= .5f
+    }
+    val locked by derivedStateOf { wantsB || !ready || sheet }
+
+    fun toggle(canTurn: () -> Boolean) {
+        if (sheet) { sheet = false; return }
+        if (wantsB) { close(); return }
+        wantsB = true
+        pending = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (scrolling) snapshotFlow { scrolling }.first { !it }
+            if (!canTurn() || candidate == null) {
+                wantsB = false
+                sheet = true
+            } else {
+                bound = candidate
+                animate(true)
+            }
+        }
+    }
+
+    fun close() {
+        pending?.cancel()
+        sheet = false
+        if (!wantsB) return
+        wantsB = false
+        animate(false)
+    }
+
+    private fun animate(back: Boolean) {
+        val velocity = phase.velocity
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val goal = if (back) 1f else 0f
+            if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) phase.snapTo(goal)
+            else if (reduced) phase.animateTo(goal, tween(140, easing = LinearEasing))
+            else phase.animateTo(goal, spring(.84f, 170f, .0025f), velocity)
+            if (!back) bound = null
+        }
+    }
+
+    suspend fun reset() {
+        pending?.cancel()
+        wantsB = false
+        sheet = false
+        bound = null
+        phase.snapTo(0f)
+    }
+}
 
 @Composable
 internal fun HomeMenuHost(
-    spec: LiquidGlassSpec,
-    backdrop: LiquidGlassBackdropHost?,
-    menu: HomeMenu,
-    onNavigate: (ProfileSubpage) -> Unit,
-    onPlaylists: () -> Unit = {},
-    onProfile: () -> Unit = {},
-    layout: HomeLayoutChoice = HomeLayoutChoice(),
-    edgeEnabled: Boolean = false,
+    spec: LiquidGlassSpec, backdrop: LiquidGlassBackdropHost?, menu: HomeMenu,
+    onNavigate: (ProfileSubpage) -> Unit, home: Boolean = true, foreground: Boolean = true,
+    motion: Boolean = true, atTop: () -> Boolean = { true },
     safeInsets: WindowInsets = WindowInsets.safeDrawing,
     content: @Composable (open: () -> Unit, visible: Boolean) -> Unit,
 ) {
-    val focus = LocalFocusManager.current
-    var open by rememberSaveable { mutableStateOf(false) }
-    val side = menu.plan == HomeMenuPlan.B
-    val visible = open && menu.plan != HomeMenuPlan.C
-    val edge = side && edgeEnabled && !visible
-    val show = {
-        focus.clearFocus(force = true)
-        open = true
-    }
-    val close = { open = false }
-    val controls = menu.copy(select = { plan ->
-        if (menu.plan != plan) {
-            open = plan != HomeMenuPlan.C
-            menu.select(plan)
-        }
-    })
-    CompositionLocalProvider(
-        LocalHomeMenu provides controls,
-        LocalGlassSpec provides spec,
-        LocalHomeLayout provides layout.copy(select = { open = false; layout.select(it) }),
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize().then(if (edge) Modifier.homeEdgeSwipe(show) else Modifier)) {
-            content(show, visible)
-            // 只在首页左缘中段让出系统返回手势，保留上下两端和整个右缘。
-            if (edge) Box(Modifier.align(Alignment.CenterStart).size(22.dp, 190.dp).systemGestureExclusion())
-            AnimatedVisibility(visible, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (spec.isLight) 0.26f else 0.42f))
-                    .clickable(remember { MutableInteractionSource() }, indication = null, onClick = close))
+    val scope = rememberCoroutineScope()
+    val turn = remember { SleeveTurn(scope) }
+    var shop by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var navigating by remember { mutableStateOf(false) }
+    val scale = scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    val reduce = !motion || !LocalMotion.current || scale < 1f
+    SideEffect {
+        turn.reduced = reduce
+        turn.navigate = { i ->
+            if (!navigating && (turn.sheet || (turn.wantsB && turn.ready))) {
+                navigating = true
+                shop = i == 1
+                turn.sheet = false
+                onNavigate(when (i) {
+                    0, 1 -> ProfileSubpage.PLATFORM_MANAGER
+                    2 -> ProfileSubpage.LOCAL
+                    3 -> ProfileSubpage.RECENT
+                    else -> ProfileSubpage.SETTINGS
+                })
             }
-            val width = minOf(maxWidth, maxOf(276.dp, minOf(maxWidth * 0.77f, 380.dp)))
-            val height = maxHeight
-            key(menu.plan) {
-                val transition = remember { androidx.compose.animation.core.MutableTransitionState(false) }
-                transition.targetState = visible
-                AnimatedVisibility(
-                    visibleState = transition,
-                    modifier = Modifier.align(if (side) Alignment.CenterStart else Alignment.BottomCenter),
-                    enter = if (side) slideInHorizontally(tween(265)) { -it } else slideInVertically(tween(265)) { it },
-                    exit = if (side) slideOutHorizontally(tween(195)) { -it } else slideOutVertically(tween(195)) { it },
-                ) {
-                    var expanded by remember { mutableStateOf(false) }
-                    val wide = dev.codaomni.android.ui.screens.useTwoColumns()
-                    val sheetHeight by animateDpAsState(
-                        when {
-                            expanded -> height
-                            wide -> minOf(height, maxOf(296.dp, height * 0.58f))
-                            else -> minOf(height, (height * 0.55f).coerceIn(500.dp, 540.dp))
-                        },
-                        label = "accountHeight",
-                    )
-                    val frame = if (side) Modifier.width(width).fillMaxHeight()
-                    else Modifier.fillMaxWidth().height(sheetHeight)
-                    CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {
-                        Box(frame.semantics { paneTitle = if (side) "侧边栏" else "个人账户" }) {
-                            // 将贴边的两个圆角延伸到视口外，背景贯穿系统栏，安全区仅约束内容。
-                            Box(Modifier.matchParentSize().layout { measurable, bounds ->
-                                val bleed = 32.dp.roundToPx()
-                                val w = bounds.maxWidth
-                                val h = bounds.maxHeight
-                                val child = measurable.measure(
-                                    if (side) Constraints.fixed(w + bleed, h) else Constraints.fixed(w, h + bleed),
-                                )
-                                layout(w, h) { child.place(if (side) -bleed else 0, 0) }
-                            }.menuGlass(spec, 32.dp))
-                            val scroll = rememberScrollState()
-                            val insets = if (side || sheetHeight >= height) safeInsets
-                                else safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-                            Column(Modifier.fillMaxSize().windowInsetsPadding(insets)
-                                .dismissGesture(side, scroll.value == 0, close) { expanded = true }
-                                .verticalScroll(scroll).padding(horizontal = if (side) 16.dp else 20.dp)
-                                .padding(top = 10.dp, bottom = 14.dp),
-                            ) {
-                                if (!side) {
-                                    Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 5.dp)
-                                        .background(spec.foregroundInk.copy(alpha = 0.28f), CircleShape))
-                                    Spacer(Modifier.height(14.dp))
-                                }
-                                AccountMenuContent(
-                                    side, spec, close,
-                                    onNavigate = { close(); onNavigate(it) },
-                                    onPlaylists = { close(); onPlaylists() },
-                                    onProfile = { close(); onProfile() },
-                                )
-                            }
-                        }
+        }
+    }
+    LaunchedEffect(home, foreground, turn.candidate, turn.bound) {
+        if (!home || !foreground || (turn.bound != null && turn.candidate != turn.bound)) turn.reset()
+    }
+    LaunchedEffect(home) { if (home) shop = false }
+    val restore = turn.bound != null && !turn.wantsB
+    LaunchedEffect(restore) { if (restore && home) turn.trigger.requestFocus() }
+    CompositionLocalProvider(LocalHomeMenu provides menu.copy(store = shop), LocalGlassSpec provides spec,
+        LocalTurn provides turn) {
+        Box(Modifier.fillMaxSize().onPreviewKeyEvent {
+            if (it.key == Key.Escape && it.type == KeyEventType.KeyDown && turn.locked) {
+                turn.close()
+                true
+            } else false
+        }) {
+            BackHandler(turn.locked) { turn.close() }
+            content({
+                navigating = false
+                if (!turn.wantsB) shop = false
+                turn.toggle { home && atTop() }
+            }, turn.sheet)
+            AnimatedVisibility(turn.sheet, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(if (spec.isLight) .30f else .50f))
+                    .clickable { turn.close() })
+            }
+            AnimatedVisibility(turn.sheet, Modifier.align(Alignment.BottomCenter),
+                enter = if (reduce) fadeIn(tween(140)) else slideInVertically(tween(240, easing = indexEase)) { it },
+                exit = if (reduce) fadeOut(tween(140)) else slideOutVertically(tween(180, easing = indexEase)) { it }) {
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {
+                    Column(Modifier.windowInsetsPadding(safeInsets.only(WindowInsetsSides.Top))
+                        .widthIn(max = 520.dp).fillMaxWidth().menuGlass(spec, 30.dp)
+                        .windowInsetsPadding(safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+                        .padding(top = 10.dp, bottom = 20.dp)) {
+                        Box(Modifier.align(Alignment.CenterHorizontally).size(38.dp, 4.dp)
+                            .background(spec.foregroundInk.copy(.22f), CircleShape))
+                        RecordIndex(spec, turn, true)
                     }
                 }
             }
-            BackHandler(visible, close)
         }
     }
 }
 
-// 先判断滑动方向，再消费触摸事件，横向歌单和垂直列表仍可从边缘正常滚动。
-private fun Modifier.homeEdgeSwipe(open: () -> Unit) = pointerInput(Unit) {
-    awaitEachGesture {
-        val down = awaitFirstDown(false, PointerEventPass.Initial)
-        if (down.position.x > 24.dp.toPx()) return@awaitEachGesture
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) break
-            val delta = change.position - down.position
-            if (abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) > delta.x) break
-            if (delta.x > viewConfiguration.touchSlop) change.consume()
-            if (delta.x > 36.dp.toPx()) {
-                open()
-                break
+internal fun rowReveal(p: Float, i: Int): Float {
+    val r = ((p - .74f - .025f * i) / .15f).coerceIn(0f, 1f)
+    return r * r * (3 - 2 * r)
+}
+
+@Composable
+internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean) {
+    val menu = LocalHomeMenu.current
+    val active = if (sheet) turn.sheet else turn.ready && turn.wantsB && turn.bound != null
+    val first = remember { FocusRequester() }
+    val large = LocalDensity.current.fontScale > 1.2f
+    LaunchedEffect(active) { if (active && !sheet) first.requestFocus() }
+    val description = if (active) Modifier.semantics { paneTitle = "管理目录，共五项" } else Modifier.clearAndSetSemantics {}
+    Column(Modifier.fillMaxWidth().then(description).grooves(spec)) {
+        val frame = if (sheet) Modifier.heightIn(min = 50.dp) else Modifier.weight(1f)
+        Row(frame.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IndexMark(spec)
+            Text(if (large) "目录" else "CODA / INDEX", Modifier.weight(1f).padding(start = 10.dp),
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                letterSpacing = .55.sp, color = spec.foregroundInk)
+            if (sheet) LiquidGlassOrbButton(32.dp, { turn.close() }, isLight = spec.isLight, touchSize = 48.dp) {
+                CodaSfIcon(CodaSfGlyph.Close, spec.foregroundInk, 14.dp, contentDescription = "关闭菜单")
+            } else Text("B 面", fontSize = 12.sp, color = spec.indexMuted)
+        }
+        listOf("音乐平台与账号", "插件商店", "本地音乐", "最近播放", "设置与关于").forEachIndexed { i, label ->
+            val value = when (i) {
+                0 -> "${menu.signedIn} 个已登录"
+                1 -> menu.available?.let { "$it 个可获取" }
+                2 -> "${menu.local} 首"
+                else -> null
+            }
+            Spacer(Modifier.fillMaxWidth().padding(start = if (i == 0) 0.dp else 32.dp)
+                .height(.5.dp).background(spec.rule))
+            Row(frame.fillMaxWidth().graphicsLayer {
+                val e = if (sheet || turn.reduced) 1f else rowReveal(turn.phase.value, i)
+                alpha = e
+                translationY = 4.dp.toPx() * (1 - e)
+            }.then(if (i == 0) Modifier.focusRequester(first) else Modifier)
+                .then(if (active) Modifier.iosTactileClickable(role = Role.Button) { turn.navigate(i) } else Modifier),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("0${i + 1}", Modifier.width(32.dp).clearAndSetSemantics {}, fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp, color = spec.indexMuted)
+                Column(Modifier.weight(1f)) {
+                    Text(label, fontSize = 15.sp, color = spec.foregroundInk, fontWeight = FontWeight.Medium)
+                    if (large && value != null) Text(value, fontSize = 12.sp, color = spec.indexMuted)
+                }
+                if (value == null) CodaSfIcon(CodaSfGlyph.ChevronRight, spec.indexMuted, 11.dp)
+                else if (!large) Text(value, color = spec.indexMuted, fontSize = 12.sp)
             }
         }
     }
 }
-
-private fun Modifier.dismissGesture(side: Boolean, atTop: Boolean, close: () -> Unit, expand: () -> Unit) =
-    pointerInput(side, atTop) {
-        awaitEachGesture {
-            val down = awaitFirstDown(false, PointerEventPass.Initial)
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
-                val delta = change.position - down.position
-                val primary = if (side) -delta.x else delta.y
-                val cross = if (side) delta.y else delta.x
-                if (abs(cross) > viewConfiguration.touchSlop && abs(cross) > abs(primary)) break
-                if (!side && primary < -24.dp.toPx() && down.position.y < 92.dp.toPx()) {
-                    expand()
-                    break
-                }
-                if (primary > 44.dp.toPx() && (side || atTop)) {
-                    change.consume()
-                    close()
-                    break
-                }
-            }
-        }
-    }

@@ -271,7 +271,7 @@ class DrawerNavigationTest {
         assertEquals(TAB_SEARCH, nav.activeTab)
         dockTab("搜索").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithText("首页菜单方案对比").assertIsDisplayed()
+        rule.onNodeWithText("外观与播放").assertIsDisplayed()
         assertEquals(ProfileSubpage.SETTINGS, nav.activeSubpage)
 
         pressSystemBack()
