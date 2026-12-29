@@ -1,6 +1,10 @@
 // 严格原源音频解析、可选显式跨源匹配、歌词解析与实时热搜聚合路由。
 
+#[path = "media_playback_probe.rs"]
+mod probe;
+
 pub(crate) use super::media_match::{is_suspiciously_short_audio_bytes, score_cross_match_candidate};
+use probe::{probe_audio_stream_validity, AudioProbeStatus};
 use super::media_quality::{
     build_platform_quality_tiers, classify_unavailable_for_auth, qualities_from_profile,
     sanitize_unplayable_message, sanitize_unplayable_message_for_auth,
@@ -40,89 +44,7 @@ const OVERSEAS_AUDIO_TIMEOUT_MS: u64 = 8_500;
 const FALLBACK_SEARCH_TIMEOUT_MS: u64 = 2_800;
 const FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 3_000;
 const OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 5_500;
-const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_200;
-const OVERSEAS_HEAD_PROBE_TIMEOUT_MS: u64 = 2_200;
 const MAX_TIERS_PER_PLAYBACK: usize = 4;
-
-enum AudioProbeStatus {
-    Valid,
-    TrialClip,
-    Unusable,
-}
-
-fn classify_probe_headers(headers: &reqwest::header::HeaderMap, target_duration_ms: i64) -> AudioProbeStatus {
-    if let Some(ct) = headers.get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
-        let ct_low = ct.to_ascii_lowercase();
-        if ct_low.contains("mpegurl") || ct_low.contains("dash+xml") {
-            return AudioProbeStatus::Valid;
-        }
-        if ct_low.contains("text/html") || ct_low.contains("application/json") || ct_low.starts_with("text/") {
-            return AudioProbeStatus::Unusable;
-        }
-    }
-    let content_len = headers.get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok())
-        .and_then(|s| s.rsplit('/').next()).and_then(|s| s.trim().parse::<u64>().ok()).filter(|&n| n > 0)
-        .or_else(|| headers.get(reqwest::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok()))
-        .unwrap_or(0);
-    if content_len > 0 && is_suspiciously_short_audio_bytes(content_len, target_duration_ms) {
-        return if content_len < 280_000 { AudioProbeStatus::Unusable } else { AudioProbeStatus::TrialClip };
-    }
-    AudioProbeStatus::Valid
-}
-
-/// 轻量校验音频流：校验受控本地 Blob 归属、海外代理与声明 127.0.0.1 的受控本机流，并在 HEAD 返回 403/405 时改用 Range 0-1 探测。
-async fn probe_audio_stream_validity(
-    st: &BridgeState, audio: &Value, target_duration_ms: i64, plugin_id: &str, overseas: bool, allow_loopback: bool,
-) -> AudioProbeStatus {
-    if is_trial_audio(audio) { return AudioProbeStatus::TrialClip; }
-    let Some(url) = audio.get("url").and_then(|v| v.as_str()) else { return AudioProbeStatus::Unusable; };
-    if let Some(valid) = st.media_blobs.check_blob_url(plugin_id, url) {
-        return if valid { AudioProbeStatus::Valid } else { AudioProbeStatus::Unusable };
-    }
-    let lower = url.to_ascii_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") { return AudioProbeStatus::Valid; }
-    if !crate::runtime::cookie_jar::is_safe_plugin_audio_url(url, allow_loopback) {
-        return AudioProbeStatus::Unusable;
-    }
-    if lower.contains(".example.")
-        || lower.contains(".invalid")
-        || lower.contains(".m3u8")
-        || lower.contains(".mpd")
-    {
-        return AudioProbeStatus::Valid;
-    }
-    let client = st.network.client_for_plugin(overseas, url);
-    let timeout = Duration::from_millis(if overseas { OVERSEAS_HEAD_PROBE_TIMEOUT_MS } else { AUDIO_HEAD_PROBE_TIMEOUT_MS });
-    let apply_headers = |mut req: reqwest::RequestBuilder| {
-        req = req
-            .header(reqwest::header::USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-            .timeout(timeout);
-        if let Some(hdrs) = audio.get("headers").and_then(|v| v.as_object()) {
-            for (k, v) in hdrs {
-                if let Some(s) = v.as_str() {
-                    req = req.header(k.as_str(), s);
-                }
-            }
-        }
-        req
-    };
-    let Ok(resp) = apply_headers(client.head(url)).send().await else { return AudioProbeStatus::Valid; };
-    let code = resp.status().as_u16();
-    if matches!(code, 404 | 410) {
-        return AudioProbeStatus::Unusable;
-    }
-    if matches!(code, 403 | 405) {
-        let Ok(range_resp) = apply_headers(client.get(url)).header(reqwest::header::RANGE, "bytes=0-1").send().await else {
-            return AudioProbeStatus::Valid;
-        };
-        let rcode = range_resp.status().as_u16();
-        if matches!(rcode, 403 | 404 | 410) {
-            return AudioProbeStatus::Unusable;
-        }
-        return if rcode >= 400 { AudioProbeStatus::Valid } else { classify_probe_headers(range_resp.headers(), target_duration_ms) };
-    }
-    if code >= 400 { AudioProbeStatus::Valid } else { classify_probe_headers(resp.headers(), target_duration_ms) }
-}
 
 fn bound_quality_tiers(mut tiers: Vec<String>) -> Vec<String> {
     if tiers.len() > MAX_TIERS_PER_PLAYBACK {
@@ -187,6 +109,7 @@ async fn resolve_from_single_plugin(
     let first_timeout_ms = declared_ms.unwrap_or(if rt.overseas { OVERSEAS_AUDIO_TIMEOUT_MS } else { SINGLE_AUDIO_TIMEOUT_MS });
     let next_timeout_ms = declared_ms.unwrap_or(if rt.overseas { OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS });
     let total_budget = Duration::from_millis(declared_ms.map(|v| v.max(15_000)).unwrap_or(if rt.overseas { 15_000 } else { 8_500 }));
+    let deadline = started + total_budget;
     let mut last_err: Option<String> = None;
     let mut denied = None;
     let mut trial = None;
@@ -261,7 +184,7 @@ async fn resolve_from_single_plugin(
                         }
                         obj.entry("resolvedBy").or_insert_with(|| Value::String(rt.name.clone()));
                     }
-                    match probe_audio_stream_validity(st, &audio, effective_dur, &rt.plugin_id, rt.overseas, rt.allow_loopback_stream).await {
+                    match probe_audio_stream_validity(st, &audio, effective_dur, &rt.plugin_id, rt.overseas, rt.allow_loopback_stream, deadline).await {
                         AudioProbeStatus::Unusable if best_available => continue,
                         AudioProbeStatus::Unusable => {
                             return Err(("unavailable", format!("{} 返回的音频流无效或受版权限制", rt.name)));

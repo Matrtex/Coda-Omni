@@ -87,11 +87,27 @@ fn read_file_identity(file: &File) -> Result<FileIdentity, (&'static str, String
         file_index_low: u32,
     }
 
+    #[repr(C)]
+    struct FileBasicInfo {
+        creation_time: i64,
+        last_access_time: i64,
+        last_write_time: i64,
+        change_time: i64,
+        file_attributes: u32,
+        _pad: u32,
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         fn GetFileInformationByHandle(
             h_file: *mut c_void,
             lp_file_information: *mut ByHandleFileInformation,
+        ) -> i32;
+        fn GetFileInformationByHandleEx(
+            h_file: *mut c_void,
+            file_information_class: i32,
+            lp_file_information: *mut c_void,
+            dw_buffer_size: u32,
         ) -> i32;
     }
 
@@ -100,14 +116,27 @@ fn read_file_identity(file: &File) -> Result<FileIdentity, (&'static str, String
     if ok == 0 {
         return Err(("integrity-error", "无法确认原生扩展文件身份，已拒绝加载".to_string()));
     }
+    let mut basic = std::mem::MaybeUninit::<FileBasicInfo>::zeroed();
+    let basic_ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            0, // FileBasicInfo
+            basic.as_mut_ptr().cast::<c_void>(),
+            std::mem::size_of::<FileBasicInfo>() as u32,
+        )
+    };
+    if basic_ok == 0 {
+        return Err(("integrity-error", "无法确认原生扩展文件变更时间戳，已拒绝加载".to_string()));
+    }
     let info = unsafe { info.assume_init() };
+    let basic = unsafe { basic.assume_init() };
     let size = (u64::from(info.size_high) << 32) | u64::from(info.size_low);
     let file_index = (u128::from(info.file_index_high) << 32) | u128::from(info.file_index_low);
     let created = (u128::from(info.creation_time.high) << 32) | u128::from(info.creation_time.low);
     let modified =
         (u128::from(info.last_write_time.high) << 32) | u128::from(info.last_write_time.low);
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    if (info.attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+    if ((info.attrs | basic.file_attributes) & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
         return Err(("permission-denied", "禁止加载符号链接或重解析点原生扩展".to_string()));
     }
     if size == 0 || size > MAX_ADDON_FILE_BYTES || (info.volume_serial == 0 && file_index == 0) {
@@ -119,7 +148,7 @@ fn read_file_identity(file: &File) -> Result<FileIdentity, (&'static str, String
         size,
         created_stamp: created,
         modified_stamp: modified,
-        change_stamp: u128::from(info.attrs),
+        change_stamp: ((basic.change_time as u64 as u128) << 32) | u128::from(info.attrs),
     })
 }
 

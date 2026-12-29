@@ -174,6 +174,7 @@ fn spawn_resident_process(
     plugin_id: &str,
     addon_path: &Path,
     expected_sha256: &str,
+    staging_dir: &Path,
     cancel: Option<&CallCancel>,
 ) -> Result<ResidentProcess, (&'static str, String)> {
     // 每次首次加载或重启子进程前，必须对实际待加载文件重算完整 SHA-256 与系统文件身份。
@@ -260,7 +261,12 @@ fn spawn_resident_process(
         });
     }
 
-    let init_line = json!({ "addonPath": clean_display_path(addon_path) }).to_string();
+    let init_line = json!({
+        "addonPath": clean_display_path(addon_path),
+        "expectedSha256": expected_sha256,
+        "stagingDir": clean_display_path(staging_dir),
+    })
+    .to_string();
     if writeln!(stdin, "{init_line}").is_err() || stdin.flush().is_err() {
         let _ = child.kill();
         let _ = child.wait();
@@ -347,6 +353,8 @@ fn extract_error_from_envelope(envelope: &Value) -> (&'static str, String) {
         "native-symbol-missing" => "native-symbol-missing",
         "native-abi-mismatch" => "native-abi-mismatch",
         "invalid-addon-response" => "invalid-addon-response",
+        "integrity-error" => "integrity-error",
+        "permission-denied" => "permission-denied",
         _ => "native-error",
     };
     (err_code, err_msg)
@@ -365,6 +373,22 @@ fn get_or_create_slot(plugin_id: &str, addon_path: &Path) -> Arc<WorkerSlot> {
 }
 
 fn read_response_file_safe(path: &Path) -> Result<Value, (&'static str, String)> {
+    let Some(parent) = path.parent() else {
+        return Err(("invalid-addon-response", "原生扩展响应文件缺少父目录".to_string()));
+    };
+    let parent_meta = fs::symlink_metadata(parent)
+        .map_err(|e| ("invalid-addon-response", format!("读取原生扩展响应目录失败: {e}")))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (parent_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(("invalid-addon-response", "原生扩展响应目录为非法重解析点".to_string()));
+        }
+    }
+    if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
+        return Err(("invalid-addon-response", "原生扩展响应目录为非法链接或非目录".to_string()));
+    }
     let meta = fs::symlink_metadata(path)
         .map_err(|e| ("invalid-addon-response", format!("读取原生扩展响应文件失败: {e}")))?;
     #[cfg(windows)]
@@ -408,6 +432,7 @@ pub(super) fn call_resident_worker(
     req_json: Option<&str>,
     work_dir: Option<&Path>,
     ipc_dir: &Path,
+    staging_dir: &Path,
     timeout_ms: u64,
     force_rehash: bool,
     cancel: Option<&CallCancel>,
@@ -487,6 +512,7 @@ pub(super) fn call_resident_worker(
                 plugin_id,
                 addon_path,
                 expected_sha256,
+                staging_dir,
                 cancel,
             )?);
         }

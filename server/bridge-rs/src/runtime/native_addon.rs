@@ -138,25 +138,28 @@ pub fn compute_verified_addon_sha256(
         .map_err(|(_, msg)| msg)
 }
 
-fn resolve_private_ipc_dir(state: &SandboxState) -> Result<PathBuf, (&'static str, String)> {
+fn resolve_private_sub_dir(state: &SandboxState, name: &str) -> Result<PathBuf, (&'static str, String)> {
     if let Some(store) = state.media_blobs.as_ref() {
-        return store.native_ipc_dir().map_err(|e| ("media", e));
+        return match name {
+            "native-staged" => store.native_staged_dir().map_err(|e| ("media", e)),
+            _ => store.native_ipc_dir().map_err(|e| ("media", e)),
+        };
     }
     let dir = state
         .storage_file
         .parent()
         .unwrap_or(&state.directory)
-        .join("native-ipc");
+        .join(name);
     if let Ok(meta) = fs::symlink_metadata(&dir) {
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
             if (meta.file_attributes() & 0x0400) != 0 {
-                return Err(("permission-denied", "私有 IPC 目录为非法重解析点".to_string()));
+                return Err(("permission-denied", "私有隔离目录为非法重解析点".to_string()));
             }
         }
         if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(("permission-denied", "私有 IPC 目录类型无效或为符号链接".to_string()));
+            return Err(("permission-denied", "私有隔离目录类型无效或为符号链接".to_string()));
         }
     } else {
         #[cfg(unix)]
@@ -166,15 +169,23 @@ fn resolve_private_ipc_dir(state: &SandboxState) -> Result<PathBuf, (&'static st
                 .recursive(true)
                 .mode(0o700)
                 .create(&dir)
-                .map_err(|e| ("io-error", format!("创建私有 IPC 目录失败: {e}")))?;
+                .map_err(|e| ("io-error", format!("创建私有隔离目录失败: {e}")))?;
         }
         #[cfg(not(unix))]
         {
             fs::create_dir_all(&dir)
-                .map_err(|e| ("io-error", format!("创建私有 IPC 目录失败: {e}")))?;
+                .map_err(|e| ("io-error", format!("创建私有隔离目录失败: {e}")))?;
         }
     }
     Ok(dir)
+}
+
+fn resolve_private_ipc_dir(state: &SandboxState) -> Result<PathBuf, (&'static str, String)> {
+    resolve_private_sub_dir(state, "native-ipc")
+}
+
+fn resolve_private_staged_dir(state: &SandboxState) -> Result<PathBuf, (&'static str, String)> {
+    resolve_private_sub_dir(state, "native-staged")
 }
 
 /// 严格校验权限声明、目录边界、禁止符号链接逃逸、实时/缓存 SHA-256 摘要及三元组授权绑定。
@@ -253,6 +264,7 @@ async fn handle_native_info_inner(
         }
     }
     let ipc_dir = resolve_private_ipc_dir(&state)?;
+    let staged_dir = resolve_private_staged_dir(&state)?;
     let plugin_id = state.plugin_id.clone();
     let addon_for_worker = addon_path.clone();
     let sha_for_worker = actual_sha.clone();
@@ -268,6 +280,7 @@ async fn handle_native_info_inner(
             None,
             None,
             &ipc_dir,
+            &staged_dir,
             INFO_TIMEOUT_MS,
             force_rehash,
             cancel.as_deref(),
@@ -324,6 +337,7 @@ pub(super) async fn handle_native_call(
         None => None,
     };
     let ipc_dir = resolve_private_ipc_dir(&state)?;
+    let staged_dir = resolve_private_staged_dir(&state)?;
     let req_json = serde_json::to_string(&Value::Object(req_obj))
         .map_err(|e| ("invalid-arg", format!("序列化调用参数失败: {e}")))?;
 
@@ -340,6 +354,7 @@ pub(super) async fn handle_native_call(
             Some(&req_json),
             work_dir.as_deref(),
             &ipc_dir,
+            &staged_dir,
             timeout_ms,
             false,
             cancel.as_deref(),
@@ -418,6 +433,7 @@ pub(super) async fn handle_native_invoke(
     };
 
     let ipc_dir = resolve_private_ipc_dir(&state)?;
+    let staged_dir = resolve_private_staged_dir(&state)?;
     let req_json = serde_json::to_string(&Value::Object(req_obj))
         .map_err(|e| ("invalid-arg", format!("序列化调用参数失败: {e}")))?;
 
@@ -434,6 +450,7 @@ pub(super) async fn handle_native_invoke(
             Some(&req_json),
             None,
             &ipc_dir,
+            &staged_dir,
             timeout_ms,
             false,
             cancel.as_deref(),

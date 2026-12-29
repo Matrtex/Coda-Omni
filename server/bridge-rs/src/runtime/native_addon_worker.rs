@@ -1,17 +1,22 @@
-// 独立子进程原生动态库执行器（兼容 4 符号 coda_addon v1 与 3 符号 coda_plugin v1）：支持常驻复用与大响应临时文件回传。
+// 独立子进程原生动态库执行器（兼容 4 符号 coda_addon v1 与 3 符号 coda_plugin v1）：子进程内复核 SHA-256 并以私有副本加载，支持常驻复用与独占大响应回传。
 
+#[path = "native_addon_dynlib.rs"]
+mod dynlib;
+
+use crate::runtime::zip_util::sha256_hex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const WORKER_ARG: &str = "--native-addon-worker";
 pub const WORKER_RESIDENT_ARG: &str = "--resident";
 pub const WORKER_RESULT_PREFIX: &str = "CODA_NATIVE_RESULT_V1:";
 pub const SUPPORTED_ABI_VERSION: u32 = 1;
 const MAX_STDIN_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ADDON_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const INLINE_STDOUT_THRESHOLD: usize = 256 * 1024;
 
 #[repr(C)]
@@ -37,6 +42,10 @@ struct WorkerRequest {
     id: Option<u64>,
     #[serde(default)]
     addon_path: String,
+    #[serde(default)]
+    expected_sha256: Option<String>,
+    #[serde(default)]
+    staging_dir: Option<String>,
     action: String,
     method: Option<String>,
     req_json: Option<String>,
@@ -48,135 +57,96 @@ struct WorkerRequest {
 #[serde(rename_all = "camelCase")]
 struct ResidentInit {
     addon_path: String,
+    #[serde(default)]
+    expected_sha256: String,
+    #[serde(default)]
+    staging_dir: Option<String>,
 }
 
-#[cfg(windows)]
-mod dynlib {
-    use std::ffi::{c_char, c_void, CStr, OsStr};
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
-
-    type HModule = *mut c_void;
-    type FarProc = *const c_void;
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn LoadLibraryExW(
-            lp_lib_file_name: *const u16,
-            h_file: *mut c_void,
-            dw_flags: u32,
-        ) -> HModule;
-        fn GetProcAddress(h_module: HModule, lp_proc_name: *const c_char) -> FarProc;
-        fn FreeLibrary(h_lib_module: HModule) -> i32;
-        fn GetLastError() -> u32;
-    }
-
-    // 仅从动态库所在目录与 System32 解析依赖，杜绝当前目录与外部 PATH DLL 劫持。
-    const LOAD_FLAGS: u32 = 0x0000_0100 | 0x0000_0800;
-
-    pub struct NativeLibrary {
-        handle: HModule,
-    }
-
-    impl NativeLibrary {
-        pub fn open(path: &Path) -> Result<Self, String> {
-            let wide: Vec<u16> = OsStr::new(path)
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
-            let handle =
-                unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_FLAGS) };
-            if handle.is_null() {
-                let err = unsafe { GetLastError() };
-                return Err(format!("加载原生动态库失败 (Win32 error {err})"));
-            }
-            Ok(Self { handle })
-        }
-
-        pub unsafe fn symbol(&self, name: &CStr) -> Result<FarProc, String> {
-            let proc = GetProcAddress(self.handle, name.as_ptr());
-            if proc.is_null() {
-                let err = GetLastError();
-                return Err(format!(
-                    "动态库缺少导出符号 {} (Win32 error {err})",
-                    name.to_string_lossy()
-                ));
-            }
-            Ok(proc)
+fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if (meta.file_attributes() & 0x0400) != 0 {
+            return true;
         }
     }
+    meta.file_type().is_symlink()
+}
 
-    impl Drop for NativeLibrary {
-        fn drop(&mut self) {
-            if !self.handle.is_null() {
-                unsafe {
-                    let _ = FreeLibrary(self.handle);
-                }
-            }
-        }
+struct StagedAddonGuard(PathBuf);
+
+impl Drop for StagedAddonGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
     }
 }
 
-#[cfg(unix)]
-mod dynlib {
-    use std::ffi::{c_char, c_int, c_void, CStr, CString};
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
-
-    #[cfg(target_os = "linux")]
-    const RTLD_FLAGS: c_int = 0x00002; // RTLD_NOW | RTLD_LOCAL
-    #[cfg(not(target_os = "linux"))]
-    const RTLD_FLAGS: c_int = 0x00006; // RTLD_NOW (0x2) | RTLD_LOCAL (0x4)
-
-    #[cfg_attr(target_os = "linux", link(name = "dl"))]
-    extern "C" {
-        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *const c_void;
-        fn dlclose(handle: *mut c_void) -> c_int;
-        fn dlerror() -> *const c_char;
+/// 在子进程内亲自读取目标二进制、校验 SHA-256，并独占写入私有不可变副本，彻底消除校验到 LoadLibrary/dlopen 间的 TOCTOU 窗口。
+fn verify_and_stage_addon(
+    addon_path: &Path,
+    expected_sha256: Option<&str>,
+    staging_dir: Option<&str>,
+) -> Result<(PathBuf, Option<StagedAddonGuard>), (&'static str, String)> {
+    let sym_meta = fs::symlink_metadata(addon_path)
+        .map_err(|_| ("native-load-failed", "原生扩展文件不存在".to_string()))?;
+    if is_reparse_or_symlink(&sym_meta) || !sym_meta.is_file() {
+        return Err(("permission-denied", "禁止加载符号链接、重解析点或非普通文件原生扩展".to_string()));
     }
-
-    pub struct NativeLibrary {
-        handle: *mut c_void,
+    let file = File::open(addon_path)
+        .map_err(|e| ("native-load-failed", format!("打开原生扩展失败: {e}")))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_ADDON_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| ("native-load-failed", format!("读取原生扩展失败: {e}")))?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_ADDON_FILE_BYTES {
+        return Err(("integrity-error", "原生扩展体积为空或超过 32 MiB 安全上限".to_string()));
     }
-
-    impl NativeLibrary {
-        pub fn open(path: &Path) -> Result<Self, String> {
-            let c_path = CString::new(path.as_os_str().as_bytes())
-                .map_err(|_| "原生动态库路径包含非法空字节".to_string())?;
-            let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_FLAGS) };
-            if handle.is_null() {
-                let detail = unsafe {
-                    let p = dlerror();
-                    if p.is_null() {
-                        "unknown dlopen error".to_string()
-                    } else {
-                        CStr::from_ptr(p).to_string_lossy().into_owned()
-                    }
-                };
-                return Err(format!("加载原生动态库失败: {detail}"));
-            }
-            Ok(Self { handle })
+    if let Some(expected) = expected_sha256 {
+        let trimmed = expected.trim();
+        if trimmed.is_empty() {
+            return Err(("integrity-error", "缺少原生扩展预期 SHA-256，已拒绝加载".to_string()));
         }
-
-        pub unsafe fn symbol(&self, name: &CStr) -> Result<*const c_void, String> {
-            let proc = dlsym(self.handle, name.as_ptr());
-            if proc.is_null() {
-                return Err(format!("动态库缺少导出符号 {}", name.to_string_lossy()));
-            }
-            Ok(proc)
+        let actual = sha256_hex(&bytes);
+        if !actual.eq_ignore_ascii_case(trimmed) {
+            return Err((
+                "integrity-error",
+                format!("子进程 SHA-256 校验失败：期望 {trimmed}，实际 {actual}"),
+            ));
         }
     }
-
-    impl Drop for NativeLibrary {
-        fn drop(&mut self) {
-            if !self.handle.is_null() {
-                unsafe {
-                    let _ = dlclose(self.handle);
-                }
-            }
-        }
+    let Some(dir_raw) = staging_dir.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok((addon_path.to_path_buf(), None));
+    };
+    let dir = normalize_load_path(dir_raw);
+    let dir_meta = fs::symlink_metadata(&dir)
+        .map_err(|e| ("native-load-failed", format!("私有隔离副本目录不可访问: {e}")))?;
+    if is_reparse_or_symlink(&dir_meta) || !dir_meta.is_dir() {
+        return Err(("permission-denied", "私有隔离副本目录为非法路径或重解析点".to_string()));
     }
+    let ext = addon_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("bin");
+    let staged_path = dir.join(format!("addon-{}.{ext}", uuid::Uuid::new_v4().simple()));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o700);
+    }
+    let mut out = opts
+        .open(&staged_path)
+        .map_err(|e| ("native-load-failed", format!("独占创建私有扩展副本失败: {e}")))?;
+    if let Err(e) = out.write_all(&bytes).and_then(|_| out.flush()) {
+        drop(out);
+        let _ = fs::remove_file(&staged_path);
+        return Err(("native-load-failed", format!("写入私有扩展副本失败: {e}")));
+    }
+    drop(out);
+    Ok((staged_path.clone(), Some(StagedAddonGuard(staged_path))))
 }
 
 struct OwnedCString {
@@ -232,15 +202,22 @@ struct PluginCallV1Symbols {
 }
 
 struct LoadedAddon {
+    // 保持字段顺序：Drop 时必须先 FreeLibrary/dlclose 释放动态库句柄，再删除私有 staged 副本。
     _lib: dynlib::NativeLibrary,
+    _staged: Option<StagedAddonGuard>,
     addon: Option<AddonV1Symbols>,
     plugin_call: Option<PluginCallV1Symbols>,
 }
 
 impl LoadedAddon {
-    fn open(raw_path: &str) -> Result<Self, (&'static str, String)> {
-        let path = normalize_load_path(raw_path);
-        let lib = dynlib::NativeLibrary::open(&path)
+    fn open(
+        raw_path: &str,
+        expected_sha256: Option<&str>,
+        staging_dir: Option<&str>,
+    ) -> Result<Self, (&'static str, String)> {
+        let orig_path = normalize_load_path(raw_path);
+        let (load_path, staged) = verify_and_stage_addon(&orig_path, expected_sha256, staging_dir)?;
+        let lib = dynlib::NativeLibrary::open(&load_path, orig_path.parent())
             .map_err(|msg| ("native-load-failed", msg))?;
 
         let mut first_symbol_err: Option<String> = None;
@@ -302,7 +279,7 @@ impl LoadedAddon {
             ));
         }
 
-        Ok(Self { _lib: lib, addon, plugin_call })
+        Ok(Self { _lib: lib, _staged: staged, addon, plugin_call })
     }
 
     fn call_plugin_abi(
@@ -535,7 +512,11 @@ fn run_resident_worker() -> i32 {
             return 1;
         }
     };
-    let loaded = match LoadedAddon::open(&init.addon_path) {
+    let loaded = match LoadedAddon::open(
+        &init.addon_path,
+        Some(&init.expected_sha256),
+        init.staging_dir.as_deref(),
+    ) {
         Ok(l) => l,
         Err((code, msg)) => {
             emit_result(&json!({ "ready": false, "error": { "code": code, "message": msg } }));
@@ -600,7 +581,11 @@ pub fn run_worker_from_stdio() -> i32 {
             return 1;
         }
     };
-    let resp = match LoadedAddon::open(&req.addon_path) {
+    let resp = match LoadedAddon::open(
+        &req.addon_path,
+        req.expected_sha256.as_deref(),
+        req.staging_dir.as_deref(),
+    ) {
         Ok(loaded) => loaded.execute(&req),
         Err((code, msg)) => json!({ "error": { "code": code, "message": msg } }),
     };

@@ -29,9 +29,11 @@ pub struct SavedAuthSession {
     // 插件更新后可能拒绝旧会话，只暂停本进程的授权，不覆盖磁盘记录。
     #[serde(skip)]
     restore_failed: bool,
-    // 标记本进程周期内已尝试补全一次缺失头像的资料，避免无头像平台每次刷新反复联网重查。
+    // 分别标记本进程周期内资料与会员接口已完成一次成功探测，避免单侧失败误封重试或空资料反复联网。
     #[serde(skip)]
     pub(crate) profile_checked: bool,
+    #[serde(skip)]
+    pub(crate) membership_checked: bool,
 }
 
 pub struct AuthSessionStore {
@@ -133,6 +135,7 @@ impl AuthSessionStore {
                     web_binding: grant.map(|(_, binding)| binding),
                     restore_failed: false,
                     profile_checked: false,
+                    membership_checked: false,
                 },
             );
         } else {
@@ -148,7 +151,7 @@ impl AuthSessionStore {
         profile: Option<Value>,
         membership: Option<Value>,
     ) {
-        self.update_current_profile(source_id, &self.scope(source_id), profile, membership);
+        self.update_current_profile(source_id, &self.scope(source_id), profile, membership, true, true);
     }
 
     pub(crate) fn update_current_profile(
@@ -157,6 +160,8 @@ impl AuthSessionStore {
         scope: &Scope,
         profile: Option<Value>,
         membership: Option<Value>,
+        profile_ok: bool,
+        membership_ok: bool,
     ) {
         let mut changed = false;
         if let Ok(mut map) = self.sessions.write() {
@@ -164,7 +169,12 @@ impl AuthSessionStore {
                 return;
             }
             if let Some(entry) = map.get_mut(source_id) {
-                entry.profile_checked = true;
+                if profile_ok {
+                    entry.profile_checked = true;
+                }
+                if membership_ok {
+                    entry.membership_checked = true;
+                }
                 if let Some(next_profile) = profile {
                     if entry.profile.as_ref() != Some(&next_profile) {
                         entry.profile = Some(next_profile);
@@ -182,18 +192,6 @@ impl AuthSessionStore {
         }
         if changed {
             self.persist();
-        }
-    }
-
-    /// 标记指定会话已完成一次缺失头像的资料补全探测，避免无头像平台在后续状态刷新时反复联网重查。
-    pub(crate) fn mark_profile_checked(&self, source_id: &str, scope: &Scope) {
-        if let Ok(mut map) = self.sessions.write() {
-            if !scope.current() {
-                return;
-            }
-            if let Some(entry) = map.get_mut(source_id) {
-                entry.profile_checked = true;
-            }
         }
     }
 
