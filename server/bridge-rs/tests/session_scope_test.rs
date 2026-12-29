@@ -136,6 +136,41 @@ module.exports.activate = c => {
         )
     }
 
+    #[cfg(windows)]
+    async fn assert_account(&self, song: &str) {
+        let state: Value = self
+            .http
+            .get(format!("{}/api/sources/first/auth/state", self.base))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(state["profile"]["nickname"], "mock-a");
+        let profile = self
+            .st
+            .plugin_manager
+            .invoke_capability("first", "auth@1", "getProfile", &[])
+            .await
+            .unwrap();
+        assert_eq!(profile["nickname"], "mock-a");
+        assert_eq!(self.resolve("first", song).await.2, "mock-a");
+        assert_eq!(self.resolve("second", song).await.2, "sibling");
+    }
+
+    #[cfg(windows)]
+    async fn restart(&mut self) {
+        self.server.abort();
+        self.st = BridgeState::new(self.dir.clone()).unwrap();
+        self.st.plugin_manager.initialize().await;
+        coda_bridge::http::auth::restore_saved_sessions(&self.st).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        self.base = format!("http://{}", listener.local_addr().unwrap());
+        let app = create_router(self.st.clone());
+        self.server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    }
+
     async fn auth(&self, id: &str, user: Option<&str>) {
         let method = if user.is_some() { "cookie" } else { "logout" };
         let result = self
@@ -284,4 +319,45 @@ async fn foreign_provider_tickets_follow_both_owners_but_ignore_unrelated_accoun
     assert_eq!(root["audio"]["snapshot"], "mock-provider");
     f.auth("first", Some("mock-origin")).await;
     assert!(f.st.proxy_tickets.resolve(&retry).is_none());
+}
+
+// Windows 只禁止替换主表，读取、临时文件写入和登录校验均保持可用。
+#[cfg(windows)]
+#[tokio::test]
+async fn rejected_switch_never_serves_the_uncommitted_user_even_before_restart() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut f = Fixture::launch().await;
+    f.auth("second", Some("sibling")).await;
+    f.auth("first", Some("mock-a")).await;
+    let original =
+        f.st.plugin_manager
+            .active_actor_handle_for_test("pack-multi")
+            .await
+            .unwrap();
+    let path = f.dir.join("auth-sessions.json");
+    let before = fs::read(&path).unwrap();
+    assert!(!f.dir.join("auth-pending-logouts.json").exists());
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    let response = f
+        .http
+        .post(format!("{}/api/sources/first/auth/cookie", f.base))
+        .json(&json!({"cookie":"mock-b"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(response.text().await.unwrap().contains("保存失败"));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(!f.dir.join("auth-pending-logouts.json").exists());
+    f.assert_account("uncached-live").await;
+    assert!(original.is_exited());
+    drop(lock);
+    f.restart().await;
+    f.assert_account("uncached-cold").await;
+    f.auth("first", Some("mock-c")).await;
+    assert_eq!(f.resolve("first", "uncached-next").await.2, "mock-c");
 }

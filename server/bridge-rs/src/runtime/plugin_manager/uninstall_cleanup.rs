@@ -18,7 +18,7 @@ fn manifest_sources(path: &Path, id: &str, sources: &mut BTreeSet<String>) {
 }
 
 impl PluginManager {
-    fn permits_session(
+    pub(super) fn permits_session(
         &self,
         source: &str,
         entry: &PluginMetadataEntry,
@@ -96,7 +96,7 @@ impl PluginManager {
     ) -> Result<Value, String> {
         let rt = self.get_source_runtime(source).ok_or("音源未启用")?;
         let slot = self.slot(&rt.plugin_id)?;
-        let actor = slot.acquire(self, source, "auth@1", method).await?;
+        let (_access, actor) = slot.acquire(self, source, "auth@1", method).await?;
         let saved = self.auth_store.for_restore(source).ok_or("会话已退出")?;
         if !self.permits_session(source, &slot.entry, &saved) || !scope.current() {
             return Err("插件归属或账号已变更，禁止传递旧会话".into());

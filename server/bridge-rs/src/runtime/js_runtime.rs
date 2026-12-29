@@ -171,6 +171,7 @@ pub struct PluginActorHandle {
 impl PluginActorHandle {
     pub async fn shutdown_and_wait(&self, timeout: Duration) -> Result<(), String> { self.shutdown.shutdown_and_wait(timeout).await }
     pub fn is_exited(&self) -> bool { self.shutdown.is_exited() }
+    pub(crate) fn request_stop(&self) { self.shutdown.request_stop(); }
     pub async fn invoke_capability(
         &self,
         source_id: &str,

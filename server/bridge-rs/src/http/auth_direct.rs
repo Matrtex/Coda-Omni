@@ -1,6 +1,6 @@
 // 直接登录（账号密码、短信、本机快捷与通用两步 2FA）请求构造、响应裁决与无脏会话保护。
 
-use super::{extract_string_map, finalize_login_session, login_error, LoginAttempt};
+use super::{extract_string_map, finalize_login_session, login_error, LoginAttempt, LoginFailure};
 use crate::http::{err_resp, ok, BridgeState};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -208,7 +208,10 @@ pub(crate) fn evaluate_direct_auth(raw: &Value) -> DirectAuthDecision {
 
 pub(crate) async fn finish_direct_auth_resp(login: &LoginAttempt<'_>, raw: &Value) -> Response {
     match evaluate_direct_auth(raw) {
-        DirectAuthDecision::TwoFactorChallenge(challenge) => ok(challenge),
+        DirectAuthDecision::TwoFactorChallenge(challenge) => {
+            login.keep_challenge();
+            ok(challenge)
+        }
         DirectAuthDecision::Failed {
             code,
             message,
@@ -260,7 +263,8 @@ pub(crate) async fn handle_password_login(
         .await
     {
         Ok(v) => v,
-        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+        Err(LoginFailure::Retry(e)) => return login_error(e),
+        Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
     finish_direct_auth_resp(&login, &raw).await
 }

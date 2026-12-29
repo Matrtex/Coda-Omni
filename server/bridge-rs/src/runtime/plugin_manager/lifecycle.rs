@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::{sleep_until, Instant};
@@ -39,6 +39,8 @@ pub(super) struct PluginSlot {
     parsed: ParsedManifest,
     pub(super) entry: PluginMetadataEntry,
     running: Mutex<Running>,
+    pub(super) access: Arc<tokio::sync::RwLock<()>>,
+    pub(super) rebuild: AtomicBool,
 }
 
 impl PluginSlot {
@@ -89,6 +91,23 @@ impl PluginSlot {
         source_id: &str,
         capability: &str,
         method: &str,
+    ) -> Result<(Option<tokio::sync::RwLockReadGuard<'_, ()>>, Arc<PluginActorHandle>), String> {
+        // 普通调用持读锁到响应返回。退出可中断正在等待的登录，不能排在它后面。
+        let access = if capability == "auth@1" && matches!(method, "logout" | "revoke") {
+            self.access.try_read().ok()
+        } else {
+            Some(self.access.read().await)
+        };
+        let actor = self.acquire_inner(manager, source_id, capability, method).await?;
+        Ok((access, actor))
+    }
+
+    pub(super) async fn acquire_inner(
+        self: &Arc<Self>,
+        manager: &PluginManager,
+        source_id: &str,
+        capability: &str,
+        method: &str,
     ) -> Result<Arc<PluginActorHandle>, String> {
         let mut running = self.running.lock().await;
         if let Some(reason) = crate::runtime::native_addon_pool::plugin_quarantine_reason(&self.entry.id) {
@@ -96,6 +115,10 @@ impl PluginSlot {
         }
         if !self.current(manager) {
             return Err("插件已停用或更新".into());
+        }
+        if self.rebuild.load(Ordering::Acquire) {
+            running.actor.take();
+            running.sessions.clear();
         }
         if running.actor.is_none() {
             if manager.actor_registry.active_count(&self.entry.id) > 0 {
@@ -191,7 +214,13 @@ impl PluginSlot {
             main: hash,
             sources: registered,
         };
-        self.publish(manager, &reg, true)?;
+        if self.rebuild.load(Ordering::Acquire) {
+            // 原包仍在运行，只重建执行实例，不能重新发布并抢占其他插件已接管的来源。
+            running.sessions = self.restore_committed(manager, &actor).await?;
+            self.rebuild.store(false, Ordering::Release);
+        } else {
+            self.publish(manager, &reg, true)?;
+        }
         running.actor = Some(Arc::new(actor));
         running.last_used = Some(Instant::now());
         self.schedule_release(IDLE_TIME);
@@ -378,6 +407,8 @@ impl PluginManager {
             parsed,
             entry: entry.clone(),
             running: Mutex::default(),
+            access: Default::default(),
+            rebuild: AtomicBool::new(false),
         });
         self.actors
             .write()

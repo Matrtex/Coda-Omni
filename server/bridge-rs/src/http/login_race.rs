@@ -13,9 +13,17 @@ async fn install(st: &BridgeState, package: &str, source: &str, endpoint: &str) 
             const received = [], dispatched = [];
             c.sources.register({id:"SOURCE",capabilities:{"auth@1":{
                 webLoginAuthorizeUrl: "https://auth.example.com/grant",
-                validate(creds) { dispatched.push(creds.cookie); return true; },
+                async validate(creds) {
+                    dispatched.push(creds.cookie);
+                    if (creds.cookie==="pending-validate") await c.net.fetch("GATE");
+                    return true;
+                },
                 async smsLogin(body) { dispatched.push(body.code); if (body.code==="late") await c.net.fetch("GATE"); return {ok:true,credentials:{cookie:body.code}}; },
-                restoreSession(creds) { received.push(creds.cookie); return true; },
+                async restoreSession(creds) {
+                    received.push(creds.cookie);
+                    if (creds.cookie==="pending-restore") await c.net.fetch("GATE");
+                    return true;
+                },
                 getProfile() { return {nickname:"user",received,dispatched}; },
                 logout() {}
             }}});
@@ -68,6 +76,30 @@ async fn probe(st: &BridgeState) -> Value {
         .clone()
 }
 
+async fn delay_gate() -> (
+    String,
+    Arc<tokio::sync::Notify>,
+    Arc<tokio::sync::Notify>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/delay", listener.local_addr().unwrap());
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let handler = {
+        let started = started.clone();
+        let release = release.clone();
+        move || async move {
+            started.notify_one();
+            release.notified().await;
+            "ok"
+        }
+    };
+    let app = axum::Router::new().route("/delay", axum::routing::get(handler));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (endpoint, started, release, server)
+}
+
 #[tokio::test]
 async fn late_non_web_login_cannot_undo_logout_or_follow_a_new_owner() {
     for change_owner in [false, true] {
@@ -75,21 +107,7 @@ async fn late_non_web_login_cannot_undo_logout_or_follow_a_new_owner() {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("network-proxy.json"), r#"{"mode":"direct"}"#).unwrap();
         let st = BridgeState::new(root.clone()).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}/delay", listener.local_addr().unwrap());
-        let started = Arc::new(tokio::sync::Notify::new());
-        let release = Arc::new(tokio::sync::Notify::new());
-        let handler = {
-            let started = started.clone();
-            let release = release.clone();
-            move || async move {
-                started.notify_one();
-                release.notified().await;
-                "ok"
-            }
-        };
-        let app = axum::Router::new().route("/delay", axum::routing::get(handler));
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (endpoint, started, release, server) = delay_gate().await;
         install(&st, "login-first", "login-race", &endpoint).await;
         install(&st, "cleanup-trigger", "trigger-source", &endpoint).await;
         st.auth_store.save(
@@ -377,5 +395,88 @@ async fn blocked_journal_deletion_or_session_replace_never_publishes_login() {
     }
     assert_eq!(sms(st.clone(), "fresh").await.status(), StatusCode::OK);
     assert_fresh_after_restart(&root).await;
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn cleanup_during_validation_or_restore_returns_retry_instead_of_unauthorized() {
+    for cookie in ["pending-validate", "pending-restore"] {
+        let root = std::env::temp_dir().join(format!("coda-new-plan-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("network-proxy.json"), r#"{"mode":"direct"}"#).unwrap();
+        let st = BridgeState::new(root.clone()).unwrap();
+        let (endpoint, started, release, server) = delay_gate().await;
+        install(&st, "previous-sharer", "login-race", &endpoint).await;
+        install(&st, "replacement", "login-race", &endpoint).await;
+        assert_eq!(
+            web_login(st.clone(), "original").await.status(),
+            StatusCode::OK
+        );
+        let mut pending = Box::pin(web_login(st.clone(), cookie));
+        tokio::select! {
+            done = &mut pending => panic!("登录提前完成 {}",done.status()),
+            ready = timeout(Duration::from_secs(5),started.notified()) => ready.unwrap(),
+        }
+        block_table(&root);
+        assert!(st
+            .plugin_manager
+            .uninstall_plugin("previous-sharer")
+            .await
+            .is_err());
+        release.notify_one();
+        assert_retry(
+            timeout(Duration::from_secs(5), pending).await.unwrap(),
+            "清理",
+        )
+        .await;
+        restore_table(&root);
+        assert_eq!(
+            web_login(st.clone(), "fresh").await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(probe(&st).await, json!(["original", "fresh"]));
+        server.abort();
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[tokio::test]
+async fn cancelled_switch_rebuilds_before_waiting_read_and_does_not_clobber_next_login() {
+    let root = std::env::temp_dir().join(format!("coda-switch-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("network-proxy.json"), r#"{"mode":"direct"}"#).unwrap();
+    let st = BridgeState::new(root.clone()).unwrap();
+    let (endpoint, started, release, server) = delay_gate().await;
+    install(&st, "replacement", "login-race", &endpoint).await;
+    assert_eq!(
+        web_login(st.clone(), "original").await.status(),
+        StatusCode::OK
+    );
+    let mut pending = Box::pin(web_login(st.clone(), "pending-restore"));
+    tokio::select! {
+        done = &mut pending => panic!("登录提前完成 {}",done.status()),
+        ready = timeout(Duration::from_secs(5),started.notified()) => ready.unwrap(),
+    }
+    // 插件已修改内存。挂起调用方，直到读请求和新登录都已经开始等待。
+    release.notify_one();
+    let mut read = Box::pin(probe(&st));
+    let mut next = Box::pin(sms(st.clone(), "fresh"));
+    assert!(timeout(Duration::from_millis(30), &mut read).await.is_err());
+    assert!(timeout(Duration::from_millis(30), &mut next).await.is_err());
+    drop(pending);
+    assert_eq!(
+        timeout(Duration::from_secs(5), read).await.unwrap(),
+        json!(["original"])
+    );
+    assert_eq!(
+        timeout(Duration::from_secs(5), next)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(probe(&st).await, json!(["original", "fresh"]));
+    assert_fresh_after_restart(&root).await;
+    server.abort();
     let _ = fs::remove_dir_all(root);
 }

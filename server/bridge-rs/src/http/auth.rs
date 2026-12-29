@@ -1,7 +1,7 @@
 // 纯插件平台账号鉴权、会话持久化恢复与全方式登录路由（统一驱动 .codaplugin auth@1 能力）。
 
 use super::{err_resp, ok, BridgeState};
-use crate::runtime::plugin_manager::LoginAttempt;
+use crate::runtime::plugin_manager::{LoginAttempt, LoginFailure};
 use crate::domain::auth_store::{render_qr_png_base64, render_qr_svg};
 use crate::domain::models::{ActiveSourceSummary, PluginEnableMode};
 use axum::extract::{Path, State};
@@ -70,8 +70,10 @@ async fn finalize_login_session(
     fallback_nickname: Option<String>,
     fallback_avatar: Option<String>,
 ) -> Result<(Option<Value>, Option<Value>), &'static str> {
-    let _ = login.invoke("restoreSession", &[json!(creds)]).await;
-    let (mut profile, membership) = login.profile(&creds).await;
+    if let Err(LoginFailure::Retry(e)) = login.invoke("restoreSession", &[json!(creds)]).await {
+        return Err(e);
+    }
+    let (mut profile, membership) = login.profile(&creds).await?;
     let fb_nick = fallback_nickname.filter(|s| !s.trim().is_empty());
     let fb_av = fallback_avatar.filter(|s| !s.trim().is_empty());
     match profile.as_mut() {
@@ -100,6 +102,7 @@ mod direct;
 mod restore;
 #[path = "web_grant.rs"]
 mod web_grant;
+pub(crate) use web_grant::origin as web_grant_origin;
 pub(crate) use direct::PasswordLoginBody;
 pub use restore::restore_saved_sessions;
 pub(super) use restore::restore_package;
@@ -255,8 +258,10 @@ pub(crate) async fn create_qr_login(
     let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
     let raw = match login.invoke("createQr", &args).await {
         Ok(v) => v,
-        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+        Err(LoginFailure::Retry(e)) => return login_error(e),
+        Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
+    login.keep_challenge();
     let key = raw.get("key").or_else(|| raw.get("sessionId")).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let qr_url = raw.get("url").or_else(|| raw.get("qrUrl")).or_else(|| raw.get("qrcode")).and_then(|v| v.as_str()).map(str::to_string);
     let prompt = raw.get("prompt").or_else(|| raw.get("message")).and_then(|v| v.as_str()).map(str::to_string);
@@ -299,7 +304,8 @@ pub(crate) async fn poll_qr_login(
         .await
     {
         Ok(v) => v,
-        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+        Err(LoginFailure::Retry(e)) => return login_error(e),
+        Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
 
     let status = raw.get("status").and_then(|v| v.as_str()).unwrap_or("waiting").to_string();
@@ -328,6 +334,7 @@ pub(crate) async fn poll_qr_login(
         }));
     }
 
+    login.keep_challenge();
     ok(json!({ "status": status, "nickname": nickname, "message": message }))
 }
 
@@ -361,8 +368,12 @@ pub(crate) async fn send_sms_code(
     });
     let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
     match login.invoke("sendSmsCode", &[payload]).await {
-        Ok(res) => ok(json!({ "ok": true, "result": res, "message": res.get("message").cloned().unwrap_or(Value::Null) })),
-        Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
+        Ok(res) => {
+            login.keep_challenge();
+            ok(json!({ "ok": true, "result": res, "message": res.get("message").cloned().unwrap_or(Value::Null) }))
+        }
+        Err(LoginFailure::Retry(e)) => login_error(e),
+        Err(LoginFailure::Host(e)) => err_resp(StatusCode::BAD_REQUEST, e),
     }
 }
 
@@ -389,7 +400,8 @@ pub(crate) async fn sms_login(
         .await
     {
         Ok(v) => v,
-        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+        Err(LoginFailure::Retry(e)) => return login_error(e),
+        Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
     direct::finish_direct_auth_resp(&login, &raw).await
 }
@@ -437,7 +449,8 @@ pub(crate) async fn local_quick_login(
         .await
     {
         Ok(v) => v,
-        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+        Err(LoginFailure::Retry(e)) => return login_error(e),
+        Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
     direct::finish_direct_auth_resp(&login, &raw).await
 }
@@ -489,6 +502,7 @@ pub(crate) async fn cookie_login(
             .await
         {
             Ok(Value::Bool(true)) => {}
+            Err(LoginFailure::Retry(e)) => return login_error(e),
             _ => return err_resp(StatusCode::UNAUTHORIZED, "凭据校验未通过或已失效"),
         }
     }
@@ -511,7 +525,8 @@ pub(crate) async fn cookie_login(
                     creds.extend(extra);
                 }
             }
-            Err(e) if has_cred_login || (!e.contains("未实现方法") && !e.contains("不支持能力")) => {
+            Err(LoginFailure::Retry(e)) => return login_error(e),
+            Err(LoginFailure::Host(e)) if has_cred_login || (!e.contains("未实现方法") && !e.contains("不支持能力")) => {
                 return err_resp(StatusCode::UNAUTHORIZED, format!("凭据校验未通过: {e}"));
             }
             Err(_) => {}
@@ -521,10 +536,14 @@ pub(crate) async fn cookie_login(
     let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
     match login.invoke("restoreSession", &[creds_val]).await {
         Ok(value) if value != false && value["ok"] != false => {}
+        Err(LoginFailure::Retry(e)) => return login_error(e),
         _ => return err_resp(StatusCode::UNAUTHORIZED, "恢复登录会话失败"),
     }
 
-    let (mut profile, membership) = login.profile(&creds).await;
+    let (mut profile, membership) = match login.profile(&creds).await {
+        Ok(info) => info,
+        Err(e) => return login_error(e),
+    };
     if profile.is_none() {
         let fallback_name = st
             .plugin_manager

@@ -4,7 +4,7 @@ mod atomic_install;
 mod lifecycle;
 mod lifecycle_ops;
 mod login;
-pub(crate) use login::LoginAttempt;
+pub(crate) use login::{LoginAttempt, LoginFailure};
 mod native_approval;
 mod recovery;
 mod uninstall_cleanup;
@@ -572,7 +572,7 @@ impl PluginManager {
             return Err(format!("音源 {source_id} 不支持能力 {capability}"));
         }
         let slot = self.slot(&rt.plugin_id)?;
-        let actor = slot.acquire(self, source_id, capability, method).await?;
+        let (_access, actor) = slot.acquire(self, source_id, capability, method).await?;
         actor.invoke_capability(source_id, capability, method, args).await
     }
 
@@ -586,7 +586,7 @@ impl PluginManager {
         }
         let inspect = async {
             let slot = self.slot(&rt.plugin_id)?;
-            let actor = slot.acquire(self, source_id, "auth@1", "inspect").await?;
+            let (_access, actor) = slot.acquire(self, source_id, "auth@1", "inspect").await?;
             actor.inspect_auth(source_id).await
         };
         match inspect.await {
