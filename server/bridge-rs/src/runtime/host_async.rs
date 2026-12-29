@@ -26,13 +26,13 @@ pub(super) fn coda_async_op<'js>(
         ctx,
         move |ctx: Ctx<'js>, op: String, args_json: String| -> rquickjs::Result<Promise<'js>> {
             let state = state.clone();
-            let cancel = super::js_runtime::current_call_cancel();
+            let call_ctx = super::js_runtime::current_call_context();
             let (promise, resolve, _reject) = Promise::new(&ctx)?;
             let ctx_spawn = ctx.clone();
             ctx.spawn(async move {
-                let result = handle_async_op(state, op, args_json, cancel.clone()).await;
+                let result = handle_async_op(state, op, args_json, call_ctx.cancel.clone()).await;
                 super::js_runtime::drain_ctx_jobs(&ctx_spawn);
-                let _guard = super::js_runtime::CallCancelGuard::enter(cancel);
+                let _guard = super::js_runtime::CallContextGuard::enter(call_ctx);
                 let _ = resolve.call::<_, ()>((result,));
                 super::js_runtime::drain_ctx_jobs(&ctx_spawn);
             });

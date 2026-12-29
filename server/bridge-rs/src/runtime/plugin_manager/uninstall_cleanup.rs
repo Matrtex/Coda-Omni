@@ -102,8 +102,9 @@ impl PluginManager {
             return Err("插件归属或账号已变更，禁止传递旧会话".into());
         }
         let creds = serde_json::to_value(saved.credentials).map_err(|e| e.to_string())?;
+        let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
         actor
-            .invoke_capability(source, "auth@1", method, &[creds])
+            .invoke_capability_with_cookies(source, "auth@1", method, &[creds], cookies)
             .await
     }
 

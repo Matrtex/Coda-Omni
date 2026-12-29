@@ -63,6 +63,7 @@ pub struct PluginManager {
     actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
     actor_registry: Arc<crate::runtime::native_addon_pool::PluginActorRegistry>,
     lifecycle_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    cookie_generations: Mutex<HashMap<String, Arc<Mutex<u64>>>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     allow_loopback_catalog: AtomicBool,
     shutdown_timeout_ms: AtomicU64,
@@ -95,7 +96,7 @@ impl PluginManager {
             meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: RwLock::new(HashMap::new()),
             actors: RwLock::new(HashMap::new()),
             actor_registry: Arc::new(crate::runtime::native_addon_pool::PluginActorRegistry::default()),
-            lifecycle_locks: Mutex::new(HashMap::new()),
+            lifecycle_locks: Mutex::new(HashMap::new()), cookie_generations: Mutex::new(HashMap::new()),
             logs: Arc::new(Mutex::new(Vec::new())),
             allow_loopback_catalog: AtomicBool::new(false),
             shutdown_timeout_ms: AtomicU64::new(4_000),
@@ -550,12 +551,11 @@ impl PluginManager {
     }
 
     pub(super) fn unload_plugin_with_blobs(&self, plugin_id: &str, purge_blobs: bool) -> Result<(), String> {
+        self.bump_cookie_generation(plugin_id);
         if let Ok(mut actors) = self.actors.write() { actors.remove(plugin_id); }
         if let Ok(mut sources) = self.sources.write() { sources.retain(|_, s| s.plugin_id != plugin_id); }
         crate::runtime::native_addon::shutdown_plugin_worker_checked(plugin_id)?;
-        if purge_blobs {
-            self.media_blobs.purge_plugin(plugin_id);
-        }
+        if purge_blobs { self.media_blobs.purge_plugin(plugin_id); }
         Ok(())
     }
 
@@ -572,29 +572,24 @@ impl PluginManager {
             return Err(format!("音源 {source_id} 不支持能力 {capability}"));
         }
         let slot = self.slot(&rt.plugin_id)?;
+        let scope = self.auth_store.scope(source_id);
         let (_access, actor) = slot.acquire(self, source_id, capability, method).await?;
-        actor.invoke_capability(source_id, capability, method, args).await
+        let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope));
+        actor.invoke_capability_with_cookies(source_id, capability, method, args, cookies).await
     }
 
     /// 探测音源的登录与资料库同步支持情况（二维码渠道、短信、密码、本机快捷、官方网页登录与资料库）。
     pub async fn inspect_auth(&self, source_id: &str) -> Value {
-        let Some(rt) = self.get_source_runtime(source_id) else {
-            return json!({ "supported": false });
-        };
-        if !rt.capabilities.iter().any(|cap| cap == "auth@1") {
-            return json!({ "supported": false });
-        }
+        let Some(rt) = self.get_source_runtime(source_id) else { return json!({ "supported": false }); };
+        if !rt.capabilities.iter().any(|cap| cap == "auth@1") { return json!({ "supported": false }); }
         let inspect = async {
             let slot = self.slot(&rt.plugin_id)?;
             let (_access, actor) = slot.acquire(self, source_id, "auth@1", "inspect").await?;
             actor.inspect_auth(source_id).await
         };
-        match inspect.await {
-            Ok(v) => v,
-            Err(_) => json!({
-                "supported": rt.capabilities.iter().any(|c| c == "auth@1"),
-                "hasLibrary": rt.capabilities.iter().any(|c| c == "library@1"),
-            }),
-        }
+        inspect.await.unwrap_or_else(|_| json!({
+            "supported": rt.capabilities.iter().any(|c| c == "auth@1"),
+            "hasLibrary": rt.capabilities.iter().any(|c| c == "library@1"),
+        }))
     }
 }

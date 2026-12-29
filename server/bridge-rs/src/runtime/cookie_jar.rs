@@ -7,7 +7,10 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use url::{Host, Url};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) use super::cookie_store::{CookieCallScope, CookieStage};
+pub use super::cookie_store::{CookieDiskAuthority, PluginCookieStore};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginCookie {
     pub name: String,
     pub value: String,
@@ -16,6 +19,14 @@ pub struct PluginCookie {
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires: Option<i64>,
+}
+
+impl PluginCookie {
+    fn same_key(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.domain.eq_ignore_ascii_case(&other.domain)
+            && self.path.as_deref().unwrap_or("/") == other.path.as_deref().unwrap_or("/")
+    }
 }
 
 /// 严格校验目标 IP 是否为允许访问的公网单播地址（拦截回环、私网、链路本地、CGNAT、ULA 与 IPv4 映射地址）。
@@ -224,7 +235,7 @@ pub fn is_host_allowed(url_str: &str, allowed_hosts: &[String], qplug_strict_wil
     false
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct PluginCookieJar {
     cookies: Vec<PluginCookie>,
 }
@@ -266,15 +277,29 @@ impl PluginCookieJar {
         self.list(domain).into_iter().find(|c| c.name == name)
     }
 
+    // 只合入本次登录实际变更的键，保留等待二次验证期间其他来源更新的 Cookie。
+    pub(super) fn merge_changes(&mut self, base: &Self, staged: &Self) -> bool {
+        let mut changed = false;
+        self.cookies.retain(|cookie| {
+            let removed = base.cookies.iter().any(|old| old.same_key(cookie))
+                && !staged.cookies.iter().any(|new| new.same_key(cookie));
+            changed |= removed;
+            !removed
+        });
+        for cookie in &staged.cookies {
+            if !base.cookies.contains(cookie) {
+                self.set(cookie.clone());
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn set(&mut self, mut cookie: PluginCookie) {
         cookie.domain = cookie.domain.to_ascii_lowercase();
         let cpath = cookie.path.clone().unwrap_or_else(|| "/".to_string());
         cookie.path = Some(cpath.clone());
-        if let Some(existing) = self.cookies.iter_mut().find(|c| {
-            c.name == cookie.name
-                && c.domain.eq_ignore_ascii_case(&cookie.domain)
-                && c.path.as_deref().unwrap_or("/") == cpath
-        }) {
+        if let Some(existing) = self.cookies.iter_mut().find(|c| c.same_key(&cookie)) {
             *existing = cookie;
         } else {
             self.cookies.push(cookie);

@@ -255,7 +255,17 @@ pub(crate) async fn handle_password_login(
     id: &str,
     body: PasswordLoginBody,
 ) -> Response {
-    let login = match st.plugin_manager.begin_login(id) { Ok(login) => login, Err(e) => return login_error(e) };
+    let continuing = clean_opt(&body.pending_token).is_some()
+        || clean_opt(&body.two_factor).is_some()
+        || clean_opt(&body.code).is_some();
+    let login = match if continuing {
+        st.plugin_manager.resume_login(id)
+    } else {
+        st.plugin_manager.begin_login(id)
+    } {
+        Ok(login) => login,
+        Err(e) => return login_error(e),
+    };
     let inspect = st.plugin_manager.inspect_auth(id).await;
     let method = select_password_auth_method(&inspect, &body);
     let payload = build_password_login_payload(&body);

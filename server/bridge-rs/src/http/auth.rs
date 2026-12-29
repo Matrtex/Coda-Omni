@@ -299,7 +299,7 @@ pub(crate) async fn poll_qr_login(
     Path(id): Path<String>,
     Json(body): Json<QrKeyBody>,
 ) -> Response {
-    let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
+    let login = match st.plugin_manager.resume_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
     let raw = match login.invoke("checkLogin", &[Value::String(body.key)])
         .await
     {
@@ -343,6 +343,7 @@ pub(crate) async fn cancel_qr_login(
     Path(id): Path<String>,
     Json(body): Json<QrKeyBody>,
 ) -> Response {
+    st.plugin_manager.discard_pending_login_cookies(&id).await;
     let _ = st
         .plugin_manager
         .invoke_capability(&id, "auth@1", "cancelQr", &[Value::String(body.key)])
@@ -395,7 +396,7 @@ pub(crate) async fn sms_login(
         "countryCode": body.country_code.unwrap_or_else(|| "86".to_string()),
         "code": body.code.trim(),
     });
-    let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
+    let login = match st.plugin_manager.resume_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
     let raw = match login.invoke("smsLogin", &[payload])
         .await
     {
@@ -567,6 +568,7 @@ pub(crate) async fn logout_auth(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
+    st.plugin_manager.discard_pending_login_cookies(&id).await;
     let scope = st.auth_store.scope(&id);
     if st.auth_store.get(&id).is_some() {
         let _ = st.plugin_manager.invoke_saved_auth(&id, "revoke", &scope).await;

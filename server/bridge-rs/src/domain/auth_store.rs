@@ -204,10 +204,11 @@ impl AuthSessionStore {
         profile: Option<Value>,
         membership: Option<Value>,
     ) -> bool {
-        self.save_checked(source_id, credentials, profile, membership, None, || true)
+        self.save_checked(source_id, credentials, profile, membership, None, || true, || {})
             .is_ok()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn save_checked(
         &self,
         source_id: &str,
@@ -216,6 +217,7 @@ impl AuthSessionStore {
         membership: Option<Value>,
         binding: Option<(&str, Option<String>)>,
         current: impl FnOnce() -> bool,
+        on_commit: impl FnOnce(),
     ) -> Result<(), &'static str> {
         const RETRY: &str = "会话保存失败，请检查存储后重试登录";
         let mut unreadable = self.persist_lock.lock().map_err(|_| RETRY)?;
@@ -262,6 +264,7 @@ impl AuthSessionStore {
         self.invalidate(source_id);
         *map = next;
         *unreadable = false;
+        on_commit();
         Ok(())
     }
 

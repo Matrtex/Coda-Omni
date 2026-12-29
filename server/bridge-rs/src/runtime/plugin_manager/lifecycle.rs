@@ -5,6 +5,7 @@ use crate::domain::models::{
     parse_and_validate_manifest, InstalledPluginRecord, ParsedManifest, PluginEnableMode,
     PluginFormat, PluginMetadataEntry, RegisteredSourceInfo, BRIDGE_VERSION,
 };
+use crate::runtime::cookie_jar::CookieDiskAuthority;
 use crate::runtime::host_net::build_plugin_sandbox_state;
 use crate::runtime::host_ops::RegisteredSourceMeta;
 use crate::runtime::js_runtime::{spawn_sandbox_actor_with_registry, PluginActorHandle, SandboxKind};
@@ -195,6 +196,7 @@ impl PluginSlot {
             &manager.storage_dir,
             &manager.secrets_dir,
             &manager.cookies_dir,
+            manager.next_cookie_authority(&self.entry.id),
             manager.logs.clone(),
             manager.network.clone(),
             manager.media_blobs.clone(),
@@ -318,6 +320,27 @@ impl PluginSlot {
 }
 
 impl PluginManager {
+    pub(super) fn cookie_gate(&self, plugin_id: &str) -> Arc<std::sync::Mutex<u64>> {
+        let mut map = self.cookie_generations.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(plugin_id.to_string())
+            .or_insert_with(|| Arc::new(std::sync::Mutex::new(0)))
+            .clone()
+    }
+
+    pub(super) fn bump_cookie_generation(&self, plugin_id: &str) -> u64 {
+        let gate = self.cookie_gate(plugin_id);
+        let mut gen = gate.lock().unwrap_or_else(|e| e.into_inner());
+        *gen = gen.wrapping_add(1);
+        *gen
+    }
+
+    pub(super) fn next_cookie_authority(&self, plugin_id: &str) -> CookieDiskAuthority {
+        let gate = self.cookie_gate(plugin_id);
+        let mut gen = gate.lock().unwrap_or_else(|e| e.into_inner());
+        *gen = gen.wrapping_add(1);
+        CookieDiskAuthority::new(gate.clone(), *gen)
+    }
+
     pub(super) fn registration_path(&self, id: &str) -> PathBuf {
         self.meta_path
             .with_file_name(format!("plugin-registration-{}.json", sha256_hex(id.as_bytes())))

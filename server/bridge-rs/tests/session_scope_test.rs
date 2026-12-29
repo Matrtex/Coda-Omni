@@ -31,6 +31,10 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn launch() -> Self {
+        Self::launch_with_provider("").await
+    }
+
+    async fn launch_with_provider(provider: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("coda-scope-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("network-proxy.json"), r#"{"mode":"direct"}"#).unwrap();
@@ -51,21 +55,45 @@ impl Fixture {
             let script = r#"
 module.exports.activate = c => {
   for (const id of SOURCES) {
+    const endpoint = id === 'first' && 'PROVIDER';
+    const echo = async path => (await c.net.fetch(endpoint + path)).text();
     let serial = 0;
     let user = 'guest';
     c.sources.register({ id, capabilities:{
       'auth@1': {
-        validate: creds => !!creds.cookie,
+        async validate(creds) {
+          if (endpoint) {
+            await c.net.fetch(endpoint + '/set/' + creds.cookie);
+            if (c.net.cookies.get('sid').value !== creds.cookie) return false;
+            if (await echo('/validate') !== 'sid=' + creds.cookie) return false;
+          }
+          return !!creds.cookie;
+        },
         restoreSession(creds) { user = creds.cookie; return true; },
+        async sendSmsCode(body) {
+          if (endpoint) await c.net.fetch(endpoint + '/step/' + body.phone);
+          return { ok: true };
+        },
+        async smsLogin(body) {
+          if (endpoint) {
+            if (await echo('/sms-check') !== 'ch=' + body.phone + '; sid=A'
+                && await echo('/sms-check') !== 'sid=A; ch=' + body.phone) {
+              return { ok: false, message: 'missing challenge cookie' };
+            }
+            await c.net.fetch(endpoint + '/set/' + body.code);
+          }
+          return { ok: true, credentials: { cookie: body.code } };
+        },
         logout() { user = 'guest'; },
-        getProfile() { return {id:user,nickname:user}; }
+        async getProfile() { return {id:user,nickname:user,header:endpoint && await echo('/profile')}; }
       },
       'playback.audio@1': {
         foreignSongs: id === 'second',
         async getAudioSource(song, quality) {
           if (id==='first' && song.id==='matched') return { unavailable:true };
+          if (id==='second' && song.id==='touch-cookie' && 'PROVIDER') await c.net.fetch('PROVIDER/sibling/S2');
           const turn=++serial;
-          const snapshot=user;
+          const snapshot=endpoint ? await echo('/audio/' + song.id) : user;
           if (song.id==='slow' && turn===1) await c.net.fetch('BASE/gate');
           return { url:'https://example.invalid/test', turn, quality, snapshot };
         }
@@ -75,6 +103,7 @@ module.exports.activate = c => {
 };
 "#
             .replace("SOURCES", &json!(ids).to_string())
+            .replace("PROVIDER", provider)
             .replace("BASE", &base);
             fs::write(path.join("plugin.json"), manifest.to_string()).unwrap();
             fs::write(path.join("index.js"), script).unwrap();
@@ -159,7 +188,20 @@ module.exports.activate = c => {
         assert_eq!(self.resolve("second", song).await.2, "sibling");
     }
 
-    #[cfg(windows)]
+    async fn assert_headers(&self, song: &str, user: &str) {
+        let expected = format!("sid={user}");
+        let profile = self
+            .st
+            .plugin_manager
+            .invoke_capability("first", "auth@1", "getProfile", &[])
+            .await
+            .unwrap();
+        assert_eq!(profile["nickname"], user);
+        assert_eq!(profile["header"], expected);
+        assert_eq!(self.resolve("first", song).await.2, expected);
+        assert_eq!(self.resolve("second", song).await.2, "sibling");
+    }
+
     async fn restart(&mut self) {
         self.server.abort();
         self.st = BridgeState::new(self.dir.clone()).unwrap();
@@ -360,4 +402,164 @@ async fn rejected_switch_never_serves_the_uncommitted_user_even_before_restart()
     f.assert_account("uncached-cold").await;
     f.auth("first", Some("mock-c")).await;
     assert_eq!(f.resolve("first", "uncached-next").await.2, "mock-c");
+}
+
+// 独立的本机服务回显实际收到的请求头，重建 BridgeState 时继续使用相同的服务地址。
+#[tokio::test]
+async fn host_cookies_follow_only_durable_logins_across_actor_and_bridge_restarts() {
+    use axum::{
+        extract::Path,
+        http::{header, HeaderMap},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/set/{user}",
+            get(|Path(user): Path<String>| async move {
+                [(header::SET_COOKIE, format!("sid={user}; Path=/"))]
+            }),
+        )
+        .fallback(get(|headers: HeaderMap| async move {
+            headers
+                .get(header::COOKIE)
+                .map(|v| v.to_str().unwrap().to_owned())
+                .unwrap_or_default()
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut f = Fixture::launch_with_provider(&provider).await;
+    f.auth("second", Some("sibling")).await;
+    f.auth("first", Some("A")).await;
+    f.assert_headers("initial", "A").await;
+
+    let path = f.dir.join("auth-sessions.json");
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap()
+    };
+    #[cfg(not(windows))]
+    {
+        fs::rename(&path, f.dir.join("blocked")).unwrap();
+        fs::create_dir(&path).unwrap();
+    }
+    let reply = f
+        .http
+        .post(format!("{}/api/sources/first/auth/cookie", f.base))
+        .json(&json!({"cookie":"B"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::CONFLICT);
+    assert!(reply.text().await.unwrap().contains("保存失败"));
+    f.assert_headers("uncached-live", "A").await;
+    #[cfg(windows)]
+    drop(lock);
+    #[cfg(not(windows))]
+    {
+        fs::remove_dir(&path).unwrap();
+        fs::rename(f.dir.join("blocked"), &path).unwrap();
+    }
+    f.restart().await;
+    f.assert_headers("uncached-cold", "A").await;
+    f.auth("first", Some("C")).await;
+    f.assert_headers("uncached-next", "C").await;
+    f.restart().await;
+    f.assert_headers("uncached-final", "C").await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn staged_challenge_cookies_isolate_from_live_calls_and_preserve_sibling_updates() {
+    use axum::{
+        extract::Path,
+        http::{header, HeaderMap},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/set/{user}",
+            get(|Path(user): Path<String>| async move {
+                [(header::SET_COOKIE, format!("sid={user}; Path=/"))]
+            }),
+        )
+        .route(
+            "/step/{tag}",
+            get(|Path(tag): Path<String>| async move {
+                [(header::SET_COOKIE, format!("ch={tag}; Path=/"))]
+            }),
+        )
+        .route(
+            "/sibling/{tag}",
+            get(|Path(tag): Path<String>| async move {
+                [(header::SET_COOKIE, format!("sib={tag}; Path=/"))]
+            }),
+        )
+        .fallback(get(|headers: HeaderMap| async move {
+            headers
+                .get(header::COOKIE)
+                .map(|v| v.to_str().unwrap().to_owned())
+                .unwrap_or_default()
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut f = Fixture::launch_with_provider(&provider).await;
+    f.auth("second", Some("sibling")).await;
+    f.auth("first", Some("A")).await;
+    f.assert_headers("init", "A").await;
+
+    // 发起两步短信登录并产生挑战 Cookie；提交前普通读取不得看见 ch=otp1。
+    let send = f
+        .http
+        .post(format!("{}/api/sources/first/auth/sms/send", f.base))
+        .json(&json!({"phone":"otp1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(send.status(), StatusCode::OK);
+    f.assert_headers("during-challenge", "A").await;
+
+    // 同包其他来源在等待验证期间写入自身 Cookie，必须与挑战隔离并在提交后保留。
+    assert_eq!(f.resolve("second", "touch-cookie").await.2, "sibling");
+    let complete = f
+        .http
+        .post(format!("{}/api/sources/first/auth/sms/login", f.base))
+        .json(&json!({"phone":"otp1","code":"C"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(complete.status(), StatusCode::OK);
+
+    let profile = f
+        .st
+        .plugin_manager
+        .invoke_capability("first", "auth@1", "getProfile", &[])
+        .await
+        .unwrap();
+    let header = profile["header"].as_str().unwrap();
+    assert!(
+        header.contains("sid=C") && header.contains("ch=otp1") && header.contains("sib=S2"),
+        "{header}"
+    );
+
+    f.restart().await;
+    let cold_profile = f
+        .st
+        .plugin_manager
+        .invoke_capability("first", "auth@1", "getProfile", &[])
+        .await
+        .unwrap();
+    let cold_header = cold_profile["header"].as_str().unwrap();
+    assert!(
+        cold_header.contains("sid=C")
+            && cold_header.contains("ch=otp1")
+            && cold_header.contains("sib=S2"),
+        "{cold_header}"
+    );
+    assert_eq!(f.resolve("second", "after-cold").await.2, "sibling");
+    server.abort();
 }

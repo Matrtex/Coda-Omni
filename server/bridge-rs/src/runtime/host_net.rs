@@ -3,7 +3,9 @@
 use crate::domain::models::{NativeAddonApproval, ParsedManifest, PluginLogEntry};
 use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
-use crate::runtime::cookie_jar::{is_host_allowed, PluginCookie, PluginCookieJar};
+use crate::runtime::cookie_jar::{
+    is_host_allowed, CookieCallScope, CookieDiskAuthority, PluginCookie, PluginCookieStore,
+};
 use crate::runtime::crypto_host::decode_b64_flexible;
 use crate::runtime::host_ops::SandboxState;
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
@@ -39,12 +41,14 @@ fn load_cookies(path: &Path) -> Vec<PluginCookie> {
 }
 
 /// 根据已解析插件清单构造独立隔离的沙盒持久化状态。
+#[allow(clippy::too_many_arguments)]
 pub fn build_plugin_sandbox_state(
     parsed: &ParsedManifest,
     dir: &Path,
     storage_dir: &Path,
     secrets_dir: &Path,
     cookies_dir: &Path,
+    cookie_authority: CookieDiskAuthority,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     network: Arc<NetworkProxyManager>,
     media_blobs: Arc<MediaBlobStore>,
@@ -104,10 +108,13 @@ pub fn build_plugin_sandbox_state(
         locales,
         storage_file,
         secrets_file: secrets_file.clone(),
-        cookies_file: cookies_file.clone(),
         storage: Mutex::new(storage_map),
         secrets: Mutex::new(load_string_map(&secrets_file)),
-        cookie_jar: Mutex::new(PluginCookieJar::new(load_cookies(&cookies_file))),
+        cookies: Arc::new(PluginCookieStore::new(
+            cookies_file.clone(),
+            load_cookies(&cookies_file),
+            cookie_authority,
+        )),
         registered_sources: Mutex::new(Vec::new()),
         lx_platforms: Default::default(),
         logs,
@@ -133,16 +140,16 @@ pub(super) fn coda_fetch<'js>(
         ctx,
         move |ctx: Ctx<'js>, request: String| -> rquickjs::Result<Promise<'js>> {
             let state = state.clone();
-            let cancel = super::js_runtime::current_call_cancel();
+            let call_ctx = super::js_runtime::current_call_context();
             let (promise, resolve, reject) = Promise::new(&ctx)?;
             let ctx_spawn = ctx.clone();
             ctx.spawn(async move {
-                let response = if let Some(ref token) = cancel {
+                let response = if let Some(ref token) = call_ctx.cancel {
                     if token.is_cancelled() {
                         Err(("cancelled", "当前曲目请求已取消".to_string()))
                     } else {
                         let args = serde_json::from_str(&request).unwrap_or(Value::Null);
-                        let fetch = run_coda_fetch(state, args);
+                        let fetch = run_coda_fetch(state, args, call_ctx.cookies.clone());
                         // 取消优先，阻止旧曲目在 catch 中继续访问备用地址。
                         tokio::select! {
                             biased;
@@ -152,11 +159,11 @@ pub(super) fn coda_fetch<'js>(
                     }
                 } else {
                     let args = serde_json::from_str(&request).unwrap_or(Value::Null);
-                    run_coda_fetch(state, args).await
+                    run_coda_fetch(state, args, call_ctx.cookies.clone()).await
                 };
                 // 先排空无关微任务，再在当前调用取消令牌下交付结果并排空其续体，确保重试不串台。
                 super::js_runtime::drain_ctx_jobs(&ctx_spawn);
-                let _guard = super::js_runtime::CallCancelGuard::enter(cancel);
+                let _guard = super::js_runtime::CallContextGuard::enter(call_ctx);
                 match response {
                     Ok((meta, body)) => {
                         let built = (|| -> rquickjs::Result<rquickjs::Object<'js>> {
@@ -209,6 +216,7 @@ pub(super) fn coda_fetch<'js>(
 async fn run_coda_fetch(
     state: Arc<SandboxState>,
     args: Value,
+    cookie_ctx: CookieCallScope,
 ) -> Result<(Value, super::http_body::HttpBody), (&'static str, String)> {
     if !state.permissions.contains("net") {
         return Err(("permission-denied", "插件未声明 net 权限".to_string()));
@@ -258,12 +266,10 @@ async fn run_coda_fetch(
     }
     let use_cookies = args.get("cookies").and_then(|v| v.as_bool()).unwrap_or(true);
     if use_cookies && !headers.contains_key(reqwest::header::COOKIE) {
-        if let Ok(mut jar) = state.cookie_jar.lock() {
-            let ch = jar.header_for_url(&final_url);
-            if !ch.is_empty() {
-                if let Ok(hv) = HeaderValue::from_str(&ch) {
-                    headers.insert(reqwest::header::COOKIE, hv);
-                }
+        let ch = state.cookies.header_for_url(&cookie_ctx, &final_url);
+        if !ch.is_empty() {
+            if let Ok(hv) = HeaderValue::from_str(&ch) {
+                headers.insert(reqwest::header::COOKIE, hv);
             }
         }
     }
@@ -354,10 +360,7 @@ async fn run_coda_fetch(
         .map_err(|e| ("network", e))??;
     let redirected = res_url != final_url_io;
     if use_cookies && !set_cookies.is_empty() {
-        if let Ok(mut jar) = state.cookie_jar.lock() {
-            jar.ingest_set_cookie_headers(&res_url, &set_cookies);
-            let _ = state.persist_cookies(&mut jar);
-        }
+        state.cookies.ingest_set_cookie_headers(&cookie_ctx, &res_url, &set_cookies);
     }
 
     Ok((json!({

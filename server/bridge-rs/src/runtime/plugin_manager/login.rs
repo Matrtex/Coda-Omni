@@ -1,16 +1,21 @@
 // 登录绑定请求开始时的账号代次和插件宿主，禁止迟到的响应跨退出或换包提交。
 use super::{PluginManager, PluginSlot};
 use crate::domain::session_scope::Scope;
+use crate::runtime::cookie_jar::{CookieCallScope, CookieStage};
 use crate::runtime::js_runtime::PluginActorHandle;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
         Arc, OnceLock,
     },
 };
 use tokio::sync::{OnceCell, OwnedRwLockWriteGuard};
+
+const OUTCOME_ABORTED: u8 = 0;
+const OUTCOME_CHALLENGE: u8 = 1;
+const OUTCOME_COMMITTED: u8 = 2;
 
 pub(crate) enum LoginFailure {
     Retry(&'static str),
@@ -22,15 +27,31 @@ pub(crate) struct LoginAttempt<'a> {
     source: &'a str,
     slot: Arc<PluginSlot>,
     scope: Scope,
+    reuse_pending: bool,
     access: OnceCell<OwnedRwLockWriteGuard<()>>,
-    actor: OnceLock<Arc<PluginActorHandle>>,
-    accepted: AtomicBool,
+    session: OnceLock<(Arc<PluginActorHandle>, Arc<CookieStage>)>,
+    outcome: AtomicU8,
 }
 
 impl PluginManager {
     pub(crate) fn begin_login<'a>(
         &'a self,
         source: &'a str,
+    ) -> Result<LoginAttempt<'a>, &'static str> {
+        self.open_login(source, false)
+    }
+
+    pub(crate) fn resume_login<'a>(
+        &'a self,
+        source: &'a str,
+    ) -> Result<LoginAttempt<'a>, &'static str> {
+        self.open_login(source, true)
+    }
+
+    fn open_login<'a>(
+        &'a self,
+        source: &'a str,
+        reuse_pending: bool,
     ) -> Result<LoginAttempt<'a>, &'static str> {
         const CHANGED: &str = "账号或插件已变更，请重试登录";
         let _registry = self.login_registry(source)?;
@@ -42,10 +63,23 @@ impl PluginManager {
             source,
             slot,
             scope,
+            reuse_pending,
             access: OnceCell::new(),
-            actor: OnceLock::new(),
-            accepted: AtomicBool::new(false),
+            session: OnceLock::new(),
+            outcome: AtomicU8::new(OUTCOME_ABORTED),
         })
+    }
+
+    pub(crate) async fn discard_pending_login_cookies(&self, source: &str) {
+        let Some(rt) = self.get_source_runtime(source) else {
+            return;
+        };
+        let Ok(slot) = self.slot(&rt.plugin_id) else {
+            return;
+        };
+        if let Some(actor) = slot.current_actor().await {
+            actor.cookies().discard_pending(source);
+        }
     }
 }
 
@@ -60,7 +94,7 @@ impl LoginAttempt<'_> {
 
     // 二次验证、扫码等待等中间步骤需要沿用插件内的挑战状态。
     pub(crate) fn keep_challenge(&self) {
-        self.accepted.store(true, Ordering::Release);
+        self.outcome.store(OUTCOME_CHALLENGE, Ordering::Release);
     }
 
     fn check(&self) -> Result<(), LoginFailure> {
@@ -87,12 +121,18 @@ impl LoginAttempt<'_> {
             .await;
         self.check()?;
         let actor = actor.map_err(LoginFailure::Host)?;
-        let original = self.actor.get_or_init(|| actor.clone());
-        if !Arc::ptr_eq(original, &actor) {
+        let (original, stage) = self.session.get_or_init(|| {
+            let stage = actor
+                .cookies()
+                .begin_stage(self.source, &self.scope, self.reuse_pending);
+            (actor.clone(), stage)
+        });
+        if !Arc::ptr_eq(original, &actor) || actor.is_stopped() || stage.is_closed() {
             return Err(LoginFailure::Retry("插件实例已变更，请重试登录"));
         }
+        let cookies = CookieCallScope::staged(stage.clone(), self.scope.clone());
         let result = actor
-            .invoke_capability(self.source, "auth@1", method, args)
+            .invoke_capability_with_cookies(self.source, "auth@1", method, args, cookies)
             .await;
         self.check()?;
         result.map_err(LoginFailure::Host)
@@ -148,23 +188,49 @@ impl LoginAttempt<'_> {
                     && sources
                         .get(self.source)
                         .is_some_and(|rt| &rt.plugin_id == id)
+                    && self
+                        .session
+                        .get()
+                        .is_none_or(|(actor, stage)| !actor.is_stopped() && !stage.is_closed())
+            },
+            || {
+                if let Some((actor, stage)) = self.session.get() {
+                    if let Err(err) = actor.cookies().commit_stage(self.source, stage) {
+                        self.manager.push_log(
+                            id,
+                            "warn",
+                            format!("保存插件持久化 Cookie 失败: {err}"),
+                        );
+                    }
+                }
             },
         )?;
-        self.accepted.store(true, Ordering::Release);
+        self.outcome.store(OUTCOME_COMMITTED, Ordering::Release);
         Ok(())
     }
 }
 
 impl Drop for LoginAttempt<'_> {
     fn drop(&mut self) {
-        if self.accepted.load(Ordering::Acquire) {
-            return;
-        }
-        // 取消请求也必须隔离。独占锁仍在，后续登录尚未开始；只停用本次真正调用过的实例。
-        // 退出会撤销旧代次，重建时只读取当时仍有效的会话，不把请求开始时的账号写回。
-        if let Some(actor) = self.actor.get() {
-            self.slot.rebuild.store(true, Ordering::Release);
-            actor.request_stop();
+        match self.outcome.load(Ordering::Acquire) {
+            OUTCOME_COMMITTED => {}
+            OUTCOME_CHALLENGE => {
+                if let Some((actor, stage)) = self.session.get() {
+                    actor
+                        .cookies()
+                        .park_challenge(self.source, self.scope.clone(), stage.clone());
+                }
+            }
+            _ => {
+                // 取消请求也必须隔离。独占锁仍在，后续登录尚未开始；只停用本次真正调用过的实例。
+                // 退出会撤销旧代次，重建时只读取当时仍有效的会话，不把请求开始时的账号写回。
+                if let Some((actor, stage)) = self.session.get() {
+                    stage.close();
+                    actor.cookies().discard_pending(self.source);
+                    self.slot.rebuild.store(true, Ordering::Release);
+                    actor.request_stop();
+                }
+            }
         }
     }
 }
@@ -196,13 +262,20 @@ impl PluginSlot {
                 continue;
             }
             let args = [serde_json::json!(saved.credentials)];
+            let cookies = CookieCallScope::live(Some(scope.clone()));
             if let Some((_, site)) = &saved.web_binding {
                 let auth = actor.inspect_auth(&id).await?;
                 if crate::http::auth::web_grant_origin(&auth).as_ref() != Some(site)
                     || !eligible()
                     || !matches!(
                         actor
-                            .invoke_capability(&id, "auth@1", "validate", &args)
+                            .invoke_capability_with_cookies(
+                                &id,
+                                "auth@1",
+                                "validate",
+                                &args,
+                                cookies.clone(),
+                            )
                             .await,
                         Ok(Value::Bool(true))
                     )
@@ -215,7 +288,7 @@ impl PluginSlot {
                 return Err("会话已变更，请重试".into());
             }
             let reply = actor
-                .invoke_capability(&id, "auth@1", "restoreSession", &args)
+                .invoke_capability_with_cookies(&id, "auth@1", "restoreSession", &args, cookies)
                 .await;
             if !eligible() {
                 return Err("会话已变更，请重试".into());
