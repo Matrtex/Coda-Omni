@@ -258,6 +258,15 @@ impl Host {
             SendMessageW(field.hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
             return true;
         }
+        // Esc 收起后，只有再次点击、重新获焦或修改草稿才恢复联想。
+        if field.kind == Edit::Search
+            && msg.hwnd == field.hwnd
+            && msg.message == WM_LBUTTONDOWN
+            && m.mosaic.suggest.dismissed
+        {
+            m.mosaic.suggest.on_focus();
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
         if let Some(handled) = self.handle_search_key(msg, m) {
             return handled;
         }

@@ -116,6 +116,68 @@ fn search_field_stays_inside_capsule_across_mixed_dpi() {
 }
 
 #[test]
+fn search_dropdown_consumes_padding_selection_and_outside_clicks() -> Result<()> {
+    unsafe {
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!("Search"),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            1280,
+            820,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let mut host = Host::new(hwnd);
+        let mut m = Model::new();
+        m.page = model::Page::Wall;
+        m.shell.prefs.search_history = vec!["晴天".into()];
+        m.online.hot_words = vec!["动漫".into()];
+        let pill = crate::wall::hub::search_pill_rect(1280.);
+        let x = pill.left + 60.;
+        for outside in [true, false] {
+            host.field(Edit::Search, &m)?;
+            m.shell.edit = Some(Edit::Search);
+            let panel = m.layout_search_suggestions(pill).unwrap();
+            assert!(host.handle_search_click(x, panel.top + 2., &mut m));
+            assert!(host.field.is_some() && m.shell.query.is_empty());
+            if outside {
+                let edit = host.field.as_ref().unwrap().hwnd;
+                let mut msg = MSG {
+                    hwnd: edit,
+                    message: WM_KEYDOWN,
+                    wParam: WPARAM(VK_ESCAPE.0 as usize),
+                    ..Default::default()
+                };
+                assert!(host.editing(&msg, &mut m));
+                host.sync_field(&mut m);
+                assert!(m.layout_search_suggestions(pill).is_none());
+                msg.message = WM_LBUTTONDOWN;
+                assert!(!host.editing(&msg, &mut m));
+                assert!(m.layout_search_suggestions(pill).is_some());
+                m.register(crate::paint::rect(280., 92., 90., 26.), Action::Wall);
+                assert!(host.handle_search_click(300., 105., &mut m));
+                assert_eq!(m.page, model::Page::Wall);
+                assert!(m.shell.query.is_empty());
+            } else {
+                assert!(host.handle_search_click(x, panel.top + 17., &mut m));
+                assert_eq!(m.shell.query, "晴天");
+                assert_eq!(m.page, model::Page::Search);
+            }
+            assert!(host.field.is_none() && m.shell.edit.is_none());
+            assert!(!m.mosaic.suggest.visible());
+        }
+        drop(host);
+        DestroyWindow(hwnd)?;
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "在隐藏的无重定向窗口内验证系统编辑控件"]
 fn search_edit_preserves_utf16_selection_on_resize() -> Result<()> {
     use windows::Win32::UI::Controls::EM_GETSEL;

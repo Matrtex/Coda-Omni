@@ -93,7 +93,7 @@ impl crate::model::Model {
         (
             focused,
             super::hub::should_show_hot_words(
-                focused,
+                focused && !self.mosaic.suggest.visible(),
                 self.mosaic.is_input_empty(&self.shell.query),
                 self.mosaic.library_only,
                 self.page == Page::Search && !self.shell.query.trim().is_empty(),

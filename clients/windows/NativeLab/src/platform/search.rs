@@ -89,7 +89,7 @@ impl Host {
         if blurred {
             m.mosaic.cancel_hot();
             m.mosaic.suggest.dismiss();
-        } else if focus_changed || m.mosaic.suggest.dismissed {
+        } else if focus_changed {
             m.mosaic.suggest.on_focus();
         }
         let is_composing = composing(field.hwnd);
@@ -161,7 +161,8 @@ impl Host {
         if m.mosaic.suggest.contains(x, y) {
             return true;
         }
-        if m.mosaic.begin_hot(x, y) {
+        let dropdown_open = m.mosaic.suggest.visible();
+        if !dropdown_open && m.mosaic.begin_hot(x, y) {
             let _ = SetCapture(self.hwnd);
             return true;
         }
@@ -185,6 +186,7 @@ impl Host {
         m.mosaic.set_draft_empty(None);
         m.mosaic.suggest.clear();
         let _ = SetFocus(Some(self.hwnd));
-        false
+        // 收起下拉的这次按下不能再交给底层专辑墙或结果行。
+        dropdown_open
     }
 }
