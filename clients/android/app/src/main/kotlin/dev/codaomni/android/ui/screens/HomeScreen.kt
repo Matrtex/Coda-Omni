@@ -71,7 +71,7 @@ internal fun homeHeaderCollapseProgress(
 
 // 首页横向列表一直延伸到安全区末端。只有非横滚行需要固定的尾侧边距。
 private fun LazyListScope.insetItem(key: String, content: @Composable () -> Unit) {
-    item(key = key) { Box(Modifier.padding(end = HomeGutter)) { content() } }
+    item(key = key, contentType = key) { Box(Modifier.padding(end = HomeGutter)) { content() } }
 }
 
 @Composable
@@ -140,7 +140,7 @@ fun HomeScreen(
             contentPadding = scrollPadding,
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            item(key = "home-magazine") {
+            item(key = "home-magazine", contentType = "home-magazine") {
                 Column(Modifier.fillMaxWidth().padding(bottom = HomeSectionGap)) {
                     HomeShowcase(
                         layout, feedState, visibleTracks, recent, userPlaylists, recommendedPlaylists, spec,
@@ -192,7 +192,7 @@ fun HomeScreen(
                 }
             } else {
                 if (visibleTracks.isNotEmpty()) {
-                    item(key = "editorial-section") {
+                    item(key = "editorial-section", contentType = "editorial-section") {
                         Column(
                             modifier = Modifier.padding(bottom = HomeSectionGap),
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
@@ -222,7 +222,7 @@ fun HomeScreen(
                 }
 
                 if (layout != HomeLayout.E || recent.isNotEmpty()) {
-                    item(key = "my-playlists") {
+                    item(key = "my-playlists", contentType = "my-playlists") {
                         Box(Modifier.padding(bottom = HomeSectionGap)) {
                             MagazinePlaylists(feedState, userPlaylists, activePlaylistKey, isPlaying, spec,
                                 onOpenAll = openPlaylists, onNavigate = onNavigate)
@@ -231,7 +231,7 @@ fun HomeScreen(
                 }
 
                 if (recommendedPlaylists.isNotEmpty()) {
-                    item(key = "recommended-playlists-section") {
+                    item(key = "recommended-playlists-section", contentType = "recommended-playlists-section") {
                         Column(
                             modifier = Modifier.padding(bottom = HomeSectionGap),
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
@@ -258,7 +258,7 @@ fun HomeScreen(
                 }
 
                 if (bundle.albums.isNotEmpty() && layout != HomeLayout.F) {
-                    item(key = "albums-section") {
+                    item(key = "albums-section", contentType = "albums-section") {
                         Column(
                             modifier = Modifier.padding(bottom = HomeSectionGap),
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
@@ -283,7 +283,7 @@ fun HomeScreen(
                         }
                     }
                 } else if (bundle.albums.isEmpty() && visibleTracks.isNotEmpty()) {
-                    item(key = "discovery-section") {
+                    item(key = "discovery-section", contentType = "discovery-section") {
                         val discoveryTracks = if (visibleTracks.size > 4) visibleTracks.drop(4) else visibleTracks
                         Column(
                             modifier = Modifier.padding(bottom = HomeSectionGap),

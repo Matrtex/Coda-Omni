@@ -42,6 +42,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import dev.codaomni.android.ui.components.HomeLayoutChoice
 import dev.codaomni.android.ui.components.ProfileMenuEntries
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -107,13 +111,13 @@ class HomeHeaderAndDrawerTest {
         }
 
         // 展开和吸顶时都保留标题与平台筛选，页面不再重复展示图标排。
-        rule.onNodeWithText("主页").assertIsDisplayed()
+        rule.onNodeWithText("唱片室").assertIsDisplayed()
         rule.onNodeWithContentDescription("切换音乐平台：全部").assertIsDisplayed()
 
         // 滚动吸顶后出现紧凑标题与统一液态玻璃平台快切胶囊。
         rule.runOnIdle { collapse = 1f }
         rule.waitForIdle()
-        rule.onNodeWithText("主页").assertIsDisplayed()
+        rule.onNodeWithText("唱片室").assertIsDisplayed()
         rule.onNodeWithContentDescription("切换音乐平台：全部").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
@@ -123,6 +127,44 @@ class HomeHeaderAndDrawerTest {
         rule.waitForIdle()
         assertEquals("cloud", selected)
         rule.onNodeWithContentDescription("切换音乐平台：云音乐").assertIsDisplayed()
+    }
+
+    @Test
+    fun sourcePopoverTracksActualTriggerAcrossMenusAndLayouts() {
+        var layout by mutableStateOf(HomeLayout.G)
+        var plan by mutableStateOf(HomeMenuPlan.A)
+        var collapsed by mutableStateOf(false)
+        rule.setContent {
+            WindowContent(emptyList(), WindowInsets(0)) {
+                HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(plan), {}, layout = HomeLayoutChoice(layout)) { open, _ ->
+                    MainHeaderBar(TAB_HOME, false, true, {}, {}, onOpenDrawer = open,
+                        collapseProgress = if (collapsed) 1f else 0f,
+                        platformOptions = listOf(HeaderPlatformOption("aggregate", "全部平台"),
+                            HeaderPlatformOption("test", "测试源")),
+                        selectedSourceId = "test", onSelectSource = {})
+                }
+            }
+        }
+        fun checkAnchor() {
+            val trigger = rule.onNodeWithContentDescription("切换音乐平台：测试源")
+            val button = trigger.fetchSemanticsNode().boundsInRoot
+            trigger.performClick()
+            val panel = rule.onNode(hasScrollAction() and hasAnyDescendant(hasText("音乐平台")))
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            if (button.center.x < 206f) assertEquals(button.left, panel.left, 1f)
+            else assertEquals(button.right, panel.right, 1f)
+            assertEquals(button.bottom + 5f, panel.top, 1f)
+            rule.onNodeWithText("全部平台").performClick()
+            rule.waitForIdle()
+        }
+        HomeMenuPlan.entries.forEach { menu ->
+            HomeLayout.entries.forEach { design ->
+                rule.runOnIdle { plan = menu; layout = design }
+                checkAnchor()
+            }
+        }
+        rule.runOnIdle { collapsed = true }
+        checkAnchor()
     }
 
     @Test
@@ -210,8 +252,8 @@ class HomeHeaderAndDrawerTest {
                 TextButton(onClick = open) { Text("当前排版${choice.current.name}") }
             }
         }
-        rule.onNodeWithText("当前排版E").performClick()
-        rule.onNodeWithText("E 编辑画廊").assertIsSelected()
+        rule.onNodeWithText("当前排版G").performClick()
+        rule.onNodeWithText("G 黑胶唱片室").assertIsSelected()
         rule.onNodeWithText("F 六格快选").performClick()
         rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
         rule.onNodeWithText("当前排版F").performClick()
@@ -220,7 +262,7 @@ class HomeHeaderAndDrawerTest {
         assertEquals("G", store.getString(HomeLayout.KEY))
         assertEquals("B", store.getString(HomeMenuPlan.KEY))
         assertEquals(2, visits)
-        assertEquals(HomeLayout.E, HomeLayout.from(null))
+        assertEquals(HomeLayout.G, HomeLayout.from(null))
         HomeLayout.entries.forEach { assertEquals(it, HomeLayout.from(it.name)) }
     }
 

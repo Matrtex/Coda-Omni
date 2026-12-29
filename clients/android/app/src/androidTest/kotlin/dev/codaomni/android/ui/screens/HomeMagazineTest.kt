@@ -19,6 +19,9 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.codaomni.android.AppFeedState
+import dev.codaomni.android.ui.components.HomeLayout
+import dev.codaomni.android.ui.components.HomeLayoutChoice
+import dev.codaomni.android.ui.components.LocalHomeLayout
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.shared.SongModel
 import org.junit.Assert.assertEquals
@@ -32,7 +35,7 @@ class HomeMagazineTest {
     fun shelvesReachSafeEndButLeaveTrailingSpaceAfterLastCard() {
         rule.setContent {
             val context = LocalContext.current
-            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+            CompositionLocalProvider(LocalDensity provides Density(1f), LocalHomeLayout provides HomeLayoutChoice(HomeLayout.E)) {
                 Box(Modifier.size(380.dp, 960.dp).padding(start = 12.dp, end = 24.dp)) {
                     HomeScreen(
                         feedState = remember { AppFeedState(AndroidLocalStore(context)) },

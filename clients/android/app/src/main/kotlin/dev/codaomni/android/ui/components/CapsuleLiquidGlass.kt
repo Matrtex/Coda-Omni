@@ -3,7 +3,6 @@ package dev.codaomni.android.ui.components
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -30,7 +29,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 @Composable
@@ -47,7 +45,7 @@ internal fun CapsuleLiquidGlassBox(
 
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberGraphicsLayer() else null
-    val blurKeyState = remember(blurLayer) { mutableStateOf("") }
+    val cache = remember(backdrop, blurLayer) { GlassLayerCache() }
     val shader = remember(backdrop != null) {
         if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(MINI_PLAYER_CAPSULE_AGSL) }.getOrNull()
@@ -80,52 +78,35 @@ internal fun CapsuleLiquidGlassBox(
                     originInRoot != Offset.Unspecified &&
                     backdrop.sizePx.width >= 2
                 ) {
-                    val rev = backdrop.revision
-                    val relX = originInRoot.x - backdrop.originInRoot.x
-                    val relY = originInRoot.y - backdrop.originInRoot.y
-                    val blurRadiusPx = LiquidGlassOpticalParams.blurRadiusDp(isLight).toPx()
-                    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(16)
+                    val bleedPx = cache.capture(this, backdrop, originInRoot, blurLayer,
+                        LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight).toPx(), spec)
 
-                    val blurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w.roundToInt()}x${h.roundToInt()}:${relX.roundToInt()},${relY.roundToInt()}:$isLight"
-                    if (blurKeyState.value != blurKey) {
-                        blurKeyState.value = blurKey
-                        blurLayer.renderEffect = RenderEffect.createBlurEffect(
-                            blurRadiusPx,
-                            blurRadiusPx,
-                            Shader.TileMode.CLAMP,
+                    if (cache.updateLens(LensParams(size, this.density, isLight, radiusPx, bleedPx))) {
+                        shader.setFloatUniform("uDockCanvas", 0f, 0f, 0f, 0f)
+                        shader.setFloatUniform("uSize", w, h)
+                        shader.setFloatUniform("uPillCenter", pillCx, cy)
+                        shader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
+                        shader.setFloatUniform("uPillR", radiusPx)
+                        shader.setFloatUniform("uExpand", 1f)
+                        shader.setFloatUniform("uTension", 0f)
+                        shader.setFloatUniform("uFlowDir", 1f)
+                        shader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
+                        shader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(isLight))
+                        shader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
+                        shader.setFloatUniform("uPxPerDp", this.density)
+                        shader.setFloatUniform("uBevelPx", LiquidGlassOpticalParams.bevelDp.toPx())
+                        shader.setFloatUniform("uRefractPx", LiquidGlassOpticalParams.refractDp(isLight).toPx())
+                        shader.setFloatUniform("uDispersionPx", LiquidGlassOpticalParams.dispersionDp.toPx())
+                        shader.setFloatUniform("uPressGlow", 0f)
+
+                        lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
+                            shader,
+                            "uInput",
                         ).asComposeRenderEffect()
-                        blurLayer.record(size = IntSize(w.roundToInt() + bleedPx * 2, h.roundToInt() + bleedPx * 2)) {
-                            drawRect(color = spec.pageCanvas)
-                            translate(left = bleedPx - relX, top = bleedPx - relY) {
-                                drawLayer(backdrop.layer)
+                        lensLayer.record(size = IntSize(w.roundToInt(), h.roundToInt())) {
+                            translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
+                                drawLayer(blurLayer)
                             }
-                        }
-                    }
-
-                    shader.setFloatUniform("uDockCanvas", 0f, 0f, 0f, 0f)
-                    shader.setFloatUniform("uSize", w, h)
-                    shader.setFloatUniform("uPillCenter", pillCx, cy)
-                    shader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
-                    shader.setFloatUniform("uPillR", radiusPx)
-                    shader.setFloatUniform("uExpand", 1f)
-                    shader.setFloatUniform("uTension", 0f)
-                    shader.setFloatUniform("uFlowDir", 1f)
-                    shader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
-                    shader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(isLight))
-                    shader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
-                    shader.setFloatUniform("uPxPerDp", this.density)
-                    shader.setFloatUniform("uBevelPx", LiquidGlassOpticalParams.bevelDp.toPx())
-                    shader.setFloatUniform("uRefractPx", LiquidGlassOpticalParams.refractDp(isLight).toPx())
-                    shader.setFloatUniform("uDispersionPx", LiquidGlassOpticalParams.dispersionDp.toPx())
-                    shader.setFloatUniform("uPressGlow", 0f)
-
-                    lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
-                        shader,
-                        "uInput",
-                    ).asComposeRenderEffect()
-                    lensLayer.record(size = IntSize(w.roundToInt(), h.roundToInt())) {
-                        translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
-                            drawLayer(blurLayer)
                         }
                     }
                     drawLayer(lensLayer)

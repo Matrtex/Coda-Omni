@@ -8,7 +8,6 @@ import dev.codaomni.android.hidePageHeader
 import androidx.compose.ui.platform.LocalDensity
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -37,7 +35,6 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** iOS 27 标志性点缀红（用于导航激活态、搜索图标与喜欢红心）。 */
@@ -344,65 +341,44 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
     blurLayer: GraphicsLayer,
     lensLayer: GraphicsLayer,
     glassShader: RuntimeShader?,
-    blurCacheKey: MutableState<String>? = null,
+    cache: GlassLayerCache,
 ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
     val w = size.width.roundToInt()
     val h = size.height.roundToInt()
     if (w < 2 || h < 2 || backdrop.sizePx.width < 2 || backdrop.sizePx.height < 2) return false
 
-    val rev = backdrop.revision
-
-    val relX = myOriginInRoot.x - backdrop.originInRoot.x
-    val relY = myOriginInRoot.y - backdrop.originInRoot.y
-
-    // 统一液态玻璃空间模糊（与播放胶囊同步，仅在底层页面滚动或几何变动时重录）
-    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(16)
-    val blurW = w + bleedPx * 2
-    val blurH = h + bleedPx * 2
-
-    val nextBlurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w}x${h}:${relX.roundToInt()},${relY.roundToInt()}:${spec.isLight}:$blurRadiusPx"
-    if (blurCacheKey == null || blurCacheKey.value != nextBlurKey) {
-        blurCacheKey?.value = nextBlurKey
-        blurLayer.renderEffect = RenderEffect.createBlurEffect(
-            blurRadiusPx,
-            blurRadiusPx,
-            Shader.TileMode.CLAMP,
-        ).asComposeRenderEffect()
-        blurLayer.record(size = IntSize(blurW, blurH)) {
-            drawRect(color = spec.pageCanvas)
-            translate(left = bleedPx - relX, top = bleedPx - relY) {
-                drawLayer(backdrop.layer)
-            }
-        }
-    }
+    val bleedPx = cache.capture(this, backdrop, myOriginInRoot, blurLayer, blurRadiusPx, spec)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glassShader != null) {
-        val minDimDp = minOf(size.width, size.height) / density
-        val dimScale = (minDimDp / 52f).coerceIn(0.45f, 1.12f)
-        val bevelPx = (LiquidGlassOpticalParams.bevelDp.value * dimScale).dp.toPx().coerceAtLeast(6f)
-        val refractPx = (LiquidGlassOpticalParams.refractDp(spec.isLight).value * dimScale).dp.toPx()
-        val dispersionPx = (LiquidGlassOpticalParams.dispersionDp.value * dimScale).dp.toPx()
+        if (cache.updateLens(LensParams(size, density, spec.isLight, cornerRadiusPx, bleedPx,
+                glow = pressGlow, tint = tintAlpha, fade = endFadePx))) {
+            val minDimDp = minOf(size.width, size.height) / density
+            val dimScale = (minDimDp / 52f).coerceIn(0.45f, 1.12f)
+            val bevelPx = (LiquidGlassOpticalParams.bevelDp.value * dimScale).dp.toPx().coerceAtLeast(6f)
+            val refractPx = (LiquidGlassOpticalParams.refractDp(spec.isLight).value * dimScale).dp.toPx()
+            val dispersionPx = (LiquidGlassOpticalParams.dispersionDp.value * dimScale).dp.toPx()
 
-        glassShader.setFloatUniform("uSize", size.width, size.height)
-        glassShader.setFloatUniform("uRadius", cornerRadiusPx)
-        glassShader.setFloatUniform("uEndFadePx", endFadePx)
-        glassShader.setFloatUniform("uPxPerDp", density)
-        glassShader.setFloatUniform("uBevelPx", bevelPx)
-        glassShader.setFloatUniform("uRefractPx", refractPx)
-        glassShader.setFloatUniform("uDispersionPx", dispersionPx)
-        glassShader.setFloatUniform("uIsLight", if (spec.isLight) 1f else 0f)
-        glassShader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(spec.isLight, tintAlpha))
-        glassShader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
-        glassShader.setFloatUniform("uPressGlow", pressGlow.coerceIn(0f, 1f))
+            glassShader.setFloatUniform("uSize", size.width, size.height)
+            glassShader.setFloatUniform("uRadius", cornerRadiusPx)
+            glassShader.setFloatUniform("uEndFadePx", endFadePx)
+            glassShader.setFloatUniform("uPxPerDp", density)
+            glassShader.setFloatUniform("uBevelPx", bevelPx)
+            glassShader.setFloatUniform("uRefractPx", refractPx)
+            glassShader.setFloatUniform("uDispersionPx", dispersionPx)
+            glassShader.setFloatUniform("uIsLight", if (spec.isLight) 1f else 0f)
+            glassShader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(spec.isLight, tintAlpha))
+            glassShader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
+            glassShader.setFloatUniform("uPressGlow", pressGlow.coerceIn(0f, 1f))
 
-        lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
-            glassShader,
-            "uInput",
-        ).asComposeRenderEffect()
-        lensLayer.record(size = IntSize(w, h)) {
-            translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
-                drawLayer(blurLayer)
+            lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
+                glassShader,
+                "uInput",
+            ).asComposeRenderEffect()
+            lensLayer.record(size = IntSize(w, h)) {
+                translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
+                    drawLayer(blurLayer)
+                }
             }
         }
         drawLayer(lensLayer)

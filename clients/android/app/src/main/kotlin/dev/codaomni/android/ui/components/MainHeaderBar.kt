@@ -13,6 +13,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -139,6 +143,10 @@ fun MainHeaderBar(
         platformOptions.firstOrNull { it.id == selectedSourceId } ?: platformOptions.firstOrNull()
     }
     var platformMenuOpen by remember { mutableStateOf(false) }
+    var headerBounds by remember { mutableStateOf(Rect.Zero) }
+    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
+    val anchor = Modifier.onGloballyPositioned { anchorBounds = it.boundsInRoot() }
+    val alignRight by remember { derivedStateOf { anchorBounds.center.x > headerBounds.center.x } }
 
     BackHandler(platformMenuOpen) { platformMenuOpen = false }
     LaunchedEffect(activeTab, canSwitchPlatformInHeader, layout) {
@@ -164,6 +172,7 @@ fun MainHeaderBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { headerBounds = it.boundsInRoot() }
                 .pageBackground(spec) {
                     val peak = headerBackdropAlpha
                     verticalMask(
@@ -182,7 +191,7 @@ fun MainHeaderBar(
                 ExpandedHomeHeader(
                     layout, spec, clampedCollapse, platformOptions, activePlatform,
                     onSelect = { platformMenuOpen = false; onSelectSource(it) },
-                    onOpenLocal = onOpenLocal, onExpand = { platformMenuOpen = !platformMenuOpen },
+                    anchor = anchor, onOpenLocal = onOpenLocal, onExpand = { platformMenuOpen = !platformMenuOpen },
                     onOpenDrawer = { platformMenuOpen = false; onOpenDrawer() },
                     onSettings = onOpenSettings, onTitle = { onTitleClick?.invoke() },
                 )
@@ -231,6 +240,7 @@ fun MainHeaderBar(
                 ) {
                     if (canSwitchPlatformInHeader && activePlatform != null) {
                         HeaderPlatformGlassPill(
+                            modifier = anchor,
                             option = activePlatform,
                             expanded = platformMenuOpen,
                             compact = narrow || (compact && LocalPane.current.pageWidth < 600.dp),
@@ -293,17 +303,25 @@ fun MainHeaderBar(
             visible = platformMenuOpen && canSwitchPlatformInHeader,
             enter = fadeIn(tween(170)) + scaleIn(
                 initialScale = 0.92f,
-                transformOrigin = TransformOrigin(0.85f, 0f),
+                transformOrigin = TransformOrigin(if (alignRight) 1f else 0f, 0f),
                 animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
             ),
             exit = fadeOut(tween(140)) + scaleOut(
                 targetScale = 0.94f,
-                transformOrigin = TransformOrigin(0.85f, 0f),
+                transformOrigin = TransformOrigin(if (alignRight) 1f else 0f, 0f),
                 animationSpec = tween(140),
             ),
-            modifier = Modifier
-                .align(Alignment.End)
-                .padding(end = if (narrow) 12.dp else 18.dp),
+            // 同窗口取景，直接以实际按钮在当前安全分栏内的物理边界定位，兼容横滚标签、侧栏与折叠屏。
+            modifier = Modifier.layout { measurable, constraints ->
+                val edge = 8.dp.roundToPx().coerceAtMost(constraints.maxWidth / 2)
+                val child = measurable.measure(constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth - edge * 2))
+                layout(constraints.maxWidth, child.height) {
+                    val x = if (alignRight) anchorBounds.right - child.width else anchorBounds.left
+                    val left = (x - headerBounds.left).roundToInt().coerceIn(edge, constraints.maxWidth - edge - child.width)
+                    val top = (anchorBounds.bottom - headerBounds.bottom).roundToInt() + 5.dp.roundToPx()
+                    child.place(left, top)
+                }
+            },
         ) {
             HeaderPlatformPopover(
                 options = platformOptions,

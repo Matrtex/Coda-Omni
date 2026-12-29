@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -80,7 +82,7 @@ internal fun HomeShowcase(
     }
     val picks = tracks(songs)
     val history = tracks(recent)
-    val records = albums.ifEmpty { picks }.ifEmpty { lists }.ifEmpty { history }
+    val records = albums.ifEmpty { picks }.ifEmpty { lists }.ifEmpty { history }.distinctBy { it.id }
     fun shortcuts() = listOf(
         Triple("我喜欢的", CodaIconKind.Liked, ProfileSubpage.LIKED),
         Triple("最近播放", CodaIconKind.Report, ProfileSubpage.RECENT),
@@ -100,7 +102,7 @@ internal fun HomeShowcase(
         when (layout) {
             HomeLayout.E -> {
                 val stories = (picks + albums + lists).ifEmpty { history }.sortedBy { it.cover.isNullOrBlank() }
-                StoryGallery(stories.ifEmpty { listOf(welcome) }, spec, feed.homeSourceId)
+                StoryGallery(stories.distinctBy { it.id }.ifEmpty { listOf(welcome) }, spec, feed.homeSourceId)
             }
             HomeLayout.F -> QuickGrid((lists + history + picks + albums + shortcuts()).distinctBy { it.id }.take(6), spec)
             HomeLayout.G -> VinylGallery(vinyl, pager, spec)
@@ -145,7 +147,7 @@ private fun trackPicks(rows: List<SongModel>, active: String?, playing: Boolean,
     rows.take(24).mapIndexed { index, song ->
         HomePick(song.title, song.artistText, "song:${song.songKey}", song.coverUrl,
             playing && active == song.songKey, song.coverReferer) { play(index) }
-    }
+    }.distinctBy { it.id }
 
 @Composable
 internal fun QuickEditorial(
@@ -171,8 +173,8 @@ private fun StoryGallery(rows: List<HomePick>, spec: LiquidGlassSpec, sourceId: 
             flingBehavior = rememberSnapFlingBehavior(state, snapPosition = androidx.compose.foundation.gestures.snapping.SnapPosition.Start),
             contentPadding = PaddingValues(end = HomeGutter), horizontalArrangement = Arrangement.spacedBy(13.dp),
         ) {
-            itemsIndexed(rows) { index, item ->
-                val art = rememberCachedArtwork(item.cover, item.id, 420, item.referer)
+            itemsIndexed(rows, key = { _, item -> item.id }, contentType = { _, _ -> "story" }) { index, item ->
+                val art = rememberCachedArtwork(item.cover, item.id, maxOf(width, height).value.toInt(), item.referer)
                 val shape = IosSquircleShape(19.dp)
                 GlassCoverBox(art, Modifier.size(width, height).clip(shape)
                     .iosTactileClickable(pressedScale = 0.985f, onClick = item.open)) { capture ->
@@ -235,7 +237,7 @@ private fun CoverShelf(
             val side = if (pane.landscape) (pane.height - 224.dp).coerceIn(106.dp, 172.dp)
                 else ((maxWidth + HomeGutter) * if (large) 0.52f else 0.355f).coerceAtMost(288.dp)
             LazyRow(contentPadding = PaddingValues(end = HomeGutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                itemsIndexed(items) { index, item ->
+                itemsIndexed(items, key = { _, item -> item.id }, contentType = { _, _ -> "cover" }) { index, item ->
                     Column(Modifier.width(side).iosTactileClickable(onClick = item.open)) {
                         PickCover(item, index, side, 11.dp)
                         Spacer(Modifier.height(8.dp))
@@ -275,7 +277,10 @@ private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: Liqui
                 else (maxWidth * 0.84f).coerceAtMost(440.dp)
             Column(Modifier.fillMaxWidth().iosTactileClickable(pressedScale = 0.985f, onClick = item.open)) {
                 Box(Modifier.width(side / 0.84f).height(side)) {
-                    Canvas(Modifier.align(Alignment.CenterEnd).size(side * 0.97f)) {
+                    // 将固定的 88 圈唱纹合成一层，横划时只移动这一层。
+                    Canvas(Modifier.align(Alignment.CenterEnd).size(side * 0.97f).graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }) {
                         val r = size.minDimension / 2
                         val black = Color(0xFF0B0B0C)
                         val gleam = Color(0xFF525257)

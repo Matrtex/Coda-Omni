@@ -185,7 +185,7 @@ fun Modifier.iosLiquidGlass(
     pressGlowProvider: (() -> Float)? = null,
 ): Modifier = composed {
     val spec = LiquidGlassSpec.of(isLight)
-    val shape = IosSquircleShape(cornerRadius)
+    val shape = remember(cornerRadius) { IosSquircleShape(cornerRadius) }
     val backdrop = LocalLiquidGlassBackdrop.current.takeIf { LocalMotion.current }
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
 
@@ -195,7 +195,7 @@ fun Modifier.iosLiquidGlass(
         null
     }
     // 恢复前台或重新开启动效时，新的模糊层尚未录制，不能复用旧层的缓存键。
-    val blurCacheKey = remember(blurLayer) { mutableStateOf("") }
+    val cache = remember(backdrop, blurLayer) { GlassLayerCache() }
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         rememberGraphicsLayer()
     } else {
@@ -255,7 +255,7 @@ fun Modifier.iosLiquidGlass(
                     blurLayer = blurLayer,
                     lensLayer = lensLayer ?: blurLayer,
                     glassShader = glassShader,
-                    blurCacheKey = blurCacheKey,
+                    cache = cache,
                 )
 
             if (compactControl) {

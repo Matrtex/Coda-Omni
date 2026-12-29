@@ -4,7 +4,6 @@ package dev.codaomni.android.ui.components
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -68,7 +67,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.SongModel
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
@@ -154,7 +152,7 @@ fun FloatingMiniPlayer(
 
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberGraphicsLayer() else null
-    var lastBlurKey by remember { mutableStateOf("") }
+    val cache = remember(backdrop, blurLayer) { GlassLayerCache() }
     val capsuleShader = remember(backdrop != null) {
         if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(MINI_PLAYER_CAPSULE_AGSL) }.getOrNull()
@@ -213,55 +211,39 @@ fun FloatingMiniPlayer(
                     myOriginInRoot != Offset.Unspecified &&
                     backdrop.sizePx.width >= 2
                 ) {
-                    val rev = backdrop.revision
-                    val relX = myOriginInRoot.x - backdrop.originInRoot.x
-                    val relY = myOriginInRoot.y - backdrop.originInRoot.y
-                    val blurRadiusDp = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight)
-                    val blurRadiusPx = blurRadiusDp.toPx()
-                    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(16)
+                    val bleedPx = cache.capture(this, backdrop, myOriginInRoot, blurLayer,
+                        LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight).toPx(), spec)
 
-                    val blurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w.roundToInt()}x${h.roundToInt()}:${relX.roundToInt()},${relY.roundToInt()}:$isLight"
-                    if (lastBlurKey != blurKey) {
-                        lastBlurKey = blurKey
-                        blurLayer.renderEffect = RenderEffect.createBlurEffect(
-                            blurRadiusPx,
-                            blurRadiusPx,
-                            Shader.TileMode.CLAMP,
+                    if (cache.updateLens(LensParams(size, this.density, isLight, pillHalfH, bleedPx,
+                            glow = pressGlow, center = pillCx, halfWidth = pillHalfW,
+                            expansion = p, tension = liquidTension, direction = flowDir))) {
+                        // 完整悬浮通透液态玻璃胶囊：与下排导航胶囊及全局玻璃球共享同一套定稿方案 A 光学基准。
+                        val requestedTint = LiquidGlassOpticalParams.unifiedRequestedTint(isLight)
+                        capsuleShader.setFloatUniform("uDockCanvas", 0f, 0f, 0f, 0f)
+                        capsuleShader.setFloatUniform("uSize", w, h)
+                        capsuleShader.setFloatUniform("uPillCenter", pillCx, cy)
+                        capsuleShader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
+                        capsuleShader.setFloatUniform("uPillR", pillHalfH)
+                        capsuleShader.setFloatUniform("uExpand", p)
+                        capsuleShader.setFloatUniform("uTension", liquidTension)
+                        capsuleShader.setFloatUniform("uFlowDir", flowDir)
+                        capsuleShader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
+                        capsuleShader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(isLight, requestedTint))
+                        capsuleShader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
+                        capsuleShader.setFloatUniform("uPxPerDp", this.density)
+                        capsuleShader.setFloatUniform("uBevelPx", LiquidGlassOpticalParams.bevelDp.toPx())
+                        capsuleShader.setFloatUniform("uRefractPx", LiquidGlassOpticalParams.refractDp(isLight).toPx())
+                        capsuleShader.setFloatUniform("uDispersionPx", LiquidGlassOpticalParams.dispersionDp.toPx())
+                        capsuleShader.setFloatUniform("uPressGlow", pressGlow)
+
+                        lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
+                            capsuleShader,
+                            "uInput",
                         ).asComposeRenderEffect()
-                        blurLayer.record(size = IntSize(w.roundToInt() + bleedPx * 2, h.roundToInt() + bleedPx * 2)) {
-                            drawRect(color = spec.pageCanvas)
-                            translate(left = bleedPx - relX, top = bleedPx - relY) {
-                                drawLayer(backdrop.layer)
+                        lensLayer.record(size = IntSize(w.roundToInt(), h.roundToInt())) {
+                            translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
+                                drawLayer(blurLayer)
                             }
-                        }
-                    }
-
-                    // 完整悬浮通透液态玻璃胶囊：与下排导航胶囊及全局玻璃球共享同一套定稿方案 A 光学基准。
-                    val requestedTint = LiquidGlassOpticalParams.unifiedRequestedTint(isLight)
-                    capsuleShader.setFloatUniform("uDockCanvas", 0f, 0f, 0f, 0f)
-                    capsuleShader.setFloatUniform("uSize", w, h)
-                    capsuleShader.setFloatUniform("uPillCenter", pillCx, cy)
-                    capsuleShader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
-                    capsuleShader.setFloatUniform("uPillR", pillHalfH)
-                    capsuleShader.setFloatUniform("uExpand", p)
-                    capsuleShader.setFloatUniform("uTension", liquidTension)
-                    capsuleShader.setFloatUniform("uFlowDir", flowDir)
-                    capsuleShader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
-                    capsuleShader.setFloatUniform("uTintAlpha", LiquidGlassOpticalParams.tintAlpha(isLight, requestedTint))
-                    capsuleShader.setFloatUniform("uSaturation", LiquidGlassOpticalParams.saturation)
-                    capsuleShader.setFloatUniform("uPxPerDp", this.density)
-                    capsuleShader.setFloatUniform("uBevelPx", LiquidGlassOpticalParams.bevelDp.toPx())
-                    capsuleShader.setFloatUniform("uRefractPx", LiquidGlassOpticalParams.refractDp(isLight).toPx())
-                    capsuleShader.setFloatUniform("uDispersionPx", LiquidGlassOpticalParams.dispersionDp.toPx())
-                    capsuleShader.setFloatUniform("uPressGlow", pressGlow)
-
-                    lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
-                        capsuleShader,
-                        "uInput",
-                    ).asComposeRenderEffect()
-                    lensLayer.record(size = IntSize(w.roundToInt(), h.roundToInt())) {
-                        translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
-                            drawLayer(blurLayer)
                         }
                     }
                     drawLayer(lensLayer)

@@ -30,11 +30,11 @@ internal enum class HomeLayout(val label: String) {
 
     companion object {
         const val KEY = "home_layout_comparison"
-        fun from(value: String?) = entries.firstOrNull { it.name == value } ?: E
+        fun from(value: String?) = entries.firstOrNull { it.name == value } ?: G
     }
 }
 
-internal data class HomeLayoutChoice(val current: HomeLayout = HomeLayout.E, val select: (HomeLayout) -> Unit = {})
+internal data class HomeLayoutChoice(val current: HomeLayout = HomeLayout.G, val select: (HomeLayout) -> Unit = {})
 internal val LocalHomeLayout = compositionLocalOf { HomeLayoutChoice() }
 
 @Composable
@@ -56,6 +56,7 @@ internal fun HomeSourceTabs(
     onSelect: (String) -> Unit,
     onOpenLocal: (() -> Unit)?,
     onExpand: () -> Unit,
+    anchor: Modifier,
     modifier: Modifier = Modifier,
 ) {
     val state = rememberLazyListState()
@@ -69,11 +70,11 @@ internal fun HomeSourceTabs(
         horizontalArrangement = Arrangement.spacedBy(if (quick) 8.dp else 25.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(options, key = { it.id }) { option ->
+        items(options, key = { it.id }, contentType = { "source" }) { option ->
             val active = selected.id == option.id
             val name = if (option.id == "aggregate") "全部" else option.label
             val ink = if (active) spec.foregroundInk else spec.foregroundInk.copy(alpha = 0.59f)
-            Box(Modifier.fillParentMaxHeight().widthIn(max = 138.dp)
+            Box(Modifier.fillParentMaxHeight().widthIn(max = 138.dp).then(if (active) anchor else Modifier)
                 .semantics { contentDescription = "切换音乐平台：${option.label}" }
                 .tactileSelectable(active, Role.Tab) { if (active) onExpand() else onSelect(option.id) },
                 contentAlignment = Alignment.Center) {
@@ -102,7 +103,7 @@ internal fun ExpandedHomeHeader(
     layout: HomeLayout, spec: LiquidGlassSpec, collapse: Float,
     options: List<HeaderPlatformOption>, selected: HeaderPlatformOption,
     onSelect: (String) -> Unit, onOpenLocal: (() -> Unit)?, onExpand: () -> Unit,
-    onOpenDrawer: () -> Unit, onSettings: () -> Unit, onTitle: () -> Unit,
+    anchor: Modifier, onOpenDrawer: () -> Unit, onSettings: () -> Unit, onTitle: () -> Unit,
 ) {
     val plan = LocalHomeMenu.current.plan
     val quick = layout == HomeLayout.F
@@ -114,7 +115,7 @@ internal fun ExpandedHomeHeader(
                 HomeMenuButton(plan, spec, onOpenDrawer)
             }
             if (quick) {
-                HomeSourceTabs(options, selected, spec, true, onSelect, onOpenLocal, onExpand, Modifier.weight(1f))
+                HomeSourceTabs(options, selected, spec, true, onSelect, onOpenLocal, onExpand, anchor, Modifier.weight(1f))
             } else {
                 Text(if (vinyl) "唱片室" else "主页", Modifier.weight(1f)
                     .iosTactileClickable(pressedScale = 0.99f, onClick = onTitle),
@@ -131,7 +132,8 @@ internal fun ExpandedHomeHeader(
         }
         if (!quick) Column(Modifier.height(46.dp * (1f - collapse)).graphicsLayer { alpha = 1f - collapse }) {
             if (vinyl) {
-                Row(Modifier.height(44.dp).iosTactileClickable(onClick = onExpand),
+                Row(anchor.height(44.dp).semantics { contentDescription = "切换音乐平台：${selected.label}" }
+                    .iosTactileClickable(onClick = onExpand),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (selected.id == "aggregate") "全部音源" else selected.label, color = spec.foregroundInk,
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -139,7 +141,7 @@ internal fun ExpandedHomeHeader(
                     CodaSfIcon(CodaSfGlyph.ChevronDown, spec.foregroundInk, 11.dp)
                 }
                 HorizontalDivider(color = spec.foregroundInk.copy(alpha = 0.2f), thickness = 0.7.dp)
-            } else HomeSourceTabs(options, selected, spec, false, onSelect, onOpenLocal, onExpand)
+            } else HomeSourceTabs(options, selected, spec, false, onSelect, onOpenLocal, onExpand, anchor)
         }
     }
 }
