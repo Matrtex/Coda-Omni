@@ -36,13 +36,7 @@ fn header(m: &Model) -> (String, String) {
     match m.page {
         Page::Favorites => (
             m.title().into(),
-            subtitle(
-                "",
-                m.online
-                    .likes_count_for(n, m.media.local_favorites_count()),
-                n,
-                true,
-            ),
+            subtitle("", m.favorites_total(), n, true),
         ),
         Page::Remote => {
             let Some(item) = m.shell.detail.as_ref() else {

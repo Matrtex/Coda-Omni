@@ -12,7 +12,7 @@ async fn paged_liked_songs_and_strict_detail_routing() {
     let plugin = dir.join("fixture");
     std::fs::create_dir_all(&plugin).unwrap();
 
-    let sources = ["paged", "legacy", "broken", "alt"];
+    let sources = ["paged", "legacy", "broken", "alt", "overlap"];
     let manifest = json!({
         "coda": 1,
         "id": "page-fixture",
@@ -78,6 +78,20 @@ module.exports.activate = function (coda) {
           const all = makeSongs('ab', 4);
           const items = all.slice(offset, offset + limit);
           return { id: entity.id, items, total: all.length, nextOffset: offset + items.length, hasMore: offset + items.length < all.length };
+        },
+      },
+    },
+  });
+  coda.sources.register({
+    id: 'overlap',
+    capabilities: {
+      'library@1': {
+        getLikedSongsPage(offset) {
+          const ids = offset === 0 ? ['l1', 42] : ['42', 'last'];
+          return {
+            items: ids.map(id => ({ id, title: String(id) })),
+            total: 4, nextOffset: offset + 2, hasMore: offset === 0,
+          };
         },
       },
     },
@@ -341,6 +355,41 @@ module.exports.activate = function (coda) {
     expected.sort();
     assert_eq!(titles, expected, "跨平台分页拼接结果必须严格保持全局歌名升序");
     titles.clear();
+
+    // 单源插件页交界处的数字与字符串 ID 指向同一首歌，跨源同号仍须保留。
+    for _ in 0..3 {
+        let mut keys = std::collections::HashSet::new();
+        let mut offset = 0;
+        loop {
+            let page: Value = http
+                .get(format!(
+                    "{base}/api/favorites/liked-songs?sources=paged,legacy,overlap,legacy&sort=platform&offset={offset}&limit=4&refresh={}",
+                    offset == 0
+                ))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(page["total"], 14);
+            for item in page["items"].as_array().unwrap() {
+                let id = &item["id"];
+                let key = id.as_str().map(str::to_owned).unwrap_or_else(|| id.to_string());
+                assert!(keys.insert((item["sourceId"].as_str().unwrap().to_owned(), key)));
+            }
+            if page["hasMore"] == false {
+                break;
+            }
+            let next = page["nextOffset"].as_u64().unwrap();
+            assert!(next > offset && next < 14);
+            offset = next;
+        }
+        assert_eq!(keys.len(), 14);
+        for source in ["legacy", "overlap"] {
+            assert!(keys.contains(&(source.to_owned(), "l1".to_owned())));
+        }
+    }
 
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);

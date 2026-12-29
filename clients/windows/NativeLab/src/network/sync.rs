@@ -2,6 +2,11 @@
 use super::*;
 
 impl Model {
+    pub(crate) fn favorites_total(&self) -> usize {
+        self.online
+            .likes_count_for(self.media.favorites.len(), self.media.local_favorites_count())
+    }
+
     pub(super) fn sync_likes_total(&mut self) -> bool {
         if let Some(live) = self.online.live_cloud_likes_total() {
             if self.media.cloud_likes_total != Some(live) {

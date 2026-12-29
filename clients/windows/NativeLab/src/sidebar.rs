@@ -407,10 +407,7 @@ impl Scene {
                     fg_a,
                 )?;
                 if i == 5 {
-                    let likes_total = m.online.likes_count_for(
-                        m.media.favorites.len(),
-                        m.media.local_favorites_count(),
-                    );
+                    let likes_total = m.favorites_total();
                     if likes_total > 0 {
                         self.p.text(
                             &likes_total.to_string(),
