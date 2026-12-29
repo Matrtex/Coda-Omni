@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Density
@@ -44,14 +45,19 @@ class PlatformManagerTest {
     private fun mount(accounts: List<PlatformAccountModel> = emptyList(), light: Boolean = true, font: Float = 1f) {
         rule.setContent {
             val spec = LiquidGlassSpec.of(light)
+            var ordered by remember { mutableStateOf(accounts) }
             var url by remember { mutableStateOf("") }
             CompositionLocalProvider(LocalDensity provides Density(1f, font)) {
                 CodaTheme(light) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                         ProfileSubpageHeader("音乐平台与账号", light, spec, {})
                         PluginHubCatalogCard(
-                            url, { url = it }, catalog, accounts, preferences, progress, emptyMap(),
-                            onMove = { id, pos -> actions.add("move:$id:$pos") },
+                            url, { url = it }, catalog, ordered, preferences, progress, emptyMap(),
+                            onMove = { id, pos ->
+                                actions.add("move:$id:$pos")
+                                preferences.move(ordered.map { it.sourceId }, id, pos)
+                                ordered = preferences.orderedAccounts(accounts)
+                            },
                             onToggle = { actions.add("toggle:${it.sourceId}") },
                             onRetry = { actions.add("retry") },
                             busyPluginId = busy, spec = spec,
@@ -70,6 +76,68 @@ class PlatformManagerTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun dragAcrossSharedPackageCommitsOnceAndCancelPreservesOrder() {
+        val accounts = listOf(account, account.copy(sourceId = "radio", name = "电台"),
+            account.copy(sourceId = "local", name = "本地", pluginId = "three"))
+        mount(accounts, light = false)
+        val first = rule.onNodeWithContentDescription("拖动排序，云朵音乐")
+        val last = rule.onNodeWithContentDescription("拖动排序，本地")
+        val distance = last.fetchSemanticsNode().boundsInRoot.center.y - first.fetchSemanticsNode().boundsInRoot.center.y
+        first.performTouchInput { swipe(center, center + Offset(0f, distance), 350) }
+        rule.waitForIdle()
+        assertEquals(listOf("move:cloud:2"), actions)
+        assertEquals(listOf("radio", "local", "cloud"), preferences.orderedAccounts(accounts).map { it.sourceId })
+        assertTrue(first.fetchSemanticsNode().boundsInRoot.top > last.fetchSemanticsNode().boundsInRoot.top)
+        first.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -distance))
+            cancel()
+        }
+        rule.waitForIdle()
+        assertEquals(listOf("move:cloud:2"), actions)
+        first.performTouchInput { swipe(center, center - Offset(0f, distance), 350) }
+        rule.waitForIdle()
+        assertEquals(listOf("move:cloud:2", "move:cloud:0"), actions)
+        assertEquals(accounts, preferences.orderedAccounts(accounts))
+    }
+
+    @Test
+    fun packageWithoutAnAccountAndBusyRowsCannotBeDragged() {
+        val first = account.copy(pluginId = "two")
+        val second = first.copy(sourceId = "radio", name = "电台")
+        busy = "__refresh__"
+        mount(listOf(first, second))
+        rule.onAllNodes(hasContentDescription("拖动排序", substring = true)).assertCountEquals(0)
+        rule.runOnIdle { busy = null }
+        rule.onAllNodes(hasContentDescription("拖动排序", substring = true)).assertCountEquals(2)
+        rule.onNodeWithContentDescription("拖动排序，电台").performTouchInput {
+            swipe(center, center + Offset(0f, 140f), 250)
+        }
+        rule.waitForIdle()
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test
+    fun unequalRowsShiftAtHalfHeightAndClampAtBothEnds() {
+        val drag = SourceDrag(intArrayOf(92, 70, 120))
+        drag.begin(1)
+        assertFalse(drag.move(59f))
+        assertTrue(drag.scrollSpeed(0, 210, 35f) > 0f)
+        assertTrue(drag.move(1f))
+        assertEquals(-70f, drag.displacement(2))
+        assertEquals(-60f, drag.releaseOffset())
+        assertTrue(drag.move(-300f))
+        assertEquals(-92f, drag.offset)
+        assertEquals(0f, drag.scrollSpeed(0, 210, 35f))
+        assertEquals(70f, drag.displacement(0))
+        assertEquals(0f, drag.releaseOffset())
+        assertEquals(0, drag.finish())
+        drag.begin(2)
+        assertFalse(drag.move(360f))
+        assertNull(drag.finish())
     }
 
     @Test
@@ -123,6 +191,8 @@ class PlatformManagerTest {
         assertSame(installed, selected)
         rule.onNodeWithText("登录").performClick()
         rule.onNodeWithText("云朵电台").performClick()
+        rule.onNodeWithText("上移").assertDoesNotExist()
+        rule.onNodeWithText("下移").assertDoesNotExist()
         rule.onNodeWithText("设为主音源").performClick()
         rule.onNodeWithText("优先音质 · 自动最高").performClick()
         rule.onNodeWithText("受限").assertIsNotEnabled()

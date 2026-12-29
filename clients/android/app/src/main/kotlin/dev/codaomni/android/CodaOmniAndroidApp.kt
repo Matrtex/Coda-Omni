@@ -208,7 +208,7 @@ internal fun CodaOmniAndroidApp(
             }
             bridgeOnline = online
             if (nextPlatforms.any { it.loggedIn }) LocalDiagnostics.record(DiagnosticEvent.LOGIN_SUCCESS, online)
-            authPlatforms = nextPlatforms
+            authPlatforms = bridge.pluginEngine.preferences.orderedAccounts(nextPlatforms)
             coroutineScope {
                 launch {
                     val nextPlugins = bridge.listPlugins()
@@ -497,6 +497,9 @@ internal fun CodaOmniAndroidApp(
                                     },
                                     onImportLocalAudio = importLocalAudio,
                                     onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
+                                    onOrderChanged = {
+                                        authPlatforms = bridge.pluginEngine.preferences.orderedAccounts(authPlatforms)
+                                    },
                                     onPullSync = {
                                         scope.launch {
                                             val refreshId = refreshNonce

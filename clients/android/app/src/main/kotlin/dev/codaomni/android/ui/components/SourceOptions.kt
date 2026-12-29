@@ -1,4 +1,4 @@
-// 将音源排序、启停和音质选择收进账号详情，保留音质可用性限制。
+// 账号详情提供主音源、启停和音质选择，音源顺序由列表拖动调整。
 package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +22,6 @@ internal fun SourceOptions(
     quality: String,
     qualityLabel: String?,
     index: Int,
-    count: Int,
     spec: LiquidGlassSpec,
     enabled: Boolean,
     move: (String, Int) -> Unit,
@@ -36,9 +35,7 @@ internal fun SourceOptions(
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (index > 0) {
             PlatformPill("设为主音源", spec, enabled, accent = false) { move(id, 0) }
-            PlatformPill("上移", spec, enabled, accent = false) { move(id, index - 1) }
         }
-        if (index < count - 1) PlatformPill("下移", spec, enabled, accent = false) { move(id, index + 1) }
         PlatformPill(if (source.enabled) "停用" else "启用", spec, enabled, accent = false) { toggle(source) }
     }
     if (qualityLabel != null) PlatformPill("优先音质 · $qualityLabel", spec, enabled) { choosing = true }

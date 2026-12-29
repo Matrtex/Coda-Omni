@@ -122,6 +122,7 @@ class DrawerNavigationTest {
                                 onAuthChanged = {},
                                 onImportLocalAudio = {},
                                 onRefreshAll = {},
+                                onOrderChanged = {},
                                 onPullSync = {},
                             )
                             if (!state.hasSubpage) {

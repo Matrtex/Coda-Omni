@@ -2,12 +2,12 @@
 package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
@@ -99,12 +99,13 @@ internal fun PluginHubCatalogCard(
             val selected = store == (index == 1)
             Box(
                 Modifier.weight(1f)
-                    .then(if (selected) Modifier.platformGlass(spec, 99.dp, 3.dp)
-                        .background(spec.platformAccent.copy(alpha = 0.085f)) else Modifier)
-                    .selectable(selected, role = Role.Tab, onClick = {
+                    .tactileSelectable(selected, role = Role.Tab, onClick = {
                         focus.clearFocus()
                         store = index == 1
-                    }).heightIn(min = 44.dp).padding(vertical = 6.dp),
+                    })
+                    .then(if (selected) Modifier.platformGlass(spec, 99.dp, 3.dp)
+                        .background(spec.platformAccent.copy(alpha = 0.085f)) else Modifier)
+                    .clip(CircleShape).heightIn(min = 44.dp).padding(vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(title, color = if (selected) spec.platformAccent else spec.secondaryInk,
@@ -131,19 +132,13 @@ internal fun PluginHubCatalogCard(
                         PlatformPill("浏览插件商店", spec) { store = true }
                     }
                 } else {
-                    Column(Modifier.fillMaxWidth().platformGlass(spec)) {
-                        installed.forEachIndexed { index, source ->
-                            key(source.account?.sourceId, source.id) {
-                                if (index > 0) Spacer(Modifier.fillMaxWidth().padding(start = 70.dp)
-                                    .height(0.5.dp).background(spec.dividerColor))
-                                InstalledSourceRow(
-                                    source, index, installedAccounts.size, preferences, spec,
-                                    messages[source.account?.sourceId], progress, busyPluginId,
-                                    onMove, onToggle, download, onLoginAccount, onSyncLikedAccount,
-                                    onLogoutAccount, onUninstallById,
-                                )
-                            }
-                        }
+                    SourceList(installed, myList, spec, idle, onMove) { index, source ->
+                        InstalledSourceRow(
+                            source, index, preferences, spec,
+                            messages[source.account?.sourceId], progress, busyPluginId,
+                            onMove, onToggle, download, onLoginAccount, onSyncLikedAccount,
+                            onLogoutAccount, onUninstallById,
+                        )
                     }
                 }
             }
@@ -223,7 +218,7 @@ internal fun PluginHubCatalogCard(
 
 @Composable
 private fun StoreTool(glyph: CodaSfGlyph, label: String, spec: LiquidGlassSpec, enabled: Boolean, action: () -> Unit) {
-    Box(Modifier.size(48.dp).clickable(enabled = enabled, role = Role.Button, onClick = action),
+    Box(Modifier.size(48.dp).iosTactileClickable(enabled = enabled, role = Role.Button, onClick = action),
         contentAlignment = Alignment.Center) {
         CodaSfIcon(glyph, tint = if (enabled) spec.foregroundInk else spec.mutedInk.copy(alpha = 0.5f),
             size = 17.dp, contentDescription = label)

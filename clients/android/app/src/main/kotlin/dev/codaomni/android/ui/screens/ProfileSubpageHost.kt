@@ -69,6 +69,7 @@ internal fun ProfileSubpageHost(
     onAuthChanged: (String?) -> Unit,
     onImportLocalAudio: () -> Unit,
     onRefreshAll: () -> Unit,
+    onOrderChanged: () -> Unit,
     onPullSync: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -263,7 +264,7 @@ internal fun ProfileSubpageHost(
                         messages = library.messages,
                         onMove = { id, index ->
                             bridge.pluginEngine.preferences.move(platforms.map { it.sourceId }, id, index)
-                            onRefreshAll()
+                            onOrderChanged()
                         },
                         onToggle = { pf ->
                             scope.launch {

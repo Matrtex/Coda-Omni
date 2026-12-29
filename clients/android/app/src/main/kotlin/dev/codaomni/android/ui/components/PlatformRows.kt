@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
@@ -63,7 +62,6 @@ private fun accountStatus(account: PlatformAccountModel?): String = when {
 internal fun InstalledSourceRow(
     source: InstalledSource,
     index: Int,
-    count: Int,
     preferences: PlatformPreferences,
     spec: LiquidGlassSpec,
     message: String?,
@@ -93,7 +91,7 @@ internal fun InstalledSourceRow(
     val idle = busyId == null
     val status = accountStatus(account)
     PlatformRow(
-        modifier = Modifier.clickable(onClickLabel = "管理${source.name}") { manage = true },
+        modifier = Modifier.iosTactileClickable(pressedScale = 0.99f, onClickLabel = "管理${source.name}") { manage = true },
         icon = {
             Box {
                 PlatformLogoIcon(
@@ -143,7 +141,7 @@ internal fun InstalledSourceRow(
             if (account.loggedIn && account.enabled && account.hasLibrary) {
                 PlatformPill("同步资料库", spec, idle) { manage = false; sync(account) }
             }
-            SourceOptions(account, tiers, quality, qualityLabel, index, count, spec, idle, move, toggle) {
+            SourceOptions(account, tiers, quality, qualityLabel, index, spec, idle, move, toggle) {
                 preferences.choose(account.sourceId, it)
                 quality = it
             }
