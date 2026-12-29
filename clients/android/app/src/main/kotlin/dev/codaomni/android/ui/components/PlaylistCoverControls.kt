@@ -104,7 +104,7 @@ internal fun PlaylistEditableCover(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-            } else {
+            } else if (!showOverlay) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.MusicNote,
                     tint = spec.foregroundInk.copy(alpha = if (spec.isLight) 0.13f else 0.16f),
