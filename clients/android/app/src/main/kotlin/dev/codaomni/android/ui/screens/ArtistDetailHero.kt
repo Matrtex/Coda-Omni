@@ -73,6 +73,35 @@ import dev.codaomni.android.ui.components.iosLiquidGlass
 
 private const val FOLLOW_PREFS_NAME = "coda_omni_followed_artists"
 private const val FOLLOW_PREFS_KEY = "artist_keys"
+internal const val ARTIST_HERO_CLEAR_RATIO = 0.67f
+internal const val ARTIST_HERO_BOTTOM_PADDING_DP = 6
+internal const val ARTIST_HERO_CONTENT_SPACING_DP = 8
+
+internal fun heroDissolveStops(
+    isArtist: Boolean,
+    canvasTop: Color,
+    topLight: Boolean,
+): Array<Pair<Float, Color>> = if (isArtist) {
+    arrayOf(
+        0.00f to Color.Transparent,
+        ARTIST_HERO_CLEAR_RATIO to Color.Transparent,
+        0.74f to canvasTop.copy(alpha = 0.30f),
+        0.81f to canvasTop.copy(alpha = 0.70f),
+        0.88f to canvasTop.copy(alpha = 0.92f),
+        0.95f to canvasTop,
+        1.00f to canvasTop,
+    )
+} else {
+    arrayOf(
+        0.00f to Color.Black.copy(alpha = if (topLight) 0.10f else 0.24f),
+        0.18f to Color.Transparent,
+        0.44f to Color.Transparent,
+        0.64f to canvasTop.copy(alpha = 0.62f),
+        0.82f to canvasTop.copy(alpha = 0.94f),
+        0.95f to canvasTop,
+        1.00f to canvasTop,
+    )
+}
 
 internal fun isArtistFollowed(context: Context, key: String): Boolean {
     if (key.isBlank()) return false
@@ -153,16 +182,9 @@ internal fun CinematicDetailHero(
         heroBackdropHost.notifyChanged()
     }
 
-    val dissolveBrush = remember(tone, topLight) {
-        Brush.verticalGradient(
-            0.00f to Color.Black.copy(alpha = if (topLight) 0.10f else 0.24f),
-            0.18f to Color.Transparent,
-            0.44f to Color.Transparent,
-            0.64f to tone.canvasTop.copy(alpha = 0.62f),
-            0.82f to tone.canvasTop.copy(alpha = 0.94f),
-            0.95f to tone.canvasTop,
-            1.00f to tone.canvasTop,
-        )
+    val isArtist = artist != null
+    val dissolveBrush = remember(tone, topLight, isArtist) {
+        Brush.verticalGradient(*heroDissolveStops(isArtist, tone.canvasTop, topLight))
     }
 
     Box(
@@ -318,17 +340,23 @@ internal fun CinematicDetailHero(
                     .statusBarsPadding()
                     .padding(top = 62.dp, start = if (split) (layout.image + 20).dp else 0.dp)
                     .fillMaxWidth()
-                    .drawBehind {
-                        val fade = 46.dp.toPx()
-                        drawRect(
-                            brush = Brush.verticalGradient(listOf(Color.Transparent, tone.canvasTop), -fade, 0f),
-                            topLeft = Offset(0f, -fade), size = Size(size.width, fade + size.height),
-                        )
-                    }
+                    .then(
+                        if (isArtist) {
+                            Modifier
+                        } else {
+                            Modifier.drawBehind {
+                                val fade = 46.dp.toPx()
+                                drawRect(
+                                    brush = Brush.verticalGradient(listOf(Color.Transparent, tone.canvasTop), -fade, 0f),
+                                    topLeft = Offset(0f, -fade), size = Size(size.width, fade + size.height),
+                                )
+                            }
+                        },
+                    )
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 18.dp),
+                    .padding(bottom = if (isArtist) ARTIST_HERO_BOTTOM_PADDING_DP.dp else 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (artist != null) 12.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isArtist) ARTIST_HERO_CONTENT_SPACING_DP.dp else 8.dp),
             ) {
                 Box(
                     Modifier.widthIn(max = 760.dp).fillMaxWidth(),
