@@ -1,7 +1,8 @@
 // 设置页分组水卡视图：常规与播放、网络与代理、关于与更新及原生偏好与资料管理。
 use super::*;
 #[cfg(test)]
-use super::settings_extra::{desktop_preset_desc, desktop_style_desc};
+use super::settings_extra::desktop_style_desc;
+mod themes;
 use crate::proxy::{pill_width, right_pills};
 
 pub(super) const CARD_RADIUS: f32 = 18.;
@@ -177,7 +178,7 @@ impl Scene {
 
         self.draw_section_title(m, top, "常规与播放")?;
         let card_top = top + SECTION_HEAD_H;
-        let card_h = stacked_card_height(6);
+        let card_h = stacked_card_height(5);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + SECTION_GAP);
         }
@@ -257,7 +258,7 @@ impl Scene {
         )?;
 
         self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 3));
-        self.settings_desktop_lyrics_rows(m, card_top, ix, iw, ir)?;
+        self.settings_desktop_style(m, card_top, ix, ir)?;
 
         Ok(card_top + card_h + SECTION_GAP)
     }
@@ -561,6 +562,7 @@ impl Scene {
 
     pub(super) fn settings(&mut self, m: &mut Model, mut t: f32) -> Result<f32> {
         t = self.settings_general(m, t)?;
+        t = self.settings_lyric_themes(m, t)?;
         t = self.settings_audio_cache(m, t)?;
         t = self.proxy_settings(m, t)?;
         t = self.settings_diagnostics(m, t)?;

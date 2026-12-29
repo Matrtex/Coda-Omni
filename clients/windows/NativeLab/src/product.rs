@@ -237,7 +237,7 @@ mod tests {
         let parsed = parse_preferences_tolerant(mixed_valid_style);
         assert!(parsed.desktop);
         assert_eq!(parsed.desktop_style, DesktopLyricsStyle::LeftFisheye);
-        assert_eq!(parsed.desktop_color_preset, DesktopLyricsPreset::ClearCyan);
+        assert_eq!(parsed.desktop_color_preset, DesktopLyricsPreset::Ocean);
         assert!((parsed.desktop_font_scale - 1.25).abs() < 1e-5);
         assert_eq!(parsed.desktop_fisheye_size, Some((480, 340)));
         assert!(!parsed.tray);
@@ -257,7 +257,7 @@ mod tests {
         assert!(fallback.desktop);
         assert_eq!(fallback.source, "itunes");
         assert_eq!(fallback.desktop_style, DesktopLyricsStyle::Classic);
-        assert_eq!(fallback.desktop_color_preset, DesktopLyricsPreset::WarmGold);
+        assert_eq!(fallback.desktop_color_preset, DesktopLyricsPreset::Silver);
         assert!((fallback.desktop_font_scale - 1.60).abs() < 1e-5);
         assert_eq!(fallback.desktop_fisheye_size, Some((260, 2400)));
     }

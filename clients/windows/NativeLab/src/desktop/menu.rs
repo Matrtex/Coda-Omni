@@ -1,4 +1,4 @@
-// 桌面歌词窗口原生右键快捷菜单：一键切换样式、三套配色预设、贴左全高、锁定与关闭。
+// 桌面歌词窗口原生右键快捷菜单：一键切换样式、配色主题、贴左全高、锁定与关闭。
 
 use super::Desktop;
 use crate::{
@@ -12,9 +12,7 @@ use windows::{
 
 const ID_STYLE_CLASSIC: u32 = 101;
 const ID_STYLE_FISHEYE: u32 = 102;
-const ID_PRESET_WARM: u32 = 201;
-const ID_PRESET_MOON: u32 = 202;
-const ID_PRESET_CYAN: u32 = 203;
+const ID_PRESET: u32 = 201;
 const ID_FIT_LEFT: u32 = 301;
 const ID_LOCK: u32 = 302;
 const ID_CLOSE: u32 = 303;
@@ -33,13 +31,12 @@ pub(super) fn action_for_id(id: u32) -> MenuAction {
     match id {
         ID_STYLE_CLASSIC => MenuAction::Style(DesktopLyricsStyle::Classic),
         ID_STYLE_FISHEYE => MenuAction::Style(DesktopLyricsStyle::LeftFisheye),
-        ID_PRESET_WARM => MenuAction::Preset(DesktopLyricsPreset::WarmGold),
-        ID_PRESET_MOON => MenuAction::Preset(DesktopLyricsPreset::PureMoon),
-        ID_PRESET_CYAN => MenuAction::Preset(DesktopLyricsPreset::ClearCyan),
         ID_FIT_LEFT => MenuAction::FitLeft,
         ID_LOCK => MenuAction::Lock,
         ID_CLOSE => MenuAction::Close,
-        _ => MenuAction::None,
+        _ => id.checked_sub(ID_PRESET)
+            .and_then(|i| DesktopLyricsPreset::ALL.get(i as usize))
+            .map_or(MenuAction::None, |&p| MenuAction::Preset(p)),
     }
 }
 
@@ -62,9 +59,9 @@ pub(super) fn show_context_menu(hwnd: HWND, m: &Model) -> MenuAction {
         append(menu, style == DesktopLyricsStyle::Classic, ID_STYLE_CLASSIC, "经典居中");
         append(menu, style == DesktopLyricsStyle::LeftFisheye, ID_STYLE_FISHEYE, "左侧鱼眼");
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        append(menu, preset == DesktopLyricsPreset::WarmGold, ID_PRESET_WARM, "配色 · 暖金护眼");
-        append(menu, preset == DesktopLyricsPreset::PureMoon, ID_PRESET_MOON, "配色 · 纯净月白");
-        append(menu, preset == DesktopLyricsPreset::ClearCyan, ID_PRESET_CYAN, "配色 · 清透青金");
+        for (i, choice) in DesktopLyricsPreset::ALL.into_iter().enumerate() {
+            append(menu, preset == choice, ID_PRESET + i as u32, &format!("配色 · {}", choice.label()));
+        }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         if style == DesktopLyricsStyle::LeftFisheye {
             append(menu, false, ID_FIT_LEFT, "贴左占满屏幕高度");

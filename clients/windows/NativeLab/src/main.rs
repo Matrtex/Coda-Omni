@@ -356,6 +356,7 @@ fn interactive(
                 host.sync(&mut m);
                 dirty |= host.sync_field(&mut m);
                 watchdog::set_phase(watchdog::Phase::DesktopSync);
+                desktop::theme::sync_album(&mut m, scene.as_ref().map(|s| &s.p.albums), hidden);
                 dirty |= desktop.sync(&mut m);
                 if !IsWindow(Some(hwnd)).as_bool() {
                     m.save();

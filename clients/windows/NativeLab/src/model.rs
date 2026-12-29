@@ -92,6 +92,7 @@ pub use crate::stage::LyricsState;
 #[derive(Default)]
 pub struct Model {
     pub shell: crate::shell::Shell,
+    pub(crate) lyric_album: crate::desktop::theme::AlbumColor,
     pub online: crate::online::Online,
     fixture: bool,
     pub media: Media,

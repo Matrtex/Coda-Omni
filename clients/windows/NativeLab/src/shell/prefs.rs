@@ -29,32 +29,43 @@ impl DesktopLyricsStyle {
     }
 }
 
-/// 桌面悬浮歌词配色预设，默认暖金护眼，兼顾杂乱桌面图标与极简纯白审美。
+/// 兼容旧版配色标识，缺失字段默认采用无彩色灰白。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesktopLyricsPreset {
     #[default]
-    WarmGold,
-    PureMoon,
-    ClearCyan,
+    #[serde(alias = "pure_moon")]
+    Silver,
+    #[serde(alias = "warm_gold")]
+    Ember,
+    Sakura,
+    Grove,
+    #[serde(alias = "clear_cyan")]
+    Ocean,
+    Iris,
+    AlbumDynamic,
 }
 
 impl DesktopLyricsPreset {
-    pub const ALL: [Self; 3] = [Self::WarmGold, Self::PureMoon, Self::ClearCyan];
+    pub const ALL: [Self; 7] = [
+        Self::Silver,
+        Self::Ember,
+        Self::Sakura,
+        Self::Grove,
+        Self::Ocean,
+        Self::Iris,
+        Self::AlbumDynamic,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::WarmGold => "暖金护眼",
-            Self::PureMoon => "纯净月白",
-            Self::ClearCyan => "清透青金",
-        }
-    }
-
-    pub fn swatch(self) -> u32 {
-        match self {
-            Self::WarmGold => 0xffe48f,
-            Self::PureMoon => 0xffffff,
-            Self::ClearCyan => 0x7cffee,
+            Self::Silver => "极简灰白",
+            Self::Ember => "晨曦暖金",
+            Self::Sakura => "珊瑚樱粉",
+            Self::Grove => "森林翡翠",
+            Self::Ocean => "海洋冰蓝",
+            Self::Iris => "丁香紫霞",
+            Self::AlbumDynamic => "跟随封面",
         }
     }
 }
@@ -117,7 +128,7 @@ impl Default for Prefs {
             pinned: false,
             desktop: false,
             desktop_style: DesktopLyricsStyle::Classic,
-            desktop_color_preset: DesktopLyricsPreset::WarmGold,
+            desktop_color_preset: DesktopLyricsPreset::default(),
             desktop_font_scale: 1.0,
             desktop_fisheye_size: None,
             hotkeys: false,

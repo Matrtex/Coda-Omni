@@ -1,4 +1,4 @@
-// 桌面歌词三套配色预设持久化、鱼眼切行弹性放大、外缘失焦柔化分级与纯行级 LRC sung_cursor 覆盖单测。
+// 桌面歌词七套配色主题持久化、鱼眼切行弹性放大、外缘失焦柔化分级与纯行级 LRC sung_cursor 覆盖单测。
 
 use super::{
     blur::{blur_blend_weights, SoftCacheStamp, SOFT_CACHE_LIMIT},
@@ -22,30 +22,33 @@ use std::time::{Duration, Instant};
 #[test]
 fn desktop_color_presets_default_switch_persist_and_map_context_menu() {
     let mut m = Model::new();
-    assert_eq!(m.shell.prefs.desktop_color_preset, DesktopLyricsPreset::WarmGold);
-
-    for preset in [
-        DesktopLyricsPreset::PureMoon,
-        DesktopLyricsPreset::ClearCyan,
-        DesktopLyricsPreset::WarmGold,
+    assert_eq!(m.shell.prefs.desktop_color_preset, DesktopLyricsPreset::Silver);
+    let legacy: Prefs = serde_json::from_str("{}").unwrap();
+    assert_eq!(legacy.desktop_color_preset, DesktopLyricsPreset::Silver);
+    for (key, expected) in [
+        ("warm_gold", DesktopLyricsPreset::Ember),
+        ("pure_moon", DesktopLyricsPreset::Silver),
+        ("clear_cyan", DesktopLyricsPreset::Ocean),
     ] {
+        let prefs: Prefs = serde_json::from_value(serde_json::json!({"desktop_color_preset": key})).unwrap();
+        assert_eq!(prefs.desktop_color_preset, expected);
+    }
+
+    for (i, preset) in DesktopLyricsPreset::ALL.into_iter().enumerate().rev() {
         m.command(Cmd::DesktopColorPreset(preset));
         assert_eq!(m.shell.prefs.desktop_color_preset, preset);
         assert!(m.shell.toast.contains(preset.label()));
+        let rev = m.shell.prefs_rev;
+        m.command(Cmd::DesktopColorPreset(preset));
+        assert_eq!(rev, m.shell.prefs_rev);
+        m.command(Cmd::DesktopStyle(m.shell.prefs.desktop_style.toggle()));
         let parsed: Prefs = serde_json::from_str(&serde_json::to_string(&m.shell.prefs).unwrap()).unwrap();
         assert_eq!(parsed.desktop_color_preset, preset);
+        assert_eq!(action_for_id(201 + i as u32), MenuAction::Preset(preset));
     }
 
-    // 缺失该字段的旧配置默认回退「暖金护眼」。
-    let legacy: Prefs = serde_json::from_str("{}").unwrap();
-    assert_eq!(legacy.desktop_color_preset, DesktopLyricsPreset::WarmGold);
-
-    // 核对右键菜单命令映射。
     assert_eq!(action_for_id(101), MenuAction::Style(DesktopLyricsStyle::Classic));
     assert_eq!(action_for_id(102), MenuAction::Style(DesktopLyricsStyle::LeftFisheye));
-    assert_eq!(action_for_id(201), MenuAction::Preset(DesktopLyricsPreset::WarmGold));
-    assert_eq!(action_for_id(202), MenuAction::Preset(DesktopLyricsPreset::PureMoon));
-    assert_eq!(action_for_id(203), MenuAction::Preset(DesktopLyricsPreset::ClearCyan));
     assert_eq!(action_for_id(301), MenuAction::FitLeft);
     assert_eq!(action_for_id(302), MenuAction::Lock);
     assert_eq!(action_for_id(303), MenuAction::Close);
@@ -278,7 +281,7 @@ fn plain_lrc_edge_cases_pause_switch_seek_last_line_interlude_zero_dur_and_verba
 
 #[test]
 #[ignore = "需要 Windows 分层窗和 DirectWrite，始终隐藏"]
-fn fisheye_renders_all_three_presets_with_outer_blur_and_cluttered_shadow() -> windows::core::Result<()> {
+fn fisheye_renders_all_presets_with_outer_blur_and_cluttered_shadow() -> windows::core::Result<()> {
     use super::render::FisheyeCanvas;
     use crate::desktop::{
         contrast::{spread_to_shadow_boost, Ink},
@@ -303,7 +306,7 @@ fn fisheye_renders_all_three_presets_with_outer_blur_and_cluttered_shadow() -> w
     let snap = state.sync_with_half(&m, Instant::now(), canvas.metrics.visible_half_rows);
 
     for preset in DesktopLyricsPreset::ALL {
-        let ink = Ink::for_preset(preset).with_shadow_boost(spread_to_shadow_boost(0.32));
+        let ink = Ink::for_theme(preset.tones(&m), false).with_shadow_boost(spread_to_shadow_boost(0.32));
         canvas.ink = [ink; 2];
         canvas.invalidate_soft_cache();
         let frame = crate::desktop::render::Frame {

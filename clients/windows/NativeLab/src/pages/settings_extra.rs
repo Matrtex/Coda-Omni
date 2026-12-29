@@ -6,7 +6,7 @@ use super::settings::{
 use super::*;
 use crate::{
     media::audio_cache::{format_cache_bytes, normalize_cap_mb, CACHE_CAPS_MB},
-    shell::{DesktopLyricsPreset, DesktopLyricsStyle},
+    shell::DesktopLyricsStyle,
 };
 
 pub(super) fn desktop_style_desc(style: DesktopLyricsStyle) -> &'static str {
@@ -16,21 +16,12 @@ pub(super) fn desktop_style_desc(style: DesktopLyricsStyle) -> &'static str {
     }
 }
 
-pub(super) fn desktop_preset_desc(preset: DesktopLyricsPreset) -> &'static str {
-    match preset {
-        DesktopLyricsPreset::WarmGold => "暖金主角搭配亮白未唱与自适应柔影，杂乱彩色图标上清晰醒目",
-        DesktopLyricsPreset::PureMoon => "极简高亮纯白搭配薄荷青扫光与自适应柔影，清透克制耐看",
-        DesktopLyricsPreset::ClearCyan => "高明度清透青金搭配纯白未唱与暖杏译文，暖色壁纸反差极佳",
-    }
-}
-
 impl Scene {
-    pub(super) fn settings_desktop_lyrics_rows(
+    pub(super) fn settings_desktop_style(
         &mut self,
         m: &mut Model,
         card_top: f32,
         ix: f32,
-        iw: f32,
         ir: f32,
     ) -> Result<()> {
         let style = m.shell.prefs.desktop_style;
@@ -44,23 +35,9 @@ impl Scene {
                 ("经典居中", Cmd::DesktopStyle(DesktopLyricsStyle::Classic), style == DesktopLyricsStyle::Classic),
                 ("左侧鱼眼", Cmd::DesktopStyle(DesktopLyricsStyle::LeftFisheye), style == DesktopLyricsStyle::LeftFisheye),
             ],
-        )?;
-
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 4));
-        let preset = m.shell.prefs.desktop_color_preset;
-        self.settings_pills_row(
-            m,
-            (ix, ir, stacked_row_y(card_top, 5), ROW_H),
-            "桌面歌词配色",
-            desktop_preset_desc(preset),
-            (28., 22.),
-            [
-                ("暖金护眼", Cmd::DesktopColorPreset(DesktopLyricsPreset::WarmGold), preset == DesktopLyricsPreset::WarmGold),
-                ("纯净月白", Cmd::DesktopColorPreset(DesktopLyricsPreset::PureMoon), preset == DesktopLyricsPreset::PureMoon),
-                ("清透青金", Cmd::DesktopColorPreset(DesktopLyricsPreset::ClearCyan), preset == DesktopLyricsPreset::ClearCyan),
-            ],
         )
     }
+
     pub(super) fn settings_audio_cache(&mut self, m: &mut Model, top: f32) -> Result<f32> {
         let w = (self.w - X - 36.).max(320.);
         let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
