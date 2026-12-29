@@ -8,7 +8,7 @@ use crate::{
     interactions::Kind,
     model::{Action, Model},
     online::Shelf,
-    paint::{rect, rgba, workspace_color, Font::*, Rect},
+    paint::{rect, rgba, Font::*, Rect},
     poster::{DetailEntityKind, DetailTonePalette},
     shell::Cmd,
     view::Scene,
@@ -20,9 +20,9 @@ use windows::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-/// 歌手 Hero 底部柔和多段缓动（S-curve）垂直融底色标：严格同色相单调融入页面底色，消除浅色厚白带与生硬横切缝。
-pub(super) fn artist_hero_bottom_fade_stops(light: bool) -> [(f32, u32); 9] {
-    hero_bottom_fade_stops_for_color(workspace_color(light), light)
+/// 将融底曲线反转为整组头图的透明度，让真实画布渐变和颗粒自然透出。
+fn artist_hero_opacity_stops(bright: bool) -> [(f32, u32); 9] {
+    hero_bottom_fade_stops_for_color(0, bright).map(|(pos, argb)| (pos, argb ^ 0xff00_0000))
 }
 
 /// 计算歌手 Hero 横幅响应高度，与 WPF ArtistDetailPageView.UpdateResponsiveLayout 一致。
@@ -149,10 +149,31 @@ impl Scene {
         let title_w = (banner_w - 56.).clamp(180., 760.);
         // 必须在压入 D2D 裁切栈前完成离屏艺术字缓存查找或单次烘焙。
         let cached_wordmark = self.prepare_wordmark_bitmap(title, &tone, title_w)?;
-        let has_portrait = portrait_key.is_some_and(|k| self.p.albums.bitmap(k, false).is_some());
-
+        let portrait = portrait_key.and_then(|k| self.p.albums.bitmap(k, false));
         self.p.clip(hero_r);
         let draw_result = (|| -> Result<()> {
+            self.draw_artist_background(item, hero_r, &tone, portrait)?;
+            self.draw_hero_focal_controls(m, item, hero_r, banner_w, &tone, cached_wordmark.as_ref())?;
+            Ok(())
+        })();
+        self.p.unclip();
+        draw_result?;
+
+        let back_r = rect(WORKSPACE_LEFT + 22., hero_top + 18., 34., 34.);
+        self.back_pill_button(m, back_r)?;
+        Ok((hero_r.bottom, tone))
+    }
+
+    fn draw_artist_background(
+        &self,
+        item: &Shelf,
+        hero_r: Rect,
+        tone: &DetailTonePalette,
+        portrait: Option<&ID2D1Bitmap1>,
+    ) -> Result<()> {
+        let banner_w = hero_r.right - hero_r.left;
+        let hero_h = hero_r.bottom - hero_r.top;
+        let draw = || -> Result<()> {
             let base_grad = argb_linear_gradient(
                 &self.p,
                 Vector2 { X: hero_r.left, Y: hero_r.top },
@@ -164,7 +185,9 @@ impl Scene {
                 ],
             )?;
             unsafe { self.p.dc.FillRectangle(&hero_r, &base_grad) };
-            if !has_portrait {
+            if let Some(bmp) = portrait {
+                self.draw_artist_portrait_layers(bmp, hero_r, banner_w, hero_h)?;
+            } else {
                 let initial = artist_initial(&item.name);
                 self.p.text(
                     &initial,
@@ -174,8 +197,6 @@ impl Scene {
                     tone.ink_primary,
                     0.12,
                 )?;
-            } else if let Some(bmp) = portrait_key.and_then(|k| self.p.albums.bitmap(k, false)) {
-                self.draw_artist_portrait_layers(bmp, hero_r, banner_w, hero_h)?;
             }
             self.draw_hero_vignette(hero_r, banner_w, hero_h)?;
             let top_scrim = argb_linear_gradient(
@@ -192,22 +213,29 @@ impl Scene {
             if tone.is_bright_backdrop {
                 self.draw_hero_title_scrim(hero_r, banner_w)?;
             }
-            let fade_brush = argb_linear_gradient(
-                &self.p,
-                Vector2 { X: hero_r.left, Y: hero_r.top },
-                Vector2 { X: hero_r.left, Y: hero_r.bottom },
-                hero_bottom_fade_stops_for_color(tone.canvas_top, tone.is_bright_backdrop),
-            )?;
-            unsafe { self.p.dc.FillRectangle(&hero_r, &fade_brush) };
-            self.draw_hero_focal_controls(m, item, hero_r, banner_w, &tone, cached_wordmark.as_ref())?;
             Ok(())
-        })();
-        self.p.unclip();
-        draw_result?;
-
-        let back_r = rect(WORKSPACE_LEFT + 22., hero_top + 18., 34., 34.);
-        self.back_pill_button(m, back_r)?;
-        Ok((hero_r.bottom, tone))
+        };
+        // 在裁切边缘前留出 2 DIP 完全透明区，避免小数滚动位置的抗锯齿像素泄漏暗角或肖像。
+        let mask = argb_linear_gradient(
+            &self.p,
+            Vector2 { X: hero_r.left, Y: hero_r.top },
+            Vector2 { X: hero_r.left, Y: hero_r.bottom - 2. },
+            artist_hero_opacity_stops(tone.is_bright_backdrop),
+        )?;
+        unsafe {
+            let mut layer = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: hero_r,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.,
+                opacityBrush: ManuallyDrop::new(Some(mask.cast()?)),
+                ..Default::default()
+            };
+            self.p.dc.PushLayer(&layer, None);
+            ManuallyDrop::drop(&mut layer.opacityBrush);
+        }
+        let result = draw();
+        unsafe { self.p.dc.PopLayer() };
+        result
     }
 
     fn draw_artist_portrait_layers(
@@ -519,6 +547,8 @@ impl Scene {
 
 #[cfg(test)]
 mod button_tests;
+#[cfg(test)]
+mod fade_tests;
 
 #[cfg(test)]
 mod tests {
@@ -556,33 +586,5 @@ mod tests {
         assert_eq!(wide.bottom, 500.);
         assert_eq!(wide.left, 500.);
         assert_eq!(wide.right, 1500.);
-    }
-
-    #[test]
-    fn hero_bottom_fade_uses_monotone_eased_stops_matching_workspace_color() {
-        for light in [true, false] {
-            let stops = artist_hero_bottom_fade_stops(light);
-            let bg = workspace_color(light) & 0x00ff_ffff;
-            assert_eq!(stops.first().unwrap().1 >> 24, 0x00);
-            assert_eq!(stops.last().unwrap().0, 1.0);
-            assert_eq!(stops.last().unwrap().1, 0xff00_0000 | bg);
-            // 同色相无暗白突变，且位置与透明度严格单调递增。
-            for pair in stops.windows(2) {
-                let (p0, c0) = pair[0];
-                let (p1, c1) = pair[1];
-                assert!(p1 > p0, "停靠点位置应严格递增");
-                assert_eq!(c0 & 0x00ff_ffff, bg, "融底停靠点必须严格复用工作区底色");
-                assert_eq!(c1 & 0x00ff_ffff, bg, "融底停靠点必须严格复用工作区底色");
-                let a0 = (c0 >> 24) as i32;
-                let a1 = (c1 >> 24) as i32;
-                assert!(a1 > a0, "融底透明度应严格单调递增");
-                assert!(a1 - a0 <= 60, "相邻停靠点透明度跳变过大易出横带: {a0}->{a1}");
-            }
-            // 浅色模式按钮中心附近（y=0.89）保持柔和过渡（<72% 不透明），杜绝厚白带。
-            if light {
-                let at_btn = stops.iter().find(|(p, _)| (*p - 0.89).abs() < 0.01).unwrap();
-                assert!((at_btn.1 >> 24) <= 0xb0, "浅色按钮背后不应压成厚白带");
-            }
-        }
     }
 }
