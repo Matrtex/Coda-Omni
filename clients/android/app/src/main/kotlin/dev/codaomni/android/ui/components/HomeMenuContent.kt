@@ -4,21 +4,16 @@ package dev.codaomni.android.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -45,21 +40,8 @@ internal fun HomeMenuComparison(spec: LiquidGlassSpec) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text("首页菜单方案对比", color = spec.secondaryInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 5.dp))
-        Row(Modifier.fillMaxWidth().selectableGroup().compactGlass(spec.isLight).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            HomeMenuPlan.entries.forEach { plan ->
-                val active = plan == menu.plan
-                Box(
-                    Modifier.weight(if (plan == HomeMenuPlan.C) 1.14f else 1f)
-                        .tactileSelectable(active, role = Role.RadioButton) { menu.select(plan) }
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(if (active) spec.platformAccent.copy(alpha = 0.14f) else Color.Transparent)
-                        .heightIn(min = 40.dp).padding(vertical = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(plan.label, color = if (active) spec.platformAccent else spec.foregroundInk,
-                        fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                }
-            }
+        FolioSegments(HomeMenuPlan.entries.map { it.label }, menu.plan.ordinal, spec, Role.RadioButton) {
+            menu.select(HomeMenuPlan.entries[it])
         }
     }
 }
@@ -67,13 +49,13 @@ internal fun HomeMenuComparison(spec: LiquidGlassSpec) {
 @Composable
 internal fun MenuAvatar(spec: LiquidGlassSpec, size: Dp) {
     val menu = LocalHomeMenu.current
-    Box(Modifier.size(size).clip(CircleShape).background(spec.platformAccent.copy(alpha = 0.11f)),
+    Box(Modifier.size(size).clip(CircleShape).background(spec.foregroundInk.copy(alpha = 0.11f)),
         contentAlignment = Alignment.Center) {
         when {
             menu.avatar != null -> Image(menu.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            menu.name.isNotBlank() -> Text(menu.name.take(1), color = spec.platformAccent,
+            menu.name.isNotBlank() -> Text(menu.name.take(1), color = spec.foregroundInk,
                 fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
-            else -> CodaSfIcon(CodaSfGlyph.Person, tint = spec.platformAccent, size = size * 0.52f)
+            else -> CodaSfIcon(CodaSfGlyph.Person, tint = spec.foregroundInk, size = size * 0.52f)
         }
     }
 }
@@ -110,18 +92,18 @@ internal fun ColumnScope.AccountMenuContent(
     if (side) {
         HomeMenuComparison(spec)
         MenuHeading("音源", spec)
-        MenuGroup(spec) { PlatformEntry(spec, onNavigate) }
+        Column(Modifier.fillMaxWidth()) { PlatformEntry(spec, onNavigate) }
         MenuHeading("我的曲库", spec)
         LibraryEntries(spec, onNavigate)
-        MenuDivider(spec)
+
         MenuRow("我的歌单", CodaIconKind.Library, spec, LocalHomeMenu.current.playlists.toString(), onClick = onPlaylists)
-        MenuDivider(spec)
+
         LocalEntry(spec, onNavigate)
         MenuHeading("偏好", spec)
         SettingsEntry(spec, onNavigate)
         Spacer(Modifier.height(22.dp))
         Spacer(Modifier.weight(1f))
-        HorizontalDivider(color = spec.dividerColor)
+
         Row(Modifier.fillMaxWidth().iosTactileClickable(onClick = onProfile).padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             MenuIdentity(spec)
@@ -130,25 +112,25 @@ internal fun ColumnScope.AccountMenuContent(
     } else if (dev.codaomni.android.ui.screens.useTwoColumns()) {
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             Box(Modifier.weight(1f)) {
-                MenuGroup(spec) {
+                Column(Modifier.fillMaxWidth()) {
                     PlatformEntry(spec, onNavigate)
-                    MenuDivider(spec)
+
                     LocalEntry(spec, onNavigate)
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                MenuGroup(spec) { SettingsEntry(spec, onNavigate) }
+                Column(Modifier.fillMaxWidth()) { SettingsEntry(spec, onNavigate) }
                 HomeMenuComparison(spec)
             }
         }
     } else {
-        MenuGroup(spec) {
+        Column(Modifier.fillMaxWidth()) {
             PlatformEntry(spec, onNavigate)
-            MenuDivider(spec)
+
             LocalEntry(spec, onNavigate)
         }
         Spacer(Modifier.height(12.dp))
-        MenuGroup(spec) { SettingsEntry(spec, onNavigate) }
+        Column(Modifier.fillMaxWidth()) { SettingsEntry(spec, onNavigate) }
         Spacer(Modifier.height(16.dp))
         HomeMenuComparison(spec)
     }
@@ -165,36 +147,24 @@ internal fun ProfileMenuEntries(spec: LiquidGlassSpec, onNavigate: (ProfileSubpa
 
 @Composable
 internal fun ProfileManagementEntries(spec: LiquidGlassSpec, onNavigate: (ProfileSubpage) -> Unit) {
-    Column(Modifier.fillMaxWidth().menuGlass(spec, 22.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         PlatformEntry(spec, onNavigate)
-        MenuDivider(spec)
+
         LocalEntry(spec, onNavigate)
-        MenuDivider(spec)
+
         SettingsEntry(spec, onNavigate)
     }
 }
 
 @Composable
 internal fun ProfileLibraryEntries(spec: LiquidGlassSpec, onNavigate: (ProfileSubpage) -> Unit) {
-    Column(Modifier.fillMaxWidth().menuGlass(spec, 22.dp)) { LibraryEntries(spec, onNavigate) }
-}
-
-@Composable
-private fun MenuGroup(spec: LiquidGlassSpec, content: @Composable ColumnScope.() -> Unit) {
-    val color = Color.White.copy(alpha = if (spec.isLight) 0.60f else 0.10f)
-    Column(Modifier.fillMaxWidth().clip(IosSquircleShape(20.dp)).background(color), content = content)
+    Column(Modifier.fillMaxWidth()) { LibraryEntries(spec, onNavigate) }
 }
 
 @Composable
 private fun MenuHeading(label: String, spec: LiquidGlassSpec) {
     Text(label, Modifier.padding(start = 6.dp, top = 24.dp, bottom = 8.dp),
         color = spec.secondaryInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-}
-
-@Composable
-private fun MenuDivider(spec: LiquidGlassSpec) {
-    HorizontalDivider(Modifier.padding(start = 46.dp, end = 14.dp), thickness = 0.5.dp,
-        color = spec.foregroundInk.copy(alpha = 0.14f))
 }
 
 @Composable
@@ -217,7 +187,7 @@ private fun SettingsEntry(spec: LiquidGlassSpec, navigate: (ProfileSubpage) -> U
 @Composable
 private fun LibraryEntries(spec: LiquidGlassSpec, navigate: (ProfileSubpage) -> Unit) {
     MenuRow("我喜欢的", CodaIconKind.Liked, spec, "${LocalHomeMenu.current.liked} 首") { navigate(ProfileSubpage.LIKED) }
-    MenuDivider(spec)
+
     MenuRow("最近播放", CodaIconKind.Report, spec) { navigate(ProfileSubpage.RECENT) }
 }
 
@@ -231,12 +201,12 @@ private fun MenuRow(
     onClick: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().iosTactileClickable(pressedScale = 0.98f, onClick = onClick)
-        .heightIn(min = 54.dp).padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-        CodaIcon(icon, tint = if (icon == CodaIconKind.Liked) spec.platformAccent else spec.foregroundInk, size = 24.dp)
+        .heightIn(min = 54.dp).padding(horizontal = 2.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+        CodaIcon(icon, tint = spec.secondaryInk, size = 21.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(label, color = spec.foregroundInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            if (description.isNotEmpty()) Text(description, color = spec.secondaryInk, fontSize = 12.sp, lineHeight = 17.sp)
+            if (description.isNotEmpty()) Text(description, color = spec.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp)
         }
         if (value.isNotBlank()) Text(value, color = spec.secondaryInk, style = PanelTypography.value)
         CodaSfIcon(CodaSfGlyph.ChevronRight, tint = spec.mutedInk.copy(alpha = 0.7f), size = 12.dp)

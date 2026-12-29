@@ -146,7 +146,6 @@ fun HomePlaylistDetail(
                         isLight = playlistTone.contrast.isBrightBackdrop,
                         onPlay = { onPlayTrackIndex(idx) },
                         onEnqueueNext = { onEnqueueNext(song) },
-                        showDivider = idx + 1 < tracks.size,
                         contrastOverride = playlistTone.contrast,
                     )
                 }

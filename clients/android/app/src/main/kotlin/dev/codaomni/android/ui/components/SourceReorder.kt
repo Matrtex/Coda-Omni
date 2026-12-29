@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -127,7 +125,7 @@ internal fun SourceList(
             last = now
         }
     }
-    Column(Modifier.fillMaxWidth().platformGlass(spec)) {
+    Column(Modifier.fillMaxWidth()) {
         sources.forEachIndexed { index, source ->
             val id = source.account?.sourceId
             key(id, source.id) {
@@ -150,11 +148,7 @@ internal fun SourceList(
                             translationY = if (active) drag.offset else shiftY.value + landing.value
                         }
                         .then(if (active) Modifier.platformGlass(spec, 16.dp, 6.dp)
-                            .background(spec.platformAccent.copy(alpha = 0.08f)) else Modifier)
-                        .drawBehind {
-                            if (index > 0 && !active) drawLine(spec.dividerColor,
-                                Offset(70.dp.toPx(), 0f), Offset(size.width, 0f), 0.5.dp.toPx())
-                        },
+                            .background(spec.foregroundInk.copy(alpha = 0.08f)) else Modifier),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f)) { row(index, source) }
@@ -185,7 +179,7 @@ internal fun SourceList(
                                 )
                             }
                         Box(handle.size(48.dp), contentAlignment = Alignment.Center) {
-                            CodaSfIcon(CodaSfGlyph.DragHandle, if (active) spec.platformAccent else spec.mutedInk, 20.dp)
+                            CodaSfIcon(CodaSfGlyph.DragHandle, if (active) spec.foregroundInk else spec.mutedInk, 20.dp)
                         }
                     }
                 }

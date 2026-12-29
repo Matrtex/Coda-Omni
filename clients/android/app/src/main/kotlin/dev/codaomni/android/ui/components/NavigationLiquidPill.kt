@@ -100,7 +100,7 @@ internal fun NavigationLiquidPill(
     val tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(spec.isLight)
     val innerPadH = if (vertical) 4.5.dp else if (width < 252.dp) 3.dp else 5.5.dp
     val innerPadV = 4.5.dp
-    val accentRed = if (spec.isLight) DockLightAccentRed else IOS27_ACCENT_RED
+    val selectedInk = spec.signalInk
 
     Box(
         modifier = modifier
@@ -115,8 +115,12 @@ internal fun NavigationLiquidPill(
                     cornerRadius = minOf(size.width, size.height) * 0.5f,
                     isLight = spec.isLight,
                 )
-            }
-            .iosLiquidGlass(
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        // 玻璃轮廓仅裁剪光学层，四个导航目标独立接收完整矩形触区内的点击。
+        Box(
+            Modifier.matchParentSize().iosLiquidGlass(
                 cornerRadius = 99.dp,
                 tintAlpha = tintAlpha,
                 elevation = if (spec.isLight) 11.dp else 13.dp,
@@ -131,8 +135,7 @@ internal fun NavigationLiquidPill(
                     maxGlow * 0.55f
                 },
             ),
-        contentAlignment = Alignment.Center,
-    ) {
+        )
         if (expandedAlpha > 0.02f) {
             Box(
                 modifier = Modifier
@@ -204,8 +207,8 @@ internal fun NavigationLiquidPill(
                         animationSpec = tween(180),
                         label = "selection",
                     )
-                    val iconTint = lerp(inactiveIconInk, accentRed, selection)
-                    val labelTint = lerp(inactiveTextInk, accentRed, selection)
+                    val iconTint = lerp(inactiveIconInk, selectedInk, selection)
+                    val labelTint = lerp(inactiveTextInk, spec.foregroundInk, selection)
                     val scaleState = scaleStates[idx]
                     Box(
                         modifier = cell
@@ -281,7 +284,7 @@ internal fun NavigationLiquidPill(
                     .drawWithContent {
                         if (navPopoverOpen) {
                             drawCircle(
-                                color = accentRed.copy(alpha = if (spec.isLight) 0.14f else 0.22f),
+                                color = spec.foregroundInk.copy(alpha = if (spec.isLight) 0.14f else 0.22f),
                                 radius = this.size.minDimension * 0.40f,
                             )
                         }
@@ -299,7 +302,7 @@ internal fun NavigationLiquidPill(
                 CodaIcon(
                     kind = collapsedItem.icon,
                     tint = when {
-                        navPopoverOpen -> accentRed
+                        navPopoverOpen -> selectedInk
                         isPrimaryActive && spec.isLight -> spec.foregroundInk
                         isPrimaryActive -> Color(0xF5F6F8FC)
                         else -> if (spec.isLight) spec.secondaryInk.copy(alpha = 0.78f) else Color(0xC8E6EAF2)

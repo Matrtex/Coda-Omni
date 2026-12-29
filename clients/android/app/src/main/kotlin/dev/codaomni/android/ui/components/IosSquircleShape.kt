@@ -2,8 +2,7 @@
 
 package dev.codaomni.android.ui.components
 
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -28,8 +27,39 @@ class IosSquircleShape(private val cornerRadius: Dp) : Shape {
         }
         val halfMin = min(w, h) * 0.5f
         val r = with(density) { cornerRadius.toPx() }.coerceIn(0f, halfMin)
-        if (r >= halfMin - 0.5f) {
-            return Outline.Rounded(RoundRect(0f, 0f, w, h, CornerRadius(halfMin, halfMin)))
+        if (r >= halfMin - 0.05f) {
+            // 满高胶囊在长轴上留出肩部，首段两个控制点共线，直边以零曲率过渡。
+            val length = maxOf(w, h)
+            val radius = halfMin
+            val shoulder = min(length / 2f - radius, .28f * radius)
+            fun point(x: Float, y: Float) = if (w >= h) Offset(x, y)
+                else Offset(y, x)
+            fun end(right: Boolean) {
+                val sign = if (right) 1f else -1f
+                val edge = if (right) length else 0f
+                fun at(inset: Float, y: Float) = point(edge - sign * inset, if (right) y else 2f * radius - y)
+                fun snap(value: Float) = kotlin.math.round(value * 1024f) / 1024f
+                fun curve(a: Offset, b: Offset, c: Offset) =
+                    path.cubicTo(a.x, a.y, b.x, b.y, c.x, c.y)
+                val start = at(radius + shoulder, 0f)
+                if (right) path.moveTo(start.x, start.y) else path.lineTo(start.x, start.y)
+                val handle = .26f * radius
+                val first = .225f * radius + shoulder * .54f
+                val corner = snap(.29289322f * radius)
+                // 两段共用对角切线，按端点曲率相等求第二段的首个手柄。
+                val tangent = snap(corner * kotlin.math.sqrt(
+                    (radius - handle - 2 * corner) / (radius + shoulder - first - 2 * corner),
+                ))
+                // 对角连接点和两端控制柄按相同的子像素精度取整，避免浮点误差让凸性检测误判。
+                curve(at(radius + shoulder - first, 0f), at(2 * corner, 0f), at(corner, corner))
+                curve(at(corner - tangent, corner + tangent), at(0f, radius - handle), at(0f, radius))
+                curve(at(0f, radius + handle), at(corner - tangent, 2 * radius - corner - tangent), at(corner, 2 * radius - corner))
+                curve(at(2 * corner, 2 * radius), at(radius + shoulder - first, 2 * radius), at(radius + shoulder, 2 * radius))
+            }
+            end(true)
+            end(false)
+            path.close()
+            return Outline.Generic(path)
         }
         if (r <= 0.05f) {
             path.moveTo(0f, 0f)

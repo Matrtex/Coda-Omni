@@ -1,14 +1,10 @@
 // 音源和商店分别保留浏览位置，所有下载入口共用社区授权确认。
 package dev.codaomni.android.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -91,27 +87,9 @@ internal fun PluginHubCatalogCard(
         }
     }
 
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp).platformGlass(spec, 99.dp, 2.dp)
-            .selectableGroup().padding(4.dp),
-    ) {
-        listOf("我的音源", "插件商店").forEachIndexed { index, title ->
-            val selected = store == (index == 1)
-            Box(
-                Modifier.weight(1f)
-                    .tactileSelectable(selected, role = Role.Tab, onClick = {
-                        focus.clearFocus()
-                        store = index == 1
-                    })
-                    .then(if (selected) Modifier.platformGlass(spec, 99.dp, 3.dp)
-                        .background(spec.platformAccent.copy(alpha = 0.085f)) else Modifier)
-                    .clip(CircleShape).heightIn(min = 44.dp).padding(vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(title, color = if (selected) spec.platformAccent else spec.secondaryInk,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp)
-            }
-        }
+    FolioSegments(listOf("我的音源", "插件商店"), if (store) 1 else 0, spec) {
+        focus.clearFocus()
+        store = it == 1
     }
     LazyColumn(
         state = currentList,
@@ -123,13 +101,13 @@ internal fun PluginHubCatalogCard(
             item("installed") {
                 if (installed.isEmpty()) {
                     Column(
-                        Modifier.fillMaxWidth().platformGlass(spec).padding(24.dp),
+                        Modifier.fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        CodaSfIcon(CodaSfGlyph.Headphones, tint = spec.platformAccent, size = 32.dp)
+                        CodaSfIcon(CodaSfGlyph.Headphones, tint = spec.foregroundInk, size = 32.dp)
                         Text("还没有安装音源", color = spec.foregroundInk, fontWeight = FontWeight.SemiBold)
-                        PlatformPill("浏览插件商店", spec) { store = true }
+                        PlatformButton("浏览插件商店", spec) { store = true }
                     }
                 } else {
                     SourceList(installed, myList, spec, idle, onMove) { index, source ->
@@ -155,7 +133,7 @@ internal fun PluginHubCatalogCard(
                             StoreTool(CodaSfGlyph.Close, "清空搜索", spec, true) { query = "" }
                         }),
                     )
-                    Box(Modifier.platformGlass(spec, 99.dp, 2.dp)) {
+                    Box {
                         StoreTool(CodaSfGlyph.Refresh, "刷新目录", spec, idle, onRefreshDiscovery)
                     }
                 }
@@ -177,7 +155,7 @@ internal fun PluginHubCatalogCard(
                     }
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(feedback, textAlign = TextAlign.Center, color = spec.secondaryInk, fontSize = 14.sp)
-                        if (catalog.error != null) PlatformPill("重试刷新", spec, idle, onClick = onRefreshDiscovery)
+                        if (catalog.error != null) PlatformButton("重试刷新", spec, idle, onClick = onRefreshDiscovery)
                     }
                 }
             }
@@ -190,13 +168,13 @@ internal fun PluginHubCatalogCard(
     if (editSource) PlatformDialog("插件源", spec, { editSource = false }) {
         Text("自定义目录或深链", color = spec.secondaryInk, fontSize = 14.sp)
         PlatformField(hubUrlInput, onHubUrlChange, "catalog.json 或 codaomni://hub", spec)
-        if (custom) PlatformPill("恢复社区自动发现", spec, idle) {
+        if (custom) PlatformButton("恢复社区自动发现", spec, idle) {
             editSource = false
             onResetDiscovery()
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            PlatformPill("取消", spec, accent = false) { editSource = false }
-            PlatformPill("应用", spec, idle && hubUrlInput.isNotBlank()) {
+            PlatformButton("取消", spec, accent = false) { editSource = false }
+            PlatformButton("应用", spec, idle && hubUrlInput.isNotBlank()) {
                 editSource = false
                 onConnectHub()
             }
@@ -241,7 +219,7 @@ private fun StoreActions(
     retry: () -> Unit,
 ) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        PlatformPill(
+        PlatformButton(
             if (busyId == "__hub__") "连接中…" else label, spec, idle, accent = false,
             trailingGlyph = CodaSfGlyph.ChevronDown, onClick = edit,
         )
@@ -250,8 +228,8 @@ private fun StoreActions(
             busyId == "__all__" && progress != null -> Text(
                 "已完成 ${progress.completed}/${progress.total}", Modifier.padding(vertical = 12.dp), color = spec.secondaryInk,
             )
-            failures > 1 -> PlatformPill("重试失败项 ($failures)", spec, idle, onClick = retry)
-            unfiltered && count > 1 -> PlatformPill("全部下载与更新", spec, idle, onClick = downloadAll)
+            failures > 1 -> PlatformButton("重试失败项 ($failures)", spec, idle, onClick = retry)
+            unfiltered && count > 1 -> PlatformButton("全部下载与更新", spec, idle, onClick = downloadAll)
         }
     }
 }

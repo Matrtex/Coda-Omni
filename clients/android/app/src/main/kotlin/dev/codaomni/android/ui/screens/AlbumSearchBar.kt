@@ -4,13 +4,11 @@ package dev.codaomni.android.ui.screens
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.iosTactileClickable
-import dev.codaomni.android.ui.components.platformAccent
-import dev.codaomni.android.ui.components.compactGlass
+import dev.codaomni.android.ui.components.PlatformButton
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +28,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,7 +55,7 @@ internal fun AlbumSearchBar(
 ) {
     var field by remember { mutableStateOf(TextFieldValue(keyword, TextRange(keyword.length))) }
     val input = if (field.text == keyword) field else TextFieldValue(keyword, TextRange(keyword.length))
-    val inputShape = IosSquircleShape(18.dp)
+    val inputShape = IosSquircleShape(14.dp)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -68,8 +65,7 @@ internal fun AlbumSearchBar(
             modifier = Modifier
                 .weight(1f)
                 .clip(inputShape)
-                .background(spec.inputBg)
-                .border(0.75.dp, spec.inputBorder, inputShape),
+                .background(spec.inputBg),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicTextField(
@@ -95,7 +91,7 @@ internal fun AlbumSearchBar(
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             if (keyword.isEmpty()) {
                                 Text(
-                                    text = "搜索歌曲、歌手或专辑…",
+                                    text = "歌曲、歌手或专辑",
                                     color = spec.mutedInk,
                                     fontSize = 14.sp,
                                     maxLines = 1,
@@ -108,7 +104,7 @@ internal fun AlbumSearchBar(
                 },
             )
             if (keyword.isNotEmpty() || hasResults) {
-                LiquidGlassOrbButton(32.dp, onClearSearch, isLight = spec.isLight, touchSize = 48.dp) {
+                Box(Modifier.size(48.dp).iosTactileClickable(onClick = onClearSearch), contentAlignment = Alignment.Center) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.Close,
                         tint = spec.mutedInk,
@@ -117,7 +113,7 @@ internal fun AlbumSearchBar(
                     )
                 }
             } else if (showRefresh) {
-                LiquidGlassOrbButton(32.dp, onRefresh, isLight = spec.isLight, touchSize = 48.dp) {
+                Box(Modifier.size(48.dp).iosTactileClickable(onClick = onRefresh), contentAlignment = Alignment.Center) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.Refresh,
                         contentDescription = "唱片墙换一批",
@@ -128,16 +124,7 @@ internal fun AlbumSearchBar(
             }
         }
         if (keyword.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .iosTactileClickable(onClick = onSearch)
-                    .compactGlass(spec.isLight)
-                    .padding(horizontal = 18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(text = "搜索", color = spec.platformAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
+            PlatformButton("搜索", spec, onClick = onSearch)
         }
     }
 }

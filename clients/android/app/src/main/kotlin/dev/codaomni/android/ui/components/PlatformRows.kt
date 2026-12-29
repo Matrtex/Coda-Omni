@@ -4,6 +4,8 @@ package dev.codaomni.android.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.progressSemantics
@@ -99,7 +101,7 @@ internal fun InstalledSourceRow(
                     account?.iconUrl ?: entry?.iconUrl, account?.brandColor ?: entry?.brandColor, account?.glyph ?: entry?.glyph,
                 )
                 if (update != null) Box(Modifier.align(Alignment.TopEnd).size(8.dp)
-                    .background(spec.platformAccent, CircleShape).semantics { contentDescription = "有可用更新" })
+                    .background(spec.signalInk, CircleShape).semantics { contentDescription = "有可用更新" })
             }
         },
         details = {
@@ -109,56 +111,82 @@ internal fun InstalledSourceRow(
                     CodaSfIcon(CodaSfGlyph.ChevronRight, spec.mutedInk.copy(alpha = 0.72f), 11.dp)
                 }
             }
-            Text(listOfNotNull(status, qualityLabel).joinToString(" · "), color = spec.mutedInk,
-                fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(status, color = spec.mutedInk,
+                fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!message.isNullOrBlank()) Text(message, color = spec.secondaryInk, fontSize = 12.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
     ) {
         when {
             update != null -> PackageAction(update, true, spec, progress, busyId, download)
-            canLogin -> PlatformPill("登录", spec, idle) { login(account) }
-            else -> PlatformPill("管理", spec, accent = false) { manage = true }
+            canLogin -> PlatformButton("登录", spec, idle, accent = false) { login(account) }
+            else -> PlatformButton("管理", spec, accent = false) { manage = true }
         }
     }
-    if (manage) PlatformDialog(source.name, spec, { manage = false }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (account != null && account.loggedIn) {
-                val avatar = rememberCachedArtwork(account.avatarUrl, "pf-${account.sourceId}", 44)
-                if (avatar != null) Image(avatar, null, Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+    if (manage) PaneDialog({ manage = false }) {
+        Column(
+            Modifier.fillMaxWidth().menuGlass(spec, 26.dp).background(spec.pageCanvas.copy(alpha = .55f))
+                .verticalScroll(rememberScrollState()).padding(22.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                val avatar = account?.takeIf { it.loggedIn }?.let { rememberCachedArtwork(it.avatarUrl, "pf-${it.sourceId}", 48) }
+                if (avatar != null) Image(avatar, null, Modifier.size(48.dp).clip(IosSquircleShape(11.dp)), contentScale = ContentScale.Crop)
+                else PlatformLogoIcon(
+                    account?.sourceId ?: source.id, source.name, 46.dp, 11.dp,
+                    account?.iconUrl ?: entry?.iconUrl, account?.brandColor ?: entry?.brandColor, account?.glyph ?: entry?.glyph,
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    PlatformTitle(source.name, spec)
+                    val version = source.version.takeIf { it.isNotBlank() }?.let { "v$it" }
+                    Text(listOfNotNull(status, version).joinToString(" · "), color = spec.secondaryInk,
+                        fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (canLogin) PlatformButton("登录", spec, idle) {
+                    manage = false
+                    login(account)
+                } else if (account != null && account.loggedIn && account.enabled && account.hasLibrary) {
+                    PlatformButton("同步", spec, idle, glyph = FolioGlyph.Sync) {
+                        manage = false
+                        sync(account)
+                    }
+                }
             }
-            val version = source.version.takeIf { it.isNotBlank() }?.let { "v$it" }
-            Text(listOfNotNull(status, version, update?.let { "可更新至 v${it.version}" }).joinToString(" · "),
-                color = spec.secondaryInk, fontSize = 14.sp)
-        }
-        account?.sessionError?.takeIf { it.isNotBlank() }?.let { Text(it, color = spec.secondaryInk) }
-        if (!message.isNullOrBlank()) Text(message, color = spec.secondaryInk)
-        if (account != null) {
-            if (canLogin) PlatformPill(resolvePlatformLoginLabel(account), spec, idle) {
-                manage = false
-                login(account)
+            account?.sessionError?.takeIf { it.isNotBlank() }?.let { Text(it, color = spec.secondaryInk) }
+            if (!message.isNullOrBlank()) Text(message, Modifier.padding(top = 8.dp), color = spec.secondaryInk,
+                fontSize = 13.sp, lineHeight = 18.sp)
+            if (account != null) {
+                Spacer(Modifier.height(22.dp))
+                SourceOptions(account, tiers, quality, qualityLabel, index, spec, idle, move, toggle) {
+                    preferences.choose(account.sourceId, it)
+                    quality = it
+                }
             }
-            if (account.loggedIn && account.enabled && account.hasLibrary) {
-                PlatformPill("同步资料库", spec, idle) { manage = false; sync(account) }
-            }
-            SourceOptions(account, tiers, quality, qualityLabel, index, spec, idle, move, toggle) {
-                preferences.choose(account.sourceId, it)
-                quality = it
-            }
-            if (account.loggedIn) PlatformPill("退出登录", spec, idle, accent = false) {
+            Spacer(Modifier.height(22.dp))
+            FolioHeading(if (account?.loggedIn == true) "账号" else "插件", spec)
+            if (account?.loggedIn == true) FolioOption("退出登录", spec, FolioGlyph.Logout, enabled = idle) {
                 manage = false
                 logout(account)
             }
-        }
-        Spacer(Modifier.fillMaxWidth().height(0.5.dp).background(spec.dividerColor))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            PlatformPill("卸载整包", spec, idle) { manage = false; confirmRemoval = true }
-            PlatformPill("完成", spec, accent = false) { manage = false }
+            if (update != null) FolioOption("更新", spec, FolioGlyph.Download, "v${update.version}", idle) {
+                manage = false
+                download(update)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    FolioOption("卸载整包", spec, FolioGlyph.Delete, enabled = idle, danger = true) {
+                        manage = false
+                        confirmRemoval = true
+                    }
+                }
+                androidx.compose.material3.TextButton(onClick = { manage = false }) {
+                    Text("完成", color = spec.foregroundInk)
+                }
+            }
         }
     }
     if (confirmRemoval) PlatformConfirm(
         "卸载「${source.name}」？", "此插件提供的所有音源都会从设备移除。", "卸载", spec,
-        { confirmRemoval = false; manage = true },
+        { confirmRemoval = false; manage = true }, destructive = true,
     ) {
         confirmRemoval = false
         uninstall(source.id, source.name)
@@ -175,12 +203,12 @@ internal fun StorePluginCard(
     download: (PluginRepoEntryModel) -> Unit,
 ) {
     PlatformRow(
-        Modifier.fillMaxWidth().platformGlass(spec),
+        Modifier.fillMaxWidth(),
         icon = { PlatformLogoIcon(entry.id, entry.name, 48.dp, 13.dp, entry.iconUrl, entry.brandColor, entry.glyph) },
         details = {
             PlatformTitle(entry.name, spec)
             if (entry.description.isNotBlank()) Text(entry.description, fontSize = 13.sp, lineHeight = 18.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, color = spec.secondaryInk)
+                maxLines = 1, overflow = TextOverflow.Ellipsis, color = spec.secondaryInk)
             if (entry.version.isNotBlank()) Text("v${entry.version}", fontSize = 12.sp, color = spec.mutedInk,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
@@ -202,7 +230,7 @@ private fun PlatformRow(
     details: @Composable () -> Unit,
     action: @Composable () -> Unit,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         val stack = maxWidth < 236.dp * LocalDensity.current.fontScale
         Column {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -234,7 +262,7 @@ private fun PackageAction(
                 entry.updateAvailable -> "更新"
                 else -> "下载"
             }
-            PlatformPill(label, spec, busyId == null) { download(entry) }
+            PlatformButton(label, spec, busyId == null, glyph = FolioGlyph.Download) { download(entry) }
         }
     }
 }
@@ -247,11 +275,11 @@ private fun DownloadProgress(spec: LiquidGlassSpec, fraction: Float?) {
     Box(
         Modifier.widthIn(min = 68.dp).heightIn(min = 34.dp).platformGlass(spec, 99.dp, 1.dp)
             .then(description).semantics { contentDescription = "下载进度" }.drawBehind {
-                drawRect(spec.platformAccent.copy(alpha = 0.15f), size = Size(size.width * animated, size.height))
+                drawRect(spec.foregroundInk.copy(alpha = 0.15f), size = Size(size.width * animated, size.height))
             }.padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (value == null) CircularProgressIndicator(Modifier.size(18.dp), color = spec.platformAccent, strokeWidth = 2.dp)
+        if (value == null) CircularProgressIndicator(Modifier.size(18.dp), color = spec.foregroundInk, strokeWidth = 2.dp)
         else Text("${(value * 100).roundToInt()}%", color = spec.foregroundInk, fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold)
     }

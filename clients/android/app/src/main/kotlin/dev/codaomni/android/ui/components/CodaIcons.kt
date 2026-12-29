@@ -1,5 +1,4 @@
-// Android 原生统一 Apple SF Symbols 24×24 精细贝塞尔核心图标（1:1 对齐 core/src/design/icons.ts 与 Windows）及动态平台 Logo。
-
+// 巡展 24 × 24 导航线稿和来自外部插件的动态平台图标。
 package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.Canvas
@@ -7,7 +6,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -46,74 +47,40 @@ enum class CodaIconKind {
     ThemeDark,
 }
 
-private val CORE_ICON_PATH_CACHE = ConcurrentHashMap<CodaIconKind, Path>()
-
-private fun coreIconPaths(kind: CodaIconKind): List<String> = when (kind) {
-    CodaIconKind.Home -> listOf(
-        "M 11.3,3.8 L 3.8,10.3 C 3.2,10.8 3.6,11.8 4.4,11.8 H 5.6 V 18.6 C 5.6,19.6 6.4,20.4 7.4,20.4 H 9.8 V 15.2 C 9.8,14.4 10.4,13.8 11.2,13.8 H 12.8 C 13.6,13.8 14.2,14.4 14.2,15.2 V 20.4 H 16.6 C 17.6,20.4 18.4,19.6 18.4,18.6 V 11.8 H 19.6 C 20.4,11.8 20.8,10.8 20.2,10.3 L 12.7,3.8 C 12.3,3.4 11.7,3.4 11.3,3.8 Z",
-    )
-    CodaIconKind.Search -> listOf(
-        "M 10.4,3.5 A 6.9,6.9 0 1 0 10.4,17.3 A 6.9,6.9 0 1 0 10.4,3.5 Z M 10.4,6.1 A 4.3,4.3 0 1 1 10.4,14.7 A 4.3,4.3 0 1 1 10.4,6.1 Z",
-        "M 16.05,14.15 L 20.45,18.55 A 1.35,1.35 0 0 1 18.55,20.45 L 14.15,16.05 A 1.35,1.35 0 0 1 16.05,14.15 Z",
-    )
-    CodaIconKind.Explore -> listOf(
-        "M 12,3.5 A 8.5,8.5 0 1 0 12,20.5 A 8.5,8.5 0 1 0 12,3.5 Z M 15.6,8.4 L 13.7,13.7 L 8.4,15.6 L 10.3,10.3 Z",
-    )
-    CodaIconKind.NowPlaying -> listOf(
-        "M 6.8,9.6 A 1.5,1.5 0 0 1 8.3,11.1 V 17.9 A 1.5,1.5 0 0 1 5.3,17.9 V 11.1 A 1.5,1.5 0 0 1 6.8,9.6 Z",
-        "M 12.0,5.2 A 1.5,1.5 0 0 1 13.5,6.7 V 17.9 A 1.5,1.5 0 0 1 10.5,17.9 V 6.7 A 1.5,1.5 0 0 1 12.0,5.2 Z",
-        "M 17.2,8.0 A 1.5,1.5 0 0 1 18.7,9.5 V 17.9 A 1.5,1.5 0 0 1 15.7,17.9 V 9.5 A 1.5,1.5 0 0 1 17.2,8.0 Z",
-    )
-    CodaIconKind.Liked -> listOf(
-        "M 12,20.3 C 12,20.3 3.8,15.1 3.8,9.3 C 3.8,6.2 6.2,4.0 9.0,4.0 C 10.7,4.0 12,5.1 12,5.1 C 12,5.1 13.3,4.0 15.0,4.0 C 17.8,4.0 20.2,6.2 20.2,9.3 C 20.2,15.1 12,20.3 12,20.3 Z",
-    )
-    CodaIconKind.Report -> listOf(
-        "M 12,3.5 A 8.5,8.5 0 1 0 12,20.5 A 8.5,8.5 0 1 0 12,3.5 Z M 11.0,7.4 C 11.0,6.8 11.4,6.4 12.0,6.4 C 12.6,6.4 13.0,6.8 13.0,7.4 V 11.5 L 15.7,13.1 C 16.2,13.4 16.3,14.0 16.0,14.5 C 15.7,15.0 15.1,15.1 14.6,14.8 L 11.5,12.9 C 11.2,12.7 11.0,12.4 11.0,12.0 Z",
-    )
-    CodaIconKind.AllPlatforms -> listOf(
-        "M 5.6,3.8 H 9.0 A 1.8,1.8 0 0 1 10.8,5.6 V 9.0 A 1.8,1.8 0 0 1 9.0,10.8 H 5.6 A 1.8,1.8 0 0 1 3.8,9.0 V 5.6 A 1.8,1.8 0 0 1 5.6,3.8 Z",
-        "M 15.0,3.8 H 18.4 A 1.8,1.8 0 0 1 20.2,5.6 V 9.0 A 1.8,1.8 0 0 1 18.4,10.8 H 15.0 A 1.8,1.8 0 0 1 13.2,9.0 V 5.6 A 1.8,1.8 0 0 1 15.0,3.8 Z",
-        "M 5.6,13.2 H 9.0 A 1.8,1.8 0 0 1 10.8,15.0 V 18.4 A 1.8,1.8 0 0 1 9.0,20.2 H 5.6 A 1.8,1.8 0 0 1 3.8,18.4 V 15.0 A 1.8,1.8 0 0 1 5.6,13.2 Z",
-        "M 15.0,13.2 H 18.4 A 1.8,1.8 0 0 1 20.2,15.0 V 18.4 A 1.8,1.8 0 0 1 18.4,20.2 H 15.0 A 1.8,1.8 0 0 1 13.2,18.4 V 15.0 A 1.8,1.8 0 0 1 15.0,13.2 Z",
-    )
-    CodaIconKind.Library -> listOf(
-        "M 6.6,3.8 H 17.4 A 2.8,2.8 0 0 1 20.2,6.6 V 17.4 A 2.8,2.8 0 0 1 17.4,20.2 H 6.6 A 2.8,2.8 0 0 1 3.8,17.4 V 6.6 A 2.8,2.8 0 0 1 6.6,3.8 Z M 15.2,7.5 L 10.3,8.6 V 14.0 A 1.9,1.9 0 1 0 11.8,15.8 V 10.5 L 14.4,9.9 V 13.1 A 1.9,1.9 0 1 0 15.9,14.9 V 8.3 C 15.9,7.8 15.6,7.4 15.2,7.5 Z",
-    )
-    CodaIconKind.CoverFlow -> listOf(
-        "M 9.2,4.8 H 14.8 A 2.0,2.0 0 0 1 16.8,6.8 V 17.2 A 2.0,2.0 0 0 1 14.8,19.2 H 9.2 A 2.0,2.0 0 0 1 7.2,17.2 V 6.8 A 2.0,2.0 0 0 1 9.2,4.8 Z",
-        "M 4.3,6.8 A 1.3,1.3 0 0 1 5.6,8.1 V 15.9 A 1.3,1.3 0 0 1 3.0,15.9 V 8.1 A 1.3,1.3 0 0 1 4.3,6.8 Z",
-        "M 19.7,6.8 A 1.3,1.3 0 0 1 21.0,8.1 V 15.9 A 1.3,1.3 0 0 1 18.4,15.9 V 8.1 A 1.3,1.3 0 0 1 19.7,6.8 Z",
-    )
-    CodaIconKind.Platforms -> listOf(
-        "M 12,4.0 A 3.8,3.8 0 1 0 12,11.6 A 3.8,3.8 0 1 0 12,4.0 Z",
-        "M 4.8,19.4 C 5.3,15.5 8.3,13.5 12,13.5 C 15.7,13.5 18.7,15.5 19.2,19.4 C 19.3,20.0 18.8,20.4 18.2,20.4 H 5.8 C 5.2,20.4 4.7,20.0 4.8,19.4 Z",
-    )
-    CodaIconKind.LocalMusic -> listOf(
-        "M 12,3.5 A 8.5,8.5 0 1 0 12,20.5 A 8.5,8.5 0 1 0 12,3.5 Z M 11.0,7.5 C 11.0,6.9 11.4,6.5 12.0,6.5 C 12.6,6.5 13.0,6.9 13.0,7.5 V 12.9 L 14.8,11.1 C 15.2,10.7 15.8,10.7 16.2,11.1 C 16.6,11.5 16.6,12.1 16.2,12.5 L 12.7,16.0 C 12.3,16.4 11.7,16.4 11.3,16.0 L 7.8,12.5 C 7.4,12.1 7.4,11.5 7.8,11.1 C 8.2,10.7 8.8,10.7 9.2,11.1 L 11.0,12.9 Z",
-    )
-    CodaIconKind.DesktopLyrics -> listOf(
-        "M 6.0,4.6 H 18.0 A 2.8,2.8 0 0 1 20.8,7.4 V 14.8 A 2.8,2.8 0 0 1 18.0,17.6 H 10.8 L 6.4,20.6 C 5.9,20.9 5.3,20.6 5.3,20.0 V 17.6 C 4.0,17.3 3.2,16.2 3.2,14.8 V 7.4 A 2.8,2.8 0 0 1 6.0,4.6 Z M 8.1,8.9 H 15.9 A 0.9,0.9 0 0 1 15.9,10.7 H 8.1 A 0.9,0.9 0 0 1 8.1,8.9 Z M 8.1,12.1 H 12.9 A 0.9,0.9 0 0 1 12.9,13.9 H 8.1 A 0.9,0.9 0 0 1 8.1,12.1 Z",
-    )
-    CodaIconKind.Settings -> listOf(
-        "M 19.4,15.0 A 1.65,1.65 0 0 0 19.7,16.8 L 19.8,16.9 A 2.0,2.0 0 0 1 16.9,19.8 L 16.8,19.7 A 1.65,1.65 0 0 0 15.0,19.4 A 1.65,1.65 0 0 0 14.0,20.9 V 21.1 A 2.0,2.0 0 0 1 10.0,21.1 V 21.0 A 1.65,1.65 0 0 0 8.9,19.5 A 1.65,1.65 0 0 0 7.1,19.8 L 7.0,19.9 A 2.0,2.0 0 0 1 4.1,17.0 L 4.2,16.9 A 1.65,1.65 0 0 0 4.5,15.1 A 1.65,1.65 0 0 0 3.0,14.1 H 2.9 A 2.0,2.0 0 0 1 2.9,10.1 H 3.0 A 1.65,1.65 0 0 0 4.5,9.0 A 1.65,1.65 0 0 0 4.2,7.2 L 4.1,7.1 A 2.0,2.0 0 0 1 7.0,4.2 L 7.1,4.3 A 1.65,1.65 0 0 0 8.9,4.6 H 9.0 A 1.65,1.65 0 0 0 10.0,3.1 V 2.9 A 2.0,2.0 0 0 1 14.0,2.9 V 3.0 A 1.65,1.65 0 0 0 15.0,4.5 A 1.65,1.65 0 0 0 16.8,4.2 L 16.9,4.1 A 2.0,2.0 0 0 1 19.8,7.0 L 19.7,7.1 A 1.65,1.65 0 0 0 19.4,8.9 V 9.0 A 1.65,1.65 0 0 0 20.9,10.0 H 21.1 A 2.0,2.0 0 0 1 21.1,14.0 H 21.0 A 1.65,1.65 0 0 0 19.4,15.0 Z M 12,8.7 A 3.3,3.3 0 1 1 12,15.3 A 3.3,3.3 0 1 1 12,8.7 Z",
-    )
-    CodaIconKind.ThemeLight -> listOf(
-        "M 12,7.8 A 4.2,4.2 0 1 0 12,16.2 A 4.2,4.2 0 1 0 12,7.8 Z",
-        "M 12,2.8 A 1.0,1.0 0 0 1 13.0,3.8 V 5.2 A 1.0,1.0 0 0 1 11.0,5.2 V 3.8 A 1.0,1.0 0 0 1 12,2.8 Z",
-        "M 12,17.8 A 1.0,1.0 0 0 1 13.0,18.8 V 20.2 A 1.0,1.0 0 0 1 11.0,20.2 V 18.8 A 1.0,1.0 0 0 1 12,17.8 Z",
-        "M 2.8,12 A 1.0,1.0 0 0 1 3.8,11.0 H 5.2 A 1.0,1.0 0 0 1 5.2,13.0 H 3.8 A 1.0,1.0 0 0 1 2.8,12 Z",
-        "M 17.8,12 A 1.0,1.0 0 0 1 18.8,11.0 H 20.2 A 1.0,1.0 0 0 1 20.2,13.0 H 18.8 A 1.0,1.0 0 0 1 17.8,12 Z",
-        "M 6.21,4.79 L 7.61,6.19 A 1.0,1.0 0 0 1 6.19,7.61 L 4.79,6.21 A 1.0,1.0 0 0 1 6.21,4.79 Z",
-        "M 17.81,16.39 L 19.21,17.79 A 1.0,1.0 0 0 1 17.79,19.21 L 16.39,17.81 A 1.0,1.0 0 0 1 17.81,16.39 Z",
-        "M 16.39,6.19 L 17.79,4.79 A 1.0,1.0 0 0 1 19.21,6.21 L 17.81,7.61 A 1.0,1.0 0 0 1 16.39,6.19 Z",
-        "M 4.79,17.79 L 6.19,16.39 A 1.0,1.0 0 0 1 7.61,17.81 L 6.21,19.21 A 1.0,1.0 0 0 1 4.79,17.79 Z",
-    )
-    CodaIconKind.ThemeDark -> listOf(
-        "M 19.4,14.6 A 7.6,7.6 0 1 1 9.4,4.6 A 6.1,6.1 0 0 0 19.4,14.6 Z",
-    )
+private fun coreIconPath(kind: CodaIconKind): String = when (kind) {
+    CodaIconKind.Home -> "M3 11Q3 9 5 7.5L10.5 3.5Q12 2.4 13.5 3.5L19 7.5Q21 9 21 11V16Q21 21 16 21H8Q3 21 3 16Z M9 16H15"
+    CodaIconKind.Search -> "M17.5 10.5A7 7 0 1 1 3.5 10.5A7 7 0 1 1 17.5 10.5 M15.8 15.8L21 21"
+    CodaIconKind.Explore -> "M21.5 12A9.5 9.5 0 1 1 2.5 12A9.5 9.5 0 1 1 21.5 12M16 8L13.6 13.6 8 16 10.4 10.4Z"
+    CodaIconKind.NowPlaying -> "M3 8V16M9 3V21M15 6V18M21 9V15"
+    CodaIconKind.Liked -> "M12 20.7C10 19.1 2 14.1 2 8.5C2 3.1 8.1 1.2 12 6.4C15.9 1.2 22 3.1 22 8.5C22 14.1 14 19.1 12 20.7Z"
+    CodaIconKind.Report -> "M21.3 12A9.3 9.3 0 1 1 2.7 12A9.3 9.3 0 1 1 21.3 12M12 6.5V12L16.2 14.7"
+    CodaIconKind.AllPlatforms -> "M4.7 3Q3 3 3 4.7V8.6Q3 10 4.7 10H8.4Q10 10 10 8.6V4.7Q10 3 8.4 3Z M15.7 3Q14 3 14 4.7V8.6Q14 10 15.7 10H19.4Q21 10 21 8.6V4.7Q21 3 19.4 3Z M4.7 14Q3 14 3 15.7V19.6Q3 21 4.7 21H8.4Q10 21 10 19.6V15.7Q10 14 8.4 14Z M15.7 14Q14 14 14 15.7V19.6Q14 21 15.7 21H19.4Q21 21 21 19.6V15.7Q21 14 19.4 14Z"
+    CodaIconKind.Library -> "M3.3 8V16M8.25 6.4V17.6M13 7Q13 4 16 4H18Q21 4 21 7V17Q21 20 18 20H16Q13 20 13 17Z"
+    CodaIconKind.CoverFlow -> "M21.5 12A9.5 9.5 0 1 1 2.5 12A9.5 9.5 0 1 1 21.5 12M14.3 12A2.3 2.3 0 1 1 9.7 12A2.3 2.3 0 1 1 14.3 12M6.5 11.2Q7.1 7.6 10.8 6.5"
+    CodaIconKind.Platforms -> "M15.9 7.3A3.9 3.9 0 1 1 8.1 7.3A3.9 3.9 0 1 1 15.9 7.3 M4 20Q4.4 13.9 12 13.9Q19.6 13.9 20 20Q12 21 4 20Z"
+    CodaIconKind.LocalMusic -> "M2 7Q2 4 5 4H8L11 7H19Q22 7 22 10V17Q22 20 19 20H5Q2 20 2 17Z M2.5 10H21.5"
+    CodaIconKind.DesktopLyrics -> "M6.5 3.8H17.5C20.9 3.8 22 5 22 8.1V13C22 16 20.5 17.4 17.4 17.4H11L6.7 21V17.4Q2 17.4 2 13V8Q2 3.8 6.5 3.8Z M7 8.8H17M7 12.9H13.2"
+    CodaIconKind.Settings -> "M3 6H13M18 6H21M3 12H6M11 12H21M3 18H13M18 18H21M18 6A2.5 2.5 0 1 1 13 6A2.5 2.5 0 1 1 18 6 M11 12A2.5 2.5 0 1 1 6 12A2.5 2.5 0 1 1 11 12 M18 18A2.5 2.5 0 1 1 13 18A2.5 2.5 0 1 1 18 18"
+    CodaIconKind.ThemeLight -> "M16.5 12A4.5 4.5 0 1 1 7.5 12A4.5 4.5 0 1 1 16.5 12M12 1V4M12 20V23M1 12H4M20 12H23M4.25 4.25L6.2 6.2M17.8 17.8L19.75 19.75M4.25 19.75L6.2 17.8M17.8 6.2L19.75 4.25"
+    CodaIconKind.ThemeDark -> "M20.8 15.4A9.3 9.3 0 0 1 8.6 3.2A9.4 9.4 0 1 0 20.8 15.4Z"
 }
 
-/** 纯原生 Jetpack Compose Canvas Apple SF Symbols 纯实心核心导航图标（1:1 对齐 core/src/design/icons.ts）。 */
+internal enum class FolioGlyph(val data: String) {
+    Sync("M3.3 10.3C4.2 4.8 9 2.1 13.6 3.35Q18.3 4.5 20 9M20 4.2V9.2H15M20.7 13.7C19.8 19.2 15 21.9 10.4 20.65Q5.7 19.5 4 15M4 19.8V14.8H9"),
+    Quality("M2.5 10V14M6.3 7V17M10.1 3V21M13.9 8V16M17.7 5V19M21.5 10V14"),
+    Sort("M4 4H15M4 10H12M4 16H9M18 5V20M14.5 16.5L18 20 21.5 16.5"),
+    Delete("M3.5 6H20.5M9 5.8V4Q9 2.8 10.5 2.8H13.5Q15 2.8 15 4V5.8M5.5 6.5L6.4 19Q6.5 21 8.7 21H15.3Q17.5 21 17.6 19L18.5 6.5M10 10V16.8M14 10V16.8"),
+    Logout("M12 3H6Q3.5 3 3.5 5.5V18.5Q3.5 21 6 21H12M9 12H21M16.5 7.5L21 12 16.5 16.5"),
+    Signal("M4 17Q-.2 12 4 7M20 17Q24.2 12 20 7M7.5 14.5Q5.5 12 7.5 9.5M16.5 14.5Q18.5 12 16.5 9.5M12 10A2 2 0 1 1 11.99 10Z"),
+    Check("M4.3 12L9.2 17 20 6.5"),
+    Shuffle("M3 6.5H5Q7.5 6.5 9.5 9M14.6 14.9Q16.6 17.5 18 17.5H21M18.1 14.6L21 17.5 18.1 20.4M3 17.5H5C10.2 17.5 13.8 6.5 18 6.5H21M18.1 3.6L21 6.5 18.1 9.4"),
+    Download("M12 3V15M7.5 10.5L12 15 16.5 10.5M4 16V19Q4 21 6 21H18Q20 21 20 19V16"),
+}
+
+@Composable
+internal fun FolioIcon(glyph: FolioGlyph, tint: Color, size: Dp = 19.dp) =
+    FolioPath(glyph.data, tint, Modifier.size(size))
+
 @Composable
 fun CodaIcon(
     kind: CodaIconKind,
@@ -122,10 +89,13 @@ fun CodaIcon(
     @Suppress("UNUSED_PARAMETER") active: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val cachedPath = remember(kind) {
-        CORE_ICON_PATH_CACHE.getOrPut(kind) { parseCombinedSfPath(coreIconPaths(kind)) }
-    }
-    Canvas(modifier = modifier.size(size)) {
+    FolioPath(coreIconPath(kind), tint, modifier.size(size))
+}
+
+@Composable
+private fun FolioPath(data: String, tint: Color, modifier: Modifier) {
+    val cachedPath = remember(data) { PathParser().parsePathString(data).toPath() }
+    Canvas(modifier) {
         val s = min(this.size.width, this.size.height) / 24f
         val ox = (this.size.width - 24f * s) * 0.5f
         val oy = (this.size.height - 24f * s) * 0.5f
@@ -133,7 +103,7 @@ fun CodaIcon(
             translate(ox, oy)
             scale(s, s, Offset.Zero)
         }) {
-            drawPath(path = cachedPath, color = tint)
+            drawPath(cachedPath, tint, style = Stroke(1.98f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }
@@ -178,7 +148,7 @@ fun PlatformLogoIcon(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(size)
-                .clip(RoundedCornerShape(radius)),
+                .clip(IosSquircleShape(radius)),
         )
     } else {
         val accent = remember(effectiveBrandHex) {

@@ -143,13 +143,13 @@ class AdaptivePanelsTest {
                 }
             }
         }
-        val filter = rule.onNodeWithText("你的资料库").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val filter = rule.onNodeWithText("资料库").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val player = rule.onNodeWithText("打开播放台").assertIsDisplayed()
         assertTrue(filter.bottom <= player.fetchSemanticsNode().boundsInRoot.top)
         player.performClick()
         assertTrue(opened)
         rule.runOnIdle { height = 106 }
-        rule.onNodeWithText("你的资料库").assertDoesNotExist()
+        rule.onNodeWithText("资料库").assertDoesNotExist()
         val input = rule.onNode(hasSetTextAction()).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(input.toString(), input.height >= 48f)
     }
@@ -181,7 +181,7 @@ class AdaptivePanelsTest {
             }
         }
         rule.onNodeWithText("导入本地").assertDoesNotExist()
-        for (label in listOf("本地音乐", "前往平台中心", "选择本机音频文件")) {
+        for (label in listOf("本地音乐", "插件商店", "选择本机音频文件")) {
             if (page < 2) {
                 val vertical = SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
                 rule.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText(label))

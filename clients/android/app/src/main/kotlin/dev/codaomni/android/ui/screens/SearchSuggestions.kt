@@ -28,6 +28,7 @@ internal fun SearchSuggestions(
     tracks: List<SongModel>,
     feed: AppFeedState,
     spec: LiquidGlassSpec,
+    overArtwork: Boolean,
     select: (String) -> Unit,
 ) {
     var suggestions by remember(keyword, hot) { mutableStateOf(emptyList<String>()) }
@@ -50,6 +51,6 @@ internal fun SearchSuggestions(
     val visible = if (keyword.isBlank()) hot.distinct() else suggestions
     if (visible.isNotEmpty()) {
         Spacer(Modifier.height(10.dp))
-        HotKeywordStrip(keywords = visible, spec = spec, onSelectKeyword = select)
+        HotKeywordStrip(keywords = visible, spec = spec, overArtwork = overArtwork, onSelectKeyword = select)
     }
 }

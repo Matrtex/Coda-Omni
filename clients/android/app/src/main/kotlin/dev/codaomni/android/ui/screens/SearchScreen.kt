@@ -177,7 +177,7 @@ internal fun SearchScreen(
 
     val filters: @Composable () -> Unit = {
         if (focused) {
-            SearchSuggestions(keyword, hotKeywords, localTracks, feedState, controls) { kw ->
+            SearchSuggestions(keyword, hotKeywords, localTracks, feedState, controls, wallVisible) { kw ->
                 if (!composing) {
                     onKeywordChange(kw)
                     submit(selectedSourceId)
@@ -280,7 +280,7 @@ internal fun SearchScreen(
                             )
                         } else if (showWallBrowse && wallAlbums.isEmpty() && !LocalPane.current.short) {
                             Text(
-                                text = "轻点上方热门搜索词，或输入关键词检索单曲、歌手与专辑",
+                                text = "搜索歌曲、歌手或专辑",
                                 textAlign = TextAlign.Center,
                                 lineHeight = 19.sp,
                                 color = spec.secondaryInk,
@@ -306,17 +306,20 @@ internal fun SearchScreen(
                         )
                     }
                     if (!streamingMore) Spacer(Modifier.height(10.dp))
-                    val isAggregate = selectedSourceId == "aggregate" || selectedSourceId == "library"
+                    val mixed = selectedSourceId == "aggregate" || selectedSourceId == "library"
+                    val mixedSongs = remember(results, mixed) {
+                        mixed && results.any { it.sourceId != results.first().sourceId }
+                    }
                     val platformMap = remember(authPlatforms) { authPlatforms.associateBy { it.sourceId } }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = bottomInset),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         item("search-filters") { Column { filters() } }
                         if (session.playlists.isNotEmpty()) {
-                            item(key = "search-playlists") { HomeSectionHeader("歌单", session.playlists.size.toString(), spec) {} }
+                            item(key = "search-playlists") { HomeSectionHeader("歌单", session.playlists.size.toString(), spec) }
                             itemsIndexed(session.playlists, key = { _, it -> "playlist-${it.playlistKey}" }) { _, playlist ->
                                 Text(
                                     "${playlist.name} · ${playlist.resolvedSourceName}",
@@ -333,27 +336,23 @@ internal fun SearchScreen(
                         }
                         if (artistResults.isNotEmpty()) {
                             item(key = "search-artists") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    HomeSectionHeader("歌手", artistResults.size.toString(), spec) {
-                                        artistResults.firstOrNull()?.let { feedState.details.artist(it) }
-                                    }
+                                Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    HomeSectionHeader("歌手", artistResults.size.toString(), spec)
                                     HorizontalArtistShelf(
                                         artists = artistResults,
                                         isLight = isLight,
                                         onOpenArtist = { ar -> feedState.details.artist(ar) },
                                         persistKey = "search:shelf:artists",
                                         platformLookup = platformMap,
-                                        showSourceBadge = isAggregate,
+                                        showSourceBadge = mixed && artistResults.any { it.sourceId != artistResults.first().sourceId },
                                     )
                                 }
                             }
                         }
                         if (albumResults.isNotEmpty()) {
                             item(key = "search-albums") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    HomeSectionHeader("专辑", albumResults.size.toString(), spec) {
-                                        albumResults.firstOrNull()?.let { feedState.details.album(it) }
-                                    }
+                                Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    HomeSectionHeader("专辑", albumResults.size.toString(), spec)
                                     HorizontalAlbumRow(
                                         albums = albumResults,
                                         activeAlbumKey = activePlaylistKey,
@@ -363,14 +362,14 @@ internal fun SearchScreen(
                                         onPlayAlbum = { feedState.details.play(it.target()) },
                                         persistKey = "search:shelf:albums",
                                         platformLookup = platformMap,
-                                        showSourceBadge = isAggregate,
+                                        showSourceBadge = mixed && albumResults.any { it.sourceId != albumResults.first().sourceId },
                                     )
                                 }
                             }
                         }
                         if (results.isNotEmpty()) {
                             item(key = "search-songs-hdr") {
-                                HomeSectionHeader("单曲", results.size.toString(), spec) {}
+                                HomeSectionHeader("单曲", results.size.toString(), spec, Modifier.padding(top = 16.dp))
                             }
                             adaptiveRows(results, twoColumns, key = { _, song -> "sr-${song.songKey}" }) { idx, song ->
                                 TrackItemRow(
@@ -387,9 +386,8 @@ internal fun SearchScreen(
                                             song.artistText.substringBefore('/').trim(),
                                         )
                                     },
-                                    showDivider = idx + 1 < results.size,
                                     sourceBadge = platformMap[song.sourceId],
-                                    showSourceBadge = isAggregate,
+                                    showSourceBadge = mixedSongs,
                                 )
                             }
                         }

@@ -63,7 +63,7 @@ fun HorizontalAlbumRow(
             val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey, 156)
             val pf = platformLookup[album.sourceId]
             val badgeLabel = pf?.shortName?.ifBlank { pf.name } ?: album.sourceId
-            val shape = IosSquircleShape(14.dp)
+            val shape = IosSquircleShape(17.dp)
             Column(
                 modifier = Modifier
                     .width(card)
@@ -86,11 +86,11 @@ fun HorizontalAlbumRow(
                             modifier = capture.fillMaxSize(),
                         )
                     } else {
-                        CodaSfIcon(
-                            glyph = CodaSfGlyph.MusicNote,
-                            tint = spec.mutedInk,
-                            size = 30.dp,
-                        )
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(album.name, color = spec.foregroundInk, fontWeight = FontWeight.Bold, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
+                            Text(album.artistName, color = spec.secondaryInk, fontSize = 13.sp, maxLines = 1)
+                        }
                     }
                     if (showSourceBadge && badgeLabel.isNotBlank()) {
                         val pillShape = IosSquircleShape(8.dp)
@@ -138,7 +138,7 @@ fun HorizontalAlbumRow(
                 Text(
                     text = album.name,
                     color = spec.foregroundInk,
-                    fontSize = 13.5.sp,
+                    fontSize = 15.sp,
                     lineHeight = 18.sp,
                     letterSpacing = (-0.1).sp,
                     fontWeight = FontWeight.SemiBold,
@@ -146,11 +146,11 @@ fun HorizontalAlbumRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                val sub = if (album.publishDate.isNotBlank()) "${album.artistName} · ${album.publishDate}" else album.artistName
+                val sub = album.artistName
                 Text(
                     text = sub,
                     color = subtitleColor,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     lineHeight = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -177,31 +177,14 @@ fun HomeSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.weight(1f, fill = false),
-        ) {
-            Text(
-                text = title,
-                color = spec.foregroundInk,
-                fontSize = 21.sp,
-                lineHeight = 26.sp,
-                letterSpacing = (-0.35).sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (onClick != null) {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.ChevronRight,
-                    tint = spec.mutedInk.copy(alpha = 0.72f),
-                    size = 14.dp,
-                    contentDescription = "查看全部",
-                )
-            }
-        }
-        if (!countBadge.isNullOrBlank()) {
+        Text(title, Modifier.weight(1f), color = spec.foregroundInk, fontSize = 20.sp,
+            lineHeight = 26.sp, letterSpacing = (-.35).sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (onClick != null) {
+            Text("全部", color = spec.secondaryInk, fontSize = 13.sp)
+            Spacer(Modifier.width(5.dp))
+            CodaSfIcon(CodaSfGlyph.ChevronRight, spec.mutedInk, 11.dp)
+        } else if (!countBadge.isNullOrBlank()) {
             Text(
                 text = countBadge,
                 color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.85f else 0.72f),
@@ -223,15 +206,11 @@ fun HomeMoreSectionFooter(
     spec: LiquidGlassSpec,
     onClick: () -> Unit,
 ) {
-    val shape = IosSquircleShape(14.dp)
-    val fill = if (spec.isLight) Color(0x09141518) else Color(0x10FFFFFF)
-    val stroke = if (spec.isLight) Color(0x10141518) else Color(0x14FFFFFF)
+    val shape = IosSquircleShape(17.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(fill)
-            .border(0.5.dp, stroke, shape)
             .iosTactileClickable(pressedScale = 0.985f, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -240,7 +219,7 @@ fun HomeMoreSectionFooter(
         Text(
             text = label,
             color = spec.secondaryInk,
-            fontSize = 13.5.sp,
+            fontSize = 15.sp,
             letterSpacing = (-0.1).sp,
             fontWeight = FontWeight.SemiBold,
         )

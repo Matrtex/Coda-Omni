@@ -202,7 +202,7 @@ fun PlayQueueSheet(
                             ) {
                                 Text(
                                     text = "去主页发现音乐",
-                                    color = spec.platformAccent,
+                                    color = spec.foregroundInk,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -360,7 +360,6 @@ private fun QueueSheetRow(
     val thumb = dev.codaomni.android.ui.components.rememberCachedArtwork(
         song.coverUrl, song.songKey, referer = song.coverReferer,
     )
-    val accentRed = if (spec.isLight) Color(0xFFE52240) else IOS27_ACCENT_RED
     val rowShape = IosSquircleShape(12.dp)
     val highlightBg = if (isDragged) {
         if (spec.isLight) Color(0xE8F4F5F9) else Color(0xB8222532)
@@ -425,7 +424,7 @@ private fun QueueSheetRow(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = song.title,
-                    color = if (isCurrent) accentRed else spec.foregroundInk,
+                    color = spec.foregroundInk,
                     fontSize = 14.sp,
                     fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,

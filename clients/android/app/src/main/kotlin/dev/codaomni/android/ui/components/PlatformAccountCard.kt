@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,16 +54,10 @@ fun PlatformAccountCard(
     onUninstallClick: () -> Unit = {},
 ) {
     val userAvatarBmp = rememberCachedArtwork(pf.avatarUrl.takeIf { pf.loggedIn }, "pf-${pf.sourceId}", 44)
-    val cardShape = IosSquircleShape(14.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(spec.surfaceCardBg)
-            .then(
-                if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, cardShape) else Modifier,
-            )
-            .padding(11.dp),
+            .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
@@ -95,14 +88,10 @@ fun PlatformAccountCard(
                         val badge = if (pf.membershipLabel.isNotBlank()) " · ${pf.membershipLabel}" else ""
                         "已登录：${pf.nickname.ifBlank { "已认证听友" }}$badge"
                     } else {
-                        "访客音源已就绪 · 无需登录即可浏览与播放"
+                        "无需登录"
                     },
-                    color = if (pf.loggedIn) {
-                        if (spec.isLight) Color(0xFF15803D) else Color(0xFF4ADE80)
-                    } else {
-                        spec.secondaryInk
-                    },
-                    fontSize = 11.5.sp,
+                    color = spec.secondaryInk,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

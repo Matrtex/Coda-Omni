@@ -2,11 +2,11 @@
 
 package dev.codaomni.android.ui.screens
 
+import dev.codaomni.android.ui.components.iosTactileClickable
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,8 +100,8 @@ fun SettingsScreen(
     var hasUpdate by remember { mutableStateOf(false) }
     var showCompatNotes by remember { mutableStateOf(false) }
 
-    val okGreen = if (isLight) Color(0xFF0D622D) else Color(0xFF4ADE80)
-    val warnAmber = if (isLight) Color(0xFF854507) else Color(0xFFFBBF24)
+    val valueInk = spec.secondaryInk
+    val needsAction = spec.foregroundInk
 
     fun triggerApkInstall(file: File) {
         statusText = when (AppUpdateInstaller.launchApkInstall(context, file)) {
@@ -177,7 +176,7 @@ fun SettingsScreen(
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(top = 14.dp, bottom = rememberPageBottomInset() + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         HomeMenuComparison(spec)
         if (statusText.isNotBlank()) {
@@ -193,13 +192,13 @@ fun SettingsScreen(
         // 分组 1：应用更新与数据
         SettingsSectionGroup(title = "更新与数据", spec = spec) {
             SettingsActionRow(
-                label = "检查软件更新",
+                label = "检查更新",
                 value = when {
                     checking -> "检查中…"
                     hasUpdate -> "v$latestVersion 可用"
                     else -> "v$installedVersion"
                 },
-                valueColor = if (hasUpdate) okGreen else spec.mutedInk,
+                valueColor = if (hasUpdate) valueInk else spec.mutedInk,
                 spec = spec,
                 onClick = ::checkForUpdate,
             )
@@ -216,13 +215,13 @@ fun SettingsScreen(
                             LinearProgressIndicator(
                                 progress = { downloadProgress },
                                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(IosSquircleShape(99.dp)),
-                                color = okGreen,
+                                color = valueInk,
                                 trackColor = spec.dividerColor,
                             )
                         } else {
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(IosSquircleShape(99.dp)),
-                                color = okGreen,
+                                color = valueInk,
                                 trackColor = spec.dividerColor,
                             )
                         }
@@ -232,7 +231,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(IosSquircleShape(13.dp))
-                            .background(if (downloading) okGreen.copy(alpha = 0.55f) else okGreen)
+                            .background(spec.primaryCtaBg)
                             .clickable(enabled = !downloading, onClick = ::startInAppDownload)
                             .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center,
@@ -241,7 +240,7 @@ fun SettingsScreen(
                             text = when {
                                 downloading -> "正在下载安装包…"
                                 readyFile != null -> "立即安装 v$latestVersion"
-                                else -> "应用内下载并安装 v$latestVersion"
+                                else -> "下载并安装 v$latestVersion"
                             },
                             color = Color.White,
                             fontSize = 13.5.sp,
@@ -261,7 +260,7 @@ fun SettingsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "改用浏览器下载安装包",
+                            text = "用浏览器下载",
                             color = spec.secondaryInk,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -272,7 +271,6 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = "歌单与推荐",
                 value = "立即刷新",
@@ -289,25 +287,23 @@ fun SettingsScreen(
         // 分组 2：系统播放与后台权限
         SettingsSectionGroup(title = "播放与系统权限", spec = spec) {
             SettingsActionRow(
-                label = "当前音频输出",
+                label = "音频输出",
                 value = audioOut,
                 spec = spec,
                 showChevron = false,
                 onClick = null,
             )
-            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = "通知与锁屏播控",
                 value = if (notifGranted) "已开启" else "去开启",
-                valueColor = if (notifGranted) okGreen else warnAmber,
+                valueColor = if (notifGranted) valueInk else needsAction,
                 spec = spec,
                 onClick = { OemMediaCompat.openNotificationSettings(context) },
             )
-            SettingsGroupDivider(spec)
             SettingsActionRow(
-                label = "后台播放保活",
+                label = "后台播放",
                 value = if (batteryOk) "已允许" else "去设置",
-                valueColor = if (batteryOk) okGreen else warnAmber,
+                valueColor = if (batteryOk) valueInk else needsAction,
                 spec = spec,
                 onClick = { OemMediaCompat.openBatteryOptimizationSettings(context) },
             )
@@ -316,9 +312,7 @@ fun SettingsScreen(
         // 分组 3：关于与设备信息（简洁键值行，兼容说明默认折叠）
         SettingsSectionGroup(title = "关于", spec = spec) {
             SettingsActionRow(label = "系统环境", value = "${oemProfile.romName} · $abiText", spec = spec, showChevron = false, onClick = null)
-            SettingsGroupDivider(spec)
             SettingsActionRow(label = "开源许可", value = "PolyForm Noncommercial", spec = spec, showChevron = false, onClick = null)
-            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = "锁屏播控说明",
                 value = if (showCompatNotes) "收起" else "展开",
@@ -339,35 +333,14 @@ fun SettingsScreen(
 }
 
 @Composable
-internal fun SettingsGroupDivider(spec: LiquidGlassSpec) {
-    HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp)
-}
-
-@Composable
 internal fun SettingsSectionGroup(
     title: String,
     spec: LiquidGlassSpec,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val groupShape = IosSquircleShape(16.dp)
-    val groupFill = if (spec.isLight) Color(0x0A141518) else Color(0x0FFFFFFF)
-    val groupBorder = if (spec.isLight) Color(0x0E141518) else Color(0x14FFFFFF)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = title,
-            color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.88f else 0.72f),
-            style = PanelTypography.section,
-            modifier = Modifier.padding(start = 4.dp),
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(groupShape)
-                .background(groupFill)
-                .border(0.5.dp, groupBorder, groupShape)
-                .padding(horizontal = 12.dp),
-            content = content,
-        )
+    Column(Modifier.fillMaxWidth()) {
+        dev.codaomni.android.ui.components.FolioHeading(title, spec)
+        content()
     }
 }
 
@@ -383,7 +356,7 @@ internal fun SettingsActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.iosTactileClickable(pressedScale = .99f, onClick = onClick) else Modifier)
             .heightIn(min = 48.dp)
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,

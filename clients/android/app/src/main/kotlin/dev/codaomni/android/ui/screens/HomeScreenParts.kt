@@ -4,7 +4,6 @@ package dev.codaomni.android.ui.screens
 
 import dev.codaomni.android.ui.components.GlassAction
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
-import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -43,17 +41,11 @@ internal fun HomeEmptyStateCard(
     onRetry: () -> Unit,
     onOpenLocal: () -> Unit,
 ) {
-    val cardShape = IosSquircleShape(24.dp)
-    val cardFill = if (isLight) Color(0xFFF3F4F7) else Color(0xFF14151A)
-    val cardBorder = if (isLight) Color(0x10141518) else Color(0x14FFFFFF)
     val emblemFill = if (isLight) Color(0x0D141518) else Color(0x14FFFFFF)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(cardFill)
-            .border(0.5.dp, cardBorder, cardShape)
             .padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -78,7 +70,7 @@ internal fun HomeEmptyStateCard(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "纯净无损播放器，按需在插件中心添加音乐平台，或直接导入本机无损音频",
+                text = "添加音源或导入本地音乐",
                 color = spec.mutedInk,
                 textAlign = TextAlign.Center,
                 fontSize = 13.5.sp,
@@ -114,7 +106,7 @@ internal fun HomeEmptyStateCard(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "请检查网络连接后重试，或直接导入本机无损音频开始聆听",
+                text = "请检查网络或播放本地音乐",
                 color = spec.mutedInk,
                 textAlign = TextAlign.Center,
                 fontSize = 13.5.sp,
