@@ -57,7 +57,7 @@ pub(crate) struct CacheEntry {
     pub(crate) accessed_ms: u64,
 }
 
-use io_util::{load_legacy_actual, load_meta, save_meta_atomic, PersistedEntryMeta};
+use io_util::{load_meta, save_meta_atomic, PersistedEntryMeta};
 
 #[derive(Debug)]
 pub(crate) struct CacheIndex {
@@ -411,9 +411,20 @@ fn scan_existing(
     }
     found.sort_by_key(|(key, _, _, accessed_ms)| (*accessed_ms, key.clone()));
     let persisted_meta = load_meta(dir);
-    let legacy_actual = load_legacy_actual(dir);
+    let mut orphans = Vec::new();
     let (evicted, meta_snapshot) = if let Ok(mut idx) = index.lock() {
         for (key, filename, size, accessed_ms) in found {
+            // 缺少可信 cache_meta.json 索引条目的旧版孤儿音频不载入可信命中，交由后续清理并在重播时完整重下。
+            let Some(mut entry_meta) = persisted_meta.get(&key).cloned().filter(|m| {
+                !m.source.is_empty()
+                    && !m.track_id.is_empty()
+                    && !m.quality.is_empty()
+                    && cache_key(&m.source, &m.track_id, &m.quality) == key
+            }) else {
+                orphans.push(filename);
+                continue;
+            };
+            entry_meta.actual_quality = entry_meta.actual_quality.trim().to_owned();
             idx.total_bytes = idx.total_bytes.saturating_add(size);
             idx.entries.insert(
                 key.clone(),
@@ -423,28 +434,15 @@ fn scan_existing(
                     accessed_ms,
                 },
             );
-            if let Some(mut entry_meta) = persisted_meta.get(&key).cloned() {
-                if !entry_meta.source.is_empty()
-                    && !entry_meta.track_id.is_empty()
-                    && !entry_meta.quality.is_empty()
-                {
-                    entry_meta.actual_quality = entry_meta.actual_quality.trim().to_owned();
-                    idx.last_quality.insert(
-                        (entry_meta.source.clone(), entry_meta.track_id.clone()),
-                        entry_meta.quality.clone(),
-                    );
-                    if !entry_meta.actual_quality.is_empty() {
-                        idx.actual_quality
-                            .insert(key.clone(), entry_meta.actual_quality.clone());
-                    }
-                    idx.entry_meta.insert(key.clone(), entry_meta);
-                }
+            idx.last_quality.insert(
+                (entry_meta.source.clone(), entry_meta.track_id.clone()),
+                entry_meta.quality.clone(),
+            );
+            if !entry_meta.actual_quality.is_empty() {
+                idx.actual_quality
+                    .insert(key.clone(), entry_meta.actual_quality.clone());
             }
-            if !idx.actual_quality.contains_key(&key) {
-                if let Some(actual) = legacy_actual.get(&key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                    idx.actual_quality.insert(key, actual.to_owned());
-                }
-            }
+            idx.entry_meta.insert(key, entry_meta);
         }
         let removed = idx.evict_to_cap();
         sync_atomics(&idx, total_bytes, entry_count);
@@ -453,9 +451,10 @@ fn scan_existing(
     } else {
         (Vec::new(), None)
     };
-    for file in evicted {
+    for file in orphans.into_iter().chain(evicted) {
         let _ = fs::remove_file(dir.join(file));
     }
+    let _ = fs::remove_file(dir.join("actual_quality.json"));
     if let Some(meta) = meta_snapshot {
         save_meta_atomic(dir, &meta);
     }

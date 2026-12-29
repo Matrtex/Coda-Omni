@@ -25,13 +25,6 @@ pub(super) fn load_meta(dir: &Path) -> HashMap<String, PersistedEntryMeta> {
         .unwrap_or_default()
 }
 
-pub(super) fn load_legacy_actual(dir: &Path) -> HashMap<String, String> {
-    fs::read_to_string(dir.join("actual_quality.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
-}
-
 pub(super) fn save_meta_atomic(dir: &Path, meta: &HashMap<String, PersistedEntryMeta>) {
     let path = dir.join("cache_meta.json");
     if meta.is_empty() {
@@ -45,7 +38,7 @@ pub(super) fn save_meta_atomic(dir: &Path, meta: &HashMap<String, PersistedEntry
     if let Ok(json) = serde_json::to_vec(meta) {
         let tmp = dir.join("cache_meta.json.part");
         if fs::write(&tmp, &json).is_ok() {
-            let _ = fs::remove_file(&path);
+            // Windows 上 std::fs::rename 底层调用 MOVEFILE_REPLACE_EXISTING，直接原子覆盖目标文件避免删除窗口。
             if fs::rename(&tmp, &path).is_err() {
                 let _ = fs::remove_file(&tmp);
             }

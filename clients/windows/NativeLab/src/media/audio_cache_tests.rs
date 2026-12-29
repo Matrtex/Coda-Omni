@@ -181,3 +181,83 @@ fn first_run_missing_dir_commits_atomically_and_scan_existing_restores_last_and_
     thread::sleep(Duration::from_millis(20));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn orphan_audio_without_cache_meta_is_ignored_and_replaced_on_redownload() {
+    let dir = std::env::temp_dir().join(format!("coda-acache-orphan-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. 磁盘预置缺少 cache_meta.json 索引条目的旧版孤儿音频文件。
+    let key = cache_key("itunes", "orphan-1", "alac");
+    let legacy_file = dir.join(format!("{key}.m4a"));
+    fs::write(&legacy_file, vec![0x99u8; 512]).unwrap();
+    assert!(!dir.join("cache_meta.json").exists());
+
+    // 启动扫描后：孤儿旧文件不被载入可信命中，且被清理，lookup 必不命中。
+    let cache = AudioCache::start(dir.clone(), true, 256);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline && legacy_file.exists() {
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(!legacy_file.exists(), "缺少可信 cache_meta.json 的孤儿音频应被清理");
+    assert_eq!(cache.stats(), (0, 0));
+    assert!(cache.lookup("itunes", "orphan-1", "alac").is_none());
+    assert!(cache.lookup("itunes", "orphan-1", "").is_none());
+    assert!(cache.lookup_actual_quality(&key).is_empty());
+
+    // 2. 重播触发完整重下替换后，原子写入新音频与 cache_meta.json 并恢复命中与实际档。
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let fresh_payload = vec![0x5Au8; 1024];
+    let body = fresh_payload.clone();
+    let srv = thread::spawn(move || {
+        if let Ok((mut sock, _)) = listener.accept() {
+            let mut req = [0u8; 512];
+            let _ = sock.read(&mut req);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(head.as_bytes());
+            let _ = sock.write_all(&body);
+        }
+    });
+    let ticket = format!(
+        "http://127.0.0.1:{port}/api/proxy/audio?ticket=00112233445566778899aabbccddeeff"
+    );
+    cache.schedule_download("itunes", "orphan-1", "alac", "aac-256", false, &ticket);
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < deadline && !dir.join("cache_meta.json").exists() {
+        thread::sleep(Duration::from_millis(15));
+    }
+    let _ = srv.join();
+    let (hit_key, logical_q, path) = cache
+        .lookup("itunes", "orphan-1", "alac")
+        .expect("重下替换后应补齐索引并恢复命中");
+    assert_eq!(hit_key, key);
+    assert_eq!(logical_q, "alac");
+    assert_eq!(fs::read(&path).unwrap(), fresh_payload);
+    assert_eq!(cache.lookup_actual_quality(&hit_key), "aac-256");
+    drop(cache);
+
+    // 3. 重启后 scan_existing 凭可信 cache_meta.json 恢复无偏好命中与实际档。
+    let reopened = AudioCache::start(dir.clone(), true, 256);
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut hit = None;
+    while std::time::Instant::now() < deadline {
+        if let Some(found) = reopened.lookup("itunes", "orphan-1", "") {
+            hit = Some(found);
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    let (re_key, re_q, re_path) = hit.expect("重启后应凭新 cache_meta.json 恢复无偏好命中");
+    assert_eq!(re_key, key);
+    assert_eq!(re_q, "alac");
+    assert_eq!(fs::read(&re_path).unwrap(), fresh_payload);
+    assert_eq!(reopened.lookup_actual_quality(&re_key), "aac-256");
+    drop(reopened);
+    thread::sleep(Duration::from_millis(20));
+    let _ = fs::remove_dir_all(&dir);
+}
