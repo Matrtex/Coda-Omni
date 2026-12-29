@@ -3,7 +3,7 @@
 use super::PluginManager;
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, InstalledPluginRecord, NativeAddonApproval,
-    PluginEnableMode, PluginMetadataEntry,
+    PendingRecoveryEntry, PluginEnableMode, PluginMetadataEntry,
 };
 use crate::http::discovery::{is_newer_semver, parse_semver_segments};
 use crate::runtime::zip_util::{
@@ -51,7 +51,7 @@ impl PluginManager {
         }
     }
 
-    fn run_rollback_backup(&self, target_dir: &Path, backup_dir: &Path) -> Result<(), String> {
+    pub(super) fn run_rollback_backup(&self, target_dir: &Path, backup_dir: &Path) -> Result<(), String> {
         if let Some(hook) = self.rollback_hook.read().ok().and_then(|h| h.clone()) {
             return hook(target_dir, backup_dir);
         }
@@ -284,26 +284,31 @@ impl PluginManager {
             Err(e) => {
                 let _ = fs::remove_dir_all(&staging_dir);
                 if backup_dir.exists() {
-                    crate::runtime::native_addon_pool::quarantine_plugin(&parsed.id, e.clone());
+                    if let Some(prev) = previous_entry {
+                        self.persist_pending_recovery(PendingRecoveryEntry {
+                            plugin_id: parsed.id.clone(),
+                            backup_dir: backup_dir.to_string_lossy().into_owned(),
+                            target_dir: target_dir.to_string_lossy().into_owned(),
+                            previous_entry: prev,
+                            reason: e.clone(),
+                        });
+                    } else {
+                        crate::runtime::native_addon_pool::quarantine_plugin(&parsed.id, e.clone());
+                    }
                     self.mark_record_inactive(&parsed.id, e.clone());
                     drop(drain_guard);
                     return Err(e);
                 }
                 drop(drain_guard);
                 if let Some(ref prev) = previous_entry {
-                    let _ = self.load_record_with_options(prev, true, false).await;
+                    if let Err(reload_err) = self.reload_previous_strict(prev).await {
+                        return Err(format!("{e}；且重载旧版插件失败: {reload_err}"));
+                    }
                 }
                 return Err(e);
             }
         };
 
-        if let Ok(mut map) = self.native_addon_approvals.write() {
-            if let Some(ref rec) = approval {
-                map.insert(parsed.id.clone(), rec.clone());
-            } else {
-                map.remove(&parsed.id);
-            }
-        }
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(),
             format: parsed.format,
@@ -313,9 +318,41 @@ impl PluginManager {
             directory: target_dir.to_string_lossy().into_owned(),
             is_dev_folder: false,
             native_addon_approved: approval.is_some(),
-            native_addon_approval: approval,
+            native_addon_approval: approval.clone(),
         };
-        self.replace_meta_entry(&entry_meta);
+        if let Err(reg_err) = self.replace_meta_entry(&entry_meta) {
+            if had_backup {
+                if let Some(prev) = previous_entry {
+                    if let Err(rb_err) = self.run_rollback_backup(&target_dir, &backup_dir) {
+                        let msg = format!("写入新版本注册表失败且恢复备份失败（已保留备份并隔离）: {reg_err}; {rb_err}");
+                        self.persist_pending_recovery(PendingRecoveryEntry {
+                            plugin_id: parsed.id.clone(),
+                            backup_dir: backup_dir.to_string_lossy().into_owned(),
+                            target_dir: target_dir.to_string_lossy().into_owned(),
+                            previous_entry: prev,
+                            reason: msg.clone(),
+                        });
+                        self.mark_record_inactive(&parsed.id, msg.clone());
+                        drop(drain_guard);
+                        return Err(msg);
+                    }
+                    drop(drain_guard);
+                    if let Err(reload_err) = self.reload_previous_strict(&prev).await {
+                        return Err(format!("写入注册表失败({reg_err})，已回滚目录但旧版重载失败: {reload_err}"));
+                    }
+                    return Err(format!("写入新版本注册表失败，已回滚旧版插件: {reg_err}"));
+                }
+            }
+            drop(drain_guard);
+            return Err(reg_err);
+        }
+        if let Ok(mut map) = self.native_addon_approvals.write() {
+            if let Some(ref rec) = approval {
+                map.insert(parsed.id.clone(), rec.clone());
+            } else {
+                map.remove(&parsed.id);
+            }
+        }
         crate::runtime::native_addon_pool::clear_plugin_quarantine(&parsed.id);
         drop(drain_guard);
 
@@ -343,7 +380,13 @@ impl PluginManager {
                             let msg = format!(
                                 "新版本激活失败且回滚停机失败（已保留备份并阻止新任务进入）: {reason}; {stop_err}"
                             );
-                            crate::runtime::native_addon_pool::quarantine_plugin(&parsed.id, msg.clone());
+                            self.persist_pending_recovery(PendingRecoveryEntry {
+                                plugin_id: parsed.id.clone(),
+                                backup_dir: backup_dir.to_string_lossy().into_owned(),
+                                target_dir: target_dir.to_string_lossy().into_owned(),
+                                previous_entry: prev,
+                                reason: msg.clone(),
+                            });
                             self.mark_record_inactive(&parsed.id, msg.clone());
                             return Err(msg);
                         }
@@ -352,13 +395,25 @@ impl PluginManager {
                         let msg = format!(
                             "新版本激活失败且恢复旧版备份目录失败（已保留备份并阻止新任务进入）: {reason}; {rb_err}"
                         );
+                        self.persist_pending_recovery(PendingRecoveryEntry {
+                            plugin_id: parsed.id.clone(),
+                            backup_dir: backup_dir.to_string_lossy().into_owned(),
+                            target_dir: target_dir.to_string_lossy().into_owned(),
+                            previous_entry: prev,
+                            reason: msg.clone(),
+                        });
+                        self.mark_record_inactive(&parsed.id, msg.clone());
+                        drop(rb_drain);
+                        return Err(msg);
+                    }
+                    // 仅当停机与磁盘备份恢复全部确认成功后，才原子落盘回写旧元数据与旧三元组授权。
+                    if let Err(reg_err) = self.replace_meta_entry(&prev) {
+                        let msg = format!("新版本激活失败，已恢复旧目录但写回旧注册表失败: {reason}; {reg_err}");
                         crate::runtime::native_addon_pool::quarantine_plugin(&parsed.id, msg.clone());
                         self.mark_record_inactive(&parsed.id, msg.clone());
                         drop(rb_drain);
                         return Err(msg);
                     }
-                    // 仅当停机与磁盘备份恢复全部确认成功后，才回写旧元数据与旧三元组授权。
-                    self.replace_meta_entry(&prev);
                     if let Ok(mut map) = self.native_addon_approvals.write() {
                         if let Some(ref rec) = prev.native_addon_approval {
                             map.insert(prev.id.clone(), rec.clone());
@@ -367,7 +422,9 @@ impl PluginManager {
                         }
                     }
                     drop(rb_drain);
-                    let _ = self.load_record_with_options(&prev, true, false).await;
+                    if let Err(reload_err) = self.reload_previous_strict(&prev).await {
+                        return Err(format!("新版本激活失败，已回滚目录但旧版重载失败: {reason}; {reload_err}"));
+                    }
                     return Err(format!("新版本激活失败，已回滚旧版插件: {reason}"));
                 }
             }
@@ -381,6 +438,14 @@ impl PluginManager {
             let _ = fs::remove_dir_all(&backup_dir);
         }
         load_res
+    }
+
+    async fn reload_previous_strict(&self, prev: &PluginMetadataEntry) -> Result<(), String> {
+        let rec = self.load_record_with_options(prev, true, false).await?;
+        if rec.mode != PluginEnableMode::Disabled && !rec.active {
+            return Err(rec.last_error.unwrap_or_else(|| "旧版插件重载后未能激活".to_string()));
+        }
+        Ok(())
     }
 
     pub async fn set_plugin_mode(
@@ -401,13 +466,12 @@ impl PluginManager {
             .ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
         if mode == PluginEnableMode::Disabled {
             let _drain = self.stop_and_wait_plugin_runtime(plugin_id, false).await?;
-            self.media_blobs.purge_plugin(plugin_id);
-            if let Ok(mut meta) = self.meta.write() {
+            self.mutate_meta_atomic(|meta| {
                 if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
                     item.mode = PluginEnableMode::Disabled;
                 }
-            }
-            self.save_registry();
+            })?;
+            self.media_blobs.purge_plugin(plugin_id);
             if let Ok(mut recs) = self.records.write() {
                 if let Some(rec) = recs.get_mut(plugin_id) {
                     rec.mode = PluginEnableMode::Disabled;
@@ -427,12 +491,11 @@ impl PluginManager {
         }
         let mut next_entry = existing;
         next_entry.mode = mode;
-        if let Ok(mut meta) = self.meta.write() {
+        self.mutate_meta_atomic(|meta| {
             if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
                 item.mode = mode;
             }
-        }
-        self.save_registry();
+        })?;
         self.load_plugin_from_entry(&next_entry).await
     }
 
@@ -449,7 +512,7 @@ impl PluginManager {
         self.set_native_addon_approved(&plugin_id, approved)
     }
 
-    /// 唯一公开卸载入口：按 plugin_id 生命周期互斥锁串行化停机确认、磁盘删除、Blob 清理与元数据提交；任一失败均传递错误。
+    /// 唯一公开卸载入口：按 plugin_id 生命周期互斥锁串行化停机确认、探测区分 NotFound/I/O 错误、磁盘删除与原子落盘提交。
     pub async fn uninstall_plugin(&self, plugin_id: &str) -> Result<(), String> {
         let lock = self.plugin_lifecycle_lock(plugin_id);
         let _guard = lock.lock().await;
@@ -464,56 +527,54 @@ impl PluginManager {
         let drain = self.stop_and_wait_plugin_runtime(plugin_id, false).await?;
         if !entry.is_dev_folder {
             let p = Path::new(&entry.directory);
-            if p.exists() {
-                if let Err(e) = fs::remove_dir_all(p) {
-                    let msg = format!("删除插件目录失败（已阻止新任务进入并保留记录）: {e}");
+            match fs::symlink_metadata(p) {
+                Ok(_) => match fs::remove_dir_all(p) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        let msg = format!("删除插件目录失败（已阻止新任务进入并保留记录）: {e}");
+                        crate::runtime::native_addon_pool::quarantine_plugin(plugin_id, msg.clone());
+                        return Err(msg);
+                    }
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    let msg = format!("探测插件目录失败（已阻止新任务进入并保留记录）: {e}");
                     crate::runtime::native_addon_pool::quarantine_plugin(plugin_id, msg.clone());
                     return Err(msg);
                 }
             }
         }
+        self.uninstall_plugin_commit_metadata(plugin_id)?;
         self.media_blobs.purge_plugin(plugin_id);
-        self.uninstall_plugin_commit_metadata(plugin_id);
         crate::runtime::native_addon_pool::clear_plugin_quarantine(plugin_id);
         drop(drain);
         Ok(())
     }
 
-    fn uninstall_plugin_commit_metadata(&self, plugin_id: &str) {
-        let _ = fs::remove_file(self.registration_path(plugin_id));
-        if let Ok(mut meta) = self.meta.write() {
-            meta.plugins.retain(|p| p.id != plugin_id);
+    fn uninstall_plugin_commit_metadata(&self, plugin_id: &str) -> Result<(), String> {
+        match fs::remove_file(self.registration_path(plugin_id)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("删除插件注册缓存失败: {e}")),
         }
-        self.save_registry();
+        self.mutate_meta_atomic(|meta| {
+            meta.plugins.retain(|p| p.id != plugin_id);
+            meta.pending_recoveries.retain(|r| r.plugin_id != plugin_id);
+        })?;
         if let Ok(mut recs) = self.records.write() {
             recs.remove(plugin_id);
         }
         if let Ok(mut set) = self.native_addon_approvals.write() {
             set.remove(plugin_id);
         }
+        Ok(())
     }
 
-    fn replace_meta_entry(&self, entry: &PluginMetadataEntry) {
-        if let Ok(mut meta) = self.meta.write() {
+    pub(super) fn replace_meta_entry(&self, entry: &PluginMetadataEntry) -> Result<(), String> {
+        self.mutate_meta_atomic(|meta| {
             meta.plugins.retain(|p| p.id != entry.id);
             meta.plugins.push(entry.clone());
-        }
-        self.save_registry();
-    }
-
-    pub(crate) fn cleanup_stale_staging_dirs(&self) {
-        let Ok(rd) = fs::read_dir(&self.plugins_dir) else {
-            return;
-        };
-        for item in rd.flatten() {
-            let name = item.file_name();
-            let s = name.to_string_lossy();
-            if s.starts_with(".staging-") || s.starts_with(".backup-") {
-                let p = item.path();
-                if Path::new(&p).is_dir() {
-                    let _ = fs::remove_dir_all(&p);
-                }
-            }
-        }
+        })
     }
 }

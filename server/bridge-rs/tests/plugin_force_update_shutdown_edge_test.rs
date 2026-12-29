@@ -311,3 +311,159 @@ async fn unreaped_native_worker_retains_count_and_aborts_force_update() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn rollback_failure_persists_recovery_across_restart_keeps_backup_and_recovers_when_unblocked() {
+    let dir = std::env::temp_dir().join(format!("coda-rb-restart-{}", uuid::Uuid::new_v4()));
+    let js_v1 = r#"module.exports.activate = coda => coda.sources.register({
+        id: 'rb-restart',
+        capabilities: { 'recommendations@1': { async getRecommendations() { return { songs: [{ id: '1', title: '重启恢复旧版', artists: ['测'] }] }; } } }
+    });"#;
+    let js_v2_broken = "module.exports.activate = () => { throw new Error('v2 激活失败'); };";
+    let (zip_v1, sha_v1) = make_zip("rb-restart", "1.0.0", js_v1);
+    let (zip_v2, sha_v2) = make_zip("rb-restart", "1.2.0", js_v2_broken);
+    let (hub_base, hub) = start_hub(
+        json!({ "name": "目录", "plugins": [{ "id": "rb-restart", "version": "1.0.0", "url": "pkg.codaplugin", "sha256": sha_v1 }] }),
+        zip_v1,
+    )
+    .await;
+
+    let state1 = BridgeState::new(dir.clone()).unwrap();
+    state1.plugin_manager.allow_loopback_catalog_for_test();
+    let st1 = state1.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let srv = tokio::spawn(async move { let _ = axum::serve(listener, create_router(state1)).await; });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{hub_base}/catalog.json") })).send().await.unwrap();
+    client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["rb-restart"] })).send().await.unwrap();
+
+    // 注入回滚目录恢复失败
+    st1.plugin_manager.set_rollback_hook_for_test(Some(Arc::new(|_, _| Err("磁盘仍锁死".to_string()))));
+    *hub.pkg.write().unwrap() = zip_v2;
+    *hub.catalog.write().unwrap() = json!({
+        "name": "目录",
+        "plugins": [{ "id": "rb-restart", "version": "1.2.0", "url": "pkg.codaplugin", "sha256": sha_v2 }]
+    });
+    let res: Value = client.post(format!("{base}/api/plugins/force-update")).json(&json!({ "refresh": true })).send().await.unwrap().json().await.unwrap();
+    assert_eq!(res["state"], "failed");
+    srv.abort();
+    drop(st1);
+
+    // 验证待恢复条目已落盘至 plugins-registry.json
+    let reg_after_fail: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("plugins-registry.json")).unwrap()).unwrap();
+    assert_eq!(reg_after_fail["pendingRecoveries"].as_array().unwrap().len(), 1);
+
+    // 模拟第 1 次重启（磁盘仍恢复失败）：绝不可删除唯一旧版备份，且重启后继续保持隔离态
+    let state2 = BridgeState::new(dir.clone()).unwrap();
+    state2.plugin_manager.set_rollback_hook_for_test(Some(Arc::new(|_, _| Err("重启时磁盘仍锁死".to_string()))));
+    state2.plugin_manager.initialize().await;
+    let backup_still_there = std::fs::read_dir(dir.join("plugins"))
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with(".backup-rb-restart-"));
+    assert!(backup_still_there, "重启清理绝不可删除待恢复的唯一旧版备份");
+    assert!(plugin_quarantine_reason("rb-restart").is_some(), "恢复未成功前重启后必须继续隔离");
+    assert!(state2.plugin_manager.set_plugin_mode("rb-restart", PluginEnableMode::Enabled).await.is_err());
+    drop(state2);
+
+    // 模拟第 2 次重启（锁解除）：启动阶段自动将备份恢复回目标目录、清除隔离并正常加载旧版 v1.0.0
+    let state3 = BridgeState::new(dir.clone()).unwrap();
+    state3.plugin_manager.initialize().await;
+    assert!(plugin_quarantine_reason("rb-restart").is_none(), "自动恢复成功后应解除隔离");
+    let reg_recovered: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("plugins-registry.json")).unwrap()).unwrap();
+    assert!(reg_recovered.get("pendingRecoveries").is_none() || reg_recovered["pendingRecoveries"].as_array().unwrap().is_empty());
+    let disk_manifest: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("plugins/rb-restart/plugin.json")).unwrap()).unwrap();
+    assert_eq!(disk_manifest["version"], "1.0.0");
+    let rec = state3.plugin_manager.invoke_capability("rb-restart", "recommendations@1", "getRecommendations", &[]).await.unwrap();
+    assert_eq!(rec["songs"][0]["title"], "重启恢复旧版");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn registry_write_failure_uninstall_delete_failure_and_old_reload_failure_propagate_errors() {
+    let dir = std::env::temp_dir().join(format!("coda-io-err-{}", uuid::Uuid::new_v4()));
+    let js_v1 = r#"module.exports.activate = coda => coda.sources.register({
+        id: 'io-err-plug',
+        capabilities: { 'recommendations@1': { async getRecommendations() { return { songs: [{ id: '1', title: '旧版', artists: ['测'] }] }; } } }
+    });"#;
+    let js_v2_broken = "module.exports.activate = () => { throw new Error('v2 故意失败'); };";
+    let (zip_v1, sha_v1) = make_zip("io-err-plug", "1.0.0", js_v1);
+    let (zip_v2, sha_v2) = make_zip("io-err-plug", "1.2.0", js_v2_broken);
+    let (hub_base, hub) = start_hub(
+        json!({ "name": "目录", "plugins": [{ "id": "io-err-plug", "version": "1.0.0", "url": "pkg.codaplugin", "sha256": sha_v1 }] }),
+        zip_v1,
+    )
+    .await;
+
+    let state = BridgeState::new(dir.clone()).unwrap();
+    state.plugin_manager.allow_loopback_catalog_for_test();
+    let st = state.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { let _ = axum::serve(listener, create_router(state)).await; });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{hub_base}/catalog.json") })).send().await.unwrap();
+    client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["io-err-plug"] })).send().await.unwrap();
+
+    // 1. 注册表写盘拒写：将 plugins-registry.json 替换为目录使原子 rename 必败，set_plugin_mode 必须返回 Err 且内存状态不被篡改
+    let reg_path = dir.join("plugins-registry.json");
+    let reg_backup = std::fs::read(&reg_path).unwrap();
+    std::fs::remove_file(&reg_path).unwrap();
+    std::fs::create_dir(&reg_path).unwrap();
+    let write_err = st.plugin_manager.set_plugin_mode("io-err-plug", PluginEnableMode::Disabled).await;
+    assert!(write_err.is_err(), "注册表落盘失败绝不可吞错误报成功");
+    assert_eq!(st.plugin_manager.list_plugins()[0].mode, PluginEnableMode::Enabled, "写盘失败不得污染内存状态");
+    std::fs::remove_dir(&reg_path).unwrap();
+    std::fs::write(&reg_path, &reg_backup).unwrap();
+
+    // 2. 回滚后旧版重载失败必须显式传递错误（不能假装回滚成功恢复可用）
+    st.plugin_manager.set_rollback_hook_for_test(Some(Arc::new(|target, backup| {
+        coda_bridge::runtime::zip_util::rollback_backup_dir(target, backup)?;
+        // 破坏刚恢复的旧版 main.js，模拟旧版重载失败
+        std::fs::write(target.join("main.js"), "module.exports.activate = () => { throw new Error('旧版也无法激活'); };")
+            .map_err(|e| e.to_string())
+    })));
+    *hub.pkg.write().unwrap() = zip_v2;
+    *hub.catalog.write().unwrap() = json!({
+        "name": "目录",
+        "plugins": [{ "id": "io-err-plug", "version": "1.2.0", "url": "pkg.codaplugin", "sha256": sha_v2 }]
+    });
+    let rb_reload_res: Value = client.post(format!("{base}/api/plugins/force-update")).json(&json!({ "refresh": true })).send().await.unwrap().json().await.unwrap();
+    assert_eq!(rb_reload_res["state"], "failed");
+    assert!(
+        rb_reload_res["items"][0]["error"].as_str().unwrap_or("").contains("旧版重载失败"),
+        "回滚后旧版重载失败必须显式传递错误: {rb_reload_res}"
+    );
+    st.plugin_manager.set_rollback_hook_for_test(None);
+
+    // 3. 卸载时目录删除失败与注册表拒写均不得误报成功
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(dir.join("plugins/io-err-plug/main.js"))
+            .unwrap();
+        let del_err = st.plugin_manager.uninstall_plugin("io-err-plug").await;
+        assert!(del_err.is_err(), "卸载删除插件目录失败必须返回 Err");
+        assert_eq!(st.plugin_manager.list_plugins().len(), 1, "目录删除失败不得移除内存记录");
+        drop(held);
+    }
+    std::fs::remove_file(&reg_path).unwrap();
+    std::fs::create_dir(&reg_path).unwrap();
+    let uninst_reg_err = st.plugin_manager.uninstall_plugin("io-err-plug").await;
+    assert!(uninst_reg_err.is_err(), "卸载提交注册表写盘失败必须返回 Err");
+    assert_eq!(st.plugin_manager.list_plugins().len(), 1, "卸载写盘失败不得误删内存记录");
+    std::fs::remove_dir(&reg_path).unwrap();
+    std::fs::write(&reg_path, &reg_backup).unwrap();
+    st.plugin_manager.uninstall_plugin("io-err-plug").await.unwrap();
+    assert!(st.plugin_manager.list_plugins().is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

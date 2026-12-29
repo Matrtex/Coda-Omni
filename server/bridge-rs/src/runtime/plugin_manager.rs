@@ -2,6 +2,7 @@
 
 mod atomic_install;
 mod lifecycle;
+mod recovery;
 
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
@@ -117,12 +118,31 @@ impl PluginManager {
             && crate::http::network::is_loopback_url_for_catalog(raw_url)
     }
 
-    fn save_registry(&self) {
-        if let Ok(meta) = self.meta.read() {
-            if let Ok(text) = serde_json::to_string_pretty(&*meta) {
-                let _ = fs::write(&self.meta_path, text);
-            }
+    pub(super) fn write_registry_atomic(&self, snapshot: &PluginMetadataFile) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(snapshot)
+            .map_err(|e| format!("序列化插件注册表失败: {e}"))?;
+        let parent = self.meta_path.parent().unwrap_or_else(|| Path::new("."));
+        let tmp = parent.join(format!(".plugins-registry-{}.tmp", uuid::Uuid::new_v4()));
+        fs::write(&tmp, text.as_bytes())
+            .map_err(|e| format!("写入插件注册表临时文件失败: {e}"))?;
+        if let Err(e) = fs::rename(&tmp, &self.meta_path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("原子落盘插件注册表失败: {e}"));
         }
+        Ok(())
+    }
+
+    /// 先在副本变更并原子落盘，确认写盘成功后再提交内存注册表状态，绝不吞错。
+    pub(super) fn mutate_meta_atomic<F>(&self, mutate: F) -> Result<(), String>
+    where
+        F: FnOnce(&mut PluginMetadataFile),
+    {
+        let mut meta = self.meta.write().map_err(|_| "插件注册表锁失败".to_string())?;
+        let mut next = meta.clone();
+        mutate(&mut next);
+        self.write_registry_atomic(&next)?;
+        *meta = next;
+        Ok(())
     }
 
     fn push_log(&self, plugin_id: &str, level: &str, msg: String) {
@@ -144,11 +164,22 @@ impl PluginManager {
     }
 
     pub async fn initialize(&self) {
-        self.cleanup_stale_staging_dirs();
+        self.reconcile_pending_recoveries_and_cleanup();
         let entries = self.meta.read().map(|m| m.plugins.clone()).unwrap_or_default();
         for entry in entries {
-            if Path::new(&entry.directory).exists() {
-                let _ = self.load_record(&entry, true).await;
+            if self.is_plugin_pending_recovery(&entry.id)
+                || crate::runtime::native_addon_pool::plugin_quarantine_reason(&entry.id).is_some()
+            {
+                continue;
+            }
+            match fs::metadata(&entry.directory) {
+                Ok(m) if m.is_dir() => {
+                    let _ = self.load_record(&entry, true).await;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) | Err(_) => {
+                    self.push_log(&entry.id, "warn", format!("启动探测插件目录失败: {}", entry.directory));
+                }
             }
         }
         if let Ok(dev_dir) = std::env::var("CODA_PLUGIN_DEV_DIR") {
@@ -439,11 +470,7 @@ impl PluginManager {
             installed_at: now_ms(), sha256: dir_sha, directory: resolved.to_string_lossy().into_owned(),
             is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval,
         };
-        if let Ok(mut meta) = self.meta.write() {
-            meta.plugins.retain(|p| p.id != entry_meta.id);
-            meta.plugins.push(entry_meta.clone());
-        }
-        self.save_registry();
+        self.replace_meta_entry(&entry_meta)?;
         self.load_plugin_from_entry(&entry_meta).await
     }
 
@@ -454,20 +481,18 @@ impl PluginManager {
     pub fn add_repo_url(&self, raw_url: &str) -> Result<Vec<String>, String> {
         let normalized = raw_url.trim().to_string();
         Url::parse(&normalized).map_err(|_| "无效的插件源地址".to_string())?;
-        if let Ok(mut meta) = self.meta.write() {
+        self.mutate_meta_atomic(|meta| {
             if !meta.repos.contains(&normalized) {
-                meta.repos.push(normalized);
+                meta.repos.push(normalized.clone());
             }
-        }
-        self.save_registry();
+        })?;
         Ok(self.list_repo_urls())
     }
 
     pub fn remove_repo_url(&self, raw_url: &str) -> Vec<String> {
-        if let Ok(mut meta) = self.meta.write() {
+        let _ = self.mutate_meta_atomic(|meta| {
             meta.repos.retain(|r| r != raw_url);
-        }
-        self.save_registry();
+        });
         self.list_repo_urls()
     }
 

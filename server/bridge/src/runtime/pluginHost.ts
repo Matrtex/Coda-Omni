@@ -420,6 +420,8 @@ export class PluginHostManager {
 
     const manifest = validation.manifest;
     return this.withPluginLock(manifest.id, async () => {
+      await this.unloadPlugin(manifest.id, true);
+      this.shutdown.ensureCanStart(manifest.id);
       const sha256 = crypto.createHash('sha256').update(fs.readFileSync(manifestPath)).digest('hex');
       const entryMeta = {
         id: manifest.id, mode: 'enabled' as PluginEnableMode, installedAt: Date.now(), sha256, directory: resolved, isDevFolder,
@@ -435,8 +437,8 @@ export class PluginHostManager {
     return this.withPluginLock(pluginId, async () => {
       const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
       if (!metaItem) throw new Error(`插件不存在: ${pluginId}`);
+      await this.unloadPlugin(pluginId, true);
       if (mode === 'disabled') {
-        await this.unloadPlugin(pluginId, true);
         metaItem.mode = 'disabled';
         this.saveRegistry();
         const rec = this.records.get(pluginId);
@@ -553,6 +555,8 @@ export class PluginHostManager {
       this.addLog(manifest.id, 'info', [`插件激活成功，注册音源数量: ${record.registeredSources.length}`]);
     } catch (err) {
       dispose();
+      this.removePluginSources(manifest.id);
+      record.registeredSources = [];
       const msg = err instanceof Error ? err.message : String(err);
       record.active = false;
       record.lastError = msg;
@@ -575,20 +579,11 @@ export class PluginHostManager {
     const fn = cap[method];
     if (typeof fn !== 'function') throw new SourceError('unsupported', `能力 ${capability} 未实现方法 ${method}`);
 
-    return this.shutdown.trackCall(rt.pluginId, () => {
-      let timer: NodeJS.Timeout | undefined;
-      return Promise.race([
-        Promise.resolve((fn as (...a: unknown[]) => unknown)(...args)),
-        new Promise((_, reject) => {
-          timer = setTimeout(
-            () => reject(new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`)),
-            timeoutMs
-          );
-          timer.unref();
-        }),
-      ]).finally(() => {
-        if (timer) clearTimeout(timer);
-      });
-    });
+    return this.shutdown.trackCall(
+      rt.pluginId,
+      () => (fn as (...a: unknown[]) => unknown)(...args),
+      timeoutMs,
+      () => new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`)
+    );
   }
 }

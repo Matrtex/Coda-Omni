@@ -473,19 +473,12 @@ impl PluginManager {
             map.remove(plugin_id);
         }
         if persist {
-            let mut changed = false;
-            if let Ok(mut meta) = self.meta.write() {
+            let _ = self.mutate_meta_atomic(|meta| {
                 if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
-                    if item.native_addon_approved || item.native_addon_approval.is_some() {
-                        item.native_addon_approved = false;
-                        item.native_addon_approval = None;
-                        changed = true;
-                    }
+                    item.native_addon_approved = false;
+                    item.native_addon_approval = None;
                 }
-            }
-            if changed {
-                self.save_registry();
-            }
+            });
         }
         if let Ok(mut recs) = self.records.write() {
             if let Some(rec) = recs.get_mut(plugin_id) {
@@ -563,15 +556,17 @@ impl PluginManager {
             None
         };
 
-        {
-            let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
-            let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) else {
-                return Err(format!("插件不存在: {plugin_id}"));
-            };
-            item.native_addon_approved = approval_record.is_some();
-            item.native_addon_approval = approval_record.clone();
+        let mut found = false;
+        self.mutate_meta_atomic(|meta| {
+            if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
+                item.native_addon_approved = approval_record.is_some();
+                item.native_addon_approval = approval_record.clone();
+                found = true;
+            }
+        })?;
+        if !found {
+            return Err(format!("插件不存在: {plugin_id}"));
         }
-        self.save_registry();
         if let Ok(mut map) = self.native_addon_approvals.write() {
             if let Some(rec) = approval_record {
                 map.insert(plugin_id.clone(), rec);

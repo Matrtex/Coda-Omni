@@ -149,12 +149,24 @@ pub struct PluginMetadataEntry {
     pub native_addon_approval: Option<NativeAddonApproval>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRecoveryEntry {
+    pub plugin_id: String,
+    pub backup_dir: String,
+    pub target_dir: String,
+    pub previous_entry: PluginMetadataEntry,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PluginMetadataFile {
     #[serde(default)]
     pub plugins: Vec<PluginMetadataEntry>,
     #[serde(default)]
     pub repos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "pendingRecoveries")]
+    pub pending_recoveries: Vec<PendingRecoveryEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
