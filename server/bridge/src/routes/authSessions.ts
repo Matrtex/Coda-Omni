@@ -29,14 +29,14 @@ export function sessionSignal(value: unknown): 'account_changed' | 'login_requir
 }
 
 // 资料能力可选。无论插件返回错误对象还是拒绝 Promise，都不能把明确失效当成资料暂缺。
-export async function readProfileField(request: Promise<unknown>, onRevoked?: () => void) {
-  const value = await request.catch((error) => sessionSignal(error) ? error : null);
+export async function readProfileField(request: Promise<unknown>) {
+  const value = await request.catch((error) => {
+    if (error instanceof LoginRequired || error instanceof SessionConflict) throw error;
+    return sessionSignal(error) ? error : null;
+  });
   const signal = sessionSignal(value);
   if (signal === 'account_changed') throw new SessionConflict();
-  if (signal === 'login_required') {
-    onRevoked?.();
-    throw new LoginRequired();
-  }
+  if (signal === 'login_required') throw new LoginRequired();
   return value;
 }
 
@@ -51,6 +51,11 @@ class SourceQueue {
   changing = 0;
   private tail = Promise.resolve();
   private running = false;
+  private timedOut = false;
+
+  assertAvailable() {
+    if (this.timedOut) throw new SessionConflict();
+  }
 
   // 超时只会结束 HTTP 等待。底层任务若未结束，后续调用必须拒绝进入同一实例。
   assertIdle() {
@@ -65,12 +70,14 @@ class SourceQueue {
         check,
         track: (call) => {
           this.running = true;
-          const done = () => { this.running = false; };
+          const done = () => { this.running = false; this.timedOut = false; };
           call.then(done, done);
         },
       });
     });
-    this.tail = result.then(() => undefined, () => undefined);
+    // 调用方已退出但插件尚未结束时，拒绝新登录，不让被拒绝的请求推进会话代次。
+    const finish = () => { this.timedOut = this.running; };
+    this.tail = result.then(finish, finish);
     return result;
   }
 }
@@ -123,15 +130,19 @@ export class NodeAuthSessionStore {
     return rt && this.confirmed.get(rt) === saved ? saved : undefined;
   }
 
-  private onRevocation(id: string, saved: SavedSession | undefined) {
+  private checkSettlement(id: string, saved: SavedSession | undefined) {
     const rt = this.manager.getSourceRuntime(id);
     const queue = this.queue(id);
     const generation = queue.generation;
-    return () => {
+    return (result: unknown) => {
+      if (sessionSignal(result) !== 'login_required') return;
       if (!rt || !saved || generation !== queue.generation ||
           rt !== this.manager.getSourceRuntime(id) || saved !== this.get(id)) throw new SessionConflict();
       this.confirmed.delete(rt);
       queue.generation++;
+      delete this.sessions[id];
+      this.persist();
+      throw new LoginRequired();
     };
   }
 
@@ -140,15 +151,14 @@ export class NodeAuthSessionStore {
     const check = () => {
       if (queue.changing || this.get(id) !== saved) throw new SessionConflict();
     };
-    const revoke = this.onRevocation(id, saved);
+    const settled = this.checkSettlement(id, saved);
     // 旧的资料请求不能把已被替换的账号写回缓存，也不能将旧凭据交给新实例。
     await queue.enqueue(check, async (guard) => {
       const read = async (method: string) => {
         check();
         queue.assertIdle();
         return readProfileField(
-          this.manager.invokeCapability(id, 'auth@1', method, [{ ...saved.credentials }], undefined, guard),
-          revoke
+          this.manager.invokeCapability(id, 'auth@1', method, [{ ...saved.credentials }], undefined, { ...guard, settled })
         );
       };
       const profile = await read('getProfile');
@@ -168,6 +178,7 @@ export class NodeAuthSessionStore {
     const check = () => {
       if (this.manager.getSourceRuntime(id) !== rt) throw new SessionConflict();
     };
+    queue.assertAvailable();
     // 入队即废弃旧草稿，避免排队期间的登录请求把评论带到另一个账号。
     queue.generation++;
     queue.changing++;
@@ -230,7 +241,7 @@ export class NodeAuthSessionStore {
     const queue = this.queue(id);
     const { generation, changing } = queue;
     const saved = this.get(id);
-    const revoke = this.onRevocation(id, saved);
+    const settled = this.checkSettlement(id, saved);
     const check = () => {
       if (changing || queue.changing || generation !== queue.generation ||
           rt !== this.manager.getSourceRuntime(id) || capability !== this.manager.commentWriter(id) ||
@@ -239,17 +250,9 @@ export class NodeAuthSessionStore {
     };
     return async (input: PostCommentRequest) => {
       check();
-      return queue.enqueue(check, async (guard) => {
-        const checkResponse = (value: unknown) => {
-          if (sessionSignal(value) !== 'login_required') return;
-          revoke();
-          throw new LoginRequired();
-        };
-        const value = await this.manager.invokeCapability(id, capability, 'postComment', [input], 10000, guard)
-          .catch((error) => { checkResponse(error); throw error; });
-        checkResponse(value);
-        return value;
-      });
+      return queue.enqueue(check, (guard) =>
+        this.manager.invokeCapability(id, capability, 'postComment', [input], 10000, { ...guard, settled })
+      );
     };
   }
 }

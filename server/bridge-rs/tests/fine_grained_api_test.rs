@@ -31,7 +31,7 @@ async fn fine_grained_track_comments_detail_meta_and_unavailable_contract() {
     });
     let script = r#"
 module.exports.activate = function (coda) {
-  let commentCalls = 0;
+  let commentCalls = 0, conflicts = 0, sends = 0;
   coda.sources.register({
     id: 'rich',
     capabilities: {
@@ -43,6 +43,8 @@ module.exports.activate = function (coda) {
       },
       'coda.comments@1': {
         postComment({trackId, content, replyToCommentId}) {
+          if (['切号', '异常', '回执'].includes(content)) conflicts++;
+          if (content === '回执') sends++;
           if (content === '切号') return {ok:false, code:'account_changed'};
           if (content === '异常') throw new Error('account_changed');
           if (content === '回执') return {ok:false, reason:'account_changed'};
@@ -51,6 +53,7 @@ module.exports.activate = function (coda) {
           return {id: trackId + ':' + replyToCommentId, content, user: {nickname: '听友'}, time: 1};
         },
         getComments(song, sort, offset, limit) {
+          if (song.id === 'post-count') return {items: [{content: conflicts + ':' + sends}], total: 1};
           commentCalls++;
           if (song.id === 'empty-track') {
             return { items: [], total: 0, hasMore: false };
@@ -155,12 +158,15 @@ module.exports.activate = function (coda) {
     assert_eq!(submit("rich", "测试").await.unwrap().status(), 401);
     assert!(auth.save("rich", [("cookie".into(), "fixture".into())].into(), None, None));
     assert_eq!(submit("rich", "拒绝").await.unwrap().status(), 502);
-    for content in ["切号", "回执", "异常"] {
+    for (content, counts) in [("切号", "1:0"), ("回执", "2:1"), ("异常", "3:1")] {
         let response = submit("rich", content).await.unwrap();
         assert_eq!(response.status(), 409);
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["code"], "account_changed");
         assert!(body["error"].as_str().unwrap().contains("待确认"));
+        let page: Value = http.get(format!("{base}/api/tracks/rich/post-count/comments"))
+            .send().await.unwrap().json().await.unwrap();
+        assert_eq!(page["items"][0]["content"], counts);
     }
     let posted: Value = submit("rich", " 中文 ").await.unwrap().json().await.unwrap();
     assert_eq!(posted["comment"]["id"], "t-1:r1");

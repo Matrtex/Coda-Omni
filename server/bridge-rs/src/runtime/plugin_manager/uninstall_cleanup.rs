@@ -1,9 +1,10 @@
 // 卸载意图同时保存会话来源与旧包清单，正常提交和重启恢复共用同一条幂等清理路径。
-use super::login::{revoked, revoked_error};
+use super::reports_revocation;
 use super::{parse_and_validate_manifest, PluginManager, PluginMetadataEntry, PluginMetadataFile};
 use crate::domain::{
     auth_store::SavedAuthSession, session_scope::Scope, SessionOwner, UninstallCleanup,
 };
+use crate::runtime::js_runtime::SessionCall;
 use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -107,10 +108,11 @@ impl PluginManager {
             return Err("comment_unsupported".into());
         }
         let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
+        let (session, _processed) = SessionCall::new(self.auth_store.clone(), scope);
         let result = actor
-            .invoke_capability_with_cookies(source, capability, "postComment", &[args], cookies)
+            .invoke_with_session(source, capability, "postComment", &[args], cookies, Some(session))
             .await;
-        if result.as_ref().map_or_else(|e| revoked_error(e), revoked) {
+        if reports_revocation(&result) {
             // 仅本次调用确实撤销了当前会话时返回空值，供路由区分撤权与外部切号。
             if slot.mark_revoked(self, source, &actor, scope).await {
                 return Ok(None);
@@ -136,12 +138,14 @@ impl PluginManager {
         }
         let creds = serde_json::to_value(saved.credentials).map_err(|e| e.to_string())?;
         let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
+        if !matches!(method, "getProfile" | "getMembership") {
+            return actor.invoke_capability_with_cookies(source, "auth@1", method, &[creds], cookies).await;
+        }
+        let (session, _processed) = SessionCall::new(self.auth_store.clone(), scope);
         let result = actor
-            .invoke_capability_with_cookies(source, "auth@1", method, &[creds], cookies)
+            .invoke_with_session(source, "auth@1", method, &[creds], cookies, Some(session))
             .await;
-        if matches!(method, "getProfile" | "getMembership")
-            && result.as_ref().map_or_else(|e| revoked_error(e), revoked)
-        {
+        if reports_revocation(&result) {
             slot.mark_revoked(self, source, &actor, scope).await;
             return Err("login_required".into());
         }

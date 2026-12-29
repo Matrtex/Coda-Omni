@@ -228,6 +228,13 @@ impl AuthSessionStore {
         self.for_restore(source_id).filter(|s| !s.restore_failed)
     }
 
+    // 沙盒只核对确认态和代次，无需克隆账号凭据与资料。
+    pub(crate) fn confirmed_at(&self, source_id: &str, scope: &Scope) -> bool {
+        self.sessions.read().is_ok_and(|sessions| {
+            sessions.get(source_id).is_some_and(|entry| !entry.restore_failed) && scope.current()
+        })
+    }
+
     pub(crate) fn for_restore(&self, source_id: &str) -> Option<SavedAuthSession> {
         self.sessions.read().ok()?.get(source_id).cloned()
     }

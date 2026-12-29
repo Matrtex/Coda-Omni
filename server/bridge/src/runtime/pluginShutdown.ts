@@ -6,6 +6,7 @@ import { SourceError } from '@coda-omni/core';
 export interface InvocationGuard {
   check(): void;
   track(call: Promise<unknown>): void;
+  settled?(result: unknown): void;
 }
 
 export class PluginShutdownCoordinator {
@@ -68,10 +69,16 @@ export class PluginShutdownCoordinator {
       set = new Set();
       this.inFlightCalls.set(pluginId, set);
     }
-    const underlying = Promise.resolve().then(() => {
+    const call = Promise.resolve().then(() => {
       guard?.check();
       return run() as T;
     });
+    // 把回执核验放在限时等待之前。即使请求先超时，最终结果仍会在释放来源队列前处理一次。
+    const settled = guard?.settled;
+    const underlying = settled ? call.then(
+      (value) => { settled(value); return value; },
+      (error) => { settled(error); throw error; }
+    ) : call;
     guard?.track(underlying);
     set.add(underlying);
     const release = () => {

@@ -594,3 +594,7 @@ pub(super) fn revoked_error(e: &str) -> bool {
         "login_required" | "session_revoked" | "session_expired" | "invalid_session" | "unauthorized" | "401"
     )
 }
+
+pub(crate) fn reports_revocation(result: &Result<Value, String>) -> bool {
+    result.as_ref().map_or_else(|e| revoked_error(e), revoked)
+}

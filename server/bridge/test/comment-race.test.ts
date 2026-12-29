@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { createZipBuffer } from '../src/installer/zip.js';
-import { NodeAuthSessionStore, SessionConflict } from '../src/routes/authSessions.js';
+import { LoginRequired, NodeAuthSessionStore, SessionConflict } from '../src/routes/authSessions.js';
 import { createBridgeServer } from '../src/server.js';
 
 function gate() {
@@ -76,10 +76,11 @@ async function fixture(t: test.TestContext) {
             if (content === 'conflict') throw { code: 'account_changed' };
             if (content === 'revoked') return { ok: false, code: 'login_required' };
             if (content === 'offline') throw new Error('临时网络异常');
-            if (content === 'hold' || content === 'late-revoked') {
+            if (content === 'hold' || content === 'late-revoked' || content === 'late-login') {
               hooks.entered.open();
               await hooks.release.ready;
             }
+            if (content === 'late-login') return { ok: false, code: 'login_required' };
             if (content === 'late-revoked') throw { code: 'session_revoked' };
             hooks.writes.push(owner);
             if (content === 'receipt') return { ok: false, code: 'account_changed' };
@@ -226,14 +227,18 @@ test('切号后账号无法落盘时，不准使用旧记录或未提交的新�
   assert.deepEqual(f.writes, []);
 });
 
-test('发评超时但插件仍在执行时，拒绝换号和后续发评，直到底层任务结束', { timeout: 5000 }, async (t) => {
-  const f = await fixture(t);
+function shortenCommentTimeout(t: test.TestContext, f: Awaited<ReturnType<typeof fixture>>) {
   const manager = f.bridge.pluginManager;
   const invoke = manager.invokeCapability.bind(manager);
   t.mock.method(manager, 'invokeCapability', (...args: Parameters<typeof invoke>) => {
     if (args[2] === 'postComment') args[4] = 20;
     return invoke(...args);
   });
+}
+
+test('发评超时但插件仍在执行时，拒绝换号和后续发评，直到底层任务结束', { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  shortenCommentTimeout(t, f);
   const first = f.comment('hold');
   await f.entered.ready;
   assert.equal((await first).status, 502);
@@ -242,8 +247,10 @@ test('发评超时但插件仍在执行时，拒绝换号和后续发评，直�
   assert.deepEqual(f.restores, ['A']);
   assert.deepEqual(f.writes, []);
   f.release.open();
-  assert.equal((await f.login('C')).status, 200);
-  assert.deepEqual(f.writes, ['A']);
+  assert.equal((await f.state()).loggedIn, true);
+  assert.equal((await f.comment()).status, 200);
+  assert.deepEqual(f.writes, ['A', 'A']);
+  assert.deepEqual(f.attempts, ['hold', '新评论']);
 });
 
 test('插件在解析曲目标识时报告切号，返回 409 且未发送', async (t) => {
@@ -289,6 +296,10 @@ test('资料暂缺和网络故障不影响确认态，资料核验明确返回 4
   f.hooks.profile = 'revoked';
   assert.equal((await f.state()).loggedIn, false);
   assert.equal((await f.comment()).status, 401);
+  const restarted = new NodeAuthSessionStore(f.dataDir, f.bridge.pluginManager);
+  await restarted.restoreAll();
+  assert.equal(restarted.get('demo'), undefined);
+  assert.deepEqual(f.restores, ['A', 'no-profile']);
   assert.equal((await f.login('expired')).status, 401);
   assert.equal((await f.state()).loggedIn, false);
   assert.deepEqual(f.attempts, []);
@@ -310,3 +321,67 @@ test('旧代次的撤权回执不会撤销新账号的确认态', { timeout: 500
   assert.equal((await f.comment()).status, 200);
   assert.deepEqual(f.writes, ['C']);
 });
+
+test('撤权后同库和新实例均不恢复旧账号，重新登录后可恢复新账号并发评', async (t) => {
+  const f = await fixture(t);
+  const manager = f.bridge.pluginManager;
+  const store = new NodeAuthSessionStore(f.dataDir, manager);
+  await store.restoreAll();
+  assert.ok(store.get('demo'));
+  const post = (session: NodeAuthSessionStore, content: string) =>
+    session.prepareComment('demo')!({ trackId: 'song', content });
+  await assert.rejects(post(store, 'revoked'), LoginRequired);
+  const reload = async () => {
+    await manager.setPluginMode('demo', 'disabled');
+    await manager.setPluginMode('demo', 'enabled');
+    await manager.invokeCapability('demo', 'auth@1', 'configure', [f.hooks]);
+    return new NodeAuthSessionStore(f.dataDir, manager);
+  };
+  const calls = t.mock.method(manager, 'invokeCapability');
+  const verifyRevoked = async (session: NodeAuthSessionStore) => {
+    calls.mock.resetCalls();
+    await session.restoreAll();
+    assert.equal(session.get('demo'), undefined);
+    await assert.rejects(post(session, '旧草稿'), LoginRequired);
+    assert.equal(calls.mock.callCount(), 0);
+  };
+  await verifyRevoked(store);
+  const fresh = await reload();
+  await verifyRevoked(fresh);
+  await fresh.change('demo', async (session) => {
+    const creds = { cookie: 'C' };
+    await session.invoke('restoreSession', creds);
+    session.commit(creds, null, null);
+  });
+  const restarted = await reload();
+  await restarted.restoreAll();
+  assert.equal(restarted.get('demo')?.credentials.cookie, 'C');
+  await post(restarted, '新账号');
+  assert.deepEqual(f.restores, ['A', 'A', 'C', 'C']);
+  assert.deepEqual(f.writes, ['C']);
+});
+
+for (const content of ['late-login', 'late-revoked']) {
+  test('发评超时后处理底层撤权回执并永久移除旧会话 ' + content, { timeout: 5000 }, async (t) => {
+    const f = await fixture(t);
+    shortenCommentTimeout(t, f);
+    const pending = f.comment(content);
+    await f.entered.ready;
+    assert.equal((await pending).status, 502);
+    assert.equal((await f.state()).loggedIn, true);
+    assert.equal((await f.login('C')).status, 409);
+    f.release.open();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal((await f.state()).loggedIn, false);
+    assert.equal((await f.comment()).status, 401);
+    const restarted = new NodeAuthSessionStore(f.dataDir, f.bridge.pluginManager);
+    await restarted.restoreAll();
+    assert.equal(restarted.get('demo'), undefined);
+    assert.deepEqual(f.restores, ['A']);
+    assert.deepEqual(f.attempts, [content]);
+    assert.deepEqual(f.writes, []);
+    assert.equal((await f.login('C')).status, 200);
+    assert.equal((await f.comment()).status, 200);
+    assert.deepEqual(f.writes, ['C']);
+  });
+}

@@ -4,7 +4,7 @@ mod atomic_install;
 mod lifecycle;
 mod lifecycle_ops;
 mod login;
-pub(crate) use login::{LoginAttempt, LoginFailure};
+pub(crate) use login::{reports_revocation, LoginAttempt, LoginFailure};
 mod native_approval;
 mod recovery;
 mod uninstall_cleanup;
