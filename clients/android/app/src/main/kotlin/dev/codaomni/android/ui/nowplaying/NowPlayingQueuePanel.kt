@@ -112,7 +112,9 @@ internal fun BoxScope.NowPlayingQueueOverlay(
         enter = slideInVertically(spring(dampingRatio = 0.84f, stiffness = 360f)) { it / 2 } + fadeIn(tween(180)),
         exit = slideOutVertically(tween(210)) { it / 2 } + fadeOut(tween(150)),
     ) {
-        CompositionLocalProvider(LocalGlassSpec provides LiquidGlassSpec.Dark) {
+        // 横屏分栏沿用沉浸式深色舞台，竖屏队列随应用主题切换玻璃和文字。
+        val panel = if (split) LiquidGlassSpec.Dark else LocalGlassSpec.current
+        CompositionLocalProvider(LocalGlassSpec provides panel) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -127,15 +129,15 @@ internal fun BoxScope.NowPlayingQueueOverlay(
                             width = size.width,
                             height = size.height,
                             cornerRadius = 28.dp.toPx(),
-                            isLight = false,
+                            isLight = panel.isLight,
                         )
                     }
                     .iosLiquidGlass(
                         cornerRadius = 28.dp,
-                        tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
+                        tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = panel.isLight),
                         elevation = 18.dp,
-                        isLight = false,
-                        blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
+                        isLight = panel.isLight,
+                        blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = panel.isLight),
                     )
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                     .padding(horizontal = 16.dp, vertical = 12.dp),
