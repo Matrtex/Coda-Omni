@@ -46,19 +46,11 @@ fn strip_data_url_prefix(raw: &str) -> String {
 async fn fetch_profile_and_membership_selective(
     st: &BridgeState,
     source_id: &str,
-    creds: &HashMap<String, String>,
-    saved_scope: Option<&crate::domain::session_scope::Scope>,
+    scope: &crate::domain::session_scope::Scope,
     query_profile: bool,
     query_membership: bool,
 ) -> (Option<Value>, Option<Value>, bool, bool) {
-    // 已保存的凭据必须在最终宿主上复核归属，新登录仍使用本次提交的凭据。
-    let query = |method: &'static str| async move {
-        if let Some(scope) = saved_scope {
-            st.plugin_manager.invoke_saved_auth(source_id, method, scope).await
-        } else {
-            st.plugin_manager.invoke_capability(source_id, "auth@1", method, &[json!(creds)]).await
-        }
-    };
+    let query = |method: &'static str| st.plugin_manager.invoke_saved_auth(source_id, method, scope);
     let profile_res = if query_profile { query("getProfile").await } else { Ok(Value::Null) };
     let membership_res = if query_membership { query("getMembership").await } else { Ok(Value::Null) };
     let profile_ok = query_profile && profile_res.is_ok();
@@ -68,17 +60,8 @@ async fn fetch_profile_and_membership_selective(
     (profile, membership, profile_ok, membership_ok)
 }
 
-async fn fetch_profile_and_membership(
-    st: &BridgeState,
-    source_id: &str,
-    creds: &HashMap<String, String>,
-) -> (Option<Value>, Option<Value>) {
-    let (p, m, _, _) = fetch_profile_and_membership_selective(st, source_id, creds, None, true, true).await;
-    (p, m)
-}
-
-fn login_changed() -> Response {
-    err_resp(StatusCode::CONFLICT, "账号或插件已变更，请重新登录")
+fn login_error(message: &'static str) -> Response {
+    err_resp(StatusCode::CONFLICT, message)
 }
 
 async fn finalize_login_session(
@@ -86,7 +69,7 @@ async fn finalize_login_session(
     creds: HashMap<String, String>,
     fallback_nickname: Option<String>,
     fallback_avatar: Option<String>,
-) -> Option<(Option<Value>, Option<Value>)> {
+) -> Result<(Option<Value>, Option<Value>), &'static str> {
     let _ = login.invoke("restoreSession", &[json!(creds)]).await;
     let (mut profile, membership) = login.profile(&creds).await;
     let fb_nick = fallback_nickname.filter(|s| !s.trim().is_empty());
@@ -104,7 +87,8 @@ async fn finalize_login_session(
         }
         _ => {}
     }
-    login.commit(creds, profile.clone(), membership.clone()).then_some((profile, membership))
+    login.commit(creds, profile.clone(), membership.clone(), None)?;
+    Ok((profile, membership))
 }
 
 #[cfg(test)]
@@ -147,7 +131,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
             let need_membership = has_membership && !sess.membership_checked && membership.is_none();
             if need_profile || need_membership {
                 let (p, m, profile_ok, membership_ok) = fetch_profile_and_membership_selective(
-                    st, source_id, &sess.credentials, Some(&scope), need_profile, need_membership,
+                    st, source_id, &scope, need_profile, need_membership,
                 ).await;
                 if p.is_some() || m.is_some() || profile_ok || membership_ok {
                     // 按接口粒度分别记录完成态：单侧成功即不再重复查该项，报错侧保持未探测以便下次仅重试失败项。
@@ -268,7 +252,8 @@ pub(crate) async fn create_qr_login(
         Some(ch) => vec![Value::String(ch)],
         None => Vec::new(),
     };
-    let raw = match st.plugin_manager.invoke_capability(&id, "auth@1", "createQr", &args).await {
+    let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
+    let raw = match login.invoke("createQr", &args).await {
         Ok(v) => v,
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
@@ -309,7 +294,7 @@ pub(crate) async fn poll_qr_login(
     Path(id): Path<String>,
     Json(body): Json<QrKeyBody>,
 ) -> Response {
-    let Some(login) = st.plugin_manager.begin_login(&id) else { return login_changed() };
+    let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
     let raw = match login.invoke("checkLogin", &[Value::String(body.key)])
         .await
     {
@@ -324,8 +309,10 @@ pub(crate) async fn poll_qr_login(
 
     if status == "confirmed" || status == "success" {
         let creds = raw.get("credentials").map(extract_string_map).unwrap_or_default();
-        let Some((profile, membership)) =
-            finalize_login_session(&login, creds, nickname.clone(), avatar).await else { return login_changed() };
+        let (profile, membership) = match finalize_login_session(&login, creds, nickname.clone(), avatar).await {
+            Ok(info) => info,
+            Err(e) => return login_error(e),
+        };
         let resolved_nick = profile
             .as_ref()
             .and_then(|p| p.get("nickname"))
@@ -372,11 +359,8 @@ pub(crate) async fn send_sms_code(
         "phone": body.phone.trim(),
         "countryCode": body.country_code.unwrap_or_else(|| "86".to_string()),
     });
-    match st
-        .plugin_manager
-        .invoke_capability(&id, "auth@1", "sendSmsCode", &[payload])
-        .await
-    {
+    let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
+    match login.invoke("sendSmsCode", &[payload]).await {
         Ok(res) => ok(json!({ "ok": true, "result": res, "message": res.get("message").cloned().unwrap_or(Value::Null) })),
         Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
     }
@@ -400,7 +384,7 @@ pub(crate) async fn sms_login(
         "countryCode": body.country_code.unwrap_or_else(|| "86".to_string()),
         "code": body.code.trim(),
     });
-    let Some(login) = st.plugin_manager.begin_login(&id) else { return login_changed() };
+    let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
     let raw = match login.invoke("smsLogin", &[payload])
         .await
     {
@@ -448,7 +432,7 @@ pub(crate) async fn local_quick_login(
         "uin": body.uin.trim(),
         "sessionToken": body.session_token.trim(),
     });
-    let Some(login) = st.plugin_manager.begin_login(&id) else { return login_changed() };
+    let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
     let raw = match login.invoke("localQuickLogin", &[payload])
         .await
     {
@@ -478,7 +462,7 @@ pub(crate) async fn cookie_login(
     if body.authorization_url.is_some() {
         return web_grant::complete(&st, &id, body).await;
     }
-    let Some(login) = st.plugin_manager.begin_login(&id) else { return login_changed() };
+    let login = match st.plugin_manager.begin_login(&id) { Ok(login) => login, Err(e) => return login_error(e) };
     let mut creds = body.credentials.as_ref().map(extract_string_map).unwrap_or_default();
     if let Some(ref c) = body.cookie {
         let trimmed = c.trim();
@@ -549,8 +533,8 @@ pub(crate) async fn cookie_login(
             .unwrap_or_else(|| "已认证听友".to_string());
         profile = Some(json!({ "nickname": fallback_name }));
     }
-    if !login.commit(creds, profile.clone(), membership.clone()) {
-        return login_changed();
+    if let Err(e) = login.commit(creds, profile.clone(), membership.clone(), None) {
+        return login_error(e);
     }
     ok(json!({
         "ok": true,

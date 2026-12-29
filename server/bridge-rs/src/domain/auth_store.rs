@@ -19,6 +19,9 @@ use std::sync::RwLock;
 #[serde(rename_all = "camelCase")]
 pub struct SavedAuthSession {
     pub credentials: HashMap<String, String>,
+    // 新登录只交还给接收该次授权的插件。旧记录仍按原有共享规则恢复。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) plugin_id: Option<String>,
     // 卸载后保留的共享会话只可交给原安装实例，不能随来源 ID 转移。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) owners: Option<Vec<SessionOwner>>,
@@ -80,7 +83,13 @@ impl AuthSessionStore {
     }
 
     fn read_sessions(path: &Path) -> Result<HashMap<String, SavedAuthSession>, String> {
-        let pending = Self::read_logouts(path)?;
+        Self::read_filtered(path, &Self::read_logouts(path)?)
+    }
+
+    fn read_filtered(
+        path: &Path,
+        pending: &BTreeSet<String>,
+    ) -> Result<HashMap<String, SavedAuthSession>, String> {
         let mut map: HashMap<String, SavedAuthSession> = match fs::read(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
             Err(e) => return Err(format!("读取会话失败: {e}")),
@@ -144,6 +153,9 @@ impl AuthSessionStore {
                 if let Some(bound) = &session.owners {
                     owners.retain(|owner| bound.contains(owner));
                 }
+                if let Some(plugin) = &session.plugin_id {
+                    owners.retain(|owner| &owner.plugin_id == plugin);
+                }
                 if owners.is_empty() {
                     map.remove(id);
                 } else {
@@ -191,22 +203,9 @@ impl AuthSessionStore {
         credentials: HashMap<String, String>,
         profile: Option<Value>,
         membership: Option<Value>,
-    ) {
-        self.save_bound(source_id, credentials, profile, membership, None);
-    }
-
-    pub(crate) fn save_bound(
-        &self,
-        source_id: &str,
-        credentials: HashMap<String, String>,
-        profile: Option<Value>,
-        membership: Option<Value>,
-        grant: Option<(&Scope, (String, String))>,
     ) -> bool {
-        let (scope, binding) = grant.unzip();
-        self.save_checked(source_id, credentials, profile, membership, binding, || {
-            scope.is_none_or(Scope::current)
-        })
+        self.save_checked(source_id, credentials, profile, membership, None, || true)
+            .is_ok()
     }
 
     pub(crate) fn save_checked(
@@ -215,33 +214,55 @@ impl AuthSessionStore {
         credentials: HashMap<String, String>,
         profile: Option<Value>,
         membership: Option<Value>,
-        web_binding: Option<(String, String)>,
+        binding: Option<(&str, Option<String>)>,
         current: impl FnOnce() -> bool,
-    ) -> bool {
-        if let Ok(mut map) = self.sessions.write() {
-            if !current() {
-                return false;
-            }
-            self.invalidate(source_id);
-            map.insert(
-                source_id.to_string(),
-                SavedAuthSession {
-                    credentials,
-                    owners: None,
-                    profile,
-                    membership,
-                    updated_at: now_ms(),
-                    web_binding,
-                    restore_failed: false,
-                    profile_checked: false,
-                    membership_checked: false,
-                },
-            );
-        } else {
-            return false;
+    ) -> Result<(), &'static str> {
+        const RETRY: &str = "会话保存失败，请检查存储后重试登录";
+        let mut unreadable = self.persist_lock.lock().map_err(|_| RETRY)?;
+        let mut map = self.sessions.write().map_err(|_| RETRY)?;
+        if !current() {
+            return Err("账号或插件已变更，请重试登录");
         }
-        self.persist();
-        true
+        // 主表恢复后以磁盘为准。失败期间禁止资料刷新用不完整的内存表覆盖磁盘。
+        *unreadable = true;
+        let pending = Self::read_logouts(&self.file_path).map_err(|_| RETRY)?;
+        let mut next = Self::read_filtered(&self.file_path, &pending).map_err(|_| RETRY)?;
+        for (id, session) in &mut next {
+            if let Some(live) = map.get(id).filter(|live| {
+                live.updated_at == session.updated_at
+                    && live.credentials == session.credentials
+                    && live.plugin_id == session.plugin_id
+                    && live.owners == session.owners
+                    && live.web_binding == session.web_binding
+            }) {
+                *session = live.clone();
+            }
+        }
+        // 先将退出记录折入旧主表再回收日志。任何一步中断都不会发布尚未确认的新凭据。
+        if !pending.is_empty() {
+            self.write_sessions(&next).map_err(|_| RETRY)?;
+        }
+        next.insert(
+            source_id.to_string(),
+            SavedAuthSession {
+                credentials,
+                plugin_id: binding.as_ref().map(|(id, _)| id.to_string()),
+                owners: None,
+                profile,
+                membership,
+                updated_at: now_ms(),
+                web_binding: binding
+                    .and_then(|(id, site)| site.map(|origin| (id.to_owned(), origin))),
+                restore_failed: false,
+                profile_checked: false,
+                membership_checked: false,
+            },
+        );
+        Self::write_atomic(&self.file_path, &next).map_err(|_| RETRY)?;
+        self.invalidate(source_id);
+        *map = next;
+        *unreadable = false;
+        Ok(())
     }
 
     pub fn update_profile(

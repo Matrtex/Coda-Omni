@@ -1,4 +1,4 @@
-// 非网页登录绑定请求开始时的账号代次和插件宿主，禁止迟到的响应跨退出或换包提交。
+// 登录绑定请求开始时的账号代次和插件宿主，禁止迟到的响应跨退出或换包提交。
 use super::{PluginManager, PluginSlot};
 use crate::domain::session_scope::Scope;
 use serde_json::Value;
@@ -12,11 +12,16 @@ pub(crate) struct LoginAttempt<'a> {
 }
 
 impl PluginManager {
-    pub(crate) fn begin_login<'a>(&'a self, source: &'a str) -> Option<LoginAttempt<'a>> {
+    pub(crate) fn begin_login<'a>(
+        &'a self,
+        source: &'a str,
+    ) -> Result<LoginAttempt<'a>, &'static str> {
+        const CHANGED: &str = "账号或插件已变更，请重试登录";
+        let _registry = self.login_registry(source)?;
         let scope = self.auth_store.scope(source);
-        let rt = self.get_source_runtime(source)?;
-        let slot = self.slot(&rt.plugin_id).ok()?;
-        Some(LoginAttempt {
+        let rt = self.get_source_runtime(source).ok_or(CHANGED)?;
+        let slot = self.slot(&rt.plugin_id).map_err(|_| CHANGED)?;
+        Ok(LoginAttempt {
             manager: self,
             source,
             slot,
@@ -26,6 +31,14 @@ impl PluginManager {
 }
 
 impl LoginAttempt<'_> {
+    pub(crate) fn plugin_id(&self) -> &str {
+        &self.slot.entry.id
+    }
+
+    pub(crate) fn current(&self) -> bool {
+        self.scope.current()
+    }
+
     pub(crate) async fn invoke(&self, method: &str, args: &[Value]) -> Result<Value, String> {
         if !self.scope.current() {
             return Err("登录请求已失效".into());
@@ -34,6 +47,7 @@ impl LoginAttempt<'_> {
             .slot
             .acquire(self.manager, self.source, "auth@1", method)
             .await?;
+        drop(self.manager.login_registry(self.source)?);
         if !self.scope.current() {
             return Err("登录请求已失效".into());
         }
@@ -65,18 +79,28 @@ impl LoginAttempt<'_> {
         creds: HashMap<String, String>,
         profile: Option<Value>,
         membership: Option<Value>,
-    ) -> bool {
+        site: Option<String>,
+    ) -> Result<(), &'static str> {
+        let _registry = self.manager.login_registry(self.source)?;
         let id = &self.slot.entry.id;
         // 发布顺序与 PluginSlot::publish 相同。锁定来源和宿主映射直到会话写锁内复核完毕。
-        let Ok(actors) = self.manager.actors.read() else {
-            return false;
-        };
-        let Ok(sources) = self.manager.sources.read() else {
-            return false;
-        };
-        self.manager
-            .auth_store
-            .save_checked(self.source, creds, profile, membership, None, || {
+        let actors = self
+            .manager
+            .actors
+            .read()
+            .map_err(|_| "宿主不可用，请重试登录")?;
+        let sources = self
+            .manager
+            .sources
+            .read()
+            .map_err(|_| "来源不可用，请重试登录")?;
+        self.manager.auth_store.save_checked(
+            self.source,
+            creds,
+            profile,
+            membership,
+            Some((id, site)),
+            || {
                 self.scope.current()
                     && actors
                         .get(id)
@@ -84,6 +108,7 @@ impl LoginAttempt<'_> {
                     && sources
                         .get(self.source)
                         .is_some_and(|rt| &rt.plugin_id == id)
-            })
+            },
+        )
     }
 }

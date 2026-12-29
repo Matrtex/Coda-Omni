@@ -1,6 +1,6 @@
 // 直接登录（账号密码、短信、本机快捷与通用两步 2FA）请求构造、响应裁决与无脏会话保护。
 
-use super::{extract_string_map, finalize_login_session, login_changed, LoginAttempt};
+use super::{extract_string_map, finalize_login_session, login_error, LoginAttempt};
 use crate::http::{err_resp, ok, BridgeState};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -233,8 +233,10 @@ pub(crate) async fn finish_direct_auth_resp(login: &LoginAttempt<'_>, raw: &Valu
             nickname,
             avatar,
         } => {
-            let Some((profile, membership)) =
-                finalize_login_session(login, creds, nickname, avatar).await else { return login_changed() };
+            let (profile, membership) = match finalize_login_session(login, creds, nickname, avatar).await {
+                Ok(info) => info,
+                Err(e) => return login_error(e),
+            };
             ok(json!({
                 "ok": true,
                 "loggedIn": true,
@@ -250,7 +252,7 @@ pub(crate) async fn handle_password_login(
     id: &str,
     body: PasswordLoginBody,
 ) -> Response {
-    let Some(login) = st.plugin_manager.begin_login(id) else { return login_changed() };
+    let login = match st.plugin_manager.begin_login(id) { Ok(login) => login, Err(e) => return login_error(e) };
     let inspect = st.plugin_manager.inspect_auth(id).await;
     let method = select_password_auth_method(&inspect, &body);
     let payload = build_password_login_payload(&body);

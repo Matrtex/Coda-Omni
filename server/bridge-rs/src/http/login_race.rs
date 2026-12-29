@@ -10,11 +10,13 @@ async fn install(st: &BridgeState, package: &str, source: &str, endpoint: &str) 
         "permissions":["net"], "hosts":["127.0.0.1"], "sources":[{"id":source,"name":source}]});
     let script = r#"
         module.exports.activate = c => {
-            const received = [];
+            const received = [], dispatched = [];
             c.sources.register({id:"SOURCE",capabilities:{"auth@1":{
-                async smsLogin(body) { if (body.code==="late") await c.net.fetch("GATE"); return {ok:true,credentials:{cookie:body.code}}; },
+                webLoginAuthorizeUrl: "https://auth.example.com/grant",
+                validate(creds) { dispatched.push(creds.cookie); return true; },
+                async smsLogin(body) { dispatched.push(body.code); if (body.code==="late") await c.net.fetch("GATE"); return {ok:true,credentials:{cookie:body.code}}; },
                 restoreSession(creds) { received.push(creds.cookie); return true; },
-                getProfile() { return {nickname:"user",received}; },
+                getProfile() { return {nickname:"user",received,dispatched}; },
                 logout() {}
             }}});
         }
@@ -38,6 +40,21 @@ async fn sms(st: Arc<BridgeState>, code: &str) -> Response {
             phone: "123".into(),
             country_code: None,
             code: code.into(),
+        }),
+    )
+    .await
+}
+
+async fn web_login(st: Arc<BridgeState>, cookie: &str) -> Response {
+    cookie_login(
+        State(st),
+        Path("login-race".into()),
+        Json(CookieLoginBody {
+            cookie: Some(cookie.into()),
+            credentials: None,
+            method_id: None,
+            authorization_url: Some("https://auth.example.com/grant".into()),
+            plugin_id: Some("replacement".into()),
         }),
     )
     .await
@@ -140,5 +157,225 @@ async fn directory_upgrade_also_retires_removed_sources() {
     cold.plugin_manager.initialize().await;
     restore_saved_sessions(&cold).await;
     assert_eq!(probe(&cold).await, json!([]));
+    let _ = fs::remove_dir_all(root);
+}
+
+fn block_table(root: &std::path::Path) {
+    let file = root.join("auth-sessions.json");
+    fs::rename(&file, root.join("blocked")).unwrap();
+    fs::create_dir(file).unwrap();
+}
+
+fn restore_table(root: &std::path::Path) {
+    let file = root.join("auth-sessions.json");
+    fs::remove_dir(&file).unwrap();
+    fs::rename(root.join("blocked"), file).unwrap();
+}
+
+async fn assert_retry(response: Response, reason: &str) {
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let message = std::str::from_utf8(&bytes).unwrap();
+    assert!(
+        message.contains(reason) && message.contains("重试"),
+        "{message}"
+    );
+}
+
+async fn assert_fresh_after_restart(root: &std::path::Path) -> Arc<BridgeState> {
+    let cold = BridgeState::new(root.to_owned()).unwrap();
+    cold.plugin_manager.initialize().await;
+    restore_saved_sessions(&cold).await;
+    assert_eq!(
+        cold.auth_store.get("login-race").unwrap().credentials["cookie"],
+        "fresh"
+    );
+    assert_eq!(probe(&cold).await, json!(["fresh"]));
+    cold
+}
+
+#[tokio::test]
+async fn new_login_clears_old_plan_before_dispatch_with_or_without_a_sharer() {
+    for (shared, upgrade) in [(false, false), (true, false), (false, true), (true, true)] {
+        let root = std::env::temp_dir().join(format!("coda-plan-{}", uuid::Uuid::new_v4()));
+        let st = BridgeState::new(root.clone()).unwrap();
+        install(&st, "old-owner", "login-race", "").await;
+        if shared {
+            install(&st, "original-sharer", "login-race", "").await;
+        }
+        assert!(st.auth_store.save(
+            "login-race",
+            [("cookie".into(), "original".into())].into(),
+            None,
+            None
+        ));
+        block_table(&root);
+        if upgrade {
+            install(&st, "old-owner", "other-source", "").await;
+        } else {
+            assert!(st
+                .plugin_manager
+                .uninstall_plugin("old-owner")
+                .await
+                .is_err());
+        }
+        install(&st, "replacement", "login-race", "").await;
+        assert_retry(sms(st.clone(), "blocked").await, "清理").await;
+        assert_retry(web_login(st.clone(), "blocked-web").await, "清理").await;
+        let profile = st
+            .plugin_manager
+            .invoke_capability("login-race", "auth@1", "getProfile", &[])
+            .await
+            .unwrap();
+        assert_eq!(profile["dispatched"], json!([]));
+        assert_eq!(profile["received"], json!([]));
+        restore_table(&root);
+        // 不先手动清理。重新登录须自己完成旧计划，之后再次重试不得删除或转移新会话。
+        assert_eq!(sms(st.clone(), "fresh").await.status(), StatusCode::OK);
+        assert_eq!(probe(&st).await, json!(["fresh"]));
+        st.plugin_manager
+            .uninstall_plugin("old-owner")
+            .await
+            .unwrap();
+        let cold = assert_fresh_after_restart(&root).await;
+        if shared {
+            cold.plugin_manager
+                .uninstall_plugin("replacement")
+                .await
+                .unwrap();
+            let next = BridgeState::new(root.clone()).unwrap();
+            next.plugin_manager.initialize().await;
+            restore_saved_sessions(&next).await;
+            assert_eq!(probe(&next).await, json!([]));
+            assert!(next.auth_store.for_restore("login-race").is_none());
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[tokio::test]
+async fn web_grant_also_requires_durable_commit_before_success() {
+    let root = std::env::temp_dir().join(format!("coda-web-commit-{}", uuid::Uuid::new_v4()));
+    let st = BridgeState::new(root.clone()).unwrap();
+    install(&st, "replacement", "login-race", "").await;
+    assert_eq!(
+        web_login(st.clone(), "original").await.status(),
+        StatusCode::OK
+    );
+    block_table(&root);
+    assert_retry(web_login(st.clone(), "unconfirmed").await, "保存").await;
+    assert_eq!(
+        st.auth_store.get("login-race").unwrap().credentials["cookie"],
+        "original"
+    );
+    restore_table(&root);
+    assert_eq!(
+        web_login(st.clone(), "fresh").await.status(),
+        StatusCode::OK
+    );
+    let cold = assert_fresh_after_restart(&root).await;
+    assert_eq!(
+        cold.auth_store.get("login-race").unwrap().web_binding,
+        Some(("replacement".into(), "https://auth.example.com".into()))
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn cleanup_started_during_login_also_blocks_commit() {
+    let root = std::env::temp_dir().join(format!("coda-commit-{}", uuid::Uuid::new_v4()));
+    let st = BridgeState::new(root.clone()).unwrap();
+    install(&st, "old-owner-commit", "login-race", "").await;
+    install(&st, "active-owner", "login-race", "").await;
+    assert_eq!(sms(st.clone(), "original").await.status(), StatusCode::OK);
+    let login = st.plugin_manager.begin_login("login-race").unwrap();
+    block_table(&root);
+    assert!(st
+        .plugin_manager
+        .uninstall_plugin("old-owner-commit")
+        .await
+        .is_err());
+    let error = login
+        .commit([("cookie".into(), "late".into())].into(), None, None, None)
+        .unwrap_err();
+    assert!(error.contains("清理") && error.contains("重试"));
+    restore_table(&root);
+    assert_eq!(sms(st.clone(), "fresh").await.status(), StatusCode::OK);
+    assert_fresh_after_restart(&root).await;
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn relogin_after_table_recovery_folds_logouts_and_survives_immediate_restart() {
+    let root = std::env::temp_dir().join(format!("coda-relogin-{}", uuid::Uuid::new_v4()));
+    let st = BridgeState::new(root.clone()).unwrap();
+    install(&st, "relogin-owner", "login-race", "").await;
+    assert_eq!(sms(st.clone(), "original").await.status(), StatusCode::OK);
+    for source in ["keep", "other-logout"] {
+        assert!(st.auth_store.save(
+            source,
+            [("cookie".into(), source.into())].into(),
+            None,
+            None
+        ));
+    }
+    block_table(&root);
+    // 冷启动时主表不可读，内存没有 keep，重登必须在锁内重新读表并保留它。
+    let st = BridgeState::new(root.clone()).unwrap();
+    st.plugin_manager.initialize().await;
+    assert!(st.auth_store.list_ids().is_empty());
+    for source in ["login-race", "other-logout"] {
+        assert_eq!(
+            logout_auth(State(st.clone()), Path(source.into()))
+                .await
+                .status(),
+            StatusCode::OK
+        );
+    }
+    let pending = root.join("auth-pending-logouts.json");
+    assert_retry(sms(st.clone(), "unconfirmed").await, "保存").await;
+    assert!(st.auth_store.get("login-race").is_none());
+    assert!(pending.is_file());
+    restore_table(&root);
+    assert_eq!(sms(st.clone(), "fresh").await.status(), StatusCode::OK);
+    let cold = assert_fresh_after_restart(&root).await;
+    assert!(!pending.exists());
+    assert_eq!(
+        cold.auth_store.get("keep").unwrap().credentials["cookie"],
+        "keep"
+    );
+    assert!(cold.auth_store.get("other-logout").is_none());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn blocked_journal_deletion_or_session_replace_never_publishes_login() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = std::env::temp_dir().join(format!("coda-file-lock-{}", uuid::Uuid::new_v4()));
+    let st = BridgeState::new(root.clone()).unwrap();
+    install(&st, "locked-owner", "login-race", "").await;
+    assert_eq!(sms(st.clone(), "old").await.status(), StatusCode::OK);
+    block_table(&root);
+    st.auth_store.remove("login-race").unwrap();
+    restore_table(&root);
+    for name in ["auth-pending-logouts.json", "auth-sessions.json"] {
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(root.join(name))
+            .unwrap();
+        assert_retry(sms(st.clone(), "unconfirmed").await, "保存").await;
+        assert!(st.auth_store.get("login-race").is_none());
+        drop(lock);
+        let cold = BridgeState::new(root.clone()).unwrap();
+        cold.plugin_manager.initialize().await;
+        restore_saved_sessions(&cold).await;
+        assert_eq!(probe(&cold).await, json!([]));
+    }
+    assert_eq!(sms(st.clone(), "fresh").await.status(), StatusCode::OK);
+    assert_fresh_after_restart(&root).await;
     let _ = fs::remove_dir_all(root);
 }

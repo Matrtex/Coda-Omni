@@ -27,10 +27,11 @@ impl PluginManager {
         let Ok(meta) = self.meta.read() else {
             return false;
         };
-        if saved
-            .web_binding
-            .as_ref()
-            .is_some_and(|(plugin, _)| plugin != &entry.id)
+        if saved.plugin_id.as_ref().is_some_and(|id| id != &entry.id)
+            || saved
+                .web_binding
+                .as_ref()
+                .is_some_and(|(plugin, _)| plugin != &entry.id)
         {
             return false;
         }
@@ -266,23 +267,87 @@ impl PluginManager {
         }
     }
 
-    pub(super) fn retry_retired_sources(&self) {
-        let result = self.update_registry(|meta| {
-            if meta.retired_sources.is_empty() {
-                return Ok((false, ()));
-            }
+    fn clean_retired_sources(&self, source: Option<&str>) -> Result<(), String> {
+        self.update_registry(|meta| {
+            let mut changed = false;
             for mut plan in std::mem::take(&mut meta.retired_sources) {
-                self.clean_source_sessions(meta, &mut plan)?;
+                if source.is_none_or(|id| plan.sources.contains(id)) {
+                    self.clean_source_sessions(meta, &mut plan)?;
+                    changed = true;
+                } else {
+                    meta.retired_sources.push(plan);
+                }
             }
-            Ok((true, ()))
-        });
-        if let Err(e) = result {
+            Ok((changed, ()))
+        })
+    }
+
+    pub(super) fn retry_retired_sources(&self) {
+        if let Err(e) = self.clean_retired_sources(None) {
             self.push_log(
                 "system",
                 "error",
                 format!("升级移除的来源会话保持隔离，清理待重试: {e}"),
             );
         }
+    }
+
+    // 派发前可重试已提交的清理。保存时持有返回的读锁，防止复核和写盘之间插入新计划。
+    pub(super) fn login_registry(
+        &self,
+        source: &str,
+    ) -> Result<std::sync::RwLockReadGuard<'_, PluginMetadataFile>, &'static str> {
+        const RETRY: &str = "旧会话清理未完成，请稍后重试登录";
+        self.ensure_registry_writable().map_err(|_| RETRY)?;
+        let affects = |plan: &UninstallCleanup| plan.sources.contains(source);
+        for attempt in 0..=1 {
+            let meta = self.meta.read().map_err(|_| RETRY)?;
+            // 换包未决时不能代替安装事务确认删除，缺少来源清单的旧卸载也需等待恢复。
+            if meta
+                .pending_recoveries
+                .iter()
+                .any(|wal| wal.previous_sources.as_ref().is_none_or(affects))
+                || meta
+                    .pending_uninstalls
+                    .keys()
+                    .any(|id| !meta.uninstall_cleanup.contains_key(id))
+            {
+                return Err(RETRY);
+            }
+            let retired = meta.retired_sources.iter().any(affects);
+            let mut pending = Vec::new();
+            for (id, plan) in &meta.uninstall_cleanup {
+                if affects(plan) {
+                    let name = meta.pending_uninstalls.get(id).ok_or(RETRY)?;
+                    pending.push((id.clone(), name.clone()));
+                }
+            }
+            if !retired && pending.is_empty() {
+                return Ok(meta);
+            }
+            drop(meta);
+            if attempt != 0 {
+                return Err(RETRY);
+            }
+            if retired {
+                self.clean_retired_sources(Some(source))
+                    .map_err(|_| RETRY)?;
+            }
+            for (id, name) in pending {
+                let lock = self.plugin_lifecycle_lock(&id);
+                let _guard = lock.try_lock().map_err(|_| RETRY)?;
+                let current = self.meta.read().map_err(|_| RETRY)?;
+                if current.pending_uninstalls.get(&id) != Some(&name) {
+                    continue;
+                }
+                if current.plugins.iter().any(|p| p.id == id) {
+                    return Err(RETRY);
+                }
+                drop(current);
+                self.resolve_uninstall(&id, &name).map_err(|_| RETRY)?;
+            }
+        }
+        Err(RETRY)
     }
 
     fn clean_source_sessions(
