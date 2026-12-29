@@ -161,24 +161,31 @@ pub fn swap_staging_dir_with_backup(
         false
     };
     if let Err(e) = rename_with_retry(staging_dir, target_dir) {
+        let mut msg = format!("原子切换新插件目录失败: {e}");
         if had_backup {
-            let _ = rename_with_retry(backup_dir, target_dir);
+            match rename_with_retry(backup_dir, target_dir) {
+                Ok(()) => msg.push_str("（已回滚旧版）"),
+                Err(rb_err) => msg.push_str(&format!("；恢复备份目录失败（已保留备份目录）: {rb_err}")),
+            }
         }
         let _ = fs::remove_dir_all(staging_dir);
-        return Err(format!("原子切换新插件目录失败（已回滚旧版）: {e}"));
+        return Err(msg);
     }
     Ok(had_backup)
 }
 
-/// 当新版本激活失败时将备份目录回滚至目标目录，确保旧可用版本不被破坏。
-pub fn rollback_backup_dir(target_dir: &Path, backup_dir: &Path) {
+/// 当新版本激活失败时将备份目录回滚至目标目录；任何删除或改名失败均返回 Err 并保留备份目录。
+pub fn rollback_backup_dir(target_dir: &Path, backup_dir: &Path) -> Result<(), String> {
     if !backup_dir.exists() {
-        return;
+        return Err("备份目录不存在，无法恢复旧版插件目录".to_string());
     }
     if target_dir.exists() {
-        let _ = fs::remove_dir_all(target_dir);
+        fs::remove_dir_all(target_dir)
+            .map_err(|e| format!("删除失败的新版插件目录失败（已保留备份目录）: {e}"))?;
     }
-    let _ = rename_with_retry(backup_dir, target_dir);
+    rename_with_retry(backup_dir, target_dir)
+        .map_err(|e| format!("恢复旧版插件备份目录失败（已保留备份目录）: {e}"))?;
+    Ok(())
 }
 
 /// 将条目按前缀安全释放到指定目标目录（兼容调用入口）。

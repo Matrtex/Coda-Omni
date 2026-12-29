@@ -496,11 +496,20 @@ async fn shutdown_timeout_aborts_swap_and_keeps_old_directory_usable() {
     assert_eq!(disk_v1["version"], "1.0.0");
     let has_staging = std::fs::read_dir(dir.join("plugins")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".staging-"));
     assert!(!has_staging, "超时中止后必须清理暂存目录");
+    // 旧 Actor 尚未退出前禁止重启；等待旧调用退出后再启用即可恢复旧版目录使用
+    assert!(st_ref.plugin_manager.set_plugin_mode("timeout-actor", coda_bridge::domain::models::PluginEnableMode::Enabled).await.is_err());
+    let _ = busy_call.await;
+    for _ in 0..50 {
+        if st_ref.plugin_manager.active_actor_count_for_test("timeout-actor") == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    st_ref.plugin_manager.set_plugin_mode("timeout-actor", coda_bridge::domain::models::PluginEnableMode::Enabled).await.unwrap();
     let still_ok: Value = client.get(format!("{base}/api/recommend?pluginId=timeout-actor")).send().await.unwrap().json().await.unwrap();
     assert_eq!(still_ok["tracks"][0]["title"], "旧版可用");
-    let _ = busy_call.await;
 
-    // 2. 原生扩展 worker 句柄未在超时内释放：同样 fail-closed 中止替换并保持旧版可用
+    // 2. 原生扩展 worker 句柄未在超时内释放：同样 fail-closed 中止替换并保持旧版目录不动
     let stuck_permit = enter_native_worker("timeout-actor").expect("登记阻塞原生 worker");
     let res_native: Value = client
         .post(format!("{base}/api/plugins/force-update"))
@@ -516,6 +525,7 @@ async fn shutdown_timeout_aborts_swap_and_keeps_old_directory_usable() {
     assert!(!swap_attempted.load(Ordering::Acquire), "原生扩展句柄排空超时绝不可执行目录替换");
     assert!(!draining_plugin_ids().contains("timeout-actor"), "超时返回后必须解除排空标记");
     drop(stuck_permit);
+    st_ref.plugin_manager.set_plugin_mode("timeout-actor", coda_bridge::domain::models::PluginEnableMode::Enabled).await.unwrap();
     let still_ok2: Value = client.get(format!("{base}/api/recommend?pluginId=timeout-actor")).send().await.unwrap().json().await.unwrap();
     assert_eq!(still_ok2["tracks"][0]["title"], "旧版可用");
 

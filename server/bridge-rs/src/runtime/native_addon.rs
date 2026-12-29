@@ -244,6 +244,21 @@ fn resolve_worker_executable() -> Result<PathBuf, (&'static str, String)> {
     std::env::current_exe().map_err(|e| ("internal", format!("无法定位原生扩展 worker 可执行文件: {e}")))
 }
 
+/// 强制终止并确认子进程已回收；若终止或等待失败则返回 Err，绝不吞错提前注销任务计数。
+fn reap_child_process(child: &mut std::process::Child) -> Result<(), String> {
+    if let Ok(Some(_)) = child.try_wait() {
+        return Ok(());
+    }
+    let kill_res = child.kill();
+    match child.wait() {
+        Ok(_) => Ok(()),
+        Err(wait_err) => match kill_res {
+            Err(kill_err) => Err(format!("终止与回收子进程失败（kill: {kill_err}; wait: {wait_err}）")),
+            Ok(()) => Err(format!("等待已终止子进程回收失败: {wait_err}")),
+        },
+    }
+}
+
 fn spawn_and_run_worker(
     permit: NativeWorkerPermit,
     addon_path: PathBuf,
@@ -328,13 +343,23 @@ fn spawn_and_run_worker(
             Ok(Some(st)) => break st,
             Ok(None) => {
                 if permit.is_cancelled() {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if let Err(reap_err) = reap_child_process(&mut child) {
+                        permit.mark_unreaped(reap_err.clone());
+                        return Err((
+                            "native-worker-unreaped",
+                            format!("插件更新取消原生扩展子进程，但未能确认子进程回收: {reap_err}"),
+                        ));
+                    }
                     return Err(("native-reloading", "插件更新或停用已终止原生扩展子进程".to_string()));
                 }
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if let Err(reap_err) = reap_child_process(&mut child) {
+                        permit.mark_unreaped(reap_err.clone());
+                        return Err((
+                            "native-worker-unreaped",
+                            format!("原生扩展执行超时（>{timeout_ms}ms），且未能确认子进程回收: {reap_err}"),
+                        ));
+                    }
                     return Err((
                         "native-timeout",
                         format!("原生扩展隔离执行超时（>{timeout_ms}ms），已强制终止子进程"),
@@ -343,8 +368,13 @@ fn spawn_and_run_worker(
                 std::thread::sleep(Duration::from_millis(12));
             }
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                if let Err(reap_err) = reap_child_process(&mut child) {
+                    permit.mark_unreaped(reap_err.clone());
+                    return Err((
+                        "native-worker-unreaped",
+                        format!("查询原生扩展子进程状态失败({e})，且未能确认子进程回收: {reap_err}"),
+                    ));
+                }
                 return Err(("native-worker-failed", format!("等待原生扩展子进程失败: {e}")));
             }
         }

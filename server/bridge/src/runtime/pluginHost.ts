@@ -20,6 +20,7 @@ import {
   parsePluginRepoFeed,
 } from '../installer/pluginCatalog.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
+import { PluginShutdownCoordinator } from './pluginShutdown.js';
 
 export { deriveFallbackDownloadUrls, isValidSha256Hex };
 
@@ -48,7 +49,7 @@ export class PluginHostManager {
   private meta: PluginMetadataFile = { plugins: [], repos: [] };
   private records = new Map<string, InstalledPluginRecord>();
   private sources = new Map<string, RegisteredSourceRuntime>();
-  private cleanupFns = new Map<string, () => unknown>();
+  private readonly shutdown = new PluginShutdownCoordinator();
   private lifecycleLocks = new Map<string, Promise<void>>();
   private logs: PluginLogEntry[] = [];
   private readonly allowLoopbackCatalog: boolean;
@@ -355,12 +356,20 @@ export class PluginHostManager {
       }
 
       const entryMeta = this.meta.plugins.find((p) => p.id === manifest.id)!;
+      this.shutdown.clearQuarantine(manifest.id);
 
       const rec = await this.loadPluginFromEntry(entryMeta);
       if (hadBackup && prevMeta && rec.mode !== 'disabled' && !rec.active) {
-        await this.unloadPlugin(manifest.id, false);
-        if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
-        if (fs.existsSync(backupDir)) fs.renameSync(backupDir, targetDir);
+        try {
+          await this.unloadPlugin(manifest.id, true);
+          if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
+          if (fs.existsSync(backupDir)) fs.renameSync(backupDir, targetDir);
+          else throw new Error('备份目录不存在，无法恢复旧版插件');
+        } catch (rbErr) {
+          const rbMsg = rbErr instanceof Error ? rbErr.message : String(rbErr);
+          this.shutdown.quarantine(manifest.id, `新版本激活失败且回滚失败: ${rbMsg}`);
+          throw new Error(`新版本激活失败且回滚失败（已保留备份并阻止新任务进入）: ${rec.lastError || '未知错误'}; ${rbMsg}`);
+        }
         this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
         this.meta.plugins.push(prevMeta);
         this.saveRegistry();
@@ -426,17 +435,20 @@ export class PluginHostManager {
     return this.withPluginLock(pluginId, async () => {
       const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
       if (!metaItem) throw new Error(`插件不存在: ${pluginId}`);
-      metaItem.mode = mode;
-      this.saveRegistry();
-
       if (mode === 'disabled') {
-        await this.unloadPlugin(pluginId, false);
+        await this.unloadPlugin(pluginId, true);
+        metaItem.mode = 'disabled';
+        this.saveRegistry();
         const rec = this.records.get(pluginId);
         if (rec) {
           rec.mode = 'disabled';
           rec.active = false;
           return rec;
         }
+      } else {
+        this.shutdown.ensureCanStart(pluginId);
+        metaItem.mode = mode;
+        this.saveRegistry();
       }
       return this.loadPluginFromEntry(metaItem);
     });
@@ -444,20 +456,20 @@ export class PluginHostManager {
 
   public async uninstallPlugin(pluginId: string): Promise<void> {
     return this.withPluginLock(pluginId, async () => {
-      await this.unloadPlugin(pluginId, false);
       const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
+      if (!metaItem) return;
+      await this.unloadPlugin(pluginId, true);
+      if (!metaItem.isDevFolder && fs.existsSync(metaItem.directory)) {
+        fs.rmSync(metaItem.directory, { recursive: true, force: true });
+      }
       this.meta.plugins = this.meta.plugins.filter((p) => p.id !== pluginId);
       this.saveRegistry();
       this.records.delete(pluginId);
-      if (metaItem && !metaItem.isDevFolder && fs.existsSync(metaItem.directory)) {
-        fs.rmSync(metaItem.directory, { recursive: true, force: true });
-      }
+      this.shutdown.clearQuarantine(pluginId);
     });
   }
 
-  public listRepoUrls(): string[] {
-    return [...this.meta.repos];
-  }
+  public listRepoUrls(): string[] { return [...this.meta.repos]; }
 
   public addRepoUrl(url: string): string[] {
     const normalized = url.trim();
@@ -486,39 +498,27 @@ export class PluginHostManager {
     return parsePluginRepoFeed(url, data, (u) => this.isAllowedCatalogUrl(u));
   }
 
-  private async unloadPlugin(pluginId: string, failOnError = false): Promise<void> {
-    const cleanup = this.cleanupFns.get(pluginId);
-    if (cleanup) {
-      let timer: NodeJS.Timeout | undefined;
-      try {
-        await Promise.race([
-          Promise.resolve().then(() => cleanup()),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new Error(`等待旧插件实例清理超时（${this.unloadTimeoutMs}ms）`)),
-              this.unloadTimeoutMs
-            );
-            timer.unref();
-          }),
-        ]);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.addLog(pluginId, 'warn', [`旧插件实例清理失败: ${msg}`]);
-        if (failOnError) {
-          throw new Error(`插件停机确认失败，已中止目录替换并保留旧版插件: ${msg}`);
-        }
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-      this.cleanupFns.delete(pluginId);
-    }
+  private removePluginSources(pluginId: string): void {
     for (const [sid, s] of this.sources.entries()) {
       if (s.pluginId === pluginId) this.sources.delete(sid);
     }
   }
 
+  private async unloadPlugin(pluginId: string, failOnError = false): Promise<void> {
+    await this.shutdown.waitShutdown(
+      pluginId,
+      this.unloadTimeoutMs,
+      failOnError,
+      () => this.removePluginSources(pluginId),
+      (msg) => this.addLog(pluginId, 'warn', [msg])
+    );
+  }
+
   private async loadPluginFromEntry(entry: PluginMetadataFile['plugins'][number]): Promise<InstalledPluginRecord> {
-    await this.unloadPlugin(entry.id, false);
+    if (entry.mode !== 'disabled') {
+      this.shutdown.ensureCanStart(entry.id);
+    }
+    await this.unloadPlugin(entry.id, true);
     const manifestPath = path.join(entry.directory, 'plugin.json');
     const rawManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const validation = validatePluginManifest(rawManifest);
@@ -528,33 +528,31 @@ export class PluginHostManager {
 
     const manifest = validation.manifest;
     const record: InstalledPluginRecord = {
-      id: manifest.id,
-      manifest,
-      mode: entry.mode,
-      installedAt: entry.installedAt,
-      sha256: entry.sha256,
-      directory: entry.directory,
-      isDevFolder: entry.isDevFolder,
-      active: false,
-      registeredSources: [],
+      id: manifest.id, manifest, mode: entry.mode, installedAt: entry.installedAt,
+      sha256: entry.sha256, directory: entry.directory, isDevFolder: entry.isDevFolder,
+      active: false, registeredSources: [],
     };
     this.records.set(manifest.id, record);
     if (entry.mode === 'disabled') return record;
 
+    let disposed = false;
+    const abortController = new AbortController();
+    const dispose = () => { disposed = true; abortController.abort(); };
     try {
       const cleanup = await activatePluginInSandbox({
-        manifest,
-        directory: entry.directory,
-        record,
+        manifest, directory: entry.directory, record,
         dirs: { storageDir: this.storageDir, secretsDir: this.secretsDir, cookiesDir: this.cookiesDir },
         onLog: (pid, lv, a) => this.addLog(pid, lv, a),
-        onRegisterSource: (rt) => this.sources.set(rt.sourceId, rt),
+        onRegisterSource: (rt) => { if (!disposed) this.sources.set(rt.sourceId, rt); },
+        isDisposed: () => disposed,
+        abortSignal: abortController.signal,
       });
-      if (cleanup) this.cleanupFns.set(manifest.id, cleanup);
+      this.shutdown.registerInstance(manifest.id, dispose, cleanup);
       record.active = true;
       record.lastError = undefined;
       this.addLog(manifest.id, 'info', [`插件激活成功，注册音源数量: ${record.registeredSources.length}`]);
     } catch (err) {
+      dispose();
       const msg = err instanceof Error ? err.message : String(err);
       record.active = false;
       record.lastError = msg;
@@ -577,18 +575,20 @@ export class PluginHostManager {
     const fn = cap[method];
     if (typeof fn !== 'function') throw new SourceError('unsupported', `能力 ${capability} 未实现方法 ${method}`);
 
-    let timer: NodeJS.Timeout | undefined;
-    return Promise.race([
-      Promise.resolve((fn as (...a: unknown[]) => unknown)(...args)),
-      new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`)),
-          timeoutMs
-        );
-        timer.unref();
-      }),
-    ]).finally(() => {
-      if (timer) clearTimeout(timer);
+    return this.shutdown.trackCall(rt.pluginId, () => {
+      let timer: NodeJS.Timeout | undefined;
+      return Promise.race([
+        Promise.resolve((fn as (...a: unknown[]) => unknown)(...args)),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`)),
+            timeoutMs
+          );
+          timer.unref();
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
     });
   }
 }

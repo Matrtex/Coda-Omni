@@ -53,11 +53,13 @@ pub struct PluginManager {
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
     actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
+    actor_registry: Arc<crate::runtime::native_addon_pool::PluginActorRegistry>,
     lifecycle_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     allow_loopback_catalog: AtomicBool,
     shutdown_timeout_ms: AtomicU64,
     before_swap_hook: RwLock<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    rollback_hook: RwLock<Option<Arc<dyn Fn(&Path, &Path) -> Result<(), String> + Send + Sync>>>,
 }
 
 fn sort_summaries(list: &mut [ActiveSourceSummary]) {
@@ -84,11 +86,13 @@ impl PluginManager {
             native_addon_approvals: Arc::new(RwLock::new(approvals)),
             meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: RwLock::new(HashMap::new()),
             actors: RwLock::new(HashMap::new()),
+            actor_registry: Arc::new(crate::runtime::native_addon_pool::PluginActorRegistry::default()),
             lifecycle_locks: Mutex::new(HashMap::new()),
             logs: Arc::new(Mutex::new(Vec::new())),
             allow_loopback_catalog: AtomicBool::new(false),
             shutdown_timeout_ms: AtomicU64::new(4_000),
             before_swap_hook: RwLock::new(None),
+            rollback_hook: RwLock::new(None),
         })
     }
 
@@ -423,6 +427,12 @@ impl PluginManager {
         let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
         let lock = self.plugin_lifecycle_lock(&parsed.id);
         let _guard = lock.lock().await;
+        if self.actors.read().ok().is_some_and(|m| m.contains_key(&parsed.id)) {
+            let drain = self.stop_and_wait_plugin_runtime(&parsed.id, false).await?;
+            drop(drain);
+        } else {
+            self.ensure_plugin_can_start(&parsed.id)?;
+        }
         let approval = self.keep_native_approval(&parsed.id, &dir_sha, binary_sha.as_deref());
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
@@ -435,75 +445,6 @@ impl PluginManager {
         }
         self.save_registry();
         self.load_plugin_from_entry(&entry_meta).await
-    }
-
-    pub async fn set_plugin_mode(&self, plugin_id: &str, mode: PluginEnableMode) -> Result<InstalledPluginRecord, String> {
-        let lock = self.plugin_lifecycle_lock(plugin_id);
-        let _guard = lock.lock().await;
-        let entry_opt = {
-            let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
-            meta.plugins.iter_mut().find(|p| p.id == plugin_id).map(|item| {
-                item.mode = mode;
-                item.clone()
-            })
-        };
-        let entry = entry_opt.ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
-        self.save_registry();
-        if mode == PluginEnableMode::Disabled {
-            let _ = self.stop_and_wait_plugin_runtime(plugin_id, true).await;
-            self.media_blobs.purge_plugin(plugin_id);
-            if let Ok(mut recs) = self.records.write() {
-                if let Some(rec) = recs.get_mut(plugin_id) {
-                    rec.mode = PluginEnableMode::Disabled;
-                    rec.active = false;
-                    return Ok(rec.clone());
-                }
-            }
-        }
-        self.load_plugin_from_entry(&entry).await
-    }
-
-    pub async fn set_native_addon_approved_async(
-        &self,
-        id_or_source: &str,
-        approved: bool,
-    ) -> Result<InstalledPluginRecord, String> {
-        let plugin_id = self
-            .find_plugin_id_by_source(id_or_source)
-            .unwrap_or_else(|| id_or_source.to_string());
-        let lock = self.plugin_lifecycle_lock(&plugin_id);
-        let _guard = lock.lock().await;
-        self.set_native_addon_approved(&plugin_id, approved)
-    }
-
-    /// 唯一公开卸载入口：按 plugin_id 生命周期互斥锁串行化停机、Blob 清理与磁盘移除。
-    pub async fn uninstall_plugin(&self, plugin_id: &str) {
-        let lock = self.plugin_lifecycle_lock(plugin_id);
-        let _guard = lock.lock().await;
-        let _ = self.stop_and_wait_plugin_runtime(plugin_id, true).await;
-        self.media_blobs.purge_plugin(plugin_id);
-        self.uninstall_plugin_unlocked(plugin_id);
-    }
-
-    fn uninstall_plugin_unlocked(&self, plugin_id: &str) {
-        let _ = fs::remove_file(self.registration_path(plugin_id));
-        let removed_entry = self.meta.write().ok().and_then(|mut meta| {
-            let idx = meta.plugins.iter().position(|p| p.id == plugin_id)?;
-            Some(meta.plugins.remove(idx))
-        });
-        self.save_registry();
-        if let Ok(mut recs) = self.records.write() {
-            recs.remove(plugin_id);
-        }
-        if let Ok(mut set) = self.native_addon_approvals.write() { set.remove(plugin_id); }
-        if let Some(entry) = removed_entry {
-            if !entry.is_dev_folder {
-                let p = Path::new(&entry.directory);
-                if p.exists() {
-                    let _ = fs::remove_dir_all(p);
-                }
-            }
-        }
     }
 
     pub fn list_repo_urls(&self) -> Vec<String> {

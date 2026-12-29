@@ -49,6 +49,8 @@ export interface ActivatePluginOptions {
   dirs: SandboxHostDirs;
   onLog: (pluginId: string, level: PluginLogEntry['level'], args: unknown[]) => void;
   onRegisterSource: (runtime: RegisteredSourceRuntime) => void;
+  isDisposed?: () => boolean;
+  abortSignal?: AbortSignal;
 }
 
 function loadLocales(dir: string, manifest: PluginManifest): Record<string, string> {
@@ -69,6 +71,11 @@ function loadLocales(dir: string, manifest: PluginManifest): Record<string, stri
 
 function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string, string>) {
   const { manifest, record, dirs, onLog, onRegisterSource } = opts;
+  const ensureActive = () => {
+    if (opts.isDisposed?.()) {
+      throw new SourceError('disposed', '插件实例已停机，禁止写入或注册状态');
+    }
+  };
   const permissions = new Set(manifest.permissions ?? []);
   const storageFile = path.join(dirs.storageDir, `${manifest.id}.json`);
   const secretsFile = path.join(dirs.secretsDir, `${manifest.id}.json`);
@@ -114,6 +121,7 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
         capabilities: Record<string, Record<string, unknown>>;
         getAvailability?: () => Promise<{ configured: boolean; message?: string }>;
       }) => {
+        ensureActive();
         const declared = manifest.sources.find((s) => s.id === definition.id);
         if (!declared) throw new Error(`未在 plugin.json 中声明音源 id: ${definition.id}`);
         const name = resolveLocalizedText(declared.name);
@@ -152,6 +160,7 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
     },
     net: {
       fetch: async (rawUrl: string | URL, init?: Record<string, unknown>) => {
+        ensureActive();
         if (!permissions.has('net')) throw new SourceError('permission-denied', '插件未声明 net 权限');
         const urlObj = new URL(typeof rawUrl === 'string' ? rawUrl : rawUrl.toString());
         if (init?.query) {
@@ -203,16 +212,18 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
         }
 
         const timeoutMs = Math.min(60_000, Math.max(1000, Number(init?.timeout) || DEFAULT_CALL_TIMEOUT_MS));
+        const timeoutSignal = AbortSignal.timeout(timeoutMs);
+        const signal = opts.abortSignal ? AbortSignal.any([timeoutSignal, opts.abortSignal]) : timeoutSignal;
         const res = await fetch(finalUrl, {
           method: (typeof init?.method === 'string' ? init.method : 'GET').toUpperCase(),
           headers,
           body,
           redirect: (init?.redirect as RequestRedirect | undefined) ?? 'follow',
-          signal: AbortSignal.timeout(timeoutMs),
+          signal,
         });
 
         const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
-        if (useCookies && setCookies.length > 0) {
+        if (useCookies && setCookies.length > 0 && !opts.isDisposed?.()) {
           cookieJar.ingestSetCookieHeaders(res.url || finalUrl, setCookies);
           persistCookies();
         }
@@ -246,14 +257,17 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
         list: (domain?: string) => cookieJar.list(domain),
         get: (name: string, domain?: string) => cookieJar.get(name, domain),
         set: (cookie: PluginCookie) => {
+          ensureActive();
           cookieJar.set(cookie);
           persistCookies();
         },
         remove: (name?: string, domain?: string) => {
+          ensureActive();
           cookieJar.remove(name, domain);
           persistCookies();
         },
         clear: () => {
+          ensureActive();
           cookieJar.clear();
           persistCookies();
         },
@@ -289,11 +303,13 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
       get: <T = unknown>(key: string, fallback?: T): T =>
         key in storageData ? (storageData[key] as T) : (fallback as T),
       set: (key: string, value: unknown) => {
+        ensureActive();
         if (!permissions.has('storage')) throw new SourceError('permission-denied', '插件未声明 storage 权限');
         storageData[key] = value;
         persistStorage();
       },
       remove: (key: string) => {
+        ensureActive();
         delete storageData[key];
         persistStorage();
       },
@@ -302,6 +318,7 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
     secrets: {
       get: (slot: string) => secretsData[slot] ?? null,
       set: (slot: string, value: string | null) => {
+        ensureActive();
         if (!permissions.has('secrets')) throw new SourceError('permission-denied', '插件未声明 secrets 权限');
         if (manifest.secrets && !manifest.secrets.includes(slot)) {
           throw new SourceError('permission-denied', `未声明的密钥槽位: ${slot}`);
@@ -311,6 +328,7 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
         persistSecrets();
       },
       remove: (slot: string) => {
+        ensureActive();
         delete secretsData[slot];
         persistSecrets();
       },

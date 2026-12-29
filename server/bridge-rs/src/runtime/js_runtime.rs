@@ -2,7 +2,7 @@
 
 use crate::runtime::host_net::{coda_fetch, handle_async_op};
 use crate::runtime::host_ops::{handle_sync_op, SandboxState};
-use crate::runtime::native_addon_pool::ActorShutdown;
+use crate::runtime::native_addon_pool::{ActorShutdown, PluginActorRegistry};
 use crate::runtime::shims::{BASE_POLYFILL_JS, CODA_SHIM_JS, LX_SHIM_JS, QPLUG_SHIM_JS};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use rquickjs::function::Async;
@@ -169,9 +169,7 @@ pub struct PluginActorHandle {
 }
 
 impl PluginActorHandle {
-    pub async fn shutdown_and_wait(&self, timeout: Duration) -> Result<(), String> {
-        self.shutdown.shutdown_and_wait(timeout).await
-    }
+    pub async fn shutdown_and_wait(&self, timeout: Duration) -> Result<(), String> { self.shutdown.shutdown_and_wait(timeout).await }
     pub fn is_exited(&self) -> bool { self.shutdown.is_exited() }
     pub async fn invoke_capability(
         &self,
@@ -273,18 +271,25 @@ async fn run_promise_string<'js>(ctx: &Ctx<'js>, promise: Promise<'js>) -> Resul
         .map_err(|e| format_js_error(ctx, e))
 }
 
-/// 启动隔离的 QuickJS Actor 线程并执行插件引导脚本。
 pub async fn spawn_sandbox_actor(
-    kind: SandboxKind,
-    state: Arc<SandboxState>,
-    entry_code: String,
+    kind: SandboxKind, state: Arc<SandboxState>, entry_code: String,
+) -> Result<PluginActorHandle, String> {
+    spawn_sandbox_actor_with_registry(kind, state, entry_code, None).await
+}
+
+/// 启动隔离的 QuickJS Actor 线程并向所属 PluginManager 的退出追踪表登记句柄。
+pub async fn spawn_sandbox_actor_with_registry(
+    kind: SandboxKind, state: Arc<SandboxState>, entry_code: String, actor_registry: Option<Arc<PluginActorRegistry>>,
 ) -> Result<PluginActorHandle, String> {
     // 绑定主多线程 Tokio 运行时，避免 reqwest 连接池落入短生命周期的插件 current_thread 运行时。
     state.network.bind_io_handle(tokio::runtime::Handle::current());
     let (high_tx, mut high_rx) = mpsc::channel::<ActorCommand>(32);
     let (normal_tx, mut normal_rx) = mpsc::channel::<ActorCommand>(48);
     let (boot_tx, boot_rx) = oneshot::channel::<Result<(), String>>();
-    let (shutdown, exit_guard) = ActorShutdown::pair();
+    let (shutdown, exit_guard) = match actor_registry {
+        Some(ref reg) if kind != SandboxKind::Lx => reg.register(&state.plugin_id),
+        _ => ActorShutdown::pair(),
+    };
     let shutdown_worker = shutdown.clone();
 
     std::thread::Builder::new()

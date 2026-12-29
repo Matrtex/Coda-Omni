@@ -8,16 +8,12 @@ use crate::domain::models::{
 };
 use crate::runtime::host_net::build_plugin_sandbox_state;
 use crate::runtime::host_ops::RegisteredSourceMeta;
-use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, SandboxKind};
+use crate::runtime::js_runtime::{spawn_sandbox_actor_with_registry, PluginActorHandle, SandboxKind};
 use crate::runtime::zip_util::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::Mutex;
-use tokio::time::{sleep_until, Instant};
+use std::{fs, path::{Path, PathBuf}, sync::Arc, time::Duration};
+use tokio::{sync::Mutex, time::{sleep_until, Instant}};
 
 const IDLE_TIME: Duration = Duration::from_secs(300);
 
@@ -73,7 +69,9 @@ impl PluginSlot {
                     continue;
                 }
                 if running.sessions.is_empty() && Arc::strong_count(actor) == 1 {
-                    running.actor = None;
+                    let old = running.actor.take();
+                    drop(running);
+                    if let Some(old) = old { let _ = old.shutdown_and_wait(Duration::from_secs(2)).await; }
                     break;
                 }
                 next = now + idle;
@@ -94,6 +92,10 @@ impl PluginSlot {
             return Err("插件已停用或更新".into());
         }
         if running.actor.is_none() {
+            if manager.actor_registry.active_count(&self.entry.id) > 0 {
+                manager.actor_registry.shutdown_all(&self.entry.id, Duration::from_secs(2)).await?;
+            }
+            manager.ensure_plugin_can_start(&self.entry.id)?;
             let activation = match self.read_main() {
                 Ok(code) => self.activate(manager, &mut running, code).await,
                 Err(error) => Err(error),
@@ -175,7 +177,7 @@ impl PluginSlot {
             PluginFormat::Qplug => SandboxKind::Qplug,
         };
         let hash = sha256_hex(code.as_bytes());
-        let actor = spawn_sandbox_actor(kind, state.clone(), code).await?;
+        let actor = spawn_sandbox_actor_with_registry(kind, state.clone(), code, Some(manager.actor_registry.clone())).await?;
         let registered = state.registered_sources.lock().map_err(|_| "注册音源读取失败")?.clone();
         let reg = Registration {
             bridge: BRIDGE_VERSION.into(),
@@ -320,6 +322,9 @@ impl PluginManager {
         allow_cached: bool,
         purge_blobs: bool,
     ) -> Result<InstalledPluginRecord, String> {
+        if entry.mode != PluginEnableMode::Disabled {
+            self.ensure_plugin_can_start(&entry.id)?;
+        }
         self.unload_plugin_with_blobs(&entry.id, purge_blobs);
         let bytes = fs::read(PathBuf::from(&entry.directory).join("plugin.json"))
             .map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
