@@ -8,6 +8,9 @@ import {
   formatQualityLabel,
   getQualityDisplayName,
   validatePluginManifest,
+  parseSemverSegments,
+  isNewerSemver,
+  evaluatePluginForceUpdate,
   parseLyricsPayload,
   findLyricCursor,
   setQueueTracks,
@@ -38,11 +41,25 @@ test('音质与时长格式化符合规范', () => {
     formatQualityLabel('lossless', { sizeBytes: 28_131_000, durationMs: 240_000 }),
     '无损 · 约937.7 kbps'
   );
-  assert.equal(formatQualityLabel('jymaster', { brandName: '母带全景' }), '母带（母带全景）');
-  assert.equal(getQualityDisplayName('aac-256'), 'AAC 256K');
-  assert.equal(getQualityDisplayName('AAC-256'), 'AAC 256K');
-  assert.equal(getQualityDisplayName('alac'), '无损 ALAC');
-  assert.equal(formatQualityLabel('aac-256', { bitrate: 256_000 }), 'AAC 256K · 256 kbps');
+  assert.equal(formatQualityLabel('jymaster', { brandName: '母带全景' }), '母带');
+  assert.equal(formatQualityLabel('custom-studio', { brandName: '母带全景' }), '母带全景');
+  assert.equal(formatQualityLabel('higher', { brandName: '官方试听预览' }), '较高');
+  assert.equal(formatQualityLabel('higher', { brandName: 'higher' }), '较高');
+  assert.equal(formatQualityLabel('custom-raw', { brandName: 'custom-raw' }), '未知音质');
+  assert.equal(formatQualityLabel('custom-raw', { brandName: '官方试听预览' }), '未知音质');
+  assert.equal(getQualityDisplayName('aac-256'), '高质量');
+  assert.equal(getQualityDisplayName('AAC-256'), '高质量');
+  assert.equal(getQualityDisplayName('alac'), '无损');
+  assert.equal(getQualityDisplayName('trial'), '试听');
+  assert.equal(getQualityDisplayName('higher'), '较高');
+  assert.equal(formatQualityLabel('aac-256', { bitrate: 256_000 }), '高质量 · 256 kbps');
+  assert.equal(
+    formatQualityLabel('alac', { actualQuality: 'aac-256', bitrate: 256_000, brandName: '无损' }),
+    '高质量 · 256 kbps'
+  );
+  assert.equal(formatQualityLabel('alac', { actualQuality: 'alac', isTrial: true }), '试听');
+  assert.equal(formatQualityLabel('higher', { isTrial: true }), '试听');
+  assert.equal(formatQualityLabel('higher'), '较高');
 });
 
 test('plugin.json 清单校验准确拦截非法字段', () => {
@@ -64,6 +81,38 @@ test('plugin.json 清单校验准确拦截非法字段', () => {
   });
   assert.equal(bad.valid, false);
   assert.ok(bad.errors.length >= 3);
+});
+
+test('插件强制更新策略准确判定版本落后、minVersion 与缓存目录边界', () => {
+  assert.deepEqual(parseSemverSegments('v1.4.2'), [1, 4, 2]);
+  assert.equal(parseSemverSegments('1.abc.0'), null);
+  assert.equal(isNewerSemver('1.4.2', '1.4.1'), true);
+  assert.equal(isNewerSemver('1.4.2', '1.4.2'), false);
+  assert.equal(isNewerSemver('1.4.0', '1.4.2'), false);
+
+  // 无显式标志但目录存在更高版本：默认触发自动强制更新
+  const newer = evaluatePluginForceUpdate({ version: '1.2.0' }, '1.1.0', false);
+  assert.deepEqual(newer, {
+    updateAvailable: true,
+    belowMinVersion: false,
+    required: true,
+    forceUpdate: true,
+  });
+
+  // 低于 minVersion 时明确标记 belowMinVersion + forceUpdate
+  const belowMin = evaluatePluginForceUpdate({ version: '1.5.0', minVersion: '1.3.0' }, '1.2.0', false);
+  assert.equal(belowMin.belowMinVersion, true);
+  assert.equal(belowMin.forceUpdate, true);
+  assert.equal(belowMin.required, true);
+
+  // 已是最新版本不触发更新
+  const upToDate = evaluatePluginForceUpdate({ version: '1.5.0', forceUpdate: true, required: true }, '1.5.0', false);
+  assert.equal(upToDate.forceUpdate, false);
+  assert.equal(upToDate.updateAvailable, false);
+
+  // 离线过期缓存目录不触发误判更新
+  const stale = evaluatePluginForceUpdate({ version: '2.0.0', forceUpdate: true }, '1.0.0', true);
+  assert.equal(stale.forceUpdate, false);
 });
 
 test('歌词解析支持 LRC、YRC、TTML、翻译对齐及制作人员过滤', () => {

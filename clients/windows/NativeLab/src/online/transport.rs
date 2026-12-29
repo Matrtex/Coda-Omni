@@ -178,7 +178,8 @@ impl Client {
         let body = encode(payload).map_err(str::to_owned)?;
         let mut bytes = Vec::new();
         let mut error_body = Vec::new();
-        match self.read_inner("POST", path, &body, 16 << 20, 35_000, Some(&mut error_body), |chunk| {
+        // 覆盖 Bridge 最高 60s 的 resolveTimeoutMs 上限并留 5s 裕量，避免客户端先于桥接切断结构化错误响应。
+        match self.read_inner("POST", path, &body, 16 << 20, 65_000, Some(&mut error_body), |chunk| {
             bytes.extend_from_slice(chunk);
             Ok(())
         }) {

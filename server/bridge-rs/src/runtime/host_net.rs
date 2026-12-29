@@ -3,7 +3,10 @@
 use crate::domain::models::{NativeAddonApproval, ParsedManifest, PluginLogEntry};
 use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
-use crate::runtime::cookie_jar::{is_host_allowed, PluginCookie, PluginCookieJar};
+use crate::runtime::cookie_jar::{
+    is_host_allowed, CookieCallScope, CookieDiskAuthority, PendingCookieCommit, PluginCookie,
+    PluginCookieStore,
+};
 use crate::runtime::crypto_host::decode_b64_flexible;
 use crate::runtime::host_ops::SandboxState;
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
@@ -31,20 +34,28 @@ fn load_string_map(path: &Path) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-fn load_cookies(path: &Path) -> Vec<PluginCookie> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn load_cookies_checked(path: &Path) -> (Vec<PluginCookie>, bool) {
+    match fs::read_to_string(path) {
+        Ok(s) => match serde_json::from_str::<Vec<PluginCookie>>(&s) {
+            Ok(list) => (list, true),
+            Err(_) => (Vec::new(), false),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), true),
+        Err(_) => (Vec::new(), false),
+    }
 }
 
 /// 根据已解析插件清单构造独立隔离的沙盒持久化状态。
+#[allow(clippy::too_many_arguments)]
 pub fn build_plugin_sandbox_state(
     parsed: &ParsedManifest,
     dir: &Path,
     storage_dir: &Path,
     secrets_dir: &Path,
     cookies_dir: &Path,
+    cookie_authority: CookieDiskAuthority,
+    pending_cookies: Vec<PendingCookieCommit>,
+    on_cookies_flushed: Option<Arc<dyn Fn(u64) + Send + Sync>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     network: Arc<NetworkProxyManager>,
     media_blobs: Arc<MediaBlobStore>,
@@ -85,6 +96,8 @@ pub fn build_plugin_sandbox_state(
         }
     }
 
+    let (initial_cookies, cookies_readable) = load_cookies_checked(&cookies_file);
+
     Arc::new(SandboxState {
         plugin_id: parsed.id.clone(),
         format: parsed.format,
@@ -104,10 +117,16 @@ pub fn build_plugin_sandbox_state(
         locales,
         storage_file,
         secrets_file: secrets_file.clone(),
-        cookies_file: cookies_file.clone(),
         storage: Mutex::new(storage_map),
         secrets: Mutex::new(load_string_map(&secrets_file)),
-        cookie_jar: Mutex::new(PluginCookieJar::new(load_cookies(&cookies_file))),
+        cookies: Arc::new(PluginCookieStore::new_with_pending(
+            cookies_file,
+            initial_cookies,
+            cookies_readable,
+            pending_cookies,
+            cookie_authority,
+            on_cookies_flushed,
+        )),
         registered_sources: Mutex::new(Vec::new()),
         lx_platforms: Default::default(),
         logs,
@@ -122,43 +141,6 @@ pub fn build_plugin_sandbox_state(
     })
 }
 
-fn ok_json(v: Value) -> String {
-    json!({ "ok": v }).to_string()
-}
-
-fn err_json(code: &str, msg: impl Into<String>) -> String {
-    json!({ "__err": true, "code": code, "message": msg.into() }).to_string()
-}
-
-/// 异步宿主 RPC 调度：QPlayer 与洛雪网络请求及定时休眠。
-pub async fn handle_async_op(state: Arc<SandboxState>, op: String, args_json: String) -> String {
-    let args: Value = serde_json::from_str(&args_json).unwrap_or(Value::Null);
-    match dispatch_async(state, &op, args).await {
-        Ok(val) => ok_json(val),
-        Err((code, msg)) => err_json(code, msg),
-    }
-}
-
-async fn dispatch_async(
-    state: Arc<SandboxState>,
-    op: &str,
-    args: Value,
-) -> Result<Value, (&'static str, String)> {
-    match op {
-        "sleep" => {
-            let ms = args.get("ms").and_then(|v| v.as_u64()).unwrap_or(0).min(30_000);
-            tokio::time::sleep(Duration::from_millis(ms)).await;
-            Ok(Value::Null)
-        }
-        "qplug_http" => run_qplug_http(state, args).await,
-        "lx_http" => run_lx_http(state, args).await,
-        "native_info" => crate::runtime::native_addon::handle_native_info(state).await,
-        "native_invoke" => crate::runtime::native_addon::handle_native_invoke(state, args, false).await,
-        "native_invoke_blob" => crate::runtime::native_addon::handle_native_invoke(state, args, true).await,
-        other => Err(("unsupported", format!("未知宿主异步调用: {other}"))),
-    }
-}
-
 /// 通过闭包绑定单个响应，按需向 QuickJS 交付字符串或独立的可写二进制副本。
 pub(super) fn coda_fetch<'js>(
     ctx: rquickjs::Ctx<'js>,
@@ -170,16 +152,16 @@ pub(super) fn coda_fetch<'js>(
         ctx,
         move |ctx: Ctx<'js>, request: String| -> rquickjs::Result<Promise<'js>> {
             let state = state.clone();
-            let cancel = super::js_runtime::current_call_cancel();
+            let call_ctx = super::js_runtime::current_call_context();
             let (promise, resolve, reject) = Promise::new(&ctx)?;
             let ctx_spawn = ctx.clone();
             ctx.spawn(async move {
-                let response = if let Some(ref token) = cancel {
+                let response = if let Some(ref token) = call_ctx.cancel {
                     if token.is_cancelled() {
                         Err(("cancelled", "当前曲目请求已取消".to_string()))
                     } else {
                         let args = serde_json::from_str(&request).unwrap_or(Value::Null);
-                        let fetch = run_coda_fetch(state, args);
+                        let fetch = run_coda_fetch(state, args, call_ctx.cookies.clone());
                         // 取消优先，阻止旧曲目在 catch 中继续访问备用地址。
                         tokio::select! {
                             biased;
@@ -189,11 +171,11 @@ pub(super) fn coda_fetch<'js>(
                     }
                 } else {
                     let args = serde_json::from_str(&request).unwrap_or(Value::Null);
-                    run_coda_fetch(state, args).await
+                    run_coda_fetch(state, args, call_ctx.cookies.clone()).await
                 };
                 // 先排空无关微任务，再在当前调用取消令牌下交付结果并排空其续体，确保重试不串台。
                 super::js_runtime::drain_ctx_jobs(&ctx_spawn);
-                let _guard = super::js_runtime::CallCancelGuard::enter(cancel);
+                let _guard = super::js_runtime::CallContextGuard::enter(call_ctx);
                 match response {
                     Ok((meta, body)) => {
                         let built = (|| -> rquickjs::Result<rquickjs::Object<'js>> {
@@ -246,6 +228,7 @@ pub(super) fn coda_fetch<'js>(
 async fn run_coda_fetch(
     state: Arc<SandboxState>,
     args: Value,
+    cookie_ctx: CookieCallScope,
 ) -> Result<(Value, super::http_body::HttpBody), (&'static str, String)> {
     if !state.permissions.contains("net") {
         return Err(("permission-denied", "插件未声明 net 权限".to_string()));
@@ -295,12 +278,10 @@ async fn run_coda_fetch(
     }
     let use_cookies = args.get("cookies").and_then(|v| v.as_bool()).unwrap_or(true);
     if use_cookies && !headers.contains_key(reqwest::header::COOKIE) {
-        if let Ok(mut jar) = state.cookie_jar.lock() {
-            let ch = jar.header_for_url(&final_url);
-            if !ch.is_empty() {
-                if let Ok(hv) = HeaderValue::from_str(&ch) {
-                    headers.insert(reqwest::header::COOKIE, hv);
-                }
+        let ch = state.cookies.header_for_url(&cookie_ctx, &final_url);
+        if !ch.is_empty() {
+            if let Ok(hv) = HeaderValue::from_str(&ch) {
+                headers.insert(reqwest::header::COOKIE, hv);
             }
         }
     }
@@ -391,10 +372,7 @@ async fn run_coda_fetch(
         .map_err(|e| ("network", e))??;
     let redirected = res_url != final_url_io;
     if use_cookies && !set_cookies.is_empty() {
-        if let Ok(mut jar) = state.cookie_jar.lock() {
-            jar.ingest_set_cookie_headers(&res_url, &set_cookies);
-            let _ = state.persist_cookies(&mut jar);
-        }
+        state.cookies.ingest_set_cookie_headers(&cookie_ctx, &res_url, &set_cookies);
     }
 
     Ok((json!({
@@ -407,7 +385,7 @@ async fn run_coda_fetch(
     }), body))
 }
 
-async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
+pub(super) async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
     if !state.permissions.contains("network") {
         return Err(("permission-denied", "QPlayer 插件未声明 network 权限".to_string()));
     }
@@ -491,7 +469,7 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
     Ok(payload)
 }
 
-async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
+pub(super) async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
     let raw_url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
     if !super::lx_manager::valid_url(raw_url) {
         return Err(("permission", "LX 只允许公网 HTTP(S) 请求".into()));

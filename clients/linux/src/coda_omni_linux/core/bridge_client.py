@@ -169,7 +169,13 @@ class BridgeClient:
             audio = res.get('audio') or {}
             if res.get('sourceId', song.source_id) != song.source_id or res.get('status') == 'unavailable':
                 return None
-            if not allow_downgrade and (res.get('status') == 'trial_only' or audio.get('isTrial')):
+            is_trial = bool(
+                res.get('status') == 'trial_only'
+                or audio.get('isTrial')
+                or audio.get('trial')
+                or audio.get('isPreview')
+            )
+            if not allow_downgrade and is_trial:
                 return None
             proxied = audio.get('proxiedUrl')
             if isinstance(proxied, str) and proxied:
@@ -179,8 +185,15 @@ class BridgeClient:
             if not url:
                 return None
             bitrate = audio.get('bitrate')
-            actual = str(audio.get('quality') or '').strip()
-            return ResolvedAudio(str(url), actual, bitrate if isinstance(bitrate, (float, int)) else None)
+            logical = str(audio.get('quality') or '').strip()
+            actual = str(audio.get('actualQuality') or audio.get('actual_quality') or '').strip()
+            return ResolvedAudio(
+                str(url),
+                logical,
+                bitrate if isinstance(bitrate, (float, int)) else None,
+                actual_quality=actual,
+                is_trial=is_trial,
+            )
         except Exception:
             return None
 
@@ -358,6 +371,15 @@ class BridgeClient:
         except Exception:
             return {'configured': False, 'discoveryMode': 'community', 'availablePlatforms': []}
 
+    def get_plugin_update_status(self) -> dict[str, Any]:
+        try:
+            return self._request_json('GET', '/api/plugins/update-status')
+        except Exception:
+            return {'state': 'idle', 'blocking': False, 'message': ''}
+
+    def trigger_force_plugin_update(self) -> dict[str, Any]:
+        return self._request_json('POST', '/api/plugins/force-update', {'refresh': True})
+
     def set_bootstrap_config(self, repo_url: str, reset: bool = False) -> dict[str, Any]:
         return self._request_json('POST', '/api/bootstrap/config', {'repoUrl': repo_url, 'reset': reset})
 
@@ -388,7 +410,7 @@ class BridgeClient:
         except Exception:
             return False
 
-    def check_update(self, platform: str = 'linux', current_version: str = '0.1.20') -> dict[str, Any]:
+    def check_update(self, platform: str = 'linux', current_version: str = '0.1.21') -> dict[str, Any]:
         try:
             q = urllib.parse.urlencode({'platform': platform, 'currentVersion': current_version})
             return self._request_json('GET', f'/api/update/check?{q}')

@@ -1,5 +1,7 @@
 // 插件通用本地临时音频 Blob 存储与 HTTP Range 206 流式分发模块（平台无关，支持分块写入、配额回收与跨插件隔离）。
 
+#[path = "media_blob_local.rs"]
+mod local_work;
 #[path = "media_blob_stream.rs"]
 mod stream_resp;
 pub use stream_resp::serve_blob_response;
@@ -513,6 +515,8 @@ impl MediaBlobStore {
             }
             keep
         });
+        drop(inner);
+        self.purge_native_work_dir(plugin_id);
     }
     #[cfg(test)]
     pub(super) fn backdate_staging_for_test(&self, handle: &str, age: Duration) -> bool {

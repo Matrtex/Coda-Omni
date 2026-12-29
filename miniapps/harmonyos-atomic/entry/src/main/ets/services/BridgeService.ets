@@ -325,6 +325,19 @@ export class BridgeService {
     }
   }
 
+  public async getPluginUpdateStatus(): Promise<Record<string, Object>> {
+    try {
+      return await this.requestJson<Record<string, Object>>('/api/plugins/update-status');
+    } catch (_err) {
+      return { 'state': 'idle', 'blocking': false, 'message': '' };
+    }
+  }
+
+  public async triggerForcePluginUpdate(): Promise<Record<string, Object>> {
+    const payload: Record<string, Object> = { 'refresh': true };
+    return this.requestJson<Record<string, Object>>('/api/plugins/force-update', http.RequestMethod.POST, payload);
+  }
+
   public async connectBootstrapPlatforms(ids: string[]): Promise<Record<string, Object>> {
     const payload: Record<string, Object> = { 'ids': ids };
     return this.requestJson<Record<string, Object>>('/api/bootstrap/connect', http.RequestMethod.POST, payload);

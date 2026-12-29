@@ -1,5 +1,6 @@
 // 音频磁盘缓存底层回环流下载与 `.part -> 正式文件` 原子提交实现（仅在后台线程执行）。
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
@@ -7,6 +8,43 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct PersistedEntryMeta {
+    pub(super) source: String,
+    pub(super) track_id: String,
+    pub(super) quality: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) actual_quality: String,
+}
+
+pub(super) fn load_meta(dir: &Path) -> HashMap<String, PersistedEntryMeta> {
+    fs::read_to_string(dir.join("cache_meta.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn save_meta_atomic(dir: &Path, meta: &HashMap<String, PersistedEntryMeta>) {
+    let path = dir.join("cache_meta.json");
+    if meta.is_empty() {
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(dir.join("actual_quality.json"));
+        return;
+    }
+    if fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    if let Ok(json) = serde_json::to_vec(meta) {
+        let tmp = dir.join("cache_meta.json.part");
+        if fs::write(&tmp, &json).is_ok() {
+            // Windows 上 std::fs::rename 底层调用 MOVEFILE_REPLACE_EXISTING，直接原子覆盖目标文件避免删除窗口。
+            if fs::rename(&tmp, &path).is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+    }
+}
 
 const MAX_SINGLE_TRACK_BYTES: u64 = 200 * 1024 * 1024;
 

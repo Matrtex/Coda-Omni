@@ -223,7 +223,25 @@ fn sync_installed_orders_from_feed(st: &BridgeState, feed: &Value) {
     }
 }
 
+pub(crate) async fn load_enriched_catalog(
+    st: &BridgeState,
+    force_refresh: bool,
+) -> Result<(Vec<Value>, bool), String> {
+    let custom_url = resolve_bootstrap_repo_url(st);
+    let (feed, stale) = resolve_effective_feed(st, custom_url.as_deref(), force_refresh).await?;
+    Ok((enrich_available_platforms(st, &feed, stale), stale))
+}
+
 pub(crate) use super::catalog_variants::select_catalog_package;
+
+fn public_platforms(mut platforms: Vec<Value>) -> Vec<Value> {
+    for item in &mut platforms {
+        if let Some(obj) = item.as_object_mut() {
+            obj.remove("nativePublisher");
+        }
+    }
+    platforms
+}
 
 fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Vec<Value> {
     if !stale {
@@ -258,6 +276,10 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
         .unwrap_or_default();
 
     let feed_url = feed.get("url").and_then(Value::as_str);
+    let configured = resolve_bootstrap_repo_url(st);
+    let trusted_feed = feed_url.filter(|url| !stale && feed["discoveryMode"] == "custom"
+        && feed["directCatalog"] == true && feed.get("mirrorUrl").is_none()
+        && configured.as_deref() == Some(*url));
     let targets = crate::runtime::native_addon::current_target_candidates();
     let mut sorted: Vec<Value> = raw_list
         .into_iter()
@@ -270,19 +292,14 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
                 select_catalog_package(&item, targets, base_url)?;
             let obj = item.as_object_mut()?;
             let id = obj.get("id").and_then(|v| v.as_str())?.to_string();
-            let remote_ver = obj
-                .get("version")
-                .and_then(|v| v.as_str())
-                .unwrap_or("1.0.0")
-                .to_string();
             let installed_info = installed_map.get(&id);
             let installed = installed_info.is_some() || active_source_ids.contains(&id);
             let installed_ver = installed_info.map(|(v, _)| v.clone());
             let enabled = installed_info.map(|(_, en)| *en).unwrap_or(installed);
-            let update_available = installed_ver
-                .as_ref()
-                .map(|iv| is_newer_semver(&remote_ver, iv))
-                .unwrap_or(false);
+            obj.remove("nativePublisher");
+            if let Some(key) = trusted_feed.and_then(|u| st.plugin_manager.native_publisher(u, &dl_url)) {
+                obj.insert("nativePublisher".into(), Value::String(key));
+            }
             obj.insert("url".to_string(), Value::String(dl_url));
             if matched_variant {
                 if let Some(sha) = variant_sha {
@@ -294,7 +311,7 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Ve
             }
             obj.insert("installed".to_string(), Value::Bool(installed));
             obj.insert("enabled".to_string(), Value::Bool(enabled));
-            obj.insert("updateAvailable".to_string(), Value::Bool(update_available));
+            super::plugin_updater::annotate_catalog_item(obj, installed_ver.as_deref(), stale);
             if let Some(iv) = installed_ver {
                 obj.insert("installedVersion".to_string(), Value::String(iv));
             }
@@ -338,6 +355,8 @@ pub(crate) async fn get_bootstrap(
                 .and_then(|v| v.as_str())
                 .unwrap_or("社区扩展目录");
             let platforms = enrich_available_platforms(&st, &feed, stale);
+            st.plugin_updater
+                .trigger_from_catalog(st.clone(), &platforms, stale);
             ok(json!({
                 "configured": true,
                 "stale": stale,
@@ -347,7 +366,8 @@ pub(crate) async fn get_bootstrap(
                 "catalogName": catalog_name,
                 "disclaimerAccepted": cfg.disclaimer_accepted,
                 "connectedCount": sources.len(),
-                "availablePlatforms": platforms,
+                "availablePlatforms": public_platforms(platforms),
+                "pluginUpdateStatus": st.plugin_updater.snapshot(),
             }))
         }
         Err(err) => {
@@ -411,7 +431,7 @@ pub(crate) async fn set_bootstrap_config(
                 "catalogName": feed.get("name").and_then(|v| v.as_str()).unwrap_or("社区扩展目录"),
                 "disclaimerAccepted": cfg.disclaimer_accepted,
                 "connectedCount": st.plugin_manager.list_sources().len(),
-                "availablePlatforms": enrich_available_platforms(&st, &feed, stale),
+                "availablePlatforms": public_platforms(enrich_available_platforms(&st, &feed, stale)),
             })),
             Err(err) => ok(json!({
                 "configured": false,
@@ -461,7 +481,7 @@ pub(crate) async fn set_bootstrap_config(
         "catalogName": catalog_name,
         "disclaimerAccepted": cfg.disclaimer_accepted,
         "connectedCount": st.plugin_manager.list_sources().len(),
-        "availablePlatforms": platforms,
+        "availablePlatforms": public_platforms(platforms),
     }))
 }
 
@@ -510,11 +530,12 @@ pub(crate) async fn connect_bootstrap_platforms(
         }
     }
 
-    let custom_url = body
+    let configured_url = resolve_bootstrap_repo_url(&st);
+    let requested_url = body
         .repo_url
         .filter(|s| !s.trim().is_empty())
-        .and_then(|s| normalize_hub_or_deeplink_url(&s).ok())
-        .or_else(|| resolve_bootstrap_repo_url(&st));
+        .and_then(|s| normalize_hub_or_deeplink_url(&s).ok());
+    let custom_url = requested_url.or(configured_url);
 
     let (feed, stale) = match resolve_effective_feed(&st, custom_url.as_deref(), true).await {
         Ok(res) => res,
@@ -547,7 +568,8 @@ pub(crate) async fn connect_bootstrap_platforms(
         }
         let dl_url = item.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let sha = item.get("sha256").and_then(|v| v.as_str());
-        match st.plugin_manager.install_from_catalog(dl_url, sha, Some((&id, version))).await {
+        let publisher = item.get("nativePublisher").and_then(Value::as_str);
+        match st.plugin_manager.install_from_catalog(dl_url, sha, Some((&id, version)), publisher).await {
             Ok(rec) => {
                 super::plugins::invalidate_plugin(&st, &rec);
                 if rec.active {

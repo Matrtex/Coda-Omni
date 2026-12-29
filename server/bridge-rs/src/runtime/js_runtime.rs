@@ -1,10 +1,12 @@
 // QuickJS 独立隔离沙盒执行器：为每个插件或洛雪脚本启动独立轻量 Actor，支持异步 Promise 与超时保护。
 
-use crate::runtime::host_net::{coda_fetch, handle_async_op};
+use crate::runtime::cookie_jar::{CookieCallScope, PluginCookieStore};
+use crate::runtime::host_async::coda_async_op;
+use crate::runtime::host_net::coda_fetch;
 use crate::runtime::host_ops::{handle_sync_op, SandboxState};
+use crate::runtime::native_addon_pool::{ActorShutdown, PluginActorRegistry};
 use crate::runtime::shims::{BASE_POLYFILL_JS, CODA_SHIM_JS, LX_SHIM_JS, QPLUG_SHIM_JS};
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use rquickjs::function::Async;
 use rquickjs::prelude::Func;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Promise};
 use serde_json::Value;
@@ -100,30 +102,39 @@ impl CallCancel {
     }
 }
 
+#[derive(Clone, Default)]
+pub(super) struct CallContext {
+    pub(super) cancel: Option<Arc<CallCancel>>,
+    pub(super) cookies: CookieCallScope,
+}
+
 thread_local! {
-    static CURRENT_CALL_CANCEL: RefCell<Option<Arc<CallCancel>>> = const { RefCell::new(None) };
+    static CURRENT_CALL_CTX: RefCell<CallContext> = RefCell::new(CallContext::default());
 }
 
-pub(super) fn current_call_cancel() -> Option<Arc<CallCancel>> {
-    CURRENT_CALL_CANCEL.with(|cell| cell.borrow().clone())
+pub(super) fn current_call_context() -> CallContext {
+    CURRENT_CALL_CTX.with(|cell| cell.borrow().clone())
 }
 
-pub(super) struct CallCancelGuard {
-    prev: Option<Arc<CallCancel>>,
+pub(super) fn current_cookie_ctx() -> CookieCallScope {
+    CURRENT_CALL_CTX.with(|cell| cell.borrow().cookies.clone())
 }
 
-impl CallCancelGuard {
-    pub(super) fn enter(next: Option<Arc<CallCancel>>) -> Self {
-        let prev = CURRENT_CALL_CANCEL.with(|cell| cell.replace(next));
+pub(super) struct CallContextGuard {
+    prev: CallContext,
+}
+
+impl CallContextGuard {
+    pub(super) fn enter(next: CallContext) -> Self {
+        let prev = CURRENT_CALL_CTX.with(|cell| cell.replace(next));
         Self { prev }
     }
 }
 
-impl Drop for CallCancelGuard {
+impl Drop for CallContextGuard {
     fn drop(&mut self) {
-        CURRENT_CALL_CANCEL.with(|cell| {
-            let _ = cell.replace(self.prev.take());
-        });
+        let prev = std::mem::take(&mut self.prev);
+        CURRENT_CALL_CTX.with(|cell| { let _ = cell.replace(prev); });
     }
 }
 
@@ -146,6 +157,7 @@ enum ActorCommand {
         capability: String,
         method: String,
         args_json: String,
+        cookies: CookieCallScope,
         reply: oneshot::Sender<Result<Value, String>>,
     },
     InspectAuth {
@@ -164,38 +176,41 @@ enum ActorCommand {
 pub struct PluginActorHandle {
     high_tx: mpsc::Sender<ActorCommand>,
     normal_tx: mpsc::Sender<ActorCommand>,
+    shutdown: ActorShutdown,
+    cookies: Arc<PluginCookieStore>,
 }
 
 impl PluginActorHandle {
+    pub async fn shutdown_and_wait(&self, timeout: Duration) -> Result<(), String> {
+        self.cookies.retire();
+        self.shutdown.shutdown_and_wait(timeout).await
+    }
+    pub fn is_exited(&self) -> bool { self.shutdown.is_exited() }
+    pub(crate) fn is_stopped(&self) -> bool { self.shutdown.is_stopped() }
+    pub(crate) fn cookies(&self) -> &Arc<PluginCookieStore> { &self.cookies }
+    pub(crate) fn request_stop(&self) {
+        self.cookies.retire();
+        self.shutdown.request_stop();
+    }
     pub async fn invoke_capability(
-        &self,
-        source_id: &str,
-        capability: &str,
-        method: &str,
-        args: &[Value],
+        &self, source_id: &str, capability: &str, method: &str, args: &[Value],
+    ) -> Result<Value, String> {
+        self.invoke_capability_with_cookies(source_id, capability, method, args, CookieCallScope::default()).await
+    }
+    pub(crate) async fn invoke_capability_with_cookies(
+        &self, source_id: &str, capability: &str, method: &str, args: &[Value], cookies: CookieCallScope,
     ) -> Result<Value, String> {
         let args_json = serde_json::to_string(args).map_err(|e| e.to_string())?;
         let (reply_tx, reply_rx) = oneshot::channel();
-        let tx = if is_high_priority_read(capability, method) {
-            &self.high_tx
-        } else {
-            &self.normal_tx
-        };
+        let tx = if is_high_priority_read(capability, method) { &self.high_tx } else { &self.normal_tx };
         tx.send(ActorCommand::InvokeCoda {
-            source_id: source_id.to_string(),
-            capability: capability.to_string(),
-            method: method.to_string(),
-            args_json,
-            reply: reply_tx,
+            source_id: source_id.to_string(), capability: capability.to_string(),
+            method: method.to_string(), args_json, cookies, reply: reply_tx,
         })
         .await
         .map_err(|_| "插件沙盒 Actor 已关闭".to_string())?;
 
-        let call_timeout_secs = if capability == "playback.audio@1" && method == "getAudioSource" {
-            60
-        } else {
-            DEFAULT_CALL_TIMEOUT_SECS
-        };
+        let call_timeout_secs = if capability == "playback.audio@1" && method == "getAudioSource" { 60 } else { DEFAULT_CALL_TIMEOUT_SECS };
         tokio::time::timeout(Duration::from_secs(call_timeout_secs), reply_rx)
             .await
             .map_err(|_| format!("调用 {source_id}.{capability}.{method} 超时"))?
@@ -205,37 +220,24 @@ impl PluginActorHandle {
     pub async fn inspect_auth(&self, source_id: &str) -> Result<Value, String> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.normal_tx
-            .send(ActorCommand::InspectAuth {
-                source_id: source_id.to_string(),
-                reply: reply_tx,
-            })
+            .send(ActorCommand::InspectAuth { source_id: source_id.to_string(), reply: reply_tx })
             .await
             .map_err(|_| "插件沙盒 Actor 已关闭".to_string())?;
-
         tokio::time::timeout(Duration::from_secs(5), reply_rx)
             .await
             .map_err(|_| format!("探测 {source_id} 登录能力超时"))?
             .map_err(|_| "插件沙盒未返回登录能力".to_string())?
     }
 
-    pub async fn resolve_lx(
-        &self,
-        source: &str,
-        quality: &str,
-        music_info: &Value,
-    ) -> Result<Option<String>, String> {
+    pub async fn resolve_lx(&self, source: &str, quality: &str, music_info: &Value) -> Result<Option<String>, String> {
         let music_info_json = serde_json::to_string(music_info).map_err(|e| e.to_string())?;
         let (reply_tx, reply_rx) = oneshot::channel();
         self.normal_tx
             .send(ActorCommand::ResolveLx {
-                source: source.to_string(),
-                quality: quality.to_string(),
-                music_info_json,
-                reply: reply_tx,
+                source: source.to_string(), quality: quality.to_string(), music_info_json, reply: reply_tx,
             })
             .await
             .map_err(|_| "洛雪沙盒 Actor 已关闭".to_string())?;
-
         tokio::time::timeout(Duration::from_secs(12), reply_rx)
             .await
             .map_err(|_| "洛雪自定义音源解析超时".to_string())?
@@ -245,15 +247,7 @@ impl PluginActorHandle {
 
 fn format_js_error(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     match Err::<(), _>(err).catch(ctx) {
-        Err(CaughtError::Exception(ex)) => {
-            let msg = ex.message().unwrap_or_else(|| "JS 异常".to_string());
-            if let Some(stack) = ex.stack() {
-                if !stack.trim().is_empty() {
-                    return format!("{msg}");
-                }
-            }
-            msg
-        }
+        Err(CaughtError::Exception(ex)) => ex.message().unwrap_or_else(|| "JS 异常".to_string()),
         Err(CaughtError::Value(v)) => format!("JS 抛出值: {v:?}"),
         Err(CaughtError::Error(e)) => e.to_string(),
         Ok(_) => "未知 JS 错误".to_string(),
@@ -267,21 +261,33 @@ async fn run_promise_string<'js>(ctx: &Ctx<'js>, promise: Promise<'js>) -> Resul
         .map_err(|e| format_js_error(ctx, e))
 }
 
-/// 启动隔离的 QuickJS Actor 线程并执行插件引导脚本。
 pub async fn spawn_sandbox_actor(
-    kind: SandboxKind,
-    state: Arc<SandboxState>,
-    entry_code: String,
+    kind: SandboxKind, state: Arc<SandboxState>, entry_code: String,
+) -> Result<PluginActorHandle, String> {
+    spawn_sandbox_actor_with_registry(kind, state, entry_code, None).await
+}
+
+/// 启动隔离的 QuickJS Actor 线程并向所属 PluginManager 的退出追踪表登记句柄。
+pub async fn spawn_sandbox_actor_with_registry(
+    kind: SandboxKind, state: Arc<SandboxState>, entry_code: String, actor_registry: Option<Arc<PluginActorRegistry>>,
 ) -> Result<PluginActorHandle, String> {
     // 绑定主多线程 Tokio 运行时，避免 reqwest 连接池落入短生命周期的插件 current_thread 运行时。
     state.network.bind_io_handle(tokio::runtime::Handle::current());
     let (high_tx, mut high_rx) = mpsc::channel::<ActorCommand>(32);
     let (normal_tx, mut normal_rx) = mpsc::channel::<ActorCommand>(48);
     let (boot_tx, boot_rx) = oneshot::channel::<Result<(), String>>();
+    let (shutdown, exit_guard) = match actor_registry {
+        Some(ref reg) if kind != SandboxKind::Lx => reg.register(&state.plugin_id),
+        _ => ActorShutdown::pair(),
+    };
+    let shutdown_worker = shutdown.clone();
+    let cookies_handle = state.cookies.clone();
+    let cookies_worker = state.cookies.clone();
 
     std::thread::Builder::new()
         .name(format!("coda-qjs-{}", state.plugin_id))
         .spawn(move || {
+            let _exit_guard = exit_guard;
             let Ok(rt_tokio) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -327,14 +333,8 @@ pub async fn spawn_sandbox_actor(
                             )
                             .map_err(|e| format_js_error(&ctx, e))?;
 
-                        let async_fn = Function::new(
-                            ctx.clone(),
-                            Async(move |op: String, args_json: String| {
-                                let st = state_async.clone();
-                                async move { Ok::<String, rquickjs::Error>(handle_async_op(st, op, args_json).await) }
-                            }),
-                        )
-                        .map_err(|e| format_js_error(&ctx, e))?;
+                        let async_fn = coda_async_op(ctx.clone(), state_async.clone())
+                            .map_err(|e| format_js_error(&ctx, e))?;
                         globals
                             .set("__host_async", async_fn)
                             .map_err(|e| format_js_error(&ctx, e))?;
@@ -388,7 +388,7 @@ pub async fn spawn_sandbox_actor(
 
                 // 整个 Actor 调度与并发读 Future 共享同一个 async_with，避免多任务覆盖 rquickjs 内部单一 AtomicWaker 导致丢唤醒。
                 loop {
-                    if high_closed && normal_closed && pending_exclusive.is_none() {
+                    if shutdown_worker.is_stopped() || (high_closed && normal_closed && pending_exclusive.is_none()) {
                         break;
                     }
                     let outcome = js_ctx
@@ -399,6 +399,12 @@ pub async fn spawn_sandbox_actor(
                             let mut active_bg: usize = 0;
 
                             loop {
+                                if shutdown_worker.is_stopped() {
+                                    cookies_worker.retire();
+                                    high_closed = true; normal_closed = true; pending_exclusive = None;
+                                    high_rx.close(); normal_rx.close();
+                                    break;
+                                }
                                 if pending_exclusive.is_some() && in_flight.is_empty() {
                                     if let Some(excl) = pending_exclusive.take() {
                                         run_exclusive_command(&ctx, excl).await;
@@ -408,21 +414,21 @@ pub async fn spawn_sandbox_actor(
                                 if in_flight.is_empty() && high_closed && normal_closed {
                                     break;
                                 }
-                                let can_high = !high_closed
-                                    && pending_exclusive.is_none()
-                                    && active_reads < MAX_CONCURRENT_READS;
-                                let can_normal = !normal_closed
-                                    && pending_exclusive.is_none()
-                                    && active_reads < MAX_CONCURRENT_READS
-                                    && active_bg < MAX_BACKGROUND_READS;
+                                let can_high = !high_closed && pending_exclusive.is_none() && active_reads < MAX_CONCURRENT_READS;
+                                let can_normal = !normal_closed && pending_exclusive.is_none()
+                                    && active_reads < MAX_CONCURRENT_READS && active_bg < MAX_BACKGROUND_READS;
 
                                 tokio::select! {
                                     biased;
+                                    _ = shutdown_worker.notified() => {
+                                        cookies_worker.retire();
+                                        high_closed = true; normal_closed = true; pending_exclusive = None;
+                                        high_rx.close(); normal_rx.close();
+                                        break;
+                                    }
                                     Some(is_high) = in_flight.next(), if !in_flight.is_empty() => {
                                         active_reads = active_reads.saturating_sub(1);
-                                        if !is_high {
-                                            active_bg = active_bg.saturating_sub(1);
-                                        }
+                                        if !is_high { active_bg = active_bg.saturating_sub(1); }
                                     }
                                     recv = high_rx.recv(), if can_high => match recv {
                                         Some(cmd) => pending_exclusive = dispatch_command(
@@ -442,13 +448,7 @@ pub async fn spawn_sandbox_actor(
                         .await;
                     match outcome {
                         Ok(()) => break,
-                        Err(job_err) => {
-                            js_ctx
-                                .with(|ctx| {
-                                    let _ = job_err.into_value(&ctx);
-                                })
-                                .await;
-                        }
+                        Err(job_err) => { js_ctx.with(|ctx| { let _ = job_err.into_value(&ctx); }).await; }
                     }
                 }
             }));
@@ -460,7 +460,7 @@ pub async fn spawn_sandbox_actor(
         .map_err(|_| "插件初始化超时（8s）".to_string())?
         .map_err(|_| "插件沙盒线程提前退出".to_string())??;
 
-    Ok(PluginActorHandle { high_tx, normal_tx })
+    Ok(PluginActorHandle { high_tx, normal_tx, shutdown, cookies: cookies_handle })
 }
 
 fn dispatch_command<'js>(
@@ -473,29 +473,21 @@ fn dispatch_command<'js>(
 ) -> Option<ActorCommand> {
     match cmd {
         ActorCommand::InvokeCoda {
-            source_id,
-            capability,
-            method,
-            args_json,
-            mut reply,
+            source_id, capability, method, args_json, cookies, mut reply,
         } => {
             if reply.is_closed() {
                 return None;
             }
             if !is_concurrent_coda_read(kind, &capability, &method) {
                 return Some(ActorCommand::InvokeCoda {
-                    source_id,
-                    capability,
-                    method,
-                    args_json,
-                    reply,
+                    source_id, capability, method, args_json, cookies, reply,
                 });
             }
             let is_high = is_high_priority_read(&capability, &method);
             let cancel = Arc::new(CallCancel::new());
             drain_ctx_jobs(ctx);
             let start_res: Result<Promise<'js>, String> = {
-                let _guard = CallCancelGuard::enter(Some(cancel.clone()));
+                let _guard = CallContextGuard::enter(CallContext { cancel: Some(cancel.clone()), cookies });
                 let started = (|| {
                     let globals = ctx.globals();
                     let inv: Function = globals
@@ -567,15 +559,16 @@ async fn call_wrapped_json<'js, A: rquickjs::function::IntoArgs<'js>>(
 
 async fn run_exclusive_command<'js>(ctx: &Ctx<'js>, cmd: ActorCommand) {
     drain_ctx_jobs(ctx);
-    let _guard = CallCancelGuard::enter(None);
     match cmd {
-        ActorCommand::InvokeCoda { source_id, capability, method, args_json, reply } => {
+        ActorCommand::InvokeCoda { source_id, capability, method, args_json, cookies, reply } => {
+            let _guard = CallContextGuard::enter(CallContext { cancel: None, cookies });
             let res = call_wrapped_json(ctx, "__codaInvoke", (source_id, capability, method, args_json))
                 .await
                 .map(|w| w.get("ok").cloned().unwrap_or(Value::Null));
             let _ = reply.send(res);
         }
         ActorCommand::InspectAuth { source_id, reply } => {
+            let _guard = CallContextGuard::enter(CallContext::default());
             let res = call_wrapped_json(ctx, "__codaInspectAuth", (source_id,))
                 .await
                 .map(|w| w.get("ok").cloned().unwrap_or(w));

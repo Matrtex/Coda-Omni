@@ -212,6 +212,9 @@ private fun CodaOmniAndroidApp(
             authPlatforms = emptyList()
         }
         try {
+            if (forceRefresh && bridge.pluginEngine.recoveryRequired &&
+                !bridge.pluginEngine.retryPluginRecovery() && !bridge.hasConfiguredBridge
+            ) playback.showToast("本地插件待恢复，存储可用后请在设置中点「立即刷新」重试")
             val online = bridge.checkHealth()
             if (refreshId != refreshNonce) return
             if (!online && bridge.hasConfiguredBridge && authPlatforms.any { it.authorizationBridgeUrl != null }) {
@@ -258,7 +261,9 @@ private fun CodaOmniAndroidApp(
         }
     }
 
-    ForegroundCatalogChecks(bridge, feedState, authPlatforms.isNotEmpty())
+    ForegroundCatalogChecks(bridge, feedState, authPlatforms.isNotEmpty()) {
+        refreshEngineData(forceRefresh = true)
+    }
 
     val notificationPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -569,6 +574,18 @@ private fun CodaOmniAndroidApp(
                         toastId = playback.toastId,
                         isLight = isLight,
                         modifier = Modifier.align(Alignment.Center),
+                    )
+                    PluginForceUpdateBanner(
+                        status = feedState.forceUpdateStatus,
+                        isLight = isLight,
+                        onRetry = {
+                            scope.launch {
+                                feedState.retryForceUpdate(bridge) { refreshEngineData(forceRefresh = true) }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                     )
                 }
 

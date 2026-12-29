@@ -3,7 +3,7 @@
 use crate::domain::models::{now_ms, NativeAddonApproval, NativeAddonDecl, PluginFormat, PluginLogEntry};
 use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
-use crate::runtime::cookie_jar::{PluginCookie, PluginCookieJar};
+use crate::runtime::cookie_jar::{PluginCookie, PluginCookieStore};
 use crate::runtime::crypto_host::{
     compress_bytes, decode_b64_flexible, decode_input, decompress_bytes, encode_output,
     hash_bytes, hmac_bytes, mod_pow_hex, random_bytes, rsa_encrypt, symmetric_cipher,
@@ -42,10 +42,9 @@ pub struct SandboxState {
     pub locales: HashMap<String, String>,
     pub storage_file: PathBuf,
     pub secrets_file: PathBuf,
-    pub cookies_file: PathBuf,
     pub storage: Mutex<Map<String, Value>>,
     pub secrets: Mutex<HashMap<String, String>>,
-    pub cookie_jar: Mutex<PluginCookieJar>,
+    pub cookies: Arc<PluginCookieStore>,
     pub registered_sources: Mutex<Vec<RegisteredSourceMeta>>,
     pub lx_platforms: Mutex<std::collections::BTreeMap<String, Vec<String>>>,
     pub logs: Arc<Mutex<Vec<PluginLogEntry>>>,
@@ -103,11 +102,6 @@ impl SandboxState {
     fn persist_secrets(&self, map: &HashMap<String, String>) -> Result<(), String> {
         let serialized = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
         fs::write(&self.secrets_file, serialized).map_err(|e| e.to_string())
-    }
-
-    pub fn persist_cookies(&self, jar: &mut PluginCookieJar) -> Result<(), String> {
-        let serialized = serde_json::to_string_pretty(&jar.dump()).map_err(|e| e.to_string())?;
-        fs::write(&self.cookies_file, serialized).map_err(|e| e.to_string())
     }
 }
 
@@ -462,36 +456,30 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
         }
         "cookie_list" => {
             let domain = args.get("domain").and_then(|v| v.as_str());
-            let mut jar = state.cookie_jar.lock().map_err(|_| ("internal", "lock".to_string()))?;
-            serde_json::to_value(jar.list(domain)).map_err(|e| ("internal", e.to_string()))
+            let ctx = super::js_runtime::current_cookie_ctx();
+            serde_json::to_value(state.cookies.list(&ctx, domain)).map_err(|e| ("internal", e.to_string()))
         }
         "cookie_get" => {
             let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let domain = args.get("domain").and_then(|v| v.as_str());
-            let mut jar = state.cookie_jar.lock().map_err(|_| ("internal", "lock".to_string()))?;
-            serde_json::to_value(jar.get(name, domain)).map_err(|e| ("internal", e.to_string()))
+            let ctx = super::js_runtime::current_cookie_ctx();
+            serde_json::to_value(state.cookies.get(&ctx, name, domain)).map_err(|e| ("internal", e.to_string()))
         }
         "cookie_set" => {
             let cookie: PluginCookie = serde_json::from_value(args.get("cookie").cloned().unwrap_or(Value::Null))
                 .map_err(|e| ("cookie", e.to_string()))?;
-            let mut jar = state.cookie_jar.lock().map_err(|_| ("internal", "lock".to_string()))?;
-            jar.set(cookie);
-            let _ = state.persist_cookies(&mut jar);
-            Ok(Value::Bool(true))
+            let ctx = super::js_runtime::current_cookie_ctx();
+            Ok(Value::Bool(state.cookies.set(&ctx, cookie)))
         }
         "cookie_remove" => {
             let name = args.get("name").and_then(|v| v.as_str());
             let domain = args.get("domain").and_then(|v| v.as_str());
-            let mut jar = state.cookie_jar.lock().map_err(|_| ("internal", "lock".to_string()))?;
-            jar.remove(name, domain);
-            let _ = state.persist_cookies(&mut jar);
-            Ok(Value::Bool(true))
+            let ctx = super::js_runtime::current_cookie_ctx();
+            Ok(Value::Bool(state.cookies.remove(&ctx, name, domain)))
         }
         "cookie_clear" => {
-            let mut jar = state.cookie_jar.lock().map_err(|_| ("internal", "lock".to_string()))?;
-            jar.clear();
-            let _ = state.persist_cookies(&mut jar);
-            Ok(Value::Bool(true))
+            let ctx = super::js_runtime::current_cookie_ctx();
+            Ok(Value::Bool(state.cookies.clear(&ctx)))
         }
         "net_multipart" => {
             let boundary = format!("----CodaOmniBoundary{}", hex::encode(random_bytes(8)));
@@ -543,6 +531,21 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
             let store = state.media_blobs.as_ref().ok_or(("unsupported", "当前沙盒未启用本地音频通道".to_string()))?;
             let handle = args.get("handle").and_then(|v| v.as_str()).unwrap_or("");
             Ok(Value::Bool(store.discard(&state.plugin_id, handle)))
+        }
+        "media_blob_publish_local" => {
+            let store = state.media_blobs.as_ref().ok_or(("unsupported", "当前沙盒未启用本地音频通道".to_string()))?;
+            let rel = args.get("relativePath").and_then(|v| v.as_str()).unwrap_or("");
+            let mime = args.get("mimeType").and_then(|v| v.as_str());
+            let ttl_ms = args.get("ttlMs").and_then(|v| v.as_u64());
+            let (done, expires_at) = store
+                .publish_local_file(&state.plugin_id, rel, mime, ttl_ms)
+                .map_err(|e| ("media", e))?;
+            Ok(json!({
+                "url": done.url,
+                "mimeType": done.mime_type,
+                "size": done.size,
+                "expiresAt": expires_at,
+            }))
         }
         other => Err(("unsupported", format!("未知宿主同步调用: {other}"))),
     }

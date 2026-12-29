@@ -3,6 +3,7 @@
 import type http from 'node:http';
 import type { URL } from 'node:url';
 import type { LxCustomSourceManager } from '../lx/lxRuntime.js';
+import { isPluginMode } from '../runtime/pluginInstallJournal.js';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 import { readBody, readJson, sendJson } from '../http/requestUtils.js';
 
@@ -63,7 +64,11 @@ export async function tryHandlePluginRoutes(
       sendJson(res, 404, { error: `未找到已安装的平台插件: ${id}` });
       return true;
     }
-    const body = await readJson<{ enabled: boolean }>(req);
+    const body = await readJson<{ enabled?: unknown } | null>(req);
+    if (typeof body?.enabled !== 'boolean') {
+      sendJson(res, 400, { error: '插件启用状态无效' });
+      return true;
+    }
     await pluginManager.setPluginMode(pid, body.enabled ? 'enabled' : 'disabled');
     sendJson(res, 200, { ok: true, id, pluginId: pid, enabled: body.enabled });
     return true;
@@ -71,7 +76,11 @@ export async function tryHandlePluginRoutes(
 
   const modeMatch = /^\/api\/plugins\/([^/]+)\/mode$/.exec(pathname);
   if (method === 'PATCH' && modeMatch) {
-    const body = await readJson<{ mode: 'enabled' | 'match-only' | 'disabled' }>(req);
+    const body = await readJson<{ mode?: unknown } | null>(req);
+    if (!isPluginMode(body?.mode)) {
+      sendJson(res, 400, { error: '插件启用模式无效' });
+      return true;
+    }
     const updated = await pluginManager.setPluginMode(decodeURIComponent(modeMatch[1]!), body.mode);
     sendJson(res, 200, { plugin: updated });
     return true;
@@ -79,7 +88,7 @@ export async function tryHandlePluginRoutes(
 
   const pluginMatch = /^\/api\/plugins\/([^/]+)$/.exec(pathname);
   if (method === 'DELETE' && pluginMatch) {
-    pluginManager.uninstallPlugin(decodeURIComponent(pluginMatch[1]!));
+    await pluginManager.uninstallPlugin(decodeURIComponent(pluginMatch[1]!));
     sendJson(res, 200, { ok: true });
     return true;
   }

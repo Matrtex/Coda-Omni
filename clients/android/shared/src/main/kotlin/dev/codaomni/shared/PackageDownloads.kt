@@ -11,6 +11,7 @@ data class PackageProgress(
     val total: Int,
     val failures: List<PluginRepoEntryModel>,
     val fraction: Float? = null,
+    val failureErrors: Map<String, String> = emptyMap(),
 )
 
 suspend fun BridgeApiClient.downloadPackages(
@@ -19,29 +20,41 @@ suspend fun BridgeApiClient.downloadPackages(
 ): PackageProgress {
     val packages = entries.distinctBy { it.id }
     val failures = mutableListOf<PluginRepoEntryModel>()
+    val failureErrors = linkedMapOf<String, String>()
     var count = 0
     val endpoint = baseUrl
     val remote = remoteBridgeOnline
     for (entry in packages) {
-        val state = PackageProgress(entry.name, count, packages.size, failures.toList())
+        val state = PackageProgress(entry.name, count, packages.size, failures.toList(), failureErrors = failureErrors.toMap())
         progress(state)
+        var errMsg: String? = null
         val success = try {
             check(endpoint == baseUrl && remote == remoteBridgeOnline)
             if (remote) {
                 connectBootstrapPlatforms(listOf(entry.id), entry.updateAvailable, true) == 1
             } else withContext(Dispatchers.IO) {
                 CommunityPluginDiscovery.setDisclaimerAccepted(pluginEngine.storage, true)
-                pluginEngine.installPluginFromUrl(entry.url, entry.sha256, entry.id) { bytes, size ->
+                pluginEngine.installPluginFromUrl(
+                    url = entry.url,
+                    sha256 = entry.sha256,
+                    expectedId = entry.id,
+                    expectedVersion = entry.version,
+                    requireUpgrade = entry.installed,
+                ) { bytes, size ->
                     if (size > 0) progress(state.copy(fraction = (bytes.toFloat() / size).coerceIn(0f, 1f)))
                 }
                 true
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            errMsg = e.message?.trim()?.ifBlank { null }
             false
         }
-        if (success) count++ else failures.add(entry)
+        if (success) count++ else {
+            failures.add(entry)
+            failureErrors[entry.id] = errMsg ?: "下载或校验失败"
+        }
     }
-    return PackageProgress("", count, packages.size, failures).also(progress)
+    return PackageProgress("", count, packages.size, failures, failureErrors = failureErrors.toMap()).also(progress)
 }

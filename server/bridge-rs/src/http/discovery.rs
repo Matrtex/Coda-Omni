@@ -71,6 +71,10 @@ pub fn validate_catalog_feed(
         let entry = item
             .as_object_mut()
             .ok_or("插件目录包含非对象条目，已拒绝加载")?;
+        // 目录不能自报来源；社区发现只在拿到真实仓库与目录地址后写入。
+        for key in ["sourceRepo", "catalogUrl", "nativePublisher"] {
+            entry.remove(key);
+        }
         let id = entry
             .get("id")
             .and_then(|v| v.as_str())
@@ -103,6 +107,15 @@ pub fn validate_catalog_feed(
                 _ => {
                     return Err(format!("插件 {id} 版本号格式无效，已拒绝加载"));
                 }
+            }
+        }
+
+        if let Some(min_val) = entry.get("minVersion") {
+            match min_val.as_str() {
+                Some(s) if s.trim().is_empty() => {}
+                Some(s) if parse_semver_segments(s).is_some() => {}
+                None if min_val.is_null() => {}
+                _ => return Err(format!("插件 {id} 的 minVersion 格式无效，已拒绝加载")),
             }
         }
 
@@ -148,7 +161,7 @@ pub fn validate_catalog_feed(
     }))
 }
 
-/// 严格解析语义化版本号数字段，拒绝空段或非数字段（不再将非法段静默归零）。
+/// 只比较版本号的数字主体，忽略 v/V 前缀、预发布与构建后缀，拒绝空段或非数字段。
 pub fn parse_semver_segments(v: &str) -> Option<Vec<u64>> {
     let trimmed = v.trim();
     let stripped = trimmed
@@ -169,7 +182,7 @@ pub fn parse_semver_segments(v: &str) -> Option<Vec<u64>> {
     (!segs.is_empty()).then_some(segs)
 }
 
-/// 严格按语义化版本号段比较：任一版本非法返回 false；仅远端严格高于本地返回 true。
+/// 按数字段补零比较：任一版本非法返回 false；仅远端严格高于本地返回 true。
 pub fn is_newer_semver(remote: &str, local: &str) -> bool {
     let (Some(r), Some(l)) = (parse_semver_segments(remote), parse_semver_segments(local)) else {
         return false;

@@ -89,6 +89,7 @@ async fn run_server(
     state.plugin_manager.initialize().await;
     state.lx_manager.initialize().await;
     auth::restore_saved_sessions(&state).await;
+    coda_bridge::http::plugin_updater::spawn_auto_update_loop(state.clone());
 
     let app = create_router(state);
     let bind_addr = format!("{host}:{port}");

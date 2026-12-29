@@ -530,6 +530,7 @@ public sealed class AudioResolveOutcome
     public string Status { get; set; } = "unavailable";
     public string? Url { get; set; }
     public string QualityId { get; set; } = "standard";
+    public string ActualQualityId { get; set; } = string.Empty;
     public string QualityLabel { get; set; } = "暂不可播";
     public bool IsTrial { get; set; }
     public string Reason { get; set; } = "unavailable";
@@ -537,48 +538,4 @@ public sealed class AudioResolveOutcome
     public string SourceName { get; set; } = string.Empty;
     public List<TrackQualityOptionItem> AvailableQualities { get; set; } = new();
     public bool IsPlayable => !string.IsNullOrWhiteSpace(Url) && Status != "unavailable";
-}
-
-public static class FormatHelpers
-{
-    private static readonly Dictionary<string, string> QualityNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["standard"] = "标准",
-        ["higher"] = "较高",
-        ["aac-256"] = "AAC 256K",
-        ["aac256"] = "AAC 256K",
-        ["aac_256"] = "AAC 256K",
-        ["exhigh"] = "极高",
-        ["alac"] = "无损 ALAC",
-        ["lossless"] = "无损",
-        ["hires"] = "Hi-Res",
-        ["jyeffect"] = "高清臻音",
-        ["sky"] = "全景声",
-        ["jymaster"] = "母带"
-    };
-
-    public static string FormatDuration(long ms)
-    {
-        if (ms <= 0) return "0:00";
-        var totalSec = ms / 1000;
-        var hours = totalSec / 3600;
-        var minutes = (totalSec % 3600) / 60;
-        var seconds = totalSec % 60;
-        return hours > 0 ? $"{hours}:{minutes:D2}:{seconds:D2}" : $"{minutes}:{seconds:D2}";
-    }
-
-    public static string FormatQualityLabel(string quality, double? bitrate = null)
-    {
-        var name = QualityNames.TryGetValue(quality, out var label) ? label : quality;
-        if (bitrate is > 0)
-        {
-            var kbps = bitrate.Value > 10000 ? bitrate.Value / 1000.0 : bitrate.Value;
-            var rounded = Math.Round(kbps, 1);
-            var numText = Math.Abs(rounded - Math.Truncate(rounded)) < 0.01
-                ? ((int)rounded).ToString()
-                : rounded.ToString("F1");
-            return $"{name} · {numText} kbps";
-        }
-        return name;
-    }
 }

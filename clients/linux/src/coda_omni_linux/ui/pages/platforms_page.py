@@ -42,6 +42,16 @@ def build_platforms_page(gtk: Any, app: Any) -> Any:
     app.plugin_status_label = gtk.Label(label='插件中心状态：自动发现中...', xalign=0)
     box.append(app.plugin_status_label)
 
+    app.force_update_bar = gtk.Box(orientation=gtk.Orientation.HORIZONTAL, spacing=10)
+    app.force_update_label = gtk.Label(label='', xalign=0, hexpand=True)
+    app.force_update_retry_btn = gtk.Button(label='重试')
+    app.force_update_retry_btn.connect('clicked', lambda _b: retry_force_plugin_update(gtk, app))
+    app.force_update_bar.append(app.force_update_label)
+    app.force_update_bar.append(app.force_update_retry_btn)
+    if hasattr(app.force_update_bar, 'set_visible'):
+        app.force_update_bar.set_visible(False)
+    box.append(app.force_update_bar)
+
     header_bar = gtk.Box(orientation=gtk.Orientation.HORIZONTAL, spacing=10)
     header_bar.append(
         gtk.Label(label='可下载的音乐平台（社区开放扩展 · 点击直接下载到本地沙盒）', xalign=0, hexpand=True)
@@ -236,6 +246,41 @@ def render_platforms_list(gtk: Any, app: Any, platforms: list[dict[str, object]]
         hbox.append(uninstall_btn)
         row.set_child(hbox)
         app.platforms_list.append(row)
+
+
+def sync_force_update_banner(app: Any, status: dict[str, Any] | None) -> None:
+    """根据 Bridge 插件强制更新状态刷新强提示横幅与重试按钮，绝不静默吞错。"""
+    if not isinstance(status, dict):
+        return
+    state = str(status.get('state') or 'idle')
+    msg = str(status.get('message') or '').strip()
+    bar = getattr(app, 'force_update_bar', None)
+    label = getattr(app, 'force_update_label', None)
+    retry_btn = getattr(app, 'force_update_retry_btn', None)
+    if bar is None or label is None:
+        return
+    if state in ('updating', 'failed'):
+        text = msg or ('插件更新失败，请重试' if state == 'failed' else '正在更新必要插件…')
+        label.set_text(text)
+        if hasattr(bar, 'set_visible'):
+            bar.set_visible(True)
+        if retry_btn is not None and hasattr(retry_btn, 'set_visible'):
+            retry_btn.set_visible(state == 'failed')
+    else:
+        if hasattr(bar, 'set_visible'):
+            bar.set_visible(False)
+
+
+def retry_force_plugin_update(_gtk: Any, app: Any) -> None:
+    """触发或重试 Bridge 插件强制更新并在完成后刷新界面。"""
+    sync_force_update_banner(app, {'state': 'updating', 'message': '正在更新必要插件…'})
+    try:
+        status = app.bridge.trigger_force_plugin_update()
+        sync_force_update_banner(app, status)
+        if str(status.get('state') or '') != 'failed':
+            app.refresh_bridge()
+    except Exception as exc:
+        sync_force_update_banner(app, {'state': 'failed', 'message': f'插件更新失败，请重试（{exc}）'})
 
 
 def render_plugins_list(gtk: Any, app: Any, plugins: list[dict[str, object]]) -> None:

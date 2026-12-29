@@ -76,6 +76,15 @@ public sealed class BridgePluginClient
         return res.IsSuccessStatusCode;
     }
 
+    public sealed record PluginForceUpdateStatusPayload(
+        string State,
+        bool Blocking,
+        long Revision,
+        string Message,
+        int FailedCount,
+        int UpdatedCount
+    );
+
     public sealed record BootstrapSnapshot(
         bool Configured,
         string DiscoveryMode,
@@ -84,8 +93,22 @@ public sealed class BridgePluginClient
         bool DisclaimerAccepted,
         List<PluginRepoPluginItem> Platforms,
         bool Stale,
-        bool HasError
+        bool HasError,
+        PluginForceUpdateStatusPayload? PluginUpdateStatus = null
     );
+
+    public async Task<PluginForceUpdateStatusPayload?> GetPluginUpdateStatusAsync()
+    {
+        using var doc = await _transport.GetJsonAsync("/api/plugins/update-status");
+        return doc is null ? null : ParseForceUpdateStatus(doc.RootElement);
+    }
+
+    public async Task<PluginForceUpdateStatusPayload?> TriggerForcePluginUpdateAsync()
+    {
+        var text = await _transport.PostJsonStrictAsync("/api/plugins/force-update", new { refresh = true });
+        using var doc = JsonDocument.Parse(text);
+        return ParseForceUpdateStatus(doc.RootElement);
+    }
 
     public async Task<BootstrapSnapshot> GetBootstrapAsync(bool refresh = false)
     {
@@ -228,7 +251,30 @@ public sealed class BridgePluginClient
             }
         }
         else if (!hasError) throw new JsonException("目录未返回插件列表");
+        PluginForceUpdateStatusPayload? updateStatus = null;
+        if (root.TryGetProperty("pluginUpdateStatus", out var us) && us.ValueKind == JsonValueKind.Object)
+        {
+            updateStatus = ParseForceUpdateStatus(us);
+        }
         return new BootstrapSnapshot(
-            configured, discoveryMode, repoUrl, name, disclaimerAccepted, list, stale, hasError);
+            configured, discoveryMode, repoUrl, name, disclaimerAccepted, list, stale, hasError, updateStatus);
+    }
+
+    private static PluginForceUpdateStatusPayload? ParseForceUpdateStatus(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return null;
+        var state = el.TryGetProperty("state", out var st) && st.ValueKind == JsonValueKind.String
+            ? st.GetString() ?? "idle"
+            : "idle";
+        var blocking = el.TryGetProperty("blocking", out var blk) && blk.ValueKind == JsonValueKind.True;
+        var rev = el.TryGetProperty("revision", out var rv) && rv.TryGetInt64(out var parsedRev) ? parsedRev : 0L;
+        var msg = el.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
+            ? m.GetString() ?? string.Empty
+            : string.Empty;
+        var failedCount = el.TryGetProperty("failedCount", out var fc) && fc.TryGetInt32(out var parsedFc) ? parsedFc : 0;
+        var updatedCount = el.TryGetProperty("updatedIds", out var ui) && ui.ValueKind == JsonValueKind.Array
+            ? ui.GetArrayLength()
+            : 0;
+        return new PluginForceUpdateStatusPayload(state, blocking, rev, msg, failedCount, updatedCount);
     }
 }

@@ -7,7 +7,10 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use url::{Host, Url};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) use super::cookie_store::{CookieCallScope, CookieStage};
+pub use super::cookie_store::{CookieDiskAuthority, PluginCookieStore};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginCookie {
     pub name: String,
     pub value: String,
@@ -16,6 +19,108 @@ pub struct PluginCookie {
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires: Option<i64>,
+}
+
+impl PluginCookie {
+    pub(crate) fn same_key(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.domain.eq_ignore_ascii_case(&other.domain)
+            && self.path.as_deref().unwrap_or("/") == other.path.as_deref().unwrap_or("/")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CookieKey {
+    pub name: String,
+    pub domain: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl CookieKey {
+    pub fn from_cookie(c: &PluginCookie) -> Self {
+        Self {
+            name: c.name.clone(),
+            domain: c.domain.to_ascii_lowercase(),
+            path: Some(c.path.as_deref().unwrap_or("/").to_string()),
+        }
+    }
+
+    fn matches(&self, c: &PluginCookie) -> bool {
+        self.name == c.name
+            && self.domain.eq_ignore_ascii_case(&c.domain)
+            && self.path.as_deref().unwrap_or("/") == c.path.as_deref().unwrap_or("/")
+    }
+
+    fn same_key(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.domain.eq_ignore_ascii_case(&other.domain)
+            && self.path.as_deref().unwrap_or("/") == other.path.as_deref().unwrap_or("/")
+    }
+}
+
+/// 单次登录提交产生的最小 Cookie 差异集，支持幂等重放与多轮未落盘变更合并。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CookieDelta {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<CookieKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upserted: Vec<PluginCookie>,
+}
+
+impl CookieDelta {
+    pub fn diff(base: &PluginCookieJar, staged: &PluginCookieJar) -> Self {
+        let mut removed = Vec::new();
+        for old in &base.cookies {
+            if !staged.cookies.iter().any(|new| new.same_key(old)) {
+                let key = CookieKey::from_cookie(old);
+                if !removed.iter().any(|k: &CookieKey| k.same_key(&key)) {
+                    removed.push(key);
+                }
+            }
+        }
+        let mut upserted = Vec::new();
+        for cookie in &staged.cookies {
+            if !base.cookies.contains(cookie) {
+                upserted.push(cookie.clone());
+            }
+        }
+        Self { removed, upserted }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.upserted.is_empty()
+    }
+
+    pub fn compose(&self, next: &Self) -> Self {
+        let mut out = self.clone();
+        for key in &next.removed {
+            out.upserted.retain(|c| !key.matches(c));
+            if !out.removed.iter().any(|k| k.same_key(key)) {
+                out.removed.push(key.clone());
+            }
+        }
+        for cookie in &next.upserted {
+            let key = CookieKey::from_cookie(cookie);
+            out.removed.retain(|k| !k.same_key(&key));
+            if let Some(existing) = out.upserted.iter_mut().find(|c| c.same_key(cookie)) {
+                *existing = cookie.clone();
+            } else {
+                out.upserted.push(cookie.clone());
+            }
+        }
+        out
+    }
+}
+
+/// 随 auth-sessions.json 一并原子落盘的待重放 Cookie 提交记录。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCookieCommit {
+    pub plugin_id: String,
+    pub seq: u64,
+    pub delta: CookieDelta,
 }
 
 /// 严格校验目标 IP 是否为允许访问的公网单播地址（拦截回环、私网、链路本地、CGNAT、ULA 与 IPv4 映射地址）。
@@ -224,7 +329,7 @@ pub fn is_host_allowed(url_str: &str, allowed_hosts: &[String], qplug_strict_wil
     false
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct PluginCookieJar {
     cookies: Vec<PluginCookie>,
 }
@@ -266,15 +371,32 @@ impl PluginCookieJar {
         self.list(domain).into_iter().find(|c| c.name == name)
     }
 
+    // 只合入本次登录实际变更的键，保留等待二次验证期间其他来源更新的 Cookie。
+    pub(super) fn merge_changes(&mut self, base: &Self, staged: &Self) -> bool {
+        self.apply_delta(&CookieDelta::diff(base, staged))
+    }
+
+    pub(crate) fn apply_delta(&mut self, delta: &CookieDelta) -> bool {
+        let mut changed = false;
+        self.cookies.retain(|cookie| {
+            let removed = delta.removed.iter().any(|k| k.matches(cookie));
+            changed |= removed;
+            !removed
+        });
+        for cookie in &delta.upserted {
+            if !self.cookies.contains(cookie) {
+                self.set(cookie.clone());
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn set(&mut self, mut cookie: PluginCookie) {
         cookie.domain = cookie.domain.to_ascii_lowercase();
         let cpath = cookie.path.clone().unwrap_or_else(|| "/".to_string());
         cookie.path = Some(cpath.clone());
-        if let Some(existing) = self.cookies.iter_mut().find(|c| {
-            c.name == cookie.name
-                && c.domain.eq_ignore_ascii_case(&cookie.domain)
-                && c.path.as_deref().unwrap_or("/") == cpath
-        }) {
+        if let Some(existing) = self.cookies.iter_mut().find(|c| c.same_key(&cookie)) {
             *existing = cookie;
         } else {
             self.cookies.push(cookie);

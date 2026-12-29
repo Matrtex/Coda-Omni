@@ -2,19 +2,19 @@
 
 use super::{PluginManager, SourceRuntimeEntry};
 use crate::domain::models::{
-    parse_and_validate_manifest, InstalledPluginRecord, NativeAddonApproval, ParsedManifest,
-    PluginEnableMode, PluginFormat, PluginMetadataEntry, PluginMetadataFile,
-    RegisteredSourceInfo, BRIDGE_VERSION,
+    parse_and_validate_manifest, InstalledPluginRecord, ParsedManifest, PluginEnableMode,
+    PluginFormat, PluginMetadataEntry, RegisteredSourceInfo, BRIDGE_VERSION,
 };
+use crate::runtime::cookie_jar::CookieDiskAuthority;
 use crate::runtime::host_net::build_plugin_sandbox_state;
 use crate::runtime::host_ops::RegisteredSourceMeta;
-use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, SandboxKind};
+use crate::runtime::js_runtime::{spawn_sandbox_actor_with_registry, PluginActorHandle, SandboxKind};
 use crate::runtime::zip_util::sha256_hex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::{sleep_until, Instant};
@@ -38,11 +38,22 @@ struct Running {
 
 pub(super) struct PluginSlot {
     parsed: ParsedManifest,
-    entry: PluginMetadataEntry,
+    pub(super) entry: PluginMetadataEntry,
     running: Mutex<Running>,
+    pub(super) access: Arc<tokio::sync::RwLock<()>>,
+    pub(super) rebuild: AtomicBool,
 }
 
 impl PluginSlot {
+    pub(super) async fn take_actor(&self) -> Option<Arc<PluginActorHandle>> {
+        let mut running = self.running.lock().await;
+        running.actor.take()
+    }
+
+    pub(super) async fn current_actor(&self) -> Option<Arc<PluginActorHandle>> {
+        self.running.lock().await.actor.clone()
+    }
+
     fn current(&self, manager: &PluginManager) -> bool {
         manager
             .slot(&self.entry.id)
@@ -64,7 +75,9 @@ impl PluginSlot {
                     continue;
                 }
                 if running.sessions.is_empty() && Arc::strong_count(actor) == 1 {
-                    running.actor = None;
+                    let old = running.actor.take();
+                    drop(running);
+                    if let Some(old) = old { let _ = old.shutdown_and_wait(Duration::from_secs(2)).await; }
                     break;
                 }
                 next = now + idle;
@@ -79,12 +92,40 @@ impl PluginSlot {
         source_id: &str,
         capability: &str,
         method: &str,
+    ) -> Result<(Option<tokio::sync::RwLockReadGuard<'_, ()>>, Arc<PluginActorHandle>), String> {
+        // 普通调用持读锁到响应返回。退出可中断正在等待的登录，不能排在它后面。
+        let access = if capability == "auth@1" && matches!(method, "logout" | "revoke") {
+            self.access.try_read().ok()
+        } else {
+            Some(self.access.read().await)
+        };
+        let actor = self.acquire_inner(manager, source_id, capability, method).await?;
+        Ok((access, actor))
+    }
+
+    pub(super) async fn acquire_inner(
+        self: &Arc<Self>,
+        manager: &PluginManager,
+        source_id: &str,
+        capability: &str,
+        method: &str,
     ) -> Result<Arc<PluginActorHandle>, String> {
         let mut running = self.running.lock().await;
+        if let Some(reason) = crate::runtime::native_addon_pool::plugin_quarantine_reason(&self.entry.id) {
+            return Err(format!("插件处于故障隔离保护态，禁止调用: {reason}"));
+        }
         if !self.current(manager) {
             return Err("插件已停用或更新".into());
         }
+        if self.rebuild.load(Ordering::Acquire) {
+            running.actor.take();
+            running.sessions.clear();
+        }
         if running.actor.is_none() {
+            if manager.actor_registry.active_count(&self.entry.id) > 0 {
+                manager.actor_registry.shutdown_all(&self.entry.id, Duration::from_secs(2)).await?;
+            }
+            manager.ensure_plugin_can_start(&self.entry.id)?;
             let activation = match self.read_main() {
                 Ok(code) => self.activate(manager, &mut running, code).await,
                 Err(error) => Err(error),
@@ -149,12 +190,22 @@ impl PluginSlot {
         code: String,
     ) -> Result<(), String> {
         let dir = PathBuf::from(&self.entry.directory);
+        let pending_cookies = manager.auth_store.pending_cookies_for_plugin(&self.entry.id);
+        let on_cookies_flushed = {
+            let auth = manager.auth_store.clone();
+            let pid = self.entry.id.clone();
+            Some(Arc::new(move |seq| auth.clear_pending_cookies_up_to(&pid, seq))
+                as Arc<dyn Fn(u64) + Send + Sync>)
+        };
         let state = build_plugin_sandbox_state(
             &self.parsed,
             &dir,
             &manager.storage_dir,
             &manager.secrets_dir,
             &manager.cookies_dir,
+            manager.next_cookie_authority(&self.entry.id),
+            pending_cookies,
+            on_cookies_flushed,
             manager.logs.clone(),
             manager.network.clone(),
             manager.media_blobs.clone(),
@@ -166,7 +217,7 @@ impl PluginSlot {
             PluginFormat::Qplug => SandboxKind::Qplug,
         };
         let hash = sha256_hex(code.as_bytes());
-        let actor = spawn_sandbox_actor(kind, state.clone(), code).await?;
+        let actor = spawn_sandbox_actor_with_registry(kind, state.clone(), code, Some(manager.actor_registry.clone())).await?;
         let registered = state.registered_sources.lock().map_err(|_| "注册音源读取失败")?.clone();
         let reg = Registration {
             bridge: BRIDGE_VERSION.into(),
@@ -174,10 +225,17 @@ impl PluginSlot {
             main: hash,
             sources: registered,
         };
-        self.publish(manager, &reg, true)?;
+        if self.rebuild.load(Ordering::Acquire) {
+            // 原包仍在运行，只重建执行实例，不能重新发布并抢占其他插件已接管的来源。
+            running.sessions = self.restore_committed(manager, &actor).await?;
+            self.rebuild.store(false, Ordering::Release);
+        } else {
+            self.publish(manager, &reg, true)?;
+        }
         running.actor = Some(Arc::new(actor));
         running.last_used = Some(Instant::now());
         self.schedule_release(IDLE_TIME);
+        crate::runtime::native_addon::spawn_prewarm_if_approved(state);
         manager.push_log(
             &self.entry.id,
             "info",
@@ -271,6 +329,27 @@ impl PluginSlot {
 }
 
 impl PluginManager {
+    pub(super) fn cookie_gate(&self, plugin_id: &str) -> Arc<std::sync::Mutex<u64>> {
+        let mut map = self.cookie_generations.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(plugin_id.to_string())
+            .or_insert_with(|| Arc::new(std::sync::Mutex::new(0)))
+            .clone()
+    }
+
+    pub(super) fn bump_cookie_generation(&self, plugin_id: &str) -> u64 {
+        let gate = self.cookie_gate(plugin_id);
+        let mut gen = gate.lock().unwrap_or_else(|e| e.into_inner());
+        *gen = gen.wrapping_add(1);
+        *gen
+    }
+
+    pub(super) fn next_cookie_authority(&self, plugin_id: &str) -> CookieDiskAuthority {
+        let gate = self.cookie_gate(plugin_id);
+        let mut gen = gate.lock().unwrap_or_else(|e| e.into_inner());
+        *gen = gen.wrapping_add(1);
+        CookieDiskAuthority::new(gate.clone(), *gen)
+    }
+
     pub(super) fn registration_path(&self, id: &str) -> PathBuf {
         self.meta_path
             .with_file_name(format!("plugin-registration-{}.json", sha256_hex(id.as_bytes())))
@@ -302,47 +381,37 @@ impl PluginManager {
         entry: &PluginMetadataEntry,
         allow_cached: bool,
     ) -> Result<InstalledPluginRecord, String> {
-        self.unload_plugin(&entry.id);
+        self.load_record_with_options(entry, allow_cached, true).await
+    }
+
+    pub(super) async fn load_record_with_options(
+        &self,
+        entry: &PluginMetadataEntry,
+        allow_cached: bool,
+        purge_blobs: bool,
+    ) -> Result<InstalledPluginRecord, String> {
+        if entry.mode != PluginEnableMode::Disabled {
+            self.ensure_plugin_can_start(&entry.id)?;
+        }
+        self.unload_plugin_with_blobs(&entry.id, purge_blobs)?;
+        let fail_manifest = |reason: String| -> String {
+            match self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG)) {
+                Ok(()) => reason,
+                Err(pe) => format!("{reason}（且持久化撤销失败: {pe}）"),
+            }
+        };
         let bytes = fs::read(PathBuf::from(&entry.directory).join("plugin.json"))
-            .map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
-        let parsed = parse_and_validate_manifest(serde_json::from_slice(&bytes).map_err(|_| "plugin.json 解析失败")?)?;
+            .map_err(|e| fail_manifest(format!("读取 plugin.json 失败: {e}")))?;
+        let parsed = parse_and_validate_manifest(
+            serde_json::from_slice(&bytes)
+                .map_err(|_| fail_manifest("plugin.json 解析失败".to_string()))?,
+        )
+        .map_err(&fail_manifest)?;
         if parsed.id != entry.id {
-            return Err("插件 ID 与注册表不一致".into());
+            return Err(fail_manifest("插件 ID 与注册表不一致".to_string()));
         }
         let has_native_addon = !parsed.native_addons.is_empty();
-        let dir_path = Path::new(&entry.directory);
-        let disk_package_sha =
-            crate::runtime::native_addon::compute_disk_package_sha256(dir_path).ok();
-        let package_hash_matches = disk_package_sha
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case(&entry.sha256));
-        let verified_binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(
-            dir_path,
-            &parsed.permissions,
-            &parsed.native_addons,
-        )
-        .ok()
-        .flatten();
-        let valid_approval = entry
-            .native_addon_approval
-            .as_ref()
-            .filter(|_| entry.native_addon_approved && package_hash_matches)
-            .filter(|rec| {
-                verified_binary_sha.as_deref().is_some_and(|bin_sha| {
-                    rec.plugin_id == parsed.id
-                        && rec.package_sha256.eq_ignore_ascii_case(&entry.sha256)
-                        && rec.native_binary_sha256.eq_ignore_ascii_case(bin_sha)
-                })
-            })
-            .cloned();
-        if let Some(ref rec) = valid_approval {
-            if let Ok(mut map) = self.native_addon_approvals.write() {
-                map.insert(entry.id.clone(), rec.clone());
-            }
-        } else {
-            self.revoke_native_approval(&entry.id, entry.native_addon_approved || entry.native_addon_approval.is_some());
-        }
-        let approved_now = valid_approval.is_some();
+        let (approved_now, native_addon_error) = self.resolve_load_native_approval(entry, &parsed)?;
         let record = InstalledPluginRecord {
             id: parsed.id.clone(),
             manifest: parsed.normalized_manifest.clone(),
@@ -357,6 +426,7 @@ impl PluginManager {
             last_error: None,
             has_native_addon,
             native_addon_approved: has_native_addon.then_some(approved_now),
+            native_addon_error,
         };
         self.records
             .write()
@@ -369,6 +439,8 @@ impl PluginManager {
             parsed,
             entry: entry.clone(),
             running: Mutex::default(),
+            access: Default::default(),
+            rebuild: AtomicBool::new(false),
         });
         self.actors
             .write()
@@ -395,174 +467,5 @@ impl PluginManager {
             self.push_log(&entry.id, "error", format!("插件激活失败: {err}"));
         }
         Ok(current.clone())
-    }
-
-    pub(super) fn initial_native_approvals(
-        meta: &PluginMetadataFile,
-    ) -> HashMap<String, NativeAddonApproval> {
-        meta.plugins
-            .iter()
-            .filter_map(|p| {
-                let rec = p
-                    .native_addon_approval
-                    .as_ref()
-                    .filter(|_| p.native_addon_approved)?;
-                (rec.plugin_id == p.id
-                    && rec.package_sha256.eq_ignore_ascii_case(&p.sha256)
-                    && !rec.native_binary_sha256.is_empty())
-                .then(|| (p.id.clone(), rec.clone()))
-            })
-            .collect()
-    }
-
-    pub(super) fn keep_native_approval(
-        &self,
-        plugin_id: &str,
-        next_package_sha256: &str,
-        next_binary_sha256: Option<&str>,
-    ) -> Option<NativeAddonApproval> {
-        let kept = next_binary_sha256.and_then(|bin_sha| {
-            self.meta
-                .read()
-                .ok()
-                .and_then(|m| m.plugins.iter().find(|p| p.id == plugin_id).cloned())
-                .filter(|old| old.native_addon_approved)
-                .and_then(|old| old.native_addon_approval)
-                .filter(|rec| {
-                    rec.plugin_id == plugin_id
-                        && rec.package_sha256.eq_ignore_ascii_case(next_package_sha256)
-                        && rec.native_binary_sha256.eq_ignore_ascii_case(bin_sha)
-                })
-        });
-        if let Ok(mut map) = self.native_addon_approvals.write() {
-            if let Some(ref rec) = kept {
-                map.insert(plugin_id.to_string(), rec.clone());
-            } else {
-                map.remove(plugin_id);
-            }
-        }
-        kept
-    }
-
-    /// 原子清除指定插件的内存授权映射、持久化注册表授权字段及加载态记录，确保任何校验失配 fail-closed。
-    fn revoke_native_approval(&self, plugin_id: &str, persist: bool) {
-        if let Ok(mut map) = self.native_addon_approvals.write() {
-            map.remove(plugin_id);
-        }
-        if persist {
-            let mut changed = false;
-            if let Ok(mut meta) = self.meta.write() {
-                if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
-                    if item.native_addon_approved || item.native_addon_approval.is_some() {
-                        item.native_addon_approved = false;
-                        item.native_addon_approval = None;
-                        changed = true;
-                    }
-                }
-            }
-            if changed {
-                self.save_registry();
-            }
-        }
-        if let Ok(mut recs) = self.records.write() {
-            if let Some(rec) = recs.get_mut(plugin_id) {
-                if rec.has_native_addon {
-                    rec.native_addon_approved = Some(false);
-                }
-            }
-        }
-    }
-
-    /// 显式开启或撤销指定插件的原生动态库（native-addon）执行授权，严格核验当前磁盘包哈希与原生二进制哈希。
-    pub fn set_native_addon_approved(
-        &self,
-        id_or_source: &str,
-        approved: bool,
-    ) -> Result<InstalledPluginRecord, String> {
-        let plugin_id = self
-            .find_plugin_id_by_source(id_or_source)
-            .unwrap_or_else(|| id_or_source.to_string());
-        let entry = self
-            .meta
-            .read()
-            .map_err(|_| "锁失败".to_string())?
-            .plugins
-            .iter()
-            .find(|p| p.id == plugin_id)
-            .cloned()
-            .ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
-
-        let approval_record = if approved {
-            let dir = PathBuf::from(&entry.directory);
-            let disk_pkg_sha = match crate::runtime::native_addon::compute_disk_package_sha256(&dir) {
-                Ok(sha) => sha,
-                Err(e) => {
-                    self.revoke_native_approval(&plugin_id, true);
-                    return Err(format!("计算磁盘插件包摘要失败，拒绝授权: {e}"));
-                }
-            };
-            if !disk_pkg_sha.eq_ignore_ascii_case(&entry.sha256) {
-                self.revoke_native_approval(&plugin_id, true);
-                return Err("磁盘插件包内容与已安装摘要不匹配，已清除授权并拒绝启用".to_string());
-            }
-            let raw_manifest = fs::read(dir.join("plugin.json")).map_err(|e| {
-                self.revoke_native_approval(&plugin_id, true);
-                format!("读取 plugin.json 失败: {e}")
-            })?;
-            let parsed = parse_and_validate_manifest(
-                serde_json::from_slice(&raw_manifest).map_err(|_| {
-                    self.revoke_native_approval(&plugin_id, true);
-                    "plugin.json 解析失败".to_string()
-                })?,
-            )
-            .inspect_err(|_| self.revoke_native_approval(&plugin_id, true))?;
-            let bin_sha = match crate::runtime::native_addon::compute_verified_addon_sha256(
-                &dir,
-                &parsed.permissions,
-                &parsed.native_addons,
-            ) {
-                Ok(Some(sha)) => sha,
-                Ok(None) => {
-                    self.revoke_native_approval(&plugin_id, true);
-                    return Err("当前平台未声明可授权的原生扩展二进制模块".to_string());
-                }
-                Err(e) => {
-                    self.revoke_native_approval(&plugin_id, true);
-                    return Err(format!("原生扩展校验失败，拒绝授权: {e}"));
-                }
-            };
-            Some(NativeAddonApproval {
-                plugin_id: plugin_id.clone(),
-                package_sha256: disk_pkg_sha,
-                native_binary_sha256: bin_sha,
-            })
-        } else {
-            None
-        };
-
-        {
-            let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
-            let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) else {
-                return Err(format!("插件不存在: {plugin_id}"));
-            };
-            item.native_addon_approved = approval_record.is_some();
-            item.native_addon_approval = approval_record.clone();
-        }
-        self.save_registry();
-        if let Ok(mut map) = self.native_addon_approvals.write() {
-            if let Some(rec) = approval_record {
-                map.insert(plugin_id.clone(), rec);
-            } else {
-                map.remove(&plugin_id);
-            }
-        }
-        let mut recs = self.records.write().map_err(|_| "插件注册表写入失败".to_string())?;
-        let rec = recs
-            .get_mut(&plugin_id)
-            .ok_or_else(|| format!("插件未加载: {plugin_id}"))?;
-        if rec.has_native_addon {
-            rec.native_addon_approved = Some(approved);
-        }
-        Ok(rec.clone())
     }
 }

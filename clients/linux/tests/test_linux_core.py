@@ -41,7 +41,8 @@ class LinuxCoreParityTest(unittest.TestCase):
         self.assertEqual(format_comment_count_compact(20_000), '2万')
         self.assertEqual(format_comment_count_compact(22_400), '2.2万')
         self.assertEqual(format_comment_count_compact(100_000), '10万+')
-        self.assertEqual(format_quality_label('Studio-X'), 'Studio-X')
+        self.assertEqual(format_quality_label('Studio-X'), '未知音质')
+        self.assertEqual(format_quality_label('Studio-X', label='录音室母带'), '录音室母带')
 
     def test_lrc_yrc_ttml_and_cursor(self) -> None:
         lines = parse_lrc(

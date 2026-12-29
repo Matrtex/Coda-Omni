@@ -39,6 +39,7 @@ impl Model {
         let Some((cache_key, quality, path)) = cache.lookup(&song.source, &song.id, preferred) else {
             return false;
         };
+        let actual_quality = cache.lookup_actual_quality(&cache_key);
         let identity = super::key(song);
         if self
             .media
@@ -48,7 +49,7 @@ impl Model {
             return false;
         }
         self.shell.resolve = None;
-        self.online.bind_cached_song(song, quality);
+        self.online.bind_cached_song(song, quality, actual_quality);
         self.shell.current = Some((i, song.clone()));
         self.shell.pending_cache = None;
         self.online.ensure_lyrics(song);
@@ -89,17 +90,62 @@ impl Model {
             dirty = true;
         }
         if self.shell.pending_cache.is_some() && self.media.is_playback_started() {
-            if let Some((idx, source, id, quality, is_preview, url)) =
+            if let Some((idx, source, id, quality, actual_quality, is_preview, url)) =
                 self.shell.pending_cache.take()
             {
                 if idx == self.index() {
                     if let Some(cache) = &self.shell.audio_cache {
-                        cache.record_quality(&source, &id, &quality);
-                        cache.schedule_download(&source, &id, &quality, is_preview, &url);
+                        cache.schedule_download(
+                            &source,
+                            &id,
+                            &quality,
+                            &actual_quality,
+                            is_preview,
+                            &url,
+                        );
                     }
                 }
             }
         }
         dirty
+    }
+
+    /// 切档预解码交接成功后更新音质展示，并将非试听、非 LX 的新流同步写入磁盘缓存。
+    pub(super) fn commit_switched_quality(
+        &mut self,
+        quality: String,
+        actual_quality: String,
+        is_preview: bool,
+        url: String,
+        lx: bool,
+    ) {
+        self.online.current_quality_id = quality.clone();
+        self.online.current_actual_quality_id = actual_quality.clone();
+        self.online.current_preview = is_preview;
+        let label = crate::stage::quality_badge_text(self, true);
+        self.shell.bump_ui_rev();
+        if let Some(label) = label {
+            self.shell.notice(format!("已切换至{label}"));
+        }
+        if !lx && !is_preview {
+            let active = self.index();
+            let song = self
+                .shell
+                .current
+                .as_ref()
+                .filter(|(id, _)| *id == active)
+                .map(|(_, s)| s)
+                .or_else(|| self.shell.streams.get(&active));
+            if let (Some(cache), Some(song)) = (&self.shell.audio_cache, song) {
+                cache.schedule_download(
+                    &song.source,
+                    &song.id,
+                    &quality,
+                    &actual_quality,
+                    false,
+                    &url,
+                );
+            }
+        }
     }
 }

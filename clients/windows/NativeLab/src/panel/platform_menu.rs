@@ -18,7 +18,7 @@ fn has_native_addon_toggle(m: &Model, i: usize) -> bool {
     m.online
         .plugins
         .get(i)
-        .is_some_and(|p| p.enabled && !p.lx && p.has_native_addon)
+        .is_some_and(|p| p.enabled && !p.lx && p.has_native_addon && p.native_addon_error.is_empty())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -530,5 +530,9 @@ mod tests {
             m.shell.native_addon_target,
             Some(("native-pack".into(), "原生扩展插件".into(), false))
         );
+
+        // 磁盘哈希校验失败时，不再展示启停开关（引导用户重新安装）。
+        m.online.plugins[1].native_addon_error = "原生扩展校验失败，请重新安装插件".into();
+        assert!(!has_native_addon_toggle(&m, 1));
     }
 }

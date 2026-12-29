@@ -19,7 +19,8 @@ import {
   Volume1,
   Volume2,
 } from 'lucide-react';
-import { formatArtists, formatDuration, formatQualityLabel, getSongKey } from '@coda-omni/core';
+import { formatArtists, formatDuration, getSongKey } from '@coda-omni/core';
+import { formatResolvedAudioQualityLabel } from '../../state/playbackQuality';
 import { useApp, usePlaybackProgress } from '../../state/AppContext';
 import { bridgeApi, buildProxiedImageUrl } from '../../services/bridgeApi';
 import { generateCoverDataUri } from '../../services/localAudio';
@@ -116,17 +117,12 @@ export const NowPlayingOverlay: React.FC = () => {
 
   const liked = isSongLiked(currentSong);
   const activeQualityKey = currentAudio?.quality || currentQualityId || preferences.preferredQuality;
-  const matchedQualityOption = trackQualities.find(
-    (item) => item.id.trim() === activeQualityKey.trim()
+  const qualityText = formatResolvedAudioQualityLabel(
+    currentAudio,
+    trackQualities,
+    activeQualityKey,
+    durationMs
   );
-  const qualityText = currentAudio?.quality
-    ? formatQualityLabel(currentAudio.quality, {
-        bitrate: currentAudio.bitrate,
-        sizeBytes: currentAudio.size,
-        durationMs: currentAudio.durationMs ?? durationMs,
-        brandName: matchedQualityOption?.label,
-      })
-    : matchedQualityOption?.label || '高品质';
   const commentBadgeText = formatCommentCountCompact(commentTotal);
 
   const maxDur = Math.max(durationMs, 1000);

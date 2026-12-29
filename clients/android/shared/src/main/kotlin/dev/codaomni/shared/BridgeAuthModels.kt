@@ -74,6 +74,31 @@ data class QrPollModel(
     val message: String? = null,
 )
 
+data class PluginForceUpdateItemModel(
+    val id: String,
+    val name: String,
+    val currentVersion: String = "",
+    val targetVersion: String = "",
+    val minVersion: String = "",
+    val required: Boolean = false,
+    val forceUpdate: Boolean = false,
+    val status: String = "",
+    val error: String? = null,
+    val attempts: Int = 0,
+)
+
+data class PluginForceUpdateStatusModel(
+    val state: String = "idle",
+    val blocking: Boolean = false,
+    val revision: Long = 0L,
+    val message: String = "",
+    val failedCount: Int = 0,
+    val updatedIds: List<String> = emptyList(),
+    val items: List<PluginForceUpdateItemModel> = emptyList(),
+) {
+    val failedItems: List<PluginForceUpdateItemModel> get() = items.filter { it.status == "failed" }
+}
+
 data class PluginRepoEntryModel(
     val id: String,
     val name: String,
@@ -91,6 +116,10 @@ data class PluginRepoEntryModel(
     val installed: Boolean = false,
     val updateAvailable: Boolean = false,
     val enabled: Boolean = false,
+    val minVersion: String = "",
+    val required: Boolean = false,
+    val forceUpdate: Boolean = false,
+    val belowMinVersion: Boolean = false,
 )
 
 data class BootstrapCatalogModel(
@@ -103,10 +132,11 @@ data class BootstrapCatalogModel(
     val fetchedAt: Long = 0,
     val error: String? = null,
     val stale: Boolean = false,
+    val pluginUpdateStatus: PluginForceUpdateStatusModel? = null,
 ) {
     fun failed(reason: String) = copy(
         error = reason, stale = fetchedAt > 0 || items.isNotEmpty(),
-        items = items.map { it.copy(updateAvailable = false) },
+        items = items.map { it.copy(updateAvailable = false, forceUpdate = false, belowMinVersion = false) },
     )
 
     val feedback: String get() = when {
@@ -447,6 +477,68 @@ suspend fun BridgeApiClient.connectBootstrapPlatforms(
     installed.size
 }
 
+suspend fun BridgeApiClient.fetchPluginUpdateStatus(): PluginForceUpdateStatusModel? = withContext(Dispatchers.IO) {
+    if (!remoteBridgeOnline) return@withContext null
+    runCatching { parseForceUpdateStatus(request("GET", "/api/plugins/update-status", expectedBaseUrl = baseUrl)) }.getOrNull()
+}
+
+suspend fun BridgeApiClient.triggerForcePluginUpdate(ids: List<String> = emptyList()): PluginForceUpdateStatusModel? =
+    withContext(Dispatchers.IO) {
+        if (!remoteBridgeOnline) return@withContext null
+        val body = JSONObject().put("refresh", true).apply {
+            if (ids.isNotEmpty()) put("ids", JSONArray(ids))
+        }
+        runCatching {
+            parseForceUpdateStatus(request("POST", "/api/plugins/force-update", body.toString(), expectedBaseUrl = baseUrl))
+        }.getOrNull()
+    }
+
+private fun parseForceUpdateStatus(obj: JSONObject?): PluginForceUpdateStatusModel? {
+    if (obj == null) return null
+    val updatedArr = obj.optJSONArray("updatedIds")
+    val updatedIds = buildList {
+        if (updatedArr != null) {
+            for (i in 0 until updatedArr.length()) {
+                val id = updatedArr.optString(i).trim()
+                if (id.isNotEmpty()) add(id)
+            }
+        }
+    }
+    val itemsArr = obj.optJSONArray("items")
+    val items = buildList {
+        if (itemsArr != null) {
+            for (i in 0 until itemsArr.length()) {
+                val it = itemsArr.optJSONObject(i) ?: continue
+                val id = it.optString("id").trim()
+                if (id.isEmpty()) continue
+                add(
+                    PluginForceUpdateItemModel(
+                        id = id,
+                        name = it.optString("name", id).ifBlank { id },
+                        currentVersion = it.optString("currentVersion", ""),
+                        targetVersion = it.optString("targetVersion", ""),
+                        minVersion = it.optString("minVersion", ""),
+                        required = it.optBoolean("required", false),
+                        forceUpdate = it.optBoolean("forceUpdate", false),
+                        status = it.optString("status", ""),
+                        error = it.optCleanStringOrNull("error"),
+                        attempts = it.optInt("attempts", 0),
+                    ),
+                )
+            }
+        }
+    }
+    return PluginForceUpdateStatusModel(
+        state = obj.optString("state", "idle"),
+        blocking = obj.optBoolean("blocking", false),
+        revision = obj.optLong("revision", 0L),
+        message = obj.optString("message", ""),
+        failedCount = obj.optInt("failedCount", items.count { it.status == "failed" }),
+        updatedIds = updatedIds,
+        items = items,
+    )
+}
+
 private fun parseBootstrapObject(root: JSONObject, baseUrl: String): BootstrapCatalogModel {
     val configured = root.optBoolean("configured", false)
     val repoUrl = root.optCleanString("repoUrl")
@@ -487,11 +579,19 @@ private fun parseBootstrapObject(root: JSONObject, baseUrl: String): BootstrapCa
                     installed = row.optBoolean("installed", false),
                     updateAvailable = row.optBoolean("updateAvailable", false),
                     enabled = row.optBoolean("enabled", false),
+                    minVersion = row.optString("minVersion", "").trim(),
+                    required = row.optBoolean("required", false),
+                    forceUpdate = row.optBoolean("forceUpdate", false),
+                    belowMinVersion = row.optBoolean("belowMinVersion", false),
                 ),
             )
         }
     }
-    val model = BootstrapCatalogModel(configured, repoUrl, name, list.distinctBy { it.id }, discoveryMode, disclaimerAccepted)
+    val updateStatus = parseForceUpdateStatus(root.optJSONObject("pluginUpdateStatus"))
+    val model = BootstrapCatalogModel(
+        configured, repoUrl, name, list.distinctBy { it.id }, discoveryMode, disclaimerAccepted,
+        pluginUpdateStatus = updateStatus,
+    )
     return when {
         root.optBoolean("stale") -> model.failed("Bridge 目录已过期").copy(stale = true)
         root.optCleanString("error").isNotEmpty() -> model.failed("Bridge 获取目录失败")

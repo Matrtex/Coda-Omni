@@ -54,6 +54,7 @@ data class ResolvedAudioModel(
     val catalog: TrackQualitiesModel? = null,
     val cacheAllowed: Boolean = false,
     val cacheAccountScope: String = "",
+    val actualQualityId: String = "",
 ) {
     /** 手动切换只接受所选档位的完整流，旧插件可省略实际档位。 */
     fun qualitySwitchIssue(target: QualityTierOption): String? = when {
@@ -265,12 +266,28 @@ data class TrackQualitiesModel(
     val menuQualities: List<QualityTierOption>
         get() = if (supportsQualitySwitch && qualities.size > 1 && qualities.any { it.available && it.selectable }) qualities else emptyList()
 
-    fun currentLabel(id: String, fallback: String): String {
+    fun currentLabel(id: String, fallback: String, actualId: String = ""): String {
         if (fallback.startsWith("试听")) return fallback
-        val tier = qualities.firstOrNull { it.id == id }
-            ?: qualities.firstOrNull { it.id.equals(id, true) } ?: return fallback
         val suffix = if (fallback.endsWith(" kbps")) fallback.substringAfterLast(" · ", "") else ""
-        return if (suffix.isBlank()) tier.label else "${tier.label} · $suffix"
+        fun withSuffix(name: String): String = if (suffix.isBlank()) name else "$name · $suffix"
+        val actual = actualId.trim()
+        MusicFormatters.knownQualityName(actual)?.let { return withSuffix(it) }
+        MusicFormatters.knownQualityName(id)?.let { return withSuffix(it) }
+        fun validTierLabel(target: String): String? {
+            if (target.isBlank()) return null
+            val tier = qualities.firstOrNull { it.id == target }
+                ?: qualities.firstOrNull { it.id.equals(target, true) }
+                ?: return null
+            val label = tier.label.trim()
+            if (label.isEmpty()) return null
+            if (label.equals(tier.id.trim(), true) && label.all { it.code < 128 }) return null
+            val low = label.lowercase(Locale.US)
+            if (label.contains("试听") || low.contains("trial") || low.contains("preview")) return null
+            return MusicFormatters.knownQualityName(label) ?: label
+        }
+        validTierLabel(actual)?.let { return withSuffix(it) }
+        validTierLabel(id)?.let { return withSuffix(it) }
+        return fallback
     }
 }
 
@@ -334,15 +351,18 @@ object MusicFormatters {
         fun names(label: String, vararg ids: String) = ids.forEach { put(it, label) }
         names("标准", "standard", "128k", "low")
         names("较高", "higher", "192k", "medium")
-        names("AAC 256K", "aac-256", "aac256", "aac_256")
+        names("高质量", "aac-256", "aac256", "aac_256")
         names("极高", "exhigh", "high", "320k", "hq")
-        names("无损 ALAC", "alac")
-        names("无损", "lossless", "sq", "flac")
+        names("无损", "alac", "lossless", "sq", "flac")
+        names("试听", "trial", "preview")
         names("Hi-Res", "hires", "hr", "hi-res", "hi_res", "flac24bit")
         names("高清臻音", "jyeffect", "effect", "surround")
         names("全景声", "sky", "atmos", "dolby", "spatial", "immersive")
         names("母带", "jymaster", "master")
     }
+
+    fun knownQualityName(id: String): String? =
+        qualityNames[id.trim().lowercase(Locale.US)]
 
     /** 仅转换显示名，插件请求和偏好仍使用原始标识。 */
     fun qualityName(id: String, vararg labels: String?): String {

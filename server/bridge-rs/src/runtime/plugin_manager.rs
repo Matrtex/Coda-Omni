@@ -1,20 +1,27 @@
 // 插件生命周期管理器：统一安装、校验、启停、卸载、图标读取与调度 .codaplugin (Coda) 及 .qplug (QPlayer) 音源插件。
 
+mod atomic_install;
 mod lifecycle;
+mod lifecycle_ops;
+mod login;
+pub(crate) use login::{LoginAttempt, LoginFailure};
+mod native_approval;
+mod recovery;
+mod uninstall_cleanup;
+mod publisher;
 
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
-    NativeAddonApproval, PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry,
-    PluginMetadataFile,
+    NativeAddonApproval, PluginEnableMode, PluginFormat, PluginInstallProvenance, PluginLogEntry,
+    PluginMetadataEntry, PluginMetadataFile,
 };
 use crate::http::{media_blob::MediaBlobStore, network::NetworkProxyManager};
-use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
 use lifecycle::PluginSlot;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use url::Url;
@@ -41,6 +48,7 @@ pub struct SourceRuntimeEntry {
 }
 
 pub struct PluginManager {
+    pub(crate) auth_store: Arc<crate::domain::auth_store::AuthSessionStore>,
     plugins_dir: PathBuf,
     storage_dir: PathBuf,
     secrets_dir: PathBuf,
@@ -53,8 +61,17 @@ pub struct PluginManager {
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
     actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
+    actor_registry: Arc<crate::runtime::native_addon_pool::PluginActorRegistry>,
+    lifecycle_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    cookie_generations: Mutex<HashMap<String, Arc<Mutex<u64>>>>,
+    qr_sessions: login::QrSessionTracker,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
     allow_loopback_catalog: AtomicBool,
+    shutdown_timeout_ms: AtomicU64,
+    before_swap_hook: RwLock<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    rollback_hook: RwLock<Option<Arc<dyn Fn(&Path, &Path) -> Result<(), String> + Send + Sync>>>,
+    registry_write_hook: RwLock<Option<Arc<dyn Fn(&PluginMetadataFile) -> Result<(), String> + Send + Sync>>>,
+    registry_load_error: RwLock<Option<String>>,
 }
 
 fn sort_summaries(list: &mut [ActiveSourceSummary]) {
@@ -71,18 +88,32 @@ impl PluginManager {
         for dir in [data_dir, &plugins_dir, &storage_dir, &secrets_dir, &cookies_dir] {
             fs::create_dir_all(dir).map_err(|e| format!("初始化数据目录失败: {e}"))?;
         }
-        let meta: PluginMetadataFile = fs::read_to_string(&meta_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let (meta, load_error) = Self::read_registry_from_disk(&meta_path);
         let approvals = Self::initial_native_approvals(&meta);
         Ok(Self {
+            auth_store: Arc::new(crate::domain::auth_store::AuthSessionStore::new(data_dir)),
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
             native_addon_approvals: Arc::new(RwLock::new(approvals)),
             meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: RwLock::new(HashMap::new()),
-            actors: RwLock::new(HashMap::new()), logs: Arc::new(Mutex::new(Vec::new())),
+            actors: RwLock::new(HashMap::new()),
+            actor_registry: Arc::new(crate::runtime::native_addon_pool::PluginActorRegistry::default()),
+            lifecycle_locks: Mutex::new(HashMap::new()), cookie_generations: Mutex::new(HashMap::new()), qr_sessions: Default::default(),
+            logs: Arc::new(Mutex::new(Vec::new())),
             allow_loopback_catalog: AtomicBool::new(false),
+            shutdown_timeout_ms: AtomicU64::new(4_000),
+            before_swap_hook: RwLock::new(None),
+            rollback_hook: RwLock::new(None),
+            registry_write_hook: RwLock::new(None),
+            registry_load_error: RwLock::new(load_error),
         })
+    }
+
+    /// 返回按 plugin_id 隔离的异步生命周期互斥锁，串行化安装提交、停用、卸载与原生扩展撤权/授权，消除 TOCTOU 竞态。
+    pub(super) fn plugin_lifecycle_lock(&self, plugin_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.lifecycle_locks.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(plugin_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     #[doc(hidden)]
@@ -96,14 +127,6 @@ impl PluginManager {
         }
         self.allow_loopback_catalog.load(Ordering::Acquire)
             && crate::http::network::is_loopback_url_for_catalog(raw_url)
-    }
-
-    fn save_registry(&self) {
-        if let Ok(meta) = self.meta.read() {
-            if let Ok(text) = serde_json::to_string_pretty(&*meta) {
-                let _ = fs::write(&self.meta_path, text);
-            }
-        }
     }
 
     fn push_log(&self, plugin_id: &str, level: &str, msg: String) {
@@ -125,10 +148,32 @@ impl PluginManager {
     }
 
     pub async fn initialize(&self) {
+        if self.is_registry_read_only() {
+            if let Ok(guard) = self.registry_load_error.read() {
+                if let Some(ref reason) = *guard {
+                    self.push_log("system", "error", reason.clone());
+                }
+            }
+            return;
+        }
+        self.reconcile_pending_recoveries_and_cleanup().await;
         let entries = self.meta.read().map(|m| m.plugins.clone()).unwrap_or_default();
         for entry in entries {
-            if Path::new(&entry.directory).exists() {
-                let _ = self.load_record(&entry, true).await;
+            if self.is_plugin_pending_recovery(&entry.id)
+                || crate::runtime::native_addon_pool::plugin_quarantine_reason(&entry.id).is_some()
+            {
+                continue;
+            }
+            match fs::metadata(&entry.directory) {
+                Ok(m) if m.is_dir() => {
+                    if let Err(err) = self.load_record(&entry, true).await {
+                        self.push_log(&entry.id, "error", format!("初始化加载插件失败: {err}"));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) | Err(_) => {
+                    self.push_log(&entry.id, "warn", format!("启动探测插件目录失败: {}", entry.directory));
+                }
             }
         }
         if let Ok(dev_dir) = std::env::var("CODA_PLUGIN_DEV_DIR") {
@@ -200,7 +245,8 @@ impl PluginManager {
         let (Ok(records), Ok(sources)) = (self.records.read(), self.sources.read()) else { return Vec::new() };
         let mut out: Vec<ActiveSourceSummary> = sources.values().filter_map(|s| {
             let mode = records.get(&s.plugin_id).map(|r| r.mode).unwrap_or(PluginEnableMode::Disabled);
-            (mode != PluginEnableMode::Disabled).then(|| ActiveSourceSummary {
+            let isolated = crate::runtime::native_addon_pool::plugin_quarantine_reason(&s.plugin_id).is_some();
+            (mode != PluginEnableMode::Disabled && !isolated).then(|| ActiveSourceSummary {
                 id: s.source_id.clone(), plugin_id: s.plugin_id.clone(), name: s.name.clone(), short_name: s.short_name.clone(),
                 mode, capabilities: s.capabilities.clone(), palette: s.palette.clone(), glyph: s.glyph.clone(),
                 icon_url: s.icon_url.clone(), brand_color: s.brand_color.clone(),
@@ -302,6 +348,9 @@ impl PluginManager {
 
     pub fn get_source_runtime(&self, source_id: &str) -> Option<SourceRuntimeEntry> {
         let src = self.sources.read().ok()?.get(source_id)?.clone();
+        if crate::runtime::native_addon_pool::plugin_quarantine_reason(&src.plugin_id).is_some() {
+            return None;
+        }
         let mode = self.records.read().ok()?.get(&src.plugin_id)?.mode;
         if mode == PluginEnableMode::Disabled {
             return None;
@@ -324,66 +373,21 @@ impl PluginManager {
     }
 
     pub async fn install_from_zip(&self, zip_bytes: &[u8], expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
-        self.install_checked_zip(zip_bytes, expected_sha256, None).await
-    }
-
-    async fn install_checked_zip(
-        &self,
-        zip_bytes: &[u8],
-        expected_sha256: Option<&str>,
-        catalog: Option<(&str, Option<&str>)>,
-    ) -> Result<InstalledPluginRecord, String> {
-        let sha256 = sha256_hex(zip_bytes);
-        if let Some(exp) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
-            if !crate::http::discovery::is_valid_sha256_hex(exp) {
-                return Err("插件包 SHA-256 摘要格式无效，已拒绝安装".to_string());
-            }
-            if !exp.eq_ignore_ascii_case(&sha256) {
-                return Err(format!("插件包 SHA-256 校验失败：期望 {exp}，实际 {sha256}"));
-            }
-        }
-        let entries = extract_zip_entries(zip_bytes)?;
-        let manifest_entry = entries
-            .iter()
-            .find(|e| e.name == "plugin.json" || e.name.ends_with("/plugin.json"))
-            .ok_or_else(|| "压缩包中未找到 plugin.json".to_string())?;
-        let prefix = if manifest_entry.name == "plugin.json" { "" } else { &manifest_entry.name[..manifest_entry.name.len() - "plugin.json".len()] };
-        let raw_manifest: Value = serde_json::from_slice(&manifest_entry.data).map_err(|_| "plugin.json 不是有效的 JSON".to_string())?;
-        let parsed = parse_and_validate_manifest(raw_manifest)?;
-        // 部分目录没有摘要，下载通道也可能滞后。覆盖目录前核对包内标识和真实版本。
-        if let Some((id, version)) = catalog {
-            use crate::http::discovery::is_newer_semver;
-            if parsed.id != id || version.is_some_and(|v| is_newer_semver(v, &parsed.version)) {
-                return Err("插件包标识或版本与目录不符，请刷新目录后重试".into());
-            }
-            let records = self.records.read().map_err(|_| "暂时无法读取已安装插件")?;
-            if let Some(local) = records.get(id).and_then(|r| r.manifest["version"].as_str()) {
-                if is_newer_semver(local, &parsed.version) {
-                    return Err("插件包版本低于已安装版本，已保留本机插件".into());
-                }
-            }
-        }
-        let target_dir = self.plugins_dir.join(&parsed.id);
-        write_entries_to_dir(&entries, prefix, &target_dir)?;
-
-        let pkg_sha = crate::runtime::native_addon::compute_disk_package_sha256(&target_dir)?;
-        let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&target_dir, &parsed.permissions, &parsed.native_addons).ok().flatten();
-        let approval = self.keep_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref());
-        let entry_meta = PluginMetadataEntry {
-            id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(), sha256: pkg_sha, directory: target_dir.to_string_lossy().into_owned(),
-            is_dev_folder: false, native_addon_approved: approval.is_some(), native_addon_approval: approval,
-        };
-        if let Ok(mut meta) = self.meta.write() {
-            meta.plugins.retain(|p| p.id != entry_meta.id);
-            meta.plugins.push(entry_meta.clone());
-        }
-        self.save_registry();
-        self.load_plugin_from_entry(&entry_meta).await
+        self.install_checked_zip_atomic(
+            zip_bytes,
+            expected_sha256,
+            None,
+            PluginInstallProvenance::LocalZip,
+            None,
+            false,
+            false,
+            false,
+        )
+        .await
     }
 
     pub async fn install_from_url(&self, raw_url: &str, expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
-        self.install_from_catalog(raw_url, expected_sha256, None).await
+        self.install_from_catalog(raw_url, expected_sha256, None, None).await
     }
 
     pub(crate) async fn install_from_catalog(
@@ -391,12 +395,40 @@ impl PluginManager {
         raw_url: &str,
         expected_sha256: Option<&str>,
         catalog: Option<(&str, Option<&str>)>,
+        publisher: Option<&str>,
     ) -> Result<InstalledPluginRecord, String> {
+        self.install_from_catalog_with_options(
+            raw_url,
+            expected_sha256,
+            catalog,
+            publisher,
+            false,
+            false,
+            false,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn install_from_catalog_with_options(
+        &self,
+        raw_url: &str,
+        expected_sha256: Option<&str>,
+        catalog: Option<(&str, Option<&str>)>,
+        publisher: Option<&str>,
+        rebuild_native_approval: bool,
+        preserve_mode: bool,
+        require_installed: bool,
+    ) -> Result<InstalledPluginRecord, String> {
+        if require_installed && !expected_sha256.is_some_and(crate::http::discovery::is_valid_sha256_hex) {
+            return Err("强制更新要求有效的 64 位 SHA-256 摘要，已拒绝安装".to_string());
+        }
         let mut urls = vec![raw_url.trim().to_string()];
         urls.extend(crate::http::discovery::derive_fallback_download_urls(raw_url));
+        let has_valid_sha = expected_sha256.is_some_and(crate::http::discovery::is_valid_sha256_hex);
         let mut last_err = String::from("下载插件失败");
         for (idx, target) in urls.into_iter().enumerate() {
-            if idx > 0 && !expected_sha256.is_some_and(crate::http::discovery::is_valid_sha256_hex) {
+            if idx > 0 && !has_valid_sha {
                 last_err = "镜像回退要求有效的 64 位 SHA-256 摘要，已拒绝不安全下载".to_string();
                 break;
             }
@@ -409,14 +441,20 @@ impl PluginManager {
             if !self.is_allowed_catalog_url(&target) {
                 return Err("不允许从内网或受限地址下载插件（SSRF 防护）".to_string());
             }
+            let native_source = publisher.filter(|_| catalog.is_some() && has_valid_sha && self.is_trusted_catalog_download_url(&parsed));
+            let provenance = if native_source.is_some() { PluginInstallProvenance::Catalog } else { PluginInstallProvenance::Url };
             match self.network.get_with_proxy_retry(&target, &[], Duration::from_secs(30)).await {
-                Ok(res) if res.status().is_success() => match res.bytes().await {
-                    Ok(bytes) => match self.install_checked_zip(&bytes, expected_sha256, catalog).await {
-                        Ok(rec) => return Ok(rec),
-                        Err(e) => last_err = e,
-                    },
-                    Err(e) => last_err = format!("读取插件包失败: {e}"),
-                },
+                Ok(res) if res.status().is_success() => {
+                    let secure = self.is_trusted_catalog_download_url(res.url()) && parsed == *res.url();
+                    match res.bytes().await {
+                        // 镜像只重试传输失败；一旦进入安装事务，必须直接返回提交结果。
+                        Ok(bytes) => return self.install_checked_zip_atomic(
+                            &bytes, expected_sha256, catalog, provenance, native_source.filter(|_| secure),
+                            rebuild_native_approval, preserve_mode, require_installed,
+                        ).await,
+                        Err(e) => last_err = format!("读取插件包失败: {e}"),
+                    }
+                }
                 Ok(res) => last_err = format!("下载插件失败: HTTP {}", res.status().as_u16()),
                 Err(e) => last_err = format!("下载插件失败: {e}"),
             }
@@ -434,64 +472,40 @@ impl PluginManager {
         let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 格式无效".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
         let dir_sha = crate::runtime::native_addon::compute_disk_package_sha256(&resolved)?;
-        let binary_sha = crate::runtime::native_addon::compute_verified_addon_sha256(&resolved, &parsed.permissions, &parsed.native_addons).ok().flatten();
-        let approval = self.keep_native_approval(&parsed.id, &dir_sha, binary_sha.as_deref());
-        let entry_meta = PluginMetadataEntry {
-            id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
-            installed_at: now_ms(), sha256: dir_sha, directory: resolved.to_string_lossy().into_owned(),
-            is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval,
-        };
-        if let Ok(mut meta) = self.meta.write() {
-            meta.plugins.retain(|p| p.id != entry_meta.id);
-            meta.plugins.push(entry_meta.clone());
+        let lock = self.plugin_lifecycle_lock(&parsed.id);
+        let _guard = lock.lock().await;
+        self.ensure_registry_writable()?;
+        if self.is_plugin_pending_recovery(&parsed.id)
+            || crate::runtime::native_addon_pool::plugin_quarantine_reason(&parsed.id).is_some()
+        {
+            return Err(format!(
+                "插件 {} 正处于待恢复/故障隔离状态，禁止普通安装或覆盖，请先完成恢复或卸载后再重装",
+                parsed.id
+            ));
         }
-        self.save_registry();
+        if self.actors.read().ok().is_some_and(|m| m.contains_key(&parsed.id)) {
+            let drain = self.stop_and_wait_plugin_runtime(&parsed.id, false).await?;
+            drop(drain);
+        } else {
+            self.ensure_plugin_can_start(&parsed.id)?;
+        }
+        // 本地目录安装一律不继承既有授权，且不静默清除已持久化的 revoked 标记。
+        let entry_meta = self.update_registry(|meta| {
+            self.retire_directory_sources(meta, &parsed)?;
+            let prev_revoked = meta.plugins.iter().find(|p| p.id == parsed.id).is_some_and(|p| p.native_addon_revoked);
+            let entry = PluginMetadataEntry {
+                id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
+                installed_at: now_ms(), sha256: dir_sha.clone(), directory: resolved.to_string_lossy().into_owned(),
+                is_dev_folder, native_addon_approved: false, native_addon_approval: None,
+                native_publisher: None, native_addon_revoked: prev_revoked, install_provenance: Some(PluginInstallProvenance::DevFolder),
+            };
+            meta.plugins.retain(|p| p.id != entry.id);
+            meta.plugins.push(entry.clone());
+            Ok((true, entry))
+        })?;
+        self.retry_retired_sources();
+        self.sync_memory_native_approval(&parsed.id, None);
         self.load_plugin_from_entry(&entry_meta).await
-    }
-
-    pub async fn set_plugin_mode(&self, plugin_id: &str, mode: PluginEnableMode) -> Result<InstalledPluginRecord, String> {
-        let entry_opt = {
-            let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
-            meta.plugins.iter_mut().find(|p| p.id == plugin_id).map(|item| {
-                item.mode = mode;
-                item.clone()
-            })
-        };
-        let entry = entry_opt.ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
-        self.save_registry();
-        if mode == PluginEnableMode::Disabled {
-            self.unload_plugin(plugin_id);
-            if let Ok(mut recs) = self.records.write() {
-                if let Some(rec) = recs.get_mut(plugin_id) {
-                    rec.mode = PluginEnableMode::Disabled;
-                    rec.active = false;
-                    return Ok(rec.clone());
-                }
-            }
-        }
-        self.load_plugin_from_entry(&entry).await
-    }
-
-    pub fn uninstall_plugin(&self, plugin_id: &str) {
-        self.unload_plugin(plugin_id);
-        let _ = fs::remove_file(self.registration_path(plugin_id));
-        let removed_entry = self.meta.write().ok().and_then(|mut meta| {
-            let idx = meta.plugins.iter().position(|p| p.id == plugin_id)?;
-            Some(meta.plugins.remove(idx))
-        });
-        self.save_registry();
-        if let Ok(mut recs) = self.records.write() {
-            recs.remove(plugin_id);
-        }
-        if let Ok(mut set) = self.native_addon_approvals.write() { set.remove(plugin_id); }
-        if let Some(entry) = removed_entry {
-            if !entry.is_dev_folder {
-                let p = Path::new(&entry.directory);
-                if p.exists() {
-                    let _ = fs::remove_dir_all(p);
-                }
-            }
-        }
     }
 
     pub fn list_repo_urls(&self) -> Vec<String> {
@@ -501,21 +515,19 @@ impl PluginManager {
     pub fn add_repo_url(&self, raw_url: &str) -> Result<Vec<String>, String> {
         let normalized = raw_url.trim().to_string();
         Url::parse(&normalized).map_err(|_| "无效的插件源地址".to_string())?;
-        if let Ok(mut meta) = self.meta.write() {
-            if !meta.repos.contains(&normalized) {
-                meta.repos.push(normalized);
-            }
-        }
-        self.save_registry();
-        Ok(self.list_repo_urls())
+        self.update_registry(|meta| {
+            let changed = !meta.repos.contains(&normalized);
+            if changed { meta.repos.push(normalized.clone()); }
+            Ok((changed, meta.repos.clone()))
+        })
     }
 
-    pub fn remove_repo_url(&self, raw_url: &str) -> Vec<String> {
-        if let Ok(mut meta) = self.meta.write() {
+    pub fn remove_repo_url(&self, raw_url: &str) -> Result<Vec<String>, String> {
+        self.update_registry(|meta| {
+            let before = meta.repos.len();
             meta.repos.retain(|r| r != raw_url);
-        }
-        self.save_registry();
-        self.list_repo_urls()
+            Ok((meta.repos.len() != before, meta.repos.clone()))
+        })
     }
 
     pub async fn fetch_repo_feed(&self, raw_url: &str) -> Result<Value, String> {
@@ -532,14 +544,20 @@ impl PluginManager {
         if !res.status().is_success() {
             return Err(format!("拉取插件源失败: HTTP {}", res.status().as_u16()));
         }
+        let direct = Url::parse(raw_url).is_ok_and(|u| u == *res.url());
         let data: Value = res.json().await.map_err(|e| format!("解析插件源 JSON 失败: {e}"))?;
-        crate::http::discovery::validate_catalog_feed(raw_url, data, |u| self.is_allowed_catalog_url(u))
+        let mut feed = crate::http::discovery::validate_catalog_feed(raw_url, data, |u| self.is_allowed_catalog_url(u))?;
+        feed["directCatalog"] = Value::Bool(direct);
+        Ok(feed)
     }
 
-    fn unload_plugin(&self, plugin_id: &str) {
+    pub(super) fn unload_plugin_with_blobs(&self, plugin_id: &str, purge_blobs: bool) -> Result<(), String> {
+        self.bump_cookie_generation(plugin_id);
         if let Ok(mut actors) = self.actors.write() { actors.remove(plugin_id); }
         if let Ok(mut sources) = self.sources.write() { sources.retain(|_, s| s.plugin_id != plugin_id); }
-        self.media_blobs.purge_plugin(plugin_id);
+        crate::runtime::native_addon::shutdown_plugin_worker_checked(plugin_id)?;
+        if purge_blobs { self.media_blobs.purge_plugin(plugin_id); }
+        Ok(())
     }
 
     async fn load_plugin_from_entry(&self, entry: &PluginMetadataEntry) -> Result<InstalledPluginRecord, String> {
@@ -548,33 +566,31 @@ impl PluginManager {
 
     pub async fn invoke_capability(&self, source_id: &str, capability: &str, method: &str, args: &[Value]) -> Result<Value, String> {
         let rt = self.get_source_runtime(source_id).ok_or_else(|| format!("音源未启用或不存在: {source_id}"))?;
+        if let Some(reason) = crate::runtime::native_addon_pool::plugin_quarantine_reason(&rt.plugin_id) {
+            return Err(format!("插件处于故障隔离保护态，禁止调用: {reason}"));
+        }
         if !rt.capabilities.iter().any(|c| c == capability) {
             return Err(format!("音源 {source_id} 不支持能力 {capability}"));
         }
         let slot = self.slot(&rt.plugin_id)?;
-        let actor = slot.acquire(self, source_id, capability, method).await?;
-        actor.invoke_capability(source_id, capability, method, args).await
+        let scope = self.auth_store.scope(source_id);
+        let (_access, actor) = slot.acquire(self, source_id, capability, method).await?;
+        let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope));
+        actor.invoke_capability_with_cookies(source_id, capability, method, args, cookies).await
     }
 
     /// 探测音源的登录与资料库同步支持情况（二维码渠道、短信、密码、本机快捷、官方网页登录与资料库）。
     pub async fn inspect_auth(&self, source_id: &str) -> Value {
-        let Some(rt) = self.get_source_runtime(source_id) else {
-            return json!({ "supported": false });
-        };
-        if !rt.capabilities.iter().any(|cap| cap == "auth@1") {
-            return json!({ "supported": false });
-        }
+        let Some(rt) = self.get_source_runtime(source_id) else { return json!({ "supported": false }); };
+        if !rt.capabilities.iter().any(|cap| cap == "auth@1") { return json!({ "supported": false }); }
         let inspect = async {
             let slot = self.slot(&rt.plugin_id)?;
-            let actor = slot.acquire(self, source_id, "auth@1", "inspect").await?;
+            let (_access, actor) = slot.acquire(self, source_id, "auth@1", "inspect").await?;
             actor.inspect_auth(source_id).await
         };
-        match inspect.await {
-            Ok(v) => v,
-            Err(_) => json!({
-                "supported": rt.capabilities.iter().any(|c| c == "auth@1"),
-                "hasLibrary": rt.capabilities.iter().any(|c| c == "library@1"),
-            }),
-        }
+        inspect.await.unwrap_or_else(|_| json!({
+            "supported": rt.capabilities.iter().any(|c| c == "auth@1"),
+            "hasLibrary": rt.capabilities.iter().any(|c| c == "library@1"),
+        }))
     }
 }

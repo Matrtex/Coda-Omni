@@ -2,6 +2,7 @@
 
 using System.Windows;
 using CodaOmni.Windows.Models;
+using CodaOmni.Windows.Services;
 using CodaOmni.Windows.Views;
 
 namespace CodaOmni.Windows.ViewModels;
@@ -34,6 +35,110 @@ public sealed partial class MainViewModel
     }
 
     private bool _catalogIsStale;
+    private string _forceUpdateState = "idle";
+    private string _forceUpdateMessage = string.Empty;
+    private long _lastSyncedForceUpdateRev;
+    private bool _pollingForceUpdate;
+
+    public string ForceUpdateMessage => !string.IsNullOrWhiteSpace(_forceUpdateMessage)
+        ? _forceUpdateMessage
+        : _forceUpdateState == "failed"
+            ? "插件更新失败，请重试"
+            : "正在更新必要插件…";
+
+    public Visibility ForceUpdateBannerVisibility =>
+        _forceUpdateState is "updating" or "failed" ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ForceUpdateRetryVisibility =>
+        _forceUpdateState == "failed" ? Visibility.Visible : Visibility.Collapsed;
+
+    private void ApplyForceUpdateStatus(BridgePluginClient.PluginForceUpdateStatusPayload? status)
+    {
+        if (status is null) return;
+        var prev = _forceUpdateState;
+        _forceUpdateState = status.State;
+        _forceUpdateMessage = status.Message;
+        OnPropertyChanged(nameof(ForceUpdateMessage));
+        OnPropertyChanged(nameof(ForceUpdateBannerVisibility));
+        OnPropertyChanged(nameof(ForceUpdateRetryVisibility));
+        if (status.State == "updating" && !_pollingForceUpdate)
+        {
+            _ = PollForceUpdateUntilSettledAsync();
+        }
+        else if (status.State == "up_to_date" && status.UpdatedCount > 0 && status.Revision > _lastSyncedForceUpdateRev)
+        {
+            _lastSyncedForceUpdateRev = status.Revision;
+            if (prev is "updating" or "failed")
+            {
+                CatalogFeedback = string.IsNullOrWhiteSpace(status.Message)
+                    ? $"已自动更新 {status.UpdatedCount} 个插件至最新版本"
+                    : status.Message;
+                StatusMessage = CatalogFeedback;
+            }
+            _ = RefreshAfterForceUpdateAsync();
+        }
+        else if (status.State == "failed" && prev != "failed")
+        {
+            CatalogFeedback = ForceUpdateMessage;
+            StatusMessage = ForceUpdateMessage;
+        }
+    }
+
+    private async Task PollForceUpdateUntilSettledAsync()
+    {
+        if (_pollingForceUpdate) return;
+        _pollingForceUpdate = true;
+        try
+        {
+            while (BridgeOnline && _forceUpdateState is "updating" or "checking")
+            {
+                await Task.Delay(1200);
+                var next = await _bridge.Plugins.GetPluginUpdateStatusAsync();
+                if (next is null) break;
+                ApplyForceUpdateStatus(next);
+            }
+        }
+        catch
+        {
+            // 下次目录刷新会重新同步状态
+        }
+        finally
+        {
+            _pollingForceUpdate = false;
+        }
+    }
+
+    private async Task RefreshAfterForceUpdateAsync()
+    {
+        await RefreshPluginsAsync();
+        await RefreshPlatformAccountsAsync();
+        await RefreshRecommendAsync();
+    }
+
+    public async Task RetryForcePluginUpdateAsync()
+    {
+        if (!BridgeOnline) return;
+        _forceUpdateState = "updating";
+        _forceUpdateMessage = "正在更新必要插件…";
+        OnPropertyChanged(nameof(ForceUpdateMessage));
+        OnPropertyChanged(nameof(ForceUpdateBannerVisibility));
+        OnPropertyChanged(nameof(ForceUpdateRetryVisibility));
+        try
+        {
+            var next = await _bridge.Plugins.TriggerForcePluginUpdateAsync();
+            ApplyForceUpdateStatus(next);
+            if (next is { State: not "failed" }) await RefreshAfterForceUpdateAsync();
+        }
+        catch (Exception ex)
+        {
+            _forceUpdateState = "failed";
+            _forceUpdateMessage = $"插件更新失败，请重试（{ex.Message}）";
+            OnPropertyChanged(nameof(ForceUpdateMessage));
+            OnPropertyChanged(nameof(ForceUpdateBannerVisibility));
+            OnPropertyChanged(nameof(ForceUpdateRetryVisibility));
+        }
+    }
+
     public int PluginUpdateCount { get; private set; }
     public Visibility PluginUpdatesVisibility => PluginUpdateCount > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string PluginUpdateBadge => PluginUpdateCount > 99 ? "插件更新 99+" : $"插件更新 {PluginUpdateCount}";

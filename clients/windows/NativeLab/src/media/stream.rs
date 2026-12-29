@@ -244,6 +244,8 @@ impl Media {
         let latency = match self.player.as_ref() {
             Some(super::output::Output::Native(..)) => 0.045,
             Some(super::output::Output::Windows(..)) => 0.025,
+            #[cfg(test)]
+            Some(super::output::Output::TimedOut) => return self.position,
             None => return self.position,
         };
         let elapsed = self

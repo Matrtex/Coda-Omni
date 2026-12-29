@@ -116,7 +116,7 @@ module.exports.activate = coda => {
         .unwrap();
     assert!(query().await.is_err());
     assert_eq!(manager.resident_plugin_count(), 0);
-    manager.uninstall_plugin("dynamic-registration");
+    manager.uninstall_plugin("dynamic-registration").await.unwrap();
     assert!(manager.list_sources().is_empty());
 }
 

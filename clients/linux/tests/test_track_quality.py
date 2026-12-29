@@ -108,7 +108,7 @@ class QualityPickerTest(unittest.TestCase):
         self.app.bridge.fetch_track_qualities.return_value = parse_track_qualities({}, 'src')
         self._load()
         self.gtk.MenuButton.assert_not_called()
-        self.assertEqual(self.gtk.Label.call_args.kwargs['label'], 'A')
+        self.assertEqual(self.gtk.Label.call_args.kwargs['label'], '未知音质')
         self.picker.bind(Song('1', 'local', '本地', local_path='local.flac'))
         self.picker.select('A')
         self.app.bridge.fetch_track_qualities.assert_called_once_with(self.song)
@@ -189,10 +189,65 @@ class QualityPickerTest(unittest.TestCase):
             },
         }, 'src')
         self.assertEqual([q.key for q in catalog.options], ['alac', 'aac-256', 'higher'])
-        self.assertEqual(catalog.options[0].label, '无损 ALAC')
+        self.assertEqual(catalog.options[0].label, '无损')
         self.assertFalse(catalog.options[0].enabled)
         self.assertEqual(catalog.options[0].reason, '暂不可用')
-        self.assertEqual(catalog.options[1].label, 'AAC 256K')
+        self.assertEqual(catalog.options[1].label, '高质量')
         self.app.bridge.fetch_track_qualities.return_value = catalog
         self._load()
         self.gtk.Button.return_value.set_tooltip_text.assert_called_with('暂不可用')
+
+    def test_resolved_audio_preserves_actual_quality_and_trial_priority(self) -> None:
+        catalog = parse_track_qualities({
+            'sourceId': 'src',
+            'supportsQualitySwitch': True,
+            'qualities': [
+                {'id': 'alac', 'label': '无损'},
+                {'id': 'aac-256', 'label': '高质量'},
+                {'id': 'higher', 'label': '较高'},
+            ],
+        }, 'src')
+        # 实际降档：逻辑档 alac，实际档 aac-256 -> 显示「高质量」而非「无损」
+        downgraded = ResolvedAudio('http://a', 'alac', 256_000, actual_quality='aac-256', is_trial=False)
+        self.assertEqual(catalog.label(downgraded), '高质量 · 256 kbps')
+        # 试听冲突：即使质量标为 alac 或 higher，带 is_trial 必须显示「试听」
+        trial_alac = ResolvedAudio('http://b', 'alac', actual_quality='alac', is_trial=True)
+        self.assertEqual(catalog.label(trial_alac), '试听')
+        trial_higher = ResolvedAudio('http://c', 'higher', is_trial=True)
+        self.assertEqual(catalog.label(trial_higher), '试听')
+        # higher 单独不带试听标志时显示「较高」
+        full_higher = ResolvedAudio('http://d', 'higher', is_trial=False)
+        self.assertEqual(catalog.label(full_higher), '较高')
+
+        # bridge_client.resolve_audio 完整保留 actualQuality 与 isTrial
+        from coda_omni_linux.core.bridge_client import BridgeClient
+        client = BridgeClient('http://127.0.0.1:1')
+        client._request_json = lambda *_args, **_kwargs: {
+            'status': 'trial_only',
+            'sourceId': 'src',
+            'audio': {'url': 'http://t', 'quality': 'alac', 'actualQuality': 'aac-256', 'bitrate': 256000},
+        }
+        resolved = client.resolve_audio(self.song, 'alac', allow_downgrade=True)
+        self.assertIsNotNone(resolved)
+        assert resolved is not None
+        self.assertEqual(resolved.quality, 'alac')
+        self.assertEqual(resolved.actual_quality, 'aac-256')
+        self.assertTrue(resolved.is_trial)
+        self.assertEqual(catalog.label(resolved), '试听')
+
+        # 冲突目录与占位 ID：无 actualQuality、无试听标志时 higher 显示「较高」而不被目录「官方试听预览」覆盖，且占位 ID 不外露。
+        conflict = parse_track_qualities({
+            'sourceId': 'src',
+            'supportsQualitySwitch': True,
+            'qualities': [
+                {'id': 'higher', 'label': '官方试听预览'},
+                {'id': 'custom-raw', 'label': 'custom-raw'},
+                {'id': 'custom-empty'},
+                {'id': 'custom-studio', 'label': '录音室母带'},
+            ],
+        }, 'src')
+        self.assertEqual(conflict.find('custom-raw').label, '未知音质')
+        self.assertEqual(conflict.find('custom-empty').label, '未知音质')
+        self.assertEqual(conflict.label(ResolvedAudio('http://e', 'higher', is_trial=False)), '较高')
+        self.assertEqual(conflict.label(ResolvedAudio('http://f', 'custom-raw', is_trial=False)), '未知音质')
+        self.assertEqual(conflict.label(ResolvedAudio('http://g', 'custom-studio', is_trial=False)), '录音室母带')

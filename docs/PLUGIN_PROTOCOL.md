@@ -80,6 +80,16 @@ const blob = coda.media.publishAudio(fullAudioBytes, { mimeType: 'audio/mp4', ex
 - **通用解析超时声明（`profile.playback.resolveTimeoutMs`）**：
   - 插件可在 `sources[].profile.playback.resolveTimeoutMs` 声明单曲音频解析超时毫秒数（宿主限制在 `[8500, 60000]` 毫秒区间内），用于兼容需要多段握手、拉取分片或本地重封装的音源；未声明时遵循宿主默认值（Android 普通源 12s、海外源 40s）。
 
+### 3.1 目录强制更新契约（通用协议）
+- 外部插件目录（`catalog.json`）中的每条插件记录除标准 `id`、`version`、`url`、`sha256`、`variants` 外，可选声明以下通用字段：
+  - `minVersion?: string` 表示最低兼容版本。Rust Bridge 在目录校验阶段拒绝数字主体无效的版本号。
+  - `forceUpdate?: boolean` / `required?: boolean` 标记更新的必要性，不允许同版覆盖或降级。
+  - `updateMessage?: string`：面向用户的更新说明文案。
+- **默认策略与安全边界**：
+  - 刷新有效目录时，已安装插件有新版或低于 `minVersion` 会触发更新检查。Rust Bridge、Node Bridge 和 Android 本地宿主只自动安装 SHA-256 有效且数字版本严格更高的包。同版本、降级和过期目录不能触发自动覆盖。
+  - Rust Bridge 按点分隔数字逐段比较，缺位补零，忽略开头的 `v` 或 `V` 以及 `-`、`+` 后缀。例如 `v1.2`、`1.2.0-rc1` 与 `1.2.0+build` 比较相等。空段、非数字段或溢出值不可比较。
+  - Rust Bridge 排空运行实例，保留播放中的音频 Blob，用预写日志恢复中断的更新和卸载。Node Bridge 与 Android 本地宿主在索引写入和启用项激活成功后才丢弃旧目录，失败时回滚，进程中断后在启动阶段恢复。
+
 ## 4. 可选的插件账号授权
 
 Windows、Android 手机与平板 和 Web 支持在外部插件的 `auth@1` 中声明 `webLoginAuthorizeUrl`。仅在已配置官方授权服务时提供该字段。入口必须是绝对 HTTPS 地址，不含用户名、密码或片段。`webLoginUrl` 继续表示旧版手动入口。不要通过插件下发在登录页执行的提取脚本。
@@ -109,10 +119,12 @@ const auth = {
 
 > 状态：**桌面端 `bridge-rs` 已落地 v1（Windows `.dll` / Unix `.so`/`.dylib` 隔离子进程加载）；Android 端保持同一 JS 契约对齐（未开放动态库执行时 `info()` 返回 `null`、`invoke*()` 返回标准错误码）。** 宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
 
-### 5.1 清单声明与用户显式授权（`plugin.json`）
+### 5.1 清单声明与原生扩展授权（`plugin.json`）
 插件如需声明原生扩展模块，须同时满足：
 1. 在 `permissions` 中显式声明 `"native-addon"`（默认关闭，未授权时 `coda.native.info()` 返回 `null`，调用抛出 `native-not-approved`）。
-2. 桌面端由用户通过 `PATCH /api/plugins/{id}/native-addon`（请求体 `{"approved": true}`）显式开启或撤销授权；插件列表接口对声明了 `nativeAddons` 的插件返回 `hasNativeAddon: true` 与 `nativeAddonApproved: boolean`。当插件包重新安装且 SHA-256 发生变化时，授权自动重置为 `false`。
+2. 桌面端 Rust Bridge 按插件 ID、插件包 SHA-256 和原生库 SHA-256 绑定授权。插件列表通过 `hasNativeAddon` 与 `nativeAddonApproved` 返回扩展和授权状态。调用 `PATCH /api/plugins/{id}/native-addon` 时，`{"approved": true}` 表示授权，`{"approved": false}` 表示撤销。
+   - 只有 Rust Bridge 支持原生扩展。初装时须直接获取本机选定的 HTTPS 目录，包与目录同源或属于同一 GitHub 仓库，经包摘要和原生库摘要验证后方可自动授权。社区发现、临时目录、目录镜像、本地 ZIP、普通 URL 和开发目录不能自动授权。
+   - 重装或更新时，只有目录身份一致、旧三元组有效、旧包和原生库仍与磁盘匹配且未撤权时才续授。换源、未知身份、缺失授权或已撤权时，需通过上述接口确认。撤销会同步到待恢复记录。运行时完整性校验失败会拒绝加载，单次拒载不代表授权状态已持久化。Rust Bridge 在加载插件或重新授权时检测到篡改，会尝试撤销授权，注册表写入成功后撤权才会跨重启生效。Windows 上请先重装校验失败的插件，再通过「音乐平台」的「更多」菜单选择「启用原生扩展」。
 3. 在 `nativeAddons` 字段中按目标架构键（如 `x86_64-pc-windows-msvc` / `x86_64-pc-windows-gnu` / `windows-x86_64` / `x86_64-unknown-linux-gnu` / `aarch64-linux-android`）声明相对路径与强制 64 位小写十六进制 SHA-256 摘要：
 
 ```json

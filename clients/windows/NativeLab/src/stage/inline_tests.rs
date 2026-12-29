@@ -1,4 +1,7 @@
 // 验证主舞台右栏内联评论与播放列表的布局切换、键鼠热点保留、滚动、悬停按压与退场动画。
+#[path = "quality_tests.rs"]
+mod quality_tests;
+
 use super::super::{controls, dock, inline, inline_comments, layout::StageLayout, lyrics, theme::Theme};
 use crate::{
     media::Track,

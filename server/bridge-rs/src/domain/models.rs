@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const BRIDGE_VERSION: &str = "0.1.20";
+pub const BRIDGE_VERSION: &str = "0.1.21";
 
 pub const QUALITY_ORDER: &[&str] = &[
     "standard", "higher", "exhigh", "lossless", "hires", "jyeffect", "sky", "jymaster",
@@ -95,6 +95,8 @@ pub struct InstalledPluginRecord {
     pub has_native_addon: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_addon_approved: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_addon_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +134,16 @@ pub struct NativeAddonApproval {
     pub native_binary_sha256: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PluginInstallProvenance {
+    Catalog,
+    Url,
+    LocalZip,
+    DevFolder,
+    LegacyMigrated,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginMetadataEntry {
@@ -147,14 +159,52 @@ pub struct PluginMetadataEntry {
     pub native_addon_approved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_addon_approval: Option<NativeAddonApproval>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_addon_revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_provenance: Option<PluginInstallProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_publisher: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecoveryStage {
+    PendingBackupRestore,
+    DirectoryRestoredPendingRegistry,
+}
+
+fn default_recovery_stage() -> RecoveryStage {
+    RecoveryStage::PendingBackupRestore
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRecoveryEntry {
+    pub plugin_id: String,
+    pub backup_dir: String,
+    pub target_dir: String,
+    pub previous_entry: PluginMetadataEntry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_sources: Option<super::UninstallCleanup>,
+    pub reason: String,
+    #[serde(default = "default_recovery_stage")]
+    pub stage: RecoveryStage,
+}
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PluginMetadataFile {
     #[serde(default)]
     pub plugins: Vec<PluginMetadataEntry>,
     #[serde(default)]
     pub repos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "pendingRecoveries")]
+    pub pending_recoveries: Vec<PendingRecoveryEntry>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", rename = "pendingUninstalls")]
+    pub pending_uninstalls: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", rename = "uninstallCleanup")]
+    pub uninstall_cleanup: std::collections::BTreeMap<String, super::UninstallCleanup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "retiredSources")]
+    pub retired_sources: Vec<super::UninstallCleanup>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

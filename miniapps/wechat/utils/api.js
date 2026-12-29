@@ -7,6 +7,22 @@ function checkHealth() {
   return http.requestJson({ url: http.buildUrl('/api/health') });
 }
 
+function getPluginUpdateStatus() {
+  return http.requestJson({ url: http.buildUrl('/api/plugins/update-status') }).catch(() => ({
+    state: 'idle',
+    blocking: false,
+    message: ''
+  }));
+}
+
+function triggerForcePluginUpdate() {
+  return http.requestJson({
+    url: http.buildUrl('/api/plugins/force-update'),
+    method: 'POST',
+    data: { refresh: true }
+  });
+}
+
 function listPlugins() {
   return http.requestJson({ url: http.buildUrl('/api/plugins') }).then((res) => {
     const rawList = (res && res.plugins) || [];
@@ -209,6 +225,8 @@ module.exports = {
   setBridgeUrl: http.setBridgeUrl,
   formatQualityBadge: http.formatQualityBadge,
   checkHealth,
+  getPluginUpdateStatus,
+  triggerForcePluginUpdate,
   listPlugins,
   setPluginMode,
   installLxScript,

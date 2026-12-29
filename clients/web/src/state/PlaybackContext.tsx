@@ -34,6 +34,7 @@ import { PlaybackProgressContext } from './PlaybackProgressContext';
 import {
   buildLocalTrackQualities,
   findQualityOption,
+  formatResolvedAudioQualityLabel,
   qualityOptionsForTrack,
   resolveQualityDisplayLabel,
   STANDARD_QUALITY_KEYS,
@@ -255,9 +256,12 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
             notify(msg);
             return;
           }
-          resolved = res.audio;
+          const isTrial = Boolean(
+            res.status === 'trial_only' || res.audio.isTrial || res.audio.trial || res.audio.isPreview
+          );
+          resolved = isTrial ? { ...res.audio, isTrial: true } : res.audio;
           setCurrentQualityId(resolved.quality || desired);
-          if (res.status === 'trial_only') {
+          if (isTrial) {
             trialNotice = res.message || '当前曲目仅支持原平台试听片段';
           }
         }
@@ -467,7 +471,10 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
           return;
         }
         const resolved = res.audio;
-        if (res.status === 'trial_only' || (resolved.quality && resolved.quality !== targetId)) {
+        const isTrial = Boolean(
+          res.status === 'trial_only' || resolved.isTrial || resolved.trial || resolved.isPreview
+        );
+        if (isTrial || (resolved.quality && resolved.quality !== targetId)) {
           setIsBuffering(false);
           notify(res.message || `当前曲目暂不支持「${label}」档位`);
           return;
@@ -476,7 +483,11 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
           updatePreferences({ preferredQuality: targetId as Quality, alwaysHighestQuality: false });
         }
         const nextUrl = resolved.proxiedUrl || buildProxiedAudioUrl(resolved.url);
-        const resolvedLabel = resolveQualityDisplayLabel(resolved.quality || targetId, trackQualitiesRef.current);
+        const resolvedLabel = formatResolvedAudioQualityLabel(
+          resolved,
+          trackQualitiesRef.current,
+          resolved.quality || targetId
+        );
         setUnavailableMessage(null);
         setCurrentAudio(resolved);
         setCurrentQualityId(resolved.quality || targetId);

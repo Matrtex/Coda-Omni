@@ -1,6 +1,6 @@
 // 直接登录（账号密码、短信、本机快捷与通用两步 2FA）请求构造、响应裁决与无脏会话保护。
 
-use super::{extract_string_map, finalize_login_session};
+use super::{extract_string_map, finalize_login_session, login_error, LoginAttempt, LoginFailure};
 use crate::http::{err_resp, ok, BridgeState};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -206,9 +206,12 @@ pub(crate) fn evaluate_direct_auth(raw: &Value) -> DirectAuthDecision {
     }
 }
 
-pub(crate) async fn finish_direct_auth_resp(st: &BridgeState, id: &str, raw: &Value) -> Response {
+pub(crate) async fn finish_direct_auth_resp(login: &LoginAttempt<'_>, raw: &Value) -> Response {
     match evaluate_direct_auth(raw) {
-        DirectAuthDecision::TwoFactorChallenge(challenge) => ok(challenge),
+        DirectAuthDecision::TwoFactorChallenge(challenge) => {
+            login.keep_challenge();
+            ok(challenge)
+        }
         DirectAuthDecision::Failed {
             code,
             message,
@@ -233,8 +236,10 @@ pub(crate) async fn finish_direct_auth_resp(st: &BridgeState, id: &str, raw: &Va
             nickname,
             avatar,
         } => {
-            let (profile, membership) =
-                finalize_login_session(st, id, creds, nickname, avatar).await;
+            let (profile, membership) = match finalize_login_session(login, creds, nickname, avatar).await {
+                Ok(info) => info,
+                Err(e) => return login_error(e),
+            };
             ok(json!({
                 "ok": true,
                 "loggedIn": true,
@@ -250,18 +255,28 @@ pub(crate) async fn handle_password_login(
     id: &str,
     body: PasswordLoginBody,
 ) -> Response {
+    let continuing = clean_opt(&body.pending_token).is_some()
+        || clean_opt(&body.two_factor).is_some()
+        || clean_opt(&body.code).is_some();
+    let login = match if continuing {
+        st.plugin_manager.resume_login(id)
+    } else {
+        st.plugin_manager.begin_login(id)
+    } {
+        Ok(login) => login,
+        Err(e) => return login_error(e),
+    };
     let inspect = st.plugin_manager.inspect_auth(id).await;
     let method = select_password_auth_method(&inspect, &body);
     let payload = build_password_login_payload(&body);
-    let raw = match st
-        .plugin_manager
-        .invoke_capability(id, "auth@1", &method, &[payload])
+    let raw = match login.invoke(&method, &[payload])
         .await
     {
         Ok(v) => v,
-        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+        Err(LoginFailure::Retry(e)) => return login_error(e),
+        Err(LoginFailure::Host(e)) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
-    finish_direct_auth_resp(st, id, &raw).await
+    finish_direct_auth_resp(&login, &raw).await
 }
 
 #[cfg(test)]

@@ -16,6 +16,8 @@ struct Index {
   @State bridgeOnline: boolean = false;
   @State plugins: PluginBrief[] = [];
   @State recommendTracks: TrackItem[] = [];
+  @State pluginUpdateState: string = 'idle';
+  @State pluginUpdateMessage: string = '';
   @State searchKeyword: string = '';
   @State searchResults: TrackItem[] = [];
   @State playerState: PlayerSnapshot = audioPlayerService.getSnapshot();
@@ -44,10 +46,37 @@ struct Index {
       return;
     }
     try {
+      const updateStatus = await bridgeService.getPluginUpdateStatus();
+      this.applyForceUpdateStatus(updateStatus);
       this.plugins = await bridgeService.listPlugins();
       this.recommendTracks = await bridgeService.fetchRecommend('');
     } catch (_err) {
       this.recommendTracks = [];
+    }
+  }
+
+  private applyForceUpdateStatus(status: Record<string, Object>): void {
+    const stateVal = status['state'];
+    const msgVal = status['message'];
+    const state = typeof stateVal === 'string' ? stateVal : 'idle';
+    this.pluginUpdateState = state;
+    this.pluginUpdateMessage = typeof msgVal === 'string' && msgVal.length > 0
+      ? msgVal
+      : (state === 'failed' ? '插件更新失败，请重试' : '正在更新必要插件…');
+  }
+
+  private async retryForceUpdate(): Promise<void> {
+    this.pluginUpdateState = 'updating';
+    this.pluginUpdateMessage = '正在更新必要插件…';
+    try {
+      const next = await bridgeService.triggerForcePluginUpdate();
+      this.applyForceUpdateStatus(next);
+      if (this.pluginUpdateState !== 'failed') {
+        await this.refreshBridge();
+      }
+    } catch (_err) {
+      this.pluginUpdateState = 'failed';
+      this.pluginUpdateMessage = '插件更新失败，请重试';
     }
   }
 
@@ -95,10 +124,15 @@ struct Index {
           bridgeUrl: this.bridgeUrl,
           bridgeOnline: this.bridgeOnline,
           pluginCount: this.plugins.length,
+          pluginUpdateState: this.pluginUpdateState,
+          pluginUpdateMessage: this.pluginUpdateMessage,
           recommendTracks: this.recommendTracks,
           onConnect: () => {
             this.bridgeUrl = bridgeService.setBaseUrl(this.bridgeUrl);
             this.refreshBridge();
+          },
+          onRetryForceUpdate: () => {
+            this.retryForceUpdate();
           },
           onPlayTrack: (track: TrackItem, list: TrackItem[]) => {
             this.playTrackAndOpenPlayer(track, list);

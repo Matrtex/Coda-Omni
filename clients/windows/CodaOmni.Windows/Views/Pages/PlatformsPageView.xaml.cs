@@ -107,6 +107,11 @@ public partial class PlatformsPageView : UserControl
         if (Vm is not null) await Vm.RefreshCatalogDiscoveryAsync();
     }
 
+    private async void OnRetryForceUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.RetryForcePluginUpdateAsync();
+    }
+
     private async void OnResetDiscoveryClick(object sender, RoutedEventArgs e)
     {
         if (Vm is not null) await Vm.ResetToCommunityDiscoveryAsync();

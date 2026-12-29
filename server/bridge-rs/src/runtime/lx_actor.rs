@@ -1,5 +1,7 @@
 // LX 仅开放受限的编解码、计时与网络能力，脚本引导和每次解析都有独立截止时间。
 use super::*;
+use crate::runtime::host_async::handle_async_op;
+use rquickjs::function::Async;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Instant};
 
 const INIT: Duration = Duration::from_secs(4);
@@ -51,7 +53,7 @@ fn bind<'js>(
             let input = allowed.then_some((op, args));
             async move {
                 Ok::<_, rquickjs::Error>(if let Some((op, args)) = input {
-                    handle_async_op(st, op, args).await
+                    handle_async_op(st, op, args, None).await
                 } else {
                     DENIED.into()
                 })

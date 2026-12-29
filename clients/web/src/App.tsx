@@ -27,6 +27,8 @@ const AppShell: React.FC = () => {
     detailRoute,
     closeDetail,
     toasts,
+    pluginUpdateStatus,
+    retryForcePluginUpdate,
     importLocalAudioFiles,
     refreshBridgeState,
     notify,
@@ -133,6 +135,55 @@ const AppShell: React.FC = () => {
         <div className="viewport-top-mist" aria-hidden="true" />
         <div className="viewport-content">
           <MobileTopBar />
+          {pluginUpdateStatus && (pluginUpdateStatus.state === 'updating' || pluginUpdateStatus.state === 'failed') && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: '10px 16px',
+                marginBottom: 14,
+                borderRadius: 16,
+                background:
+                  pluginUpdateStatus.state === 'failed'
+                    ? 'rgba(250, 45, 72, 0.16)'
+                    : 'rgba(59, 130, 246, 0.16)',
+                border:
+                  pluginUpdateStatus.state === 'failed'
+                    ? '1px solid rgba(250, 45, 72, 0.45)'
+                    : '1px solid rgba(59, 130, 246, 0.45)',
+                color: 'var(--text-primary)',
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              <span>
+                {pluginUpdateStatus.message ||
+                  (pluginUpdateStatus.state === 'failed' ? '插件更新失败，请重试' : '正在更新必要插件…')}
+              </span>
+              {pluginUpdateStatus.state === 'failed' && (
+                <button
+                  type="button"
+                  onClick={() => void retryForcePluginUpdate()}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 999,
+                    border: 'none',
+                    background: '#fa2d48',
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  重试
+                </button>
+              )}
+            </div>
+          )}
           {renderPage()}
         </div>
       </main>

@@ -36,7 +36,7 @@
 | Method | Path | 参数（Query / Body） | 响应与状态码 |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | 无 | `200` 完整 28 字段健康与能力探测 JSON：`ok`、`name`、`engine`（`"rust-quickjs"`）、`version`、特性标志（`pluginOnlyMode`、`pluginHubV1`、`alwaysProxyAudio`、`catalogDetail`、`recommendShelves`、`recommendStream`、`commentTotals`、`hotSearch`、`networkProxy`、`nativeAuthV2`、`playlistGrouping`、`strictSourcePlayback`、`pagedLibrary`、`sortedFavorites`、`strictSourceDetail`、`platformProfiles`、`imageResize`、`trackComments`、`cloudFavoriteWrite`）、运行计数（`builtinPlatformCount: 0`、`pluginCount`、`residentPluginCount`、`sourceCount`、`lxSourceCount`） |
-| `GET` | `/api/bootstrap` | Query: `refresh?: bool` | `200` `{ configured, stale, discoveryMode, discoveryTopic, repoUrl, catalogName, disclaimerAccepted, connectedCount, availablePlatforms[], error? }`（离线时尽量回退缓存并标记 `stale: true`） |
+| `GET` | `/api/bootstrap` | Query: `refresh?: bool` | `200` `{ configured, stale, discoveryMode, discoveryTopic, repoUrl, catalogName, disclaimerAccepted, connectedCount, availablePlatforms[], pluginUpdateStatus, error? }`（离线时尽量回退缓存并标记 `stale: true`；在线刷新发现已安装插件存在更高版本或低于 `minVersion` 时自动派发去重后台强制更新） |
 | `POST` | `/api/bootstrap/config` | Body: `{ repoUrl?: string, reset?: bool }` | `200` 更新后的目录结构；`400` URL/深链非法；`502` 拉取目录失败；`500` 写盘失败 |
 | `POST` | `/api/bootstrap/disclaimer` | Body: `{ accepted?: bool=true }` | `200` `{ ok, disclaimerAccepted }`；`500` 写盘失败 |
 | `POST` | `/api/bootstrap/connect` | Body: `{ ids: string[], repoUrl?, force?, acceptDisclaimer? }` | `200` `{ ok, stale, installed[], failed[], connectedCount }`；`502` 拉目录失败 |
@@ -157,6 +157,9 @@
 | Method | Path | 参数（Path / Query / Body） | 响应与状态码 |
 | --- | --- | --- | --- |
 | `GET` | `/api/plugins` | 无 | `200` `{ plugins: InstalledPluginRecord[] }` |
+| `GET` | `/api/plugins/update-status` | 无 | `200` `PluginForceUpdateStatus`（`state`: `idle\|checking\|updating\|up_to_date\|failed`、`blocking`、`revision`、`message`、`total`、`completed`、`failedCount`、`inFlightIds[]`、`updatedIds[]`、`items[]`） |
+| `GET` | `/api/plugins/update-events` | 无 | `200` `text/event-stream`（SSE 实时推送 `event: plugin-update` 状态快照，含 25s 保活心跳） |
+| `POST` | `/api/plugins/force-update` | Body?: `{ ids?: string[], refresh?: bool=true }` | `200` `PluginForceUpdateStatus`（触发或重试强制更新，按插件 ID 并发去重，SHA-256 校验失败 fail-closed 保留旧版） |
 | `POST` | `/api/plugins/install-zip` | Query: `sha256?`；Body: 原始 ZIP 字节（<= 25 MiB） | `200` `{ plugin }`；`400` 校验或解压失败 |
 | `POST` | `/api/plugins/install-url` | Body: `{ url, sha256? }` | `200` `{ plugin }`；`400` SSRF 拦截、下载或安装失败 |
 | `POST` | `/api/plugins/install-dir` | Body: `{ directory }` | `200` `{ plugin }`；`403` 未启用 `CODA_ALLOW_DEV_INSTALL_DIR=1`；`400` 目录无效 |

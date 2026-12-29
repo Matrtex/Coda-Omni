@@ -1,10 +1,10 @@
 // 核对网页授权的来源、插件和验证能力，只有会话恢复成功才确认登录。
-use super::{err_resp, fetch_profile_and_membership, ok, BridgeState, CookieLoginBody};
+use super::{err_resp, login_error, ok, BridgeState, CookieLoginBody, LoginFailure};
 use axum::{http::StatusCode, response::Response};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-pub(super) fn origin(auth: &Value) -> Option<String> {
+pub(crate) fn origin(auth: &Value) -> Option<String> {
     if auth["hasValidate"] != true || auth["hasRestoreSession"] != true {
         return None;
     }
@@ -30,28 +30,19 @@ pub(super) fn origin(auth: &Value) -> Option<String> {
     Some(url.origin().ascii_serialization())
 }
 
-pub(super) async fn valid(st: &BridgeState, id: &str, creds: &Value) -> bool {
-    matches!(
-        st.plugin_manager
-            .invoke_capability(id, "auth@1", "validate", std::slice::from_ref(creds))
-            .await,
-        Ok(Value::Bool(true))
-    )
-}
-
 pub(super) async fn complete(st: &BridgeState, id: &str, body: CookieLoginBody) -> Response {
-    let changed = || err_resp(StatusCode::CONFLICT, "插件或授权入口已变化，请重新授权");
-    let scope = st.auth_store.scope(id);
-    let Some(rt) = st.plugin_manager.get_source_runtime(id) else {
-        return changed();
+    let changed = || err_resp(StatusCode::CONFLICT, "插件或授权入口已变化，请重试授权");
+    let login = match st.plugin_manager.begin_login(id) {
+        Ok(login) => login,
+        Err(e) => return login_error(e),
     };
     let auth = st.plugin_manager.inspect_auth(id).await;
     let Some(site) = origin(&auth) else {
         return changed();
     };
-    if body.plugin_id.as_deref() != Some(rt.plugin_id.as_str())
+    if body.plugin_id.as_deref() != Some(login.plugin_id())
         || body.authorization_url.as_deref() != auth["webLoginAuthorizeUrl"].as_str()
-        || !scope.current()
+        || !login.current()
     {
         return changed();
     }
@@ -66,32 +57,28 @@ pub(super) async fn complete(st: &BridgeState, id: &str, body: CookieLoginBody) 
     };
     let creds = HashMap::from([("cookie".to_owned(), value)]);
     let data = json!(creds);
-    if !valid(st, id, &data).await {
-        return err_resp(StatusCode::UNAUTHORIZED, "授权已失效，请重试");
+    match login.invoke("validate", std::slice::from_ref(&data)).await {
+        Ok(Value::Bool(true)) => {}
+        Err(LoginFailure::Retry(e)) => return login_error(e),
+        _ => return err_resp(StatusCode::UNAUTHORIZED, "授权已失效，请重试"),
     }
-    if !scope.current() {
+    if !login.current() {
         return changed();
     }
-    match st
-        .plugin_manager
-        .invoke_capability(id, "auth@1", "restoreSession", &[data])
-        .await
-    {
+    match login.invoke("restoreSession", &[data]).await {
         Ok(v) if v != false && v["ok"] != false => {}
+        Err(LoginFailure::Retry(e)) => return login_error(e),
         _ => return err_resp(StatusCode::UNAUTHORIZED, "恢复登录会话失败"),
     }
-    if !scope.current() {
+    if !login.current() {
         return changed();
     }
-    let (profile, membership) = fetch_profile_and_membership(st, id, &creds).await;
-    if !st.auth_store.save_bound(
-        id,
-        creds,
-        profile,
-        membership,
-        Some((&scope, (rt.plugin_id, site))),
-    ) {
-        return changed();
+    let (profile, membership) = match login.profile(&creds).await {
+        Ok(info) => info,
+        Err(e) => return login_error(e),
+    };
+    if let Err(e) = login.commit(creds, profile, membership, Some(site)) {
+        return login_error(e);
     }
     ok(json!({"ok":true,"loggedIn":true}))
 }

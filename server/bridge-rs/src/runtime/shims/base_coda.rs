@@ -352,6 +352,7 @@ pub const CODA_SHIM_JS: &str = r#"
         appendAudioChunk: function (handle, chunk) { return rpc.syncCall('media_blob_append', { handle: String(handle), data: rpc.toHostBytes(chunk) }); },
         finishAudioBlob: function (handle) { return rpc.syncCall('media_blob_finish', { handle: String(handle) }); },
         discardAudioBlob: function (handle) { return rpc.syncCall('media_blob_discard', { handle: String(handle) }); },
+        publishLocalFile: function (rel, o) { var opts = o || {}; return rpc.syncCall('media_blob_publish_local', { relativePath: String(rel || ''), mimeType: opts.mimeType || null, ttlMs: opts.ttlMs || null }); },
         publishAudio: function (bytes, o) {
           var opts = o || {};
           var u8 = rpc.toUint8(bytes);
@@ -370,7 +371,9 @@ pub const CODA_SHIM_JS: &str = r#"
         }
       },
       native: {
+        isAvailable: function (m) { return rpc.asyncCall('native_is_available', { moduleId: m || null }); },
         info: function () { return rpc.asyncCall('native_info', {}); },
+        call: function (m, op, params, o) { var opts = o || {}; return rpc.asyncCall('native_call', { moduleId: String(m || ''), method: String(op || ''), params: params === undefined ? {} : params, timeoutMs: opts.timeoutMs || null }); },
         invoke: function (method, params, o) {
           var opts = o || {};
           return rpc.asyncCall('native_invoke', {
@@ -442,7 +445,7 @@ pub const CODA_SHIM_JS: &str = r#"
         openExternal: function () { return Promise.resolve(); },
         toast: function (t) { rpc.syncCall('log', { level: 'info', args: ['[Toast] ' + String(t)] }); }
       },
-      device: { platform: meta.platform, osVersion: 'Coda-Omni-Rust/0.1.20', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
+      device: { platform: meta.platform, osVersion: 'Coda-Omni-Rust/0.1.21', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
       i18n: {
         language: function () { return 'zh-Hans'; },
         text: function (key, values) {

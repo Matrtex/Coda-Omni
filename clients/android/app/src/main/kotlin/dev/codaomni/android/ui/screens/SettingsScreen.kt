@@ -87,7 +87,7 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.20") }
+    val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.21") }
     var checking by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(-1f) }
@@ -264,12 +264,12 @@ fun SettingsScreen(
 
 
             SettingsActionRow(
-                label = "歌单与推荐",
+                label = if (bridge.pluginEngine.recoveryRequired) "重试插件恢复并刷新歌单" else "歌单与推荐",
                 value = "立即刷新",
                 spec = spec,
                 onClick = {
                     onRefreshBridge()
-                    statusText = "已刷新全平台推荐与歌单数据"
+                    statusText = if (bridge.pluginEngine.recoveryRequired) "正在重试本地插件恢复" else "正在刷新歌单与推荐"
                 },
             )
         }

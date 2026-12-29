@@ -74,6 +74,7 @@ pub struct Plugin {
     pub(crate) lx: bool,
     pub has_native_addon: bool,
     pub native_addon_approved: bool,
+    pub native_addon_error: String,
     pub(crate) password_mode: crate::signin::PasswordAccountMode,
     pub(crate) password_requires_native_addon: bool,
     has_library: bool,
@@ -115,6 +116,7 @@ impl Default for Plugin {
             lx: false,
             has_native_addon: false,
             native_addon_approved: false,
+            native_addon_error: String::new(),
             password_mode: crate::signin::PasswordAccountMode::Phone,
             password_requires_native_addon: false,
             has_library: false,
@@ -190,7 +192,7 @@ pub struct Song {
     pub popularity: Option<u8>,
     artist_id: String,
     album_id: String,
-    data: Value,
+    pub(crate) data: Value,
 }
 #[derive(Clone, Default)]
 pub struct Shelf {
@@ -290,6 +292,10 @@ impl Online {
         self.group_active(engine::Group::Lyrics)
     }
 
+    pub fn loading_playback(&self) -> bool {
+        self.group_active(engine::Group::Playback)
+    }
+
     #[cfg(test)]
     pub fn set_lyrics_loading_for_test(&mut self, loading: bool) {
         self.inject_group_pending(engine::Group::Lyrics, usize::from(loading));
@@ -356,11 +362,14 @@ impl Online {
         self.status.hash(h);
         self.sign_in.as_ref().map(|v| (v.method, v.site_opened, &v.error, v.busy)).hash(h);
         self.current_preview.hash(h);
+        self.current_actual_quality_id.hash(h);
+        self.loading_playback().hash(h);
         self.lx_status.hash(h);
         self.hub.hash(h);
         self.explore_topic.hash(h);
         self.explore_seed.hash(h);
         self.update_count().hash(h);
+        self.force_update_hash().hash(h);
         self.release.busy.hash(h);
         self.release.refresh_busy.hash(h);
         self.release.has_offer().hash(h);
@@ -375,6 +384,7 @@ impl Online {
             p.nickname.hash(h);
             p.has_native_addon.hash(h);
             p.native_addon_approved.hash(h);
+            p.native_addon_error.hash(h);
         }
         self.catalog.len().hash(h);
         self.songs.len().hash(h);
@@ -407,6 +417,7 @@ pub struct Playback {
     pub song: Song,
     pub lrc: String,
     pub quality: String,
+    pub actual_quality: String,
     pub is_preview: bool,
     pub lx: bool,
     pub(crate) switching: bool,
@@ -463,6 +474,7 @@ pub struct Online {
     pub quality_options: Vec<QualityOption>,
     pub supports_quality_switch: bool,
     pub current_quality_id: String,
+    pub current_actual_quality_id: String,
     pub current_preview: bool,
     pub page_total: Option<usize>,
     quality_state: quality::QualityState,

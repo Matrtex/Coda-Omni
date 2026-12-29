@@ -161,7 +161,8 @@ pub(crate) async fn set_plugin_native_addon(
 ) -> Response {
     match st
         .plugin_manager
-        .set_native_addon_approved(&id, body.approved)
+        .set_native_addon_approved_async(&id, body.approved)
+        .await
     {
         Ok(plugin) => {
             invalidate_plugin(&st, &plugin);
@@ -175,23 +176,17 @@ pub(crate) async fn uninstall_plugin(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
-    let plugin_id = st
-        .plugin_manager
-        .find_plugin_id_by_source(&id)
-        .unwrap_or_else(|| id.clone());
-    let plugins = st.plugin_manager.list_plugins();
-    let Some(plugin) = plugins.iter().find(|p| p.id == plugin_id) else {
+    let plugin_id = if st.plugin_manager.has_uninstall_target(&id) {
+        id
+    } else if let Some(owner) = st.plugin_manager.find_plugin_id_by_source(&id) {
+        owner
+    } else {
         return err_resp(StatusCode::NOT_FOUND, "插件未安装");
     };
-    let mut ids = plugin_sources(plugin);
-    ids.insert(plugin_id.clone());
-    // 其他包实际持有的来源不可一并撤销，例如来源名恰好与所删包同名。
-    for other in plugins.iter().filter(|p|p.id!=plugin_id) {
-        for s in &other.registered_sources { ids.remove(&s.id); }
+    if let Err(e) = st.plugin_manager.uninstall_plugin(&plugin_id).await {
+        return err_resp(StatusCode::CONFLICT, e);
     }
-    st.plugin_manager.uninstall_plugin(&plugin_id);
     st.media_cache.remove_prefix("hot:aggregate");
-    st.auth_store.remove_many(ids);
     ok(json!({ "ok": true }))
 }
 
@@ -218,7 +213,10 @@ pub(crate) async fn remove_repo(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<UrlBody>,
 ) -> Response {
-    ok(json!({ "repos": st.plugin_manager.remove_repo_url(&body.url) }))
+    match st.plugin_manager.remove_repo_url(&body.url) {
+        Ok(repos) => ok(json!({ "repos": repos })),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 #[derive(Deserialize)]

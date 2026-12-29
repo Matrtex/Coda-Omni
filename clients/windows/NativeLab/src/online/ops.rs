@@ -387,6 +387,52 @@ mod tests {
     }
 
     #[test]
+    fn ttml_songwriter_credit_lrc_is_preserved_as_first_line_without_overwrite() {
+        use crate::{media::Track, model::Model};
+        use std::time::{Duration, Instant};
+
+        for first_begin in ["12.5s", "0.0s"] {
+            let ttml = format!(
+                "<tt><body><div><p begin=\"{first_begin}\" end=\"16.0s\"><span begin=\"{first_begin}\" end=\"13.0s\">青</span><span begin=\"13.0s\" end=\"16.0s\">花</span></p></div></body></tt>"
+            );
+            let payload = json!({
+                "lyrics": {
+                    "main": { "format": "ttml", "text": ttml },
+                    "ttml": ttml,
+                    "lrc": "[00:00.00]词曲：周杰伦 / 方文山",
+                    "provider": "AMLL TTML DB"
+                }
+            });
+            let packet = extract_lyrics_payload(&payload).expect("应提取 TTML 与词曲署名载荷");
+            let parsed: serde_json::Value = serde_json::from_str(&packet).unwrap();
+            assert_eq!(parsed["credits"], json!([[0, "词曲：周杰伦 / 方文山"]]));
+
+            let mut m = Model::new();
+            let i = m.media.prepare_stream(
+                "fixture-ttml",
+                Track {
+                    path: Default::default(),
+                    title: "青花瓷".into(),
+                    artist: "周杰伦".into(),
+                    album: String::new(),
+                    duration: 220.,
+                },
+            );
+            m.media.queue = vec![i];
+            m.media.apply_lyrics(&packet);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !m.media.lyrics_settled() {
+                m.media.poll();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(m.lines().len(), 2, "first_begin={first_begin}");
+            assert_eq!(m.lines()[0], (0.0, "词曲：周杰伦 / 方文山".into()));
+            assert_eq!(m.lines()[1].1, "青花");
+        }
+    }
+
+    #[test]
     fn parse_popularity_preserves_0_to_100_and_omits_absent() {
         assert_eq!(parse_popularity(&json!(98)), Some(98));
         assert_eq!(parse_popularity(&json!(0)), Some(0));

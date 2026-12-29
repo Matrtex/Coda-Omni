@@ -5,7 +5,7 @@ use crate::domain::models::{
 };
 use crate::domain::session_scope::{Scope, SessionScopes};
 use crate::http::network::NetworkProxyManager;
-use crate::runtime::cookie_jar::PluginCookieJar;
+use crate::runtime::cookie_jar::{CookieDiskAuthority, PluginCookieStore};
 use crate::runtime::host_ops::SandboxState;
 use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, SandboxKind};
 use serde::{Deserialize, Serialize};
@@ -417,10 +417,13 @@ impl LxSourceManager {
             locales: HashMap::new(),
             storage_file: self.scripts_dir.join(format!("{}.storage.json", meta.id)),
             secrets_file: self.scripts_dir.join(format!("{}.secrets.json", meta.id)),
-            cookies_file: self.scripts_dir.join(format!("{}.cookies.json", meta.id)),
             storage: Mutex::new(Map::new()),
             secrets: Mutex::new(HashMap::new()),
-            cookie_jar: Mutex::new(PluginCookieJar::default()),
+            cookies: Arc::new(PluginCookieStore::new(
+                self.scripts_dir.join(format!("{}.cookies.json", meta.id)),
+                Vec::new(),
+                CookieDiskAuthority::standalone(),
+            )),
             registered_sources: Mutex::new(Vec::new()),
             lx_platforms: Default::default(),
             logs: self.logs.clone(),

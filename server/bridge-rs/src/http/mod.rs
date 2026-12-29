@@ -24,6 +24,7 @@ mod media_search;
 pub mod network;
 mod network_sys;
 mod playback_session;
+pub mod plugin_updater;
 mod plugins;
 pub mod proxy;
 mod sources;
@@ -36,6 +37,7 @@ use crate::domain::models::BRIDGE_VERSION;
 use crate::http::desktop_auth::{DesktopSession, StandaloneToken};
 use crate::http::media_blob::MediaBlobStore;
 use crate::http::network::NetworkProxyManager;
+use crate::http::plugin_updater::PluginUpdateManager;
 use crate::http::proxy::ProxyTicketStore;
 use crate::http::update::UpdateManager;
 use crate::runtime::lx_manager::LxSourceManager;
@@ -151,11 +153,12 @@ impl MediaResponseCache {
 pub struct BridgeState {
     pub data_dir: PathBuf,
     pub sync_path: PathBuf,
-    pub auth_store: AuthSessionStore,
+    pub auth_store: Arc<AuthSessionStore>,
     pub plugin_manager: PluginManager,
     pub lx_manager: LxSourceManager,
     pub media_blobs: Arc<MediaBlobStore>,
     pub proxy_tickets: ProxyTicketStore,
+    pub plugin_updater: PluginUpdateManager,
     pub update_manager: UpdateManager,
     pub network: Arc<NetworkProxyManager>,
     pub http_client: reqwest::Client,
@@ -196,18 +199,18 @@ impl BridgeState {
         fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
         let network = Arc::new(NetworkProxyManager::new(&data_dir)?);
         let http_client = network.direct_client();
-        let auth_store = AuthSessionStore::new(&data_dir);
         let media_blobs = Arc::new(MediaBlobStore::new(&data_dir)?);
         let plugin_manager = PluginManager::new(&data_dir, network.clone(), media_blobs.clone())?;
         let lx_manager = LxSourceManager::new(&data_dir, network.clone())?;
         Ok(Arc::new(Self {
             sync_path: data_dir.join("sync-snapshot.json"),
             data_dir,
-            auth_store,
+            auth_store: plugin_manager.auth_store.clone(),
             plugin_manager,
             lx_manager,
             media_blobs,
             proxy_tickets: ProxyTicketStore::default(),
+            plugin_updater: PluginUpdateManager::default(),
             update_manager: UpdateManager::default(),
             network,
             http_client,
@@ -233,6 +236,9 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/bootstrap/connect", post(bootstrap::connect_bootstrap_platforms))
         .route("/api/platforms/{id}/toggle", patch(sources::toggle_platform))
         .route("/api/plugins", get(plugins::list_plugins))
+        .route("/api/plugins/update-status", get(plugin_updater::get_update_status))
+        .route("/api/plugins/update-events", get(plugin_updater::stream_update_events))
+        .route("/api/plugins/force-update", post(plugin_updater::trigger_force_update))
         .route("/api/plugins/install-zip", post(plugins::install_plugin_zip))
         .route("/api/plugins/install-url", post(plugins::install_plugin_url))
         .route("/api/plugins/install-dir", post(plugins::install_plugin_dir))
@@ -354,6 +360,7 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "cloudFavoriteWrite": true,
         "mediaBlobV1": true,
         "nativeAddonV1": true,
+        "pluginForceUpdateV1": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
         "residentPluginCount": st.plugin_manager.resident_plugin_count(),

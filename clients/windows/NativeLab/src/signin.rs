@@ -39,8 +39,9 @@ pub(crate) enum Choice {
 pub(crate) const TWO_FACTOR_CODE_LABEL: &str = "双重认证验证码（4 至 8 位）";
 pub(crate) const TWO_FACTOR_DEFAULT_PROMPT: &str = "请输入 4 至 8 位数字验证码完成登录。";
 pub(crate) const TWO_FACTOR_CODE_ERR: &str = "请输入 4 至 8 位数字验证码";
+pub(crate) const NATIVE_ADDON_TAMPER_NOTICE: &str = "原生扩展校验失败，请重新安装插件";
 pub(crate) const NATIVE_ADDON_LOGIN_NOTICE: &str =
-    "此插件使用原生扩展模块进行登录，请先在平台卡片开启原生扩展授权";
+    "此插件的原生扩展模块未启用，请在「更多」菜单选择「启用原生扩展」重新授权";
 
 /// 通用密码登录账号输入形态，由插件 auth@1 声明决定是否展示区号输入框。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -8,6 +8,7 @@ import type {
   LocalPlaylist,
   Playlist,
   PlaylistCoverImage,
+  PluginForceUpdateStatus,
   Song,
   UserPreferences,
 } from '@coda-omni/core';
@@ -37,6 +38,8 @@ export interface AppContextValue extends NavigationContextValue, Omit<PlaybackCo
   pluginRepos: string[];
   authPlatforms: PlatformAuthSummaryItem[];
   cloudPlaylists: Playlist[];
+  pluginUpdateStatus: PluginForceUpdateStatus | null;
+  retryForcePluginUpdate: () => Promise<void>;
   refreshBridgeState: () => Promise<void>;
   refreshAuthSummary: () => Promise<void>;
 

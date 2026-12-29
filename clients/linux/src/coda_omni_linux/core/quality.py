@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .models import format_quality_label
+from .models import format_quality_label, known_quality_name, valid_catalog_quality_label
 
 
 @dataclass(frozen=True)
@@ -13,6 +13,8 @@ class ResolvedAudio:
     url: str
     quality: str
     bitrate: float | None = None
+    actual_quality: str = ''
+    is_trial: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,11 +55,33 @@ class TrackQualities:
         return self.find(audio.quality) or next((q for q in self.options if q.actual_quality == audio.quality), None)
 
     def label(self, audio: ResolvedAudio | None) -> str:
+        if audio and audio.is_trial:
+            return '试听'
+        actual_key = audio.actual_quality.strip() if audio else ''
+        logical_key = audio.quality.strip() if audio else ''
+        if actual_key:
+            known_actual = known_quality_name(actual_key)
+            if known_actual is not None:
+                return format_quality_label(actual_key, audio.bitrate if audio else None, known_actual)
+        if logical_key:
+            known_logical = known_quality_name(logical_key)
+            if known_logical is not None:
+                return format_quality_label(logical_key, audio.bitrate if audio else None, known_logical)
+        if actual_key:
+            actual_opt = self.find(actual_key)
+            valid_actual = valid_catalog_quality_label(actual_key, actual_opt.label) if actual_opt else None
+            if valid_actual:
+                return format_quality_label(actual_key, audio.bitrate if audio else None, valid_actual)
         option = self.current(audio)
-        if audio and audio.quality:
-            return format_quality_label(audio.quality, audio.bitrate, option.label if option else '')
+        if logical_key:
+            valid_logical = valid_catalog_quality_label(option.key, option.label) if option else None
+            return format_quality_label(logical_key, audio.bitrate if audio else None, valid_logical or '')
+        if actual_key:
+            return format_quality_label(actual_key, audio.bitrate if audio else None)
         if len(self.options) == 1:
-            return self.options[0].label
+            single = valid_catalog_quality_label(self.options[0].key, self.options[0].label)
+            if single:
+                return single
         return '音质' if self.options else '音质 · 未声明'
 
 
@@ -80,9 +104,15 @@ def _options(raw: object) -> tuple[QualityOption, ...]:
         reason = _text(item.get('reason'))
         if not reason and (not available or not selectable):
             reason = '暂不可用'
+        raw_label = _text(item.get('label')) or _text(item.get('title'))
+        resolved_label = (
+            valid_catalog_quality_label(key, raw_label, allow_trial=True)
+            or known_quality_name(key)
+            or (key if not key.isascii() else '未知音质')
+        )
         options[key] = QualityOption(
             key=key,
-            label=_text(item.get('label')) or _text(item.get('title')) or format_quality_label(key),
+            label=resolved_label,
             badge=_text(item.get('badge')),
             detail=_text(item.get('detail')),
             available=available,
