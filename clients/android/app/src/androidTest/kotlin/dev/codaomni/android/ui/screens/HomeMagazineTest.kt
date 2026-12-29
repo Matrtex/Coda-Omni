@@ -46,7 +46,8 @@ class HomeMagazineTest {
             }
         }
         val rows = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
-        val editorial = rows[1]
+        // 编辑画廊与我的歌单之后才是精选横排。
+        val editorial = rows[2]
         val bounds = editorial.fetchSemanticsNode().boundsInRoot
         assertEquals(32f, bounds.left, 0.5f)
         assertEquals(356f, bounds.right, 0.5f)

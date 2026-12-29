@@ -23,7 +23,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.rules.ActivityScenarioRule
+import dev.codaomni.android.storage.AndroidLocalStore
+import dev.codaomni.android.ui.components.HomeLayout
+import dev.codaomni.android.ui.components.rememberHomeLayout
 import dev.codaomni.android.ui.components.HomeMenuHost
+import dev.codaomni.android.ui.screens.HomeShowcase
+import dev.codaomni.shared.SongModel
 import dev.codaomni.android.ui.components.HomeMenu
 import dev.codaomni.android.ui.components.HomeMenuPlan
 import dev.codaomni.android.ui.components.HeaderPlatformOption
@@ -191,6 +196,53 @@ class HomeHeaderAndDrawerTest {
         rule.onNodeWithContentDescription("打开导航菜单").assertDoesNotExist()
         rule.onNodeWithContentDescription("切换音乐平台：全部平台").assertIsDisplayed()
         rule.onNodeWithText("导入本地").assertDoesNotExist()
+    }
+
+    @Test
+    fun layoutChoiceClosesMenuAndPersistsIndependentlyOfDrawerPlan() {
+        val store = AndroidLocalStore(rule.activity)
+        store.putString(HomeMenuPlan.KEY, "B")
+        store.putString(HomeLayout.KEY, "H")
+        var visits = 0
+        rule.setContent {
+            val choice = rememberHomeLayout(store) { visits++ }
+            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(HomeMenuPlan.B), {}, layout = choice) { open, _ ->
+                TextButton(onClick = open) { Text("当前排版${choice.current.name}") }
+            }
+        }
+        rule.onNodeWithText("当前排版E").performClick()
+        rule.onNodeWithText("E 编辑画廊").assertIsSelected()
+        rule.onNodeWithText("F 六格快选").performClick()
+        rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
+        rule.onNodeWithText("当前排版F").performClick()
+        rule.onNodeWithText("G 黑胶唱片室").performClick()
+        rule.onNodeWithText("当前排版G").assertIsDisplayed()
+        assertEquals("G", store.getString(HomeLayout.KEY))
+        assertEquals("B", store.getString(HomeMenuPlan.KEY))
+        assertEquals(2, visits)
+        assertEquals(HomeLayout.E, HomeLayout.from(null))
+        HomeLayout.entries.forEach { assertEquals(it, HomeLayout.from(it.name)) }
+    }
+
+    @Test
+    fun allLayoutsPlayTheRightQueueAndIndexWithLocalContent() {
+        var layout by mutableStateOf(HomeLayout.E)
+        val tracks = List(6) { SongModel("$it", title = "曲目$it") }
+        val recent = listOf(SongModel("recent", title = "历史单曲"))
+        val feed = AppFeedState(AndroidLocalStore(rule.activity))
+        val played = mutableListOf<String>()
+        rule.setContent {
+            HomeShowcase(layout, feed, tracks, recent, emptyList(), emptyList(), LiquidGlassSpec.Light,
+                null, null, false, onPlay = { queue, index -> played.add(queue[index].id) },
+                onOpenAll = {}, onOpenAlbums = {}, onNavigate = {})
+        }
+        rule.onNodeWithText("曲目0").performClick()
+        rule.onNodeWithText("历史单曲").performClick()
+        rule.runOnIdle { layout = HomeLayout.F }
+        rule.onNodeWithText("曲目4").performClick()
+        rule.runOnIdle { layout = HomeLayout.G }
+        rule.onNodeWithText("曲目2").performClick()
+        rule.runOnIdle { assertEquals(listOf("0", "recent", "4", "2"), played) }
     }
 
     @Test

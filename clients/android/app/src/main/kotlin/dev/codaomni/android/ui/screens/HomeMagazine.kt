@@ -1,4 +1,4 @@
-// 首屏封面故事与个人歌单画廊，缺图时用本地绘制的唱片图形占位。
+// 首页与个人中心共用的歌单画廊、缺图时的唱片占位图。
 package dev.codaomni.android.ui.screens
 
 import androidx.compose.foundation.Canvas
@@ -20,7 +20,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,108 +28,8 @@ import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.LocalActions
 import dev.codaomni.android.LocalPane
 import dev.codaomni.android.PlaylistCoverCodec
-import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.*
 import dev.codaomni.shared.PlaylistItemModel
-import dev.codaomni.shared.SongModel
-
-@Composable
-internal fun HomeMagazine(
-    feed: AppFeedState,
-    songs: List<SongModel>,
-    playlists: List<PlaylistItemModel>,
-    recommendations: List<PlaylistItemModel>,
-    spec: LiquidGlassSpec,
-    activeSongKey: String?,
-    activePlaylistKey: String?,
-    isPlaying: Boolean,
-    onPlay: (Int) -> Unit,
-    onOpenAll: () -> Unit,
-    onNavigate: (ProfileSubpage) -> Unit,
-) {
-    val pane = LocalPane.current
-    val split = pane.landscape && pane.pageWidth >= 600.dp
-    val story: @Composable () -> Unit = {
-        Box(Modifier.padding(end = HomeGutter)) {
-            val index = songs.indexOfFirst { !it.coverUrl.isNullOrBlank() }.coerceAtLeast(0)
-            val song = songs.getOrNull(index)
-            val album = feed.homeBundle.albums.firstOrNull()
-            val playlist = recommendations.firstOrNull() ?: playlists.firstOrNull()
-            val details = feed.details
-            when {
-                song != null -> CoverStory(song.title, listOf(song.artistText, song.albumName).filter { it.isNotBlank() }
-                    .joinToString(" · "), rememberCachedArtwork(song.coverUrl, song.songKey, 420, song.coverReferer),
-                    spec, activeSongKey == song.songKey && isPlaying, onPlay = { onPlay(index) })
-                album != null -> CoverStory(album.name, album.artistName, rememberCachedArtwork(album.coverUrl, album.albumKey, 420),
-                    spec, activePlaylistKey == album.albumKey && isPlaying,
-                    onOpen = { details.album(album) }, onPlay = { details.play(album.target()) })
-                playlist != null -> CoverStory(playlist.name, playlist.copywriter.ifBlank { playlist.resolvedSourceName },
-                    rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, 420), spec,
-                    activePlaylistKey == playlist.playlistKey && isPlaying,
-                    onOpen = { details.playlist(playlist) }, onPlay = { details.play(playlist.target()) })
-                else -> CoverStory("发现好音乐", "连接音乐平台，获取每日推荐", null, spec, false,
-                    onOpen = { onNavigate(ProfileSubpage.PLATFORM_MANAGER) })
-            }
-        }
-    }
-    val gallery: @Composable () -> Unit = {
-        MagazinePlaylists(feed, playlists, activePlaylistKey, isPlaying, spec, onOpenAll, onNavigate)
-    }
-    if (split) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1.12f)) { story() }
-            Box(Modifier.weight(1f)) { gallery() }
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            story()
-            gallery()
-        }
-    }
-}
-
-@Composable
-private fun CoverStory(
-    title: String,
-    subtitle: String,
-    art: ImageBitmap?,
-    spec: LiquidGlassSpec,
-    active: Boolean,
-    onOpen: (() -> Unit)? = null,
-    onPlay: (() -> Unit)? = null,
-) {
-    val pane = LocalPane.current
-    val compact = pane.landscape
-    val fontScale = LocalDensity.current.fontScale
-    val frame = if (compact) Modifier.height((pane.height - 142.dp).coerceIn(168.dp, 306.dp))
-        else Modifier.heightIn(max = 390.dp).aspectRatio(362f / 242f)
-    GlassCoverBox(art, Modifier.fillMaxWidth().then(frame).clip(IosSquircleShape(23.dp))
-        .iosTactileClickable(pressedScale = 0.986f, onClick = requireNotNull(onOpen ?: onPlay))) { capture ->
-        if (art != null) Image(art, null, capture.fillMaxSize(), contentScale = ContentScale.Crop)
-        else RecordArtwork(0, hero = true)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.38f), 0.32f to Color.Transparent,
-            0.56f to Color.Black.copy(alpha = 0.20f), 1f to Color(0xDB050916),
-        )))
-        val inset = if (compact) 15.dp else 20.dp
-        Text("今日封面故事", Modifier.padding(inset), color = Color.White, fontWeight = FontWeight.Bold,
-            fontSize = minOf(14f, 16f / fontScale).sp, letterSpacing = 1.sp)
-        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(inset),
-            verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val titleSize = if (compact || title.length > 9) 25f else 34f
-                Text(title, color = Color.White, fontSize = minOf(titleSize, 38f / fontScale).sp,
-                    lineHeight = minOf(titleSize + 6, 44f / fontScale).sp, letterSpacing = (-0.7).sp,
-                    fontWeight = FontWeight.Bold, maxLines = if (!compact && pane.width >= 350.dp) 2 else 1,
-                    overflow = TextOverflow.Ellipsis)
-                Text(subtitle, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1,
-                    fontSize = minOf(14f, 18f / fontScale).sp, overflow = TextOverflow.Ellipsis)
-            }
-            if (onPlay != null) CardPlayOrbButton(active, spec.isLight, onPlay, size = 46.dp)
-            else CodaSfIcon(CodaSfGlyph.ChevronRight, Color.White, 21.dp)
-        }
-    }
-}
 
 @Composable
 internal fun MagazinePlaylists(
@@ -219,7 +118,7 @@ private fun GalleryCard(
 }
 
 @Composable
-private fun RecordArtwork(index: Int, hero: Boolean = false) {
+internal fun RecordArtwork(index: Int, hero: Boolean = false) {
     Canvas(Modifier.fillMaxSize()) {
         val (sky, base) = when (index % 4) {
             0 -> Color(0xFF96C5CC) to Color(0xFF213C59)

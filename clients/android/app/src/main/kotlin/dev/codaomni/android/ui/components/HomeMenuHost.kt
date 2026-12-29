@@ -61,6 +61,7 @@ internal fun HomeMenuHost(
     onNavigate: (ProfileSubpage) -> Unit,
     onPlaylists: () -> Unit = {},
     onProfile: () -> Unit = {},
+    layout: HomeLayoutChoice = HomeLayoutChoice(),
     edgeEnabled: Boolean = false,
     safeInsets: WindowInsets = WindowInsets.safeDrawing,
     content: @Composable (open: () -> Unit, visible: Boolean) -> Unit,
@@ -81,7 +82,11 @@ internal fun HomeMenuHost(
             menu.select(plan)
         }
     })
-    CompositionLocalProvider(LocalHomeMenu provides controls, LocalGlassSpec provides spec) {
+    CompositionLocalProvider(
+        LocalHomeMenu provides controls,
+        LocalGlassSpec provides spec,
+        LocalHomeLayout provides layout.copy(select = { open = false; layout.select(it) }),
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize().then(if (edge) Modifier.homeEdgeSwipe(show) else Modifier)) {
             content(show, visible)
             // 只在首页左缘中段让出系统返回手势，保留上下两端和整个右缘。
@@ -107,7 +112,7 @@ internal fun HomeMenuHost(
                         when {
                             expanded -> height
                             wide -> minOf(height, maxOf(296.dp, height * 0.58f))
-                            else -> minOf(height, (height * 0.49f).coerceIn(440.dp, 480.dp))
+                            else -> minOf(height, (height * 0.55f).coerceIn(500.dp, 540.dp))
                         },
                         label = "accountHeight",
                     )

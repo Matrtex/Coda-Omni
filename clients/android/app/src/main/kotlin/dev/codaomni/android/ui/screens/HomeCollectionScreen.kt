@@ -54,6 +54,7 @@ import dev.codaomni.android.ui.components.PlaylistGroupSectionHeader
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
+import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.groupUserPlaylistsByPlatform
@@ -63,6 +64,7 @@ enum class HomeCollectionSection {
     RECOMMEND_PLAYLISTS,
     FEATURED,
     DISCOVERY,
+    ALBUMS,
     PICKS,
 }
 
@@ -81,6 +83,9 @@ fun HomeCollectionScreen(
     onPlayPlaylist: (PlaylistItemModel) -> Unit,
     onPlayTrackIndex: (Int) -> Unit,
     onEnqueueNext: (SongModel) -> Unit,
+    albums: List<AlbumItemModel> = emptyList(),
+    onOpenAlbum: (AlbumItemModel) -> Unit = {},
+    onPlayAlbum: (AlbumItemModel) -> Unit = {},
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val listState = rememberLazyListState()
@@ -146,7 +151,7 @@ fun HomeCollectionScreen(
                     modifier = if (inlineFilter) Modifier else Modifier.weight(1f),
                 )
                 if (inlineFilter) Box(Modifier.weight(1f)) { filters() }
-                if (!isPlaylists && tracks.isNotEmpty()) {
+                if (!isPlaylists && section != HomeCollectionSection.ALBUMS && tracks.isNotEmpty()) {
                     GlassAction(
                         onClick = { onPlayTrackIndex(0) },
                         spec = spec,
@@ -198,6 +203,11 @@ fun HomeCollectionScreen(
                     onOpenPlaylist = onOpenPlaylist,
                     onPlayPlaylist = onPlayPlaylist,
                 )
+            }
+        } else if (section == HomeCollectionSection.ALBUMS) {
+            adaptiveRows(albums, twoColumns, key = { idx, album -> "album-${album.albumKey}-$idx" }) { idx, album ->
+                AlbumCollectionRow(album, idx, spec, activePlaylistKey, isPlaying,
+                    onPlay = { onPlayAlbum(album) }, onOpen = { onOpenAlbum(album) })
             }
         } else {
             adaptiveRows(tracks, twoColumns, key = { idx, song -> "col-track-${song.songKey}-$idx" }) { idx, song ->

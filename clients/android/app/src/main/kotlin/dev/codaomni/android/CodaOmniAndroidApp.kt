@@ -85,7 +85,6 @@ internal fun CodaOmniAndroidApp(
     val scope = rememberCoroutineScope()
     val bridge = remember { BridgeApiClient(initialBaseUrl = localStore.loadBridgeUrl(), storage = localStore) }
     val (foreground, eco) = rememberVisualPolicy()
-
     val navState = rememberMainNavigationState()
     val activeTab = navState.activeTab
     var nowPlayingOpen by remember { mutableStateOf(false) }
@@ -107,7 +106,6 @@ internal fun CodaOmniAndroidApp(
     val search = remember { SearchSession() }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var authPlatforms by remember { mutableStateOf<List<PlatformAccountModel>>(emptyList()) }
-
     val localTracks = remember {
         mutableStateListOf<SongModel>().apply {
             addAll(localStore.loadImportedTracks().filter { it.isDeviceAudio() })
@@ -133,20 +131,17 @@ internal fun CodaOmniAndroidApp(
     val collection = remember { mutableStateOf<HomeCollectionSection?>(null) }
     var plan by remember { mutableStateOf(HomeMenuPlan.from(localStore.getString(HomeMenuPlan.KEY))) }
     val discoverListState = rememberLazyListState()
-
     val isLight = !isDarkTheme
     val spec = LiquidGlassSpec.of(isLight)
     var artistHeader by remember { mutableStateOf(ArtistHeader.Hidden) }
     val immersiveHeroActive = artistHeader != ArtistHeader.Hidden
     val loggedInAccount = remember(authPlatforms) { authPlatforms.firstOrNull { it.enabled && it.loggedIn } }
-
     LaunchedEffect(activeTab, navState.activeSubpage, navigation.stack.size) {
         if (activeTab != TAB_SEARCH) search.cancel()
         // 切入搜索页或收起态通过左球浮层切页时不强制展开底栏；仅进入子页或详情页时重置融合态
         if (navState.hasSubpage || navigation.stack.isNotEmpty()) dockMerge.reset() else dockMerge.onTabChanged()
         if (navigation.stack.isEmpty()) artistHeader = ArtistHeader.Hidden
     }
-
     LaunchedEffect(miniPlayerExpanded) { dockMerge.onPlayerExpandedChanged(miniPlayerExpanded) }
 
     // 浅色评论面板或歌手亮色主调背景时，系统状态栏图标同步自适应反色。
@@ -235,14 +230,12 @@ internal fun CodaOmniAndroidApp(
     val notificationPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
-
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !OemMediaCompat.hasNotificationPermission(context)) {
             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         refreshEngineData()
     }
-
     LaunchedEffect(externalAudioUri) {
         val uri = externalAudioUri ?: return@LaunchedEffect
         val title = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.').orEmpty().ifBlank { "外部音频文件" }
@@ -259,15 +252,15 @@ internal fun CodaOmniAndroidApp(
     }
 
     val importLocalAudio = rememberAudioImport(playback) { rows, folder -> localStore.importAudio(rows, localTracks, folder) }
-    val recentTracks = remember(playback.records.size) { playback.records.map { it.song }.distinctBy { it.songKey } }
+    val recentTracks by remember(playback) { androidx.compose.runtime.derivedStateOf {
+        playback.records.map { it.song }.distinctBy { it.songKey }
+    } }
     val openPlatformManager = { navigation.stack.clear(); navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) }
 
     BackHandler(!nowPlayingOpen && !queueSheetOpen && !navState.hasSubpage && activeTab != TAB_HOME) { navState.handleBack() }
-
     LaunchedEffect(activeTab, navState.activeSubpage, isLight, immersiveHeroActive, refreshNonce, authPlatforms.size, feedState.homeBundle.tracks.size) {
         backdropHost.notifyChanged()
     }
-
     LaunchedEffect(dockMerge.merged, miniPlayerExpanded, nowPlayingOpen, queueSheetOpen) {
         if (!dockMerge.merged || !miniPlayerExpanded || nowPlayingOpen || queueSheetOpen) {
             navPopoverOpen = false
@@ -291,6 +284,11 @@ internal fun CodaOmniAndroidApp(
             localStore.putString(HomeMenuPlan.KEY, selected.name)
             if (selected == HomeMenuPlan.C) profileListState.requestScrollToItem(0)
             goTo(if (selected == HomeMenuPlan.C) TAB_PROFILE else TAB_HOME)
+        },
+        layout = rememberHomeLayout(localStore) {
+            homeListState.requestScrollToItem(0)
+            goTo(TAB_HOME)
+            backdropHost.notifyChanged()
         },
         edgeEnabled = homeRoot && !nowPlayingOpen && !queueSheetOpen && !navPopoverOpen && !actions.store.open,
         onProfile = { profileListState.requestScrollToItem(0); goTo(TAB_PROFILE) },
@@ -325,6 +323,8 @@ internal fun CodaOmniAndroidApp(
                 onThemeButtonPositioned = { themeBtnCenter = it },
                 onOpenPlatformManager = { navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) },
                 onOpenDrawer = openDrawer,
+                onOpenLocal = { navState.openSubpage(ProfileSubpage.LOCAL) },
+                onOpenSettings = { navState.openSubpage(ProfileSubpage.SETTINGS) },
                 onToggleTheme = {
                     val nextDark = !isDarkTheme
                     scope.launch {
@@ -440,7 +440,7 @@ internal fun CodaOmniAndroidApp(
 
                                     else -> HomeScreen(
                                         feedState = feedState,
-                                        homeListState = homeListState,
+                                        homeListState = homeListState, recentTracks = recentTracks,
                                         authPlatforms = authPlatforms,
                                         localTracks = localTracks,
                                         activeSongKey = playback.currentSong?.songKey,

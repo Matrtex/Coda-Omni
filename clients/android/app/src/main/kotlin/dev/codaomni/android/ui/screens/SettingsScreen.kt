@@ -53,6 +53,7 @@ import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PanelTypography
+import dev.codaomni.android.ui.components.HomeLayoutComparison
 import dev.codaomni.android.ui.components.HomeMenuComparison
 import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
@@ -179,6 +180,7 @@ fun SettingsScreen(
             .padding(top = 14.dp, bottom = rememberPageBottomInset() + 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        HomeLayoutComparison(spec)
         HomeMenuComparison(spec)
         if (statusText.isNotBlank()) {
             Text(

@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,21 +41,34 @@ internal fun Modifier.menuGlass(spec: LiquidGlassSpec, radius: Dp) = iosLiquidGl
 @Composable
 internal fun HomeMenuComparison(spec: LiquidGlassSpec) {
     val menu = LocalHomeMenu.current
+    ComparisonStrip("首页菜单方案对比", spec, HomeMenuPlan.entries, menu.plan, { it.label }, menu.select)
+}
+
+@Composable
+internal fun HomeLayoutComparison(spec: LiquidGlassSpec) {
+    val layout = LocalHomeLayout.current
+    ComparisonStrip("首页排版对比", spec, HomeLayout.entries, layout.current, { it.label }, layout.select)
+}
+
+@Composable
+private fun <T> ComparisonStrip(
+    title: String, spec: LiquidGlassSpec, choices: List<T>, selected: T, label: (T) -> String, select: (T) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text("首页菜单方案对比", color = spec.secondaryInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        Text(title, color = spec.secondaryInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 5.dp))
         Row(Modifier.fillMaxWidth().selectableGroup().compactGlass(spec.isLight).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            HomeMenuPlan.entries.forEach { plan ->
-                val active = plan == menu.plan
+            choices.forEach { plan ->
+                val active = plan == selected
                 Box(
-                    Modifier.weight(if (plan == HomeMenuPlan.C) 1.14f else 1f)
-                        .tactileSelectable(active, role = Role.RadioButton) { menu.select(plan) }
-                        .clip(RoundedCornerShape(15.dp))
+                    Modifier.weight(if (plan == choices.last()) 1.14f else 1f)
+                        .tactileSelectable(active, role = Role.RadioButton) { select(plan) }
+                        .clip(IosSquircleShape(18.dp))
                         .background(if (active) spec.platformAccent.copy(alpha = 0.14f) else Color.Transparent)
                         .heightIn(min = 40.dp).padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(plan.label, color = if (active) spec.platformAccent else spec.foregroundInk,
+                    Text(label(plan), color = if (active) spec.platformAccent else spec.foregroundInk,
                         fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 }
             }
@@ -107,6 +119,8 @@ internal fun ColumnScope.AccountMenuContent(
         }
     }
     Spacer(Modifier.height(16.dp))
+    HomeLayoutComparison(spec)
+    Spacer(Modifier.height(12.dp))
     if (side) {
         HomeMenuComparison(spec)
         MenuHeading("音源", spec)
@@ -157,6 +171,7 @@ internal fun ColumnScope.AccountMenuContent(
 @Composable
 internal fun ProfileMenuEntries(spec: LiquidGlassSpec, onNavigate: (ProfileSubpage) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        HomeLayoutComparison(spec)
         HomeMenuComparison(spec)
         ProfileManagementEntries(spec, onNavigate)
         ProfileLibraryEntries(spec, onNavigate)

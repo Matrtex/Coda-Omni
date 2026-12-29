@@ -42,6 +42,7 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlaylistGroupFilterBar
 import dev.codaomni.android.ui.components.ProfileIdentityStrip
+import dev.codaomni.android.ui.components.HomeLayoutComparison
 import dev.codaomni.android.ui.components.HomeMenuComparison
 import dev.codaomni.android.ui.components.ProfileLibraryEntries
 import dev.codaomni.android.ui.components.ProfileManagementEntries
@@ -134,6 +135,7 @@ fun PlatformsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         identity()
+                        HomeLayoutComparison(spec)
                         HomeMenuComparison(spec)
                         ProfileLibraryEntries(spec, onOpenSubpage)
                     }

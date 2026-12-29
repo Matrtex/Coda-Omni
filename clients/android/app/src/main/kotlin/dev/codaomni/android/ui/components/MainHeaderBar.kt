@@ -122,6 +122,8 @@ fun MainHeaderBar(
     modifier: Modifier = Modifier,
     innerFrame: Modifier = Modifier,
     inlineContent: (@Composable () -> Unit)? = null,
+    onOpenLocal: (() -> Unit)? = null,
+    onOpenSettings: () -> Unit = {},
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val compact = LocalPane.current.landscape
@@ -130,6 +132,8 @@ fun MainHeaderBar(
     val isHomeCollapsible = activeTab == "home"
     val clampedCollapse = if (isHomeCollapsible) collapseProgress.coerceIn(0f, 1f) else 1f
     val plan = LocalHomeMenu.current.plan
+    val layout = LocalHomeLayout.current.current
+    val expanded = !compact && (layout == HomeLayout.F || clampedCollapse < 1f)
     val canSwitchPlatformInHeader = isHomeCollapsible && platformOptions.isNotEmpty() && onSelectSource != null
     val activePlatform = remember(platformOptions, selectedSourceId) {
         platformOptions.firstOrNull { it.id == selectedSourceId } ?: platformOptions.firstOrNull()
@@ -137,8 +141,8 @@ fun MainHeaderBar(
     var platformMenuOpen by remember { mutableStateOf(false) }
 
     BackHandler(platformMenuOpen) { platformMenuOpen = false }
-    LaunchedEffect(activeTab, canSwitchPlatformInHeader) {
-        if (!canSwitchPlatformInHeader) platformMenuOpen = false
+    LaunchedEffect(activeTab, canSwitchPlatformInHeader, layout) {
+        platformMenuOpen = false
     }
 
     val headerBackdropAlpha by animateFloatAsState(
@@ -150,7 +154,7 @@ fun MainHeaderBar(
         "discover" -> "新发现"
         "search" -> "搜索"
         "plugins" -> "我的"
-        else -> "主页"
+        else -> if (layout == HomeLayout.G) "唱片室" else "主页"
     }
 
     Column(
@@ -174,7 +178,15 @@ fun MainHeaderBar(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                 .padding(bottom = if (compact) 6.dp else if (isHomeCollapsible) 12.dp else 16.dp),
         ) {
-            Row(
+            if (expanded && canSwitchPlatformInHeader && activePlatform != null) {
+                ExpandedHomeHeader(
+                    layout, spec, clampedCollapse, platformOptions, activePlatform,
+                    onSelect = { platformMenuOpen = false; onSelectSource(it) },
+                    onOpenLocal = onOpenLocal, onExpand = { platformMenuOpen = !platformMenuOpen },
+                    onOpenDrawer = { platformMenuOpen = false; onOpenDrawer() },
+                    onSettings = onOpenSettings, onTitle = { onTitleClick?.invoke() },
+                )
+            } else Row(
                 modifier = Modifier
                     .fillMaxWidth().then(innerFrame)
                     .padding(horizontal = if (narrow) 12.dp else 18.dp)
@@ -182,19 +194,9 @@ fun MainHeaderBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (chrome && plan == HomeMenuPlan.B) LiquidGlassOrbButton(
-                    size = 44.dp, isLight = isLight,
-                    modifier = Modifier.semantics { contentDescription = "打开导航菜单" },
-                    onClick = { platformMenuOpen = false; onOpenDrawer() },
-                ) {
-                    Canvas(Modifier.size(22.dp)) {
-                        val ink = spec.foregroundInk
-                        val stroke = 1.8.dp.toPx()
-                        drawRoundRect(ink, Offset(1.dp.toPx(), 3.dp.toPx()), Size(20.dp.toPx(), 16.dp.toPx()),
-                            CornerRadius(4.dp.toPx()), Stroke(stroke))
-                        drawLine(ink, Offset(8.dp.toPx(), 3.dp.toPx()), Offset(8.dp.toPx(), 19.dp.toPx()), stroke)
-                        for (y in listOf(8, 12)) drawCircle(ink, 1.dp.toPx(), Offset(4.6.dp.toPx(), y.dp.toPx()))
-                    }
+                if (chrome && plan == HomeMenuPlan.B) HomeMenuButton(plan, spec) {
+                    platformMenuOpen = false
+                    onOpenDrawer()
                 }
 
                 if (chrome) {
@@ -278,13 +280,9 @@ fun MainHeaderBar(
                             size = 18.dp,
                         )
                     }
-                    if (plan == HomeMenuPlan.A) {
-                        LiquidGlassOrbButton(
-                            size = 44.dp,
-                            isLight = isLight,
-                            modifier = Modifier.semantics { contentDescription = "打开导航菜单" },
-                            onClick = { platformMenuOpen = false; onOpenDrawer() },
-                        ) { MenuAvatar(spec, 44.dp) }
+                    if (plan == HomeMenuPlan.A) HomeMenuButton(plan, spec) {
+                        platformMenuOpen = false
+                        onOpenDrawer()
                     }
                 }
             }
@@ -474,6 +472,26 @@ private fun HeaderPlatformPopover(
             HorizontalDivider(color = spec.dividerColor)
             Text("音乐平台与账号", Modifier.fillMaxWidth().clickable(onClick = onManage).padding(12.dp),
                 color = spec.platformAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+internal fun HomeMenuButton(plan: HomeMenuPlan, spec: LiquidGlassSpec, open: () -> Unit) {
+    LiquidGlassOrbButton(
+        size = 44.dp, isLight = spec.isLight, onClick = open,
+        modifier = Modifier.semantics { contentDescription = "打开导航菜单" },
+    ) {
+        if (plan == HomeMenuPlan.A) MenuAvatar(spec, 44.dp)
+        else {
+            Canvas(Modifier.size(22.dp)) {
+                val ink = spec.foregroundInk
+                val stroke = 1.8.dp.toPx()
+                drawRoundRect(ink, Offset(1.dp.toPx(), 3.dp.toPx()), Size(20.dp.toPx(), 16.dp.toPx()),
+                    CornerRadius(4.dp.toPx()), Stroke(stroke))
+                drawLine(ink, Offset(8.dp.toPx(), 3.dp.toPx()), Offset(8.dp.toPx(), 19.dp.toPx()), stroke)
+                for (y in listOf(8, 12)) drawCircle(ink, 1.dp.toPx(), Offset(4.6.dp.toPx(), y.dp.toPx()))
+            }
         }
     }
 }

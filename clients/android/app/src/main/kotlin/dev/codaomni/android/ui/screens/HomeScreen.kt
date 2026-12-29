@@ -37,6 +37,8 @@ import dev.codaomni.android.ui.components.AppleMusicEditorialRow
 import dev.codaomni.android.ui.components.AppleMusicSquareDiscoveryRow
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
+import dev.codaomni.android.ui.components.HomeLayout
+import dev.codaomni.android.ui.components.LocalHomeLayout
 import dev.codaomni.android.ui.components.HomeFeedSkeleton
 import dev.codaomni.android.ui.components.HomeMoreSectionFooter
 import dev.codaomni.android.ui.components.HomeSectionHeader
@@ -88,6 +90,7 @@ fun HomeScreen(
     onOpenPlatforms: () -> Unit,
     onNavigate: (ProfileSubpage) -> Unit,
     onProfile: () -> Unit,
+    recentTracks: List<SongModel> = emptyList(),
     collection: MutableState<HomeCollectionSection?> = remember { mutableStateOf(null) },
 ) {
     val header = dev.codaomni.android.ui.components.LocalLandscapeHeader.current
@@ -100,7 +103,13 @@ fun HomeScreen(
 
     var openedSection by collection
     SyncLiquidGlassScroll(homeListState)
-    val scrollPadding = rememberPageScrollPadding(extraTop = 74.dp)
+    val layout = LocalHomeLayout.current.current
+    val scrollPadding = rememberPageScrollPadding(extraTop = when (layout) {
+        HomeLayout.E -> 116.dp
+        HomeLayout.F -> 74.dp
+        HomeLayout.G -> 126.dp
+    })
+    val recent = if (selectedSourceId == "aggregate") recentTracks else recentTracks.filter { it.sourceId == selectedSourceId }
     BackHandler(enabled = openedSection != null) { openedSection = null }
 
     val allMerged = if (selectedSourceId == "aggregate") localTracks + bundle.tracks else bundle.tracks
@@ -119,6 +128,10 @@ fun HomeScreen(
     val visibleTracks = allMerged
     val hasAnyContent = visibleTracks.isNotEmpty() || userPlaylists.isNotEmpty() || recommendedPlaylists.isNotEmpty() || bundle.albums.isNotEmpty()
 
+    val openPlaylists = {
+        if (userPlaylists.isEmpty()) onProfile()
+        else openedSection = HomeCollectionSection.MY_PLAYLISTS
+    }
     // 详情与分组全屏均采用叠加层：主页纵向及全部横向货架状态 100% 保活，返回零重刷。
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -129,14 +142,12 @@ fun HomeScreen(
         ) {
             item(key = "home-magazine") {
                 Column(Modifier.fillMaxWidth().padding(bottom = HomeSectionGap)) {
-                    HomeMagazine(
-                        feedState, visibleTracks, userPlaylists, recommendedPlaylists, spec,
+                    HomeShowcase(
+                        layout, feedState, visibleTracks, recent, userPlaylists, recommendedPlaylists, spec,
                         activeSongKey, activePlaylistKey, isPlaying,
-                        onPlay = { onPlayTracks(visibleTracks, it, null) },
-                        onOpenAll = {
-                            if (userPlaylists.isEmpty()) onProfile()
-                            else openedSection = HomeCollectionSection.MY_PLAYLISTS
-                        },
+                        onPlay = { tracks, index -> onPlayTracks(tracks, index, null) },
+                        onOpenAll = openPlaylists,
+                        onOpenAlbums = { openedSection = HomeCollectionSection.ALBUMS },
                         onNavigate = onNavigate,
                     )
                     if (feedState.homeRefreshing) {
@@ -187,14 +198,18 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
                         ) {
                             HomeSectionHeader(
-                                title = "为你精选",
+                                title = if (layout == HomeLayout.F) "编辑精选" else "为你精选",
                                 countBadge = null,
                                 spec = spec,
                                 modifier = Modifier.padding(end = HomeGutter),
                             ) {
                                 openedSection = HomeCollectionSection.FEATURED
                             }
-                            AppleMusicEditorialRow(
+                            if (layout == HomeLayout.F) {
+                                QuickEditorial(visibleTracks, activeSongKey, isPlaying, spec, selectedSourceId) {
+                                    onPlayTracks(visibleTracks, it, null)
+                                }
+                            } else AppleMusicEditorialRow(
                                 songs = visibleTracks,
                                 activeSongKey = activeSongKey,
                                 isPlaying = isPlaying,
@@ -202,6 +217,15 @@ fun HomeScreen(
                                 onPlay = { idx -> onPlayTracks(visibleTracks, idx, null) },
                                 persistKey = "home:featured",
                             )
+                        }
+                    }
+                }
+
+                if (layout != HomeLayout.E || recent.isNotEmpty()) {
+                    item(key = "my-playlists") {
+                        Box(Modifier.padding(bottom = HomeSectionGap)) {
+                            MagazinePlaylists(feedState, userPlaylists, activePlaylistKey, isPlaying, spec,
+                                onOpenAll = openPlaylists, onNavigate = onNavigate)
                         }
                     }
                 }
@@ -233,7 +257,7 @@ fun HomeScreen(
                     }
                 }
 
-                if (bundle.albums.isNotEmpty()) {
+                if (bundle.albums.isNotEmpty() && layout != HomeLayout.F) {
                     item(key = "albums-section") {
                         Column(
                             modifier = Modifier.padding(bottom = HomeSectionGap),
@@ -245,7 +269,7 @@ fun HomeScreen(
                                 spec = spec,
                                 modifier = Modifier.padding(end = HomeGutter),
                             ) {
-                                openedSection = HomeCollectionSection.DISCOVERY
+                                openedSection = HomeCollectionSection.ALBUMS
                             }
                             HorizontalAlbumRow(
                                 albums = bundle.albums,
@@ -258,7 +282,7 @@ fun HomeScreen(
                             )
                         }
                     }
-                } else if (visibleTracks.isNotEmpty()) {
+                } else if (bundle.albums.isEmpty() && visibleTracks.isNotEmpty()) {
                     item(key = "discovery-section") {
                         val discoveryTracks = if (visibleTracks.size > 4) visibleTracks.drop(4) else visibleTracks
                         Column(
@@ -339,7 +363,8 @@ fun HomeScreen(
             val sectionTitle = when (activeSection) {
                 HomeCollectionSection.MY_PLAYLISTS -> "我的歌单"
                 HomeCollectionSection.RECOMMEND_PLAYLISTS -> recommendPlaylistTitle
-                HomeCollectionSection.FEATURED -> "为你精选"
+                HomeCollectionSection.FEATURED -> if (layout == HomeLayout.F) "编辑精选" else "为你精选"
+                HomeCollectionSection.ALBUMS -> if (layout == HomeLayout.F) "新碟上架" else "热门新碟唱片"
                 HomeCollectionSection.DISCOVERY -> "热门唱片与发现"
                 HomeCollectionSection.PICKS -> "为你挑选"
             }
@@ -350,6 +375,9 @@ fun HomeScreen(
             }
             HomeCollectionScreen(
                 section = activeSection,
+                albums = bundle.albums,
+                onOpenAlbum = { feedState.details.album(it) },
+                onPlayAlbum = { feedState.details.play(it.target()) },
                 title = sectionTitle,
                 playlists = if (activeSection == HomeCollectionSection.MY_PLAYLISTS) userPlaylists else recommendedPlaylists,
                 tracks = sectionTracks,
