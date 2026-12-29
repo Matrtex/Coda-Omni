@@ -65,7 +65,7 @@ pub struct Plugin {
     pub icon: String,
     pub order: i32,
     methods: Vec<crate::signin::Method>,
-    package: String,
+    pub(crate) package: String,
     entry: String,
     pub(crate) web_url: String,
     pub(crate) web_title: String,

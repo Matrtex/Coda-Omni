@@ -103,12 +103,7 @@ impl Scene {
             })
             .to_owned();
         let (name, detail) = (p.name.clone(), status(p));
-        let mut logo = p.icon.clone();
-        if logo.is_empty() {
-            if let Some(entry) = m.online.catalog.iter().find(|e| p.belongs_to(e)) {
-                logo.clone_from(&entry.icon);
-            }
-        }
+        let logo = super::resolve_plugin_logo_url(&m.online, p);
         let end = X + w;
         let cy = y + 32.;
         let c = ink(m);

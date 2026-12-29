@@ -6,8 +6,33 @@ use super::*;
 pub(crate) use drag::SourceDrag;
 pub(crate) use rows::selected;
 
+pub(super) fn resolve_plugin_logo_url(
+    online: &crate::online::Online,
+    p: &crate::online::Plugin,
+) -> String {
+    if !p.icon.is_empty() {
+        return p.icon.clone();
+    }
+    if p.installed
+        && !p.lx
+        && !p.package.is_empty()
+        && !p.package.contains(['/', '\\', '#', '?', '%'])
+    {
+        let local = format!("/api/plugins/{}/icon", p.package);
+        if !online.cover_failed(&local) {
+            return local;
+        }
+    }
+    online
+        .catalog
+        .iter()
+        .find(|e| p.belongs_to(e) && !e.icon.is_empty())
+        .map(|e| e.icon.clone())
+        .unwrap_or_default()
+}
+
 impl Scene {
-    pub(super) fn source_page(&mut self, m: &mut Model, top: f32) -> Result<f32> {
+    pub(crate) fn source_page(&mut self, m: &mut Model, top: f32) -> Result<f32> {
         let w = self.w - X - 36.;
         let end = X + w;
         m.shell.platform_anchor = None;
@@ -42,7 +67,7 @@ impl Scene {
             .plugins
             .iter()
             .filter(|p| !p.lx && !p.enabled)
-            .map(|p| (p.icon.clone(), p.name.clone()))
+            .map(|p| (resolve_plugin_logo_url(&m.online, p), p.name.clone()))
             .collect();
         if !disabled.is_empty() {
             let hit = rect(X, t, w, 52.);
@@ -55,7 +80,7 @@ impl Scene {
             for (url, name) in disabled.iter().take(4) {
                 self.p
                     .fill(rect(x - 1., t + 12., 28., 28.), 8., index::paper(m), 1.);
-                self.platform_logo(m, url, name, rect(x, t + 13., 26., 26.))?;
+                self.platform_logo_alpha(m, url, name, rect(x, t + 13., 26., 26.), 0.78)?;
                 x += 21.;
             }
             self.p
@@ -286,23 +311,38 @@ impl Scene {
         name: &str,
         r: Rect,
     ) -> Result<()> {
+        self.platform_logo_alpha(m, url, name, r, 1.)
+    }
+
+    pub(crate) fn platform_logo_alpha(
+        &self,
+        m: &mut Model,
+        url: &str,
+        name: &str,
+        r: Rect,
+        opacity: f32,
+    ) -> Result<()> {
         let radius = (r.right - r.left) * 0.265;
         if !url.is_empty() {
             let id = self.p.queue_remote(&mut m.online, url);
             if self.p.albums.bitmap(id, false).is_some() {
-                return self.p.image(id, r, radius, false, 1.);
+                return self.p.image(id, r, radius, false, opacity);
             }
         }
         let tint = badges::accent_for_source(name);
-        self.p
-            .fill(r, radius, tint, if m.light { 0.15 } else { 0.24 });
+        self.p.fill(
+            r,
+            radius,
+            tint,
+            (if m.light { 0.15 } else { 0.24 }) * opacity,
+        );
         self.p.text(
             &badges::artist_initial(name),
             r,
             15.5,
             CenterBold,
             ink(m),
-            0.82,
+            0.82 * opacity,
         )
     }
 }
@@ -311,6 +351,46 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::online::Plugin;
+
+    #[test]
+    fn disabled_plugin_logo_resolves_local_icon_and_catalog_fallback() {
+        let mut online = crate::online::Online::default();
+        let mut p = Plugin::default();
+        p.id = "migu".into();
+        p.package = "migu-pack".into();
+        p.name = "咪咕音乐".into();
+        p.enabled = false;
+        p.installed = true;
+        let mut cat = Plugin::default();
+        cat.id = "migu-pack".into();
+        cat.name = "咪咕音乐".into();
+        cat.icon = "https://cdn.example.test/migu.png".into();
+        online.catalog.push(cat);
+        assert_eq!(
+            resolve_plugin_logo_url(&online, &p),
+            "/api/plugins/migu-pack/icon"
+        );
+        online.inject_cover_failed_for_test(
+            "/api/plugins/migu-pack/icon",
+            crate::online::CoverSize::Full,
+            std::time::Duration::from_secs(1),
+        );
+        assert_eq!(
+            resolve_plugin_logo_url(&online, &p),
+            "https://cdn.example.test/migu.png"
+        );
+        p.icon = "https://cdn.example.test/override.png".into();
+        assert_eq!(
+            resolve_plugin_logo_url(&online, &p),
+            "https://cdn.example.test/override.png"
+        );
+        let mut plain = Plugin::default();
+        plain.id = "no-icon".into();
+        plain.name = "无图标源".into();
+        plain.enabled = false;
+        plain.installed = false;
+        assert!(resolve_plugin_logo_url(&online, &plain).is_empty());
+    }
 
     #[test]
     fn each_source_keeps_its_own_preference_and_reset() {

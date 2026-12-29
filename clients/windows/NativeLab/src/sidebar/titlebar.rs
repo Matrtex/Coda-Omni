@@ -5,47 +5,33 @@ use crate::{
     interactions::{scaled, Kind},
     model::{Action, Model, Page},
     paint::{Font::*, *},
-    poster::color_math::lerp_rgb,
     shell::Cmd,
     view::{ink, Scene},
 };
 use windows::core::Result;
 
 #[derive(Clone, Copy)]
-struct CaptionLight {
-    command: Cmd,
+struct CaptionDot {
     light: u32,
     dark: u32,
-    expanded: u32,
-    hovered: u32,
 }
 
-// 静息点随背景明暗调整，展开后用不透明色面保证图标在各类封面上都可读。
-const LIGHTS: [CaptionLight; 3] = [
-    CaptionLight {
-        command: Cmd::Minimize,
-        light: 0xb47b21,
-        dark: 0xe2b563,
-        expanded: 0xedba68,
-        hovered: 0xffc13d,
+// 静息三微点采用低饱和、低亮度的灰调莫兰迪微彩，无外描边，保持温润克制的三色区分。
+const DOTS: [CaptionDot; 3] = [
+    CaptionDot {
+        light: 0xa89574,
+        dark: 0xa49272,
     },
-    CaptionLight {
-        command: Cmd::Maximize,
-        light: 0x31936d,
-        dark: 0x61c49c,
-        expanded: 0x66cca0,
-        hovered: 0x37e197,
+    CaptionDot {
+        light: 0x6f9987,
+        dark: 0x6c9684,
     },
-    CaptionLight {
-        command: Cmd::Close,
-        light: 0xd65f5b,
-        dark: 0xdf746f,
-        expanded: 0xe87772,
-        hovered: 0xff6963,
+    CaptionDot {
+        light: 0xad7d7b,
+        dark: 0xa67775,
     },
 ];
-const GLYPH_INK: u32 = 0x19191c;
-const DOT_OPACITY: f32 = 0.94;
+const DOT_OPACITY: f32 = 0.78;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CaptionSlots {
@@ -116,25 +102,24 @@ impl Scene {
         m.shell.area = Some(layout.hot);
         m.register(layout.hot, Action::Do(Cmd::Block));
 
-        // 静息点沿用展开进度淡出。细描边分隔同色封面，无需采样背景或增加动画。
+        // 1. 静息三微点：纯平滑抗锯齿圆点（零描边），悬停时缩至 0.55x 并淡出。
         let dot_alpha = (1. - k * 2.2).clamp(0., 1.);
         if dot_alpha > 0.001 {
             let dot_scale = 1. - 0.45 * k.min(1.);
             let d = 7. * dot_scale;
             let cy = 25. - shift;
-            for (i, lamp) in LIGHTS.iter().enumerate() {
+            for (i, dot) in DOTS.iter().enumerate() {
                 let cx = right - 40.5 + i as f32 * 12.;
                 let area = rect(cx - d * 0.5, cy - d * 0.5, d, d);
-                let tint = if light { lamp.light } else { lamp.dark };
+                let tint = if light { dot.light } else { dot.dark };
                 self.p.fill(area, d * 0.5, tint, DOT_OPACITY * dot_alpha);
-                self.p.edge(area, d * 0.5, GLYPH_INK, 0.42 * dot_alpha);
             }
         }
         if k < 0.001 {
             return Ok(());
         }
 
-        // 悬停展开时，浏览页额外显示设置和主题，播放舞台只保留三枚窗口键。
+        // 2. 悬停展开态：浏览态含设置/主题与分隔线，进入播放舞台仅保留三枚窗口键。
         self.gpu
             .surface(layout.pill, 16., light, k, Variant::Pill, 0.)?;
         if k > 0.2 {
@@ -142,56 +127,96 @@ impl Scene {
             let row_scale = 0.88 + 0.12 * k.clamp(0., 1.);
             let slide_x = 10. * (1. - k.clamp(0., 1.));
             self.p.layer(layout.pill, 16., row_alpha)?;
-            let mut button = |slot: Rect, action: Action| {
+            let caption_ink = if stage_open {
+                if light {
+                    0x141620
+                } else {
+                    0xffffff
+                }
+            } else {
+                c
+            };
+            let caption_alpha = if stage_open { 216. / 255. } else { 0.78 };
+            let hover_tint = if light { 0x000000 } else { 0xffffff };
+            let hover_alpha = if light { 0.055 } else { 0.09 };
+
+            let mut draw_caption = |slot: Rect,
+                                    action: Action,
+                                    glyph: &str,
+                                    size: f32,
+                                    tint: u32,
+                                    alpha: f32,
+                                    is_close: bool|
+             -> Result<()> {
                 m.register(slot, action);
                 let (lift, hover, _) = m.effect(Kind::Caption, action, slot);
                 let s = row_scale * (lift.right - lift.left) / (slot.right - slot.left).max(1.);
-                (scaled(slot, s, 0.), s, hover)
+                let face = scaled(slot, s, 0.);
+                if hover > 0.001 {
+                    if is_close {
+                        self.p.fill(face, 8., 0xfa2d48, 0.90 * hover);
+                    } else {
+                        self.p.fill(face, 8., hover_tint, hover_alpha * hover);
+                    }
+                }
+                let final_tint = if is_close && hover > 0.35 {
+                    0xffffff
+                } else {
+                    tint
+                };
+                let final_alpha = if is_close && hover > 0.35 {
+                    1.
+                } else {
+                    (alpha + (1. - alpha) * hover).min(1.)
+                };
+                self.p
+                    .text(glyph, face, size * s, Icon, final_tint, final_alpha)
             };
 
             if layout.show_utility {
-                let mut utility = |slot, action, glyph: &str, tint| {
-                    let (face, s, hover) = button(slot, action);
-                    let (col, alpha) = if light { (0, 0.055) } else { (0xffffff, 0.09) };
-                    self.p.fill(face, 8., col, alpha * hover);
-                    self.p.text(glyph, face, 14.5 * s, Icon, tint, 1.)
-                };
-                utility(
+                draw_caption(
                     rect(right - 163. + slide_x, 11. - shift, 28., 28.),
                     Action::Do(Cmd::Go(Page::Settings)),
                     "\u{e713}",
+                    14.5,
                     icon_tone(light, settings_active),
+                    1.,
+                    false,
                 )?;
-                utility(
+                draw_caption(
                     rect(right - 133. + slide_x, 11. - shift, 28., 28.),
                     Action::Theme,
                     if light { "\u{e708}" } else { "\u{e706}" },
+                    14.5,
                     if light { 0x343844 } else { 0xe4e8f2 },
+                    1.,
+                    false,
                 )?;
                 if let Some(div) = layout.divider {
                     self.p.fill(div, 0.5, c, if light { 0.08 } else { 0.14 });
                 }
             }
             let slots = caption_slots(self.w, maximized, k);
-            let controls = [
-                (slots.min, "\u{e921}", 12.),
+            for (slot, glyph, action, size, is_close) in [
+                (slots.min, "\u{e921}", Action::Do(Cmd::Minimize), 12., false),
                 (
                     slots.max,
                     if maximized { "\u{e923}" } else { "\u{e922}" },
+                    Action::Do(Cmd::Maximize),
                     12.,
+                    false,
                 ),
-                (slots.close, "\u{e8bb}", 11.5),
-            ];
-            for ((slot, glyph, size), lamp) in controls.into_iter().zip(LIGHTS) {
-                let (face, s, hover) = button(slot, Action::Do(lamp.command));
-                let r = 9.5 * s;
-                let x = (slot.left + slot.right) * 0.5;
-                let y = (slot.top + slot.bottom) * 0.5;
-                let disc = rect(x - r, y - r, 2. * r, 2. * r);
-                let tint = lerp_rgb(lamp.expanded, lamp.hovered, hover);
-                self.p.fill(disc, r, tint, 1.);
-                self.p.edge(disc, r, GLYPH_INK, 0.25);
-                self.p.text(glyph, face, size * s, Icon, GLYPH_INK, 1.)?;
+                (slots.close, "\u{e8bb}", Action::Do(Cmd::Close), 11.5, true),
+            ] {
+                draw_caption(
+                    slot,
+                    action,
+                    glyph,
+                    size,
+                    caption_ink,
+                    caption_alpha,
+                    is_close,
+                )?;
             }
             self.p.pop();
         }
@@ -202,34 +227,37 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::poster::color_math::{
-        compute_contrast_ratio, compute_relative_luminance, rgb_u32_to_hsl,
-    };
+    use crate::poster::color_math::{compute_relative_luminance, lerp_rgb, rgb_u32_to_hsl};
 
     #[test]
-    fn caption_lights_keep_hue_and_increase_brightness_and_saturation_on_hover() {
-        for (lamp, (command, hue)) in LIGHTS.into_iter().zip([
-            (Cmd::Minimize, 30.0..=45.0),
-            (Cmd::Maximize, 145.0..=165.0),
-            (Cmd::Close, 0.0..=8.0),
-        ]) {
-            assert_eq!(lamp.command, command);
-            let [h, saturation, _] = rgb_u32_to_hsl(lamp.hovered);
-            assert!(hue.contains(&h));
-            for tint in [lamp.light, lamp.dark, lamp.expanded] {
-                let [h, s, _] = rgb_u32_to_hsl(tint);
-                assert!(hue.contains(&h) && s < saturation);
+    fn caption_dots_keep_distinct_muted_hues_with_low_saturation_and_brightness() {
+        for (dot, hue) in DOTS
+            .into_iter()
+            .zip([30.0..=45.0, 145.0..=165.0, 0.0..=8.0])
+        {
+            for tint in [dot.light, dot.dark] {
+                let [h, s, l] = rgb_u32_to_hsl(tint);
+                assert!(hue.contains(&h), "hue {h} out of range for {tint:06x}");
                 assert!(
-                    compute_relative_luminance(tint) < compute_relative_luminance(lamp.hovered)
+                    (0.14..=0.28).contains(&s),
+                    "saturation {s} not muted Morandi for {tint:06x}"
+                );
+                assert!(
+                    (0.45..=0.62).contains(&l),
+                    "lightness {l} not restrained for {tint:06x}"
                 );
             }
-            for (background, tint) in [(0xfafafa, lamp.light), (0x141518, lamp.dark)] {
-                let dot = lerp_rgb(background, tint, DOT_OPACITY);
-                assert!(compute_contrast_ratio(background, dot) >= 3.);
-            }
-            for tint in [lamp.expanded, lamp.hovered] {
-                assert!(compute_contrast_ratio(GLYPH_INK, tint) >= 4.5);
-            }
+            let dark_blended = lerp_rgb(0x141518, dot.dark, DOT_OPACITY);
+            assert!(
+                compute_relative_luminance(dark_blended) < 0.22,
+                "dark dot too bright: {dark_blended:06x}"
+            );
+            let light_blended = lerp_rgb(0xfafafa, dot.light, DOT_OPACITY);
+            let [_, light_sat, _] = rgb_u32_to_hsl(light_blended);
+            assert!(
+                light_sat < 0.26,
+                "light dot too saturated: {light_blended:06x} (s={light_sat})"
+            );
         }
     }
 
