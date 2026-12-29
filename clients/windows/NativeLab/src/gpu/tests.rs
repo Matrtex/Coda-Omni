@@ -6,6 +6,7 @@ mod phase2;
 mod profile_bench;
 mod sidebar;
 mod startup_bench;
+mod titlebar;
 use crate::glass::Variant;
 use windows::{
     core::w,
