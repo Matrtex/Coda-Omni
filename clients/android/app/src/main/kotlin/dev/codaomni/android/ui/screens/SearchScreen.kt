@@ -326,8 +326,7 @@ internal fun SearchScreen(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         focus.clearFocus()
                                         if (!playlist.isCloud && store != null) {
-                                            store.selected = playlist.id
-                                            store.open = true
+                                            store.openPlaylist(playlist.id)
                                         } else feedState.details.playlist(playlist)
                                      }.padding(12.dp),
                                 )

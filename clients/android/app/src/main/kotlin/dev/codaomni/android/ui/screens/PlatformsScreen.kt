@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.LocalActions
-import dev.codaomni.android.PlaylistSquareCover
 import dev.codaomni.android.PlaylistStore
 import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.*
@@ -240,7 +239,7 @@ private fun PersonalShelf(store: PlaylistStore, spec: LiquidGlassSpec) {
             }
             Row(
                 Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .iosTactileClickable(enabled = store.ready || store.corrupted, role = Role.Button) { store.open = true }
+                    .iosTactileClickable(enabled = store.ready || store.corrupted, role = Role.Button) { store.openManager() }
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -256,7 +255,7 @@ private fun PersonalShelf(store: PlaylistStore, spec: LiquidGlassSpec) {
                 else -> "正在读取歌单…"
             }
             Row(Modifier.fillMaxWidth().clip(IosSquircleShape(IndexRadii.MediumCard)).background(spec.groupPaper)
-                .iosTactileClickable(enabled = store.ready || store.corrupted) { store.open = true }
+                .iosTactileClickable(enabled = store.ready || store.corrupted) { store.openManager() }
                 .heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), color = if (store.corrupted) spec.platformAccent else spec.indexMuted)
                 if (store.ready || store.corrupted) CodaSfIcon(CodaSfGlyph.ChevronRight, spec.indexMuted, 13.dp)
@@ -266,8 +265,7 @@ private fun PersonalShelf(store: PlaylistStore, spec: LiquidGlassSpec) {
                 items(lists, key = { it.id }, contentType = { "personal-list" }) { list ->
                     Row(Modifier.width(if (large) 226.dp else 172.dp)
                         .iosTactileClickable(pressedScale = .97f, role = Role.Button) {
-                            store.selected = list.id
-                            store.open = true
+                            store.openPlaylist(list.id)
                         }.clip(IosSquircleShape(IndexRadii.MediumCard)).background(spec.groupPaper)
                         .padding(start = cardInset, top = cardInset, bottom = cardInset, end = 14.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {

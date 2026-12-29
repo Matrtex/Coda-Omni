@@ -69,8 +69,7 @@ internal fun MagazinePlaylists(
                     ?: song?.let { rememberCachedArtwork(it.coverUrl, it.songKey, 168, it.coverReferer) }
                 GalleryCard(list.title, "${list.songs.size} 首歌曲", art, index, width, spec,
                     activePlaylistKey == "local:${list.id}" && isPlaying) {
-                    store?.selected = list.id
-                    store?.open = true
+                    store?.openPlaylist(list.id)
                 }
             }
             if (local.isEmpty() && playlists.isEmpty()) {
@@ -83,7 +82,7 @@ internal fun MagazinePlaylists(
                     GalleryCard("最近播放", "回顾收听记录", null, 2, width, spec) { onNavigate(ProfileSubpage.RECENT) }
                 }
                 if (store != null) item {
-                    GalleryCard("自建歌单", "新建或导入歌单", null, 3, width, spec) { store.open = true }
+                    GalleryCard("自建歌单", "新建或导入歌单", null, 3, width, spec) { store.openManager() }
                 }
             }
         }
