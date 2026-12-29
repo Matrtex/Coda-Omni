@@ -1,4 +1,4 @@
-// 抽屉内的设置与关于页共用一层玻璃，分组仅用标题和细线分隔。
+// 抽屉内的设置与关于页共用外层统一液态玻璃，内部采用 Apple HIG 嵌入式分组列表。
 
 package dev.codaomni.android.ui.screens
 
@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,7 +88,7 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.20") }
+    val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.22") }
     var checking by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(-1f) }
@@ -173,11 +174,17 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(top = 16.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(top = 14.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (statusText.isNotBlank()) {
-            Text(statusText, color = spec.secondaryInk, fontSize = 13.sp)
+            Text(
+                text = statusText,
+                color = spec.secondaryInk,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
 
         // 分组 1：应用更新与数据
@@ -198,7 +205,7 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp, top = 2.dp),
+                        .padding(start = 2.dp, end = 2.dp, bottom = 12.dp, top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (downloading) {
@@ -262,7 +269,7 @@ fun SettingsScreen(
                 }
             }
 
-
+            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = "歌单与推荐",
                 value = "立即刷新",
@@ -285,6 +292,7 @@ fun SettingsScreen(
                 showChevron = false,
                 onClick = null,
             )
+            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = "通知与锁屏播控",
                 value = if (notifGranted) "已开启" else "去开启",
@@ -292,6 +300,7 @@ fun SettingsScreen(
                 spec = spec,
                 onClick = { OemMediaCompat.openNotificationSettings(context) },
             )
+            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = "后台播放保活",
                 value = if (batteryOk) "已允许" else "去设置",
@@ -304,7 +313,9 @@ fun SettingsScreen(
         // 分组 3：关于与设备信息（简洁键值行，兼容说明默认折叠）
         SettingsSectionGroup(title = "关于", spec = spec) {
             SettingsActionRow(label = "系统环境", value = "${oemProfile.romName} · $abiText", spec = spec, showChevron = false, onClick = null)
+            SettingsGroupDivider(spec)
             SettingsActionRow(label = "开源许可", value = "PolyForm Noncommercial", spec = spec, showChevron = false, onClick = null)
+            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = "锁屏播控说明",
                 value = if (showCompatNotes) "收起" else "展开",
@@ -313,7 +324,7 @@ fun SettingsScreen(
             )
             AnimatedVisibility(visible = showCompatNotes) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp, top = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(oemProfile.nativeFeature, color = spec.secondaryInk, fontSize = 11.5.sp, lineHeight = 17.sp)
@@ -325,20 +336,35 @@ fun SettingsScreen(
 }
 
 @Composable
+internal fun SettingsGroupDivider(spec: LiquidGlassSpec) {
+    HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp)
+}
+
+@Composable
 internal fun SettingsSectionGroup(
     title: String,
     spec: LiquidGlassSpec,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    val groupShape = IosSquircleShape(16.dp)
+    val groupFill = if (spec.isLight) Color(0x0A141518) else Color(0x0FFFFFFF)
+    val groupBorder = if (spec.isLight) Color(0x0E141518) else Color(0x14FFFFFF)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = title,
-            color = spec.secondaryInk,
+            color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.88f else 0.72f),
             style = PanelTypography.section,
-            modifier = Modifier.padding(bottom = 6.dp),
+            modifier = Modifier.padding(start = 4.dp),
         )
-        HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp)
-        content()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(groupShape)
+                .background(groupFill)
+                .border(0.5.dp, groupBorder, groupShape)
+                .padding(horizontal = 12.dp),
+            content = content,
+        )
     }
 }
 
@@ -355,7 +381,8 @@ internal fun SettingsActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .heightIn(min = 48.dp).padding(vertical = 6.dp),
+            .heightIn(min = 48.dp)
+            .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -366,14 +393,19 @@ internal fun SettingsActionRow(
             }
         } else {
             Text(label, Modifier.weight(1f), color = spec.foregroundInk, style = PanelTypography.item)
-            Text(value, Modifier.widthIn(max = 118.dp), color = valueColor, style = PanelTypography.value,
-                textAlign = TextAlign.End)
+            Text(
+                value,
+                Modifier.widthIn(max = 126.dp),
+                color = valueColor,
+                style = PanelTypography.value,
+                textAlign = TextAlign.End,
+            )
         }
         if (showChevron && onClick != null) {
             CodaSfIcon(
                 glyph = CodaSfGlyph.ChevronRight,
-                tint = spec.mutedInk,
-                size = 12.dp,
+                tint = spec.mutedInk.copy(alpha = 0.68f),
+                size = 11.5.dp,
             )
         }
     }

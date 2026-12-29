@@ -1,17 +1,31 @@
-// 左上角抽屉承载管理功能，设置页在抽屉内打开，关闭后保留当前标签与滚动位置。
+// 左上角悬浮液态玻璃抽屉弹窗：复用与播放胶囊同一套统一液态玻璃光学体系，内置分组导航与流畅设置页过渡。
+
 package dev.codaomni.android.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -37,11 +51,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.screens.SettingsScreen
@@ -49,10 +64,11 @@ import dev.codaomni.shared.BridgeApiClient
 import kotlinx.coroutines.launch
 
 internal object PanelTypography {
-    val title = TextStyle(fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
-    val section = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
-    val item = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
-    val value = TextStyle(fontSize = 13.sp, lineHeight = 19.sp, fontWeight = FontWeight.Normal)
+    val title = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, letterSpacing = (-0.25).sp, fontWeight = FontWeight.SemiBold)
+    val section = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp, fontWeight = FontWeight.SemiBold)
+    val item = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = (-0.15).sp, fontWeight = FontWeight.Medium)
+    val caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal)
+    val value = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
 }
 
 @Composable
@@ -63,6 +79,8 @@ internal fun AppNavigationDrawer(
     onRefresh: () -> Unit,
     onNavigate: (ProfileSubpage) -> Unit,
     safeInsets: WindowInsets = WindowInsets.safeDrawing,
+    enabledPlatformCount: Int = 0,
+    localTrackCount: Int = 0,
     content: @Composable (open: () -> Unit, visible: Boolean) -> Unit,
 ) {
     val state = rememberDrawerState(DrawerValue.Closed)
@@ -82,83 +100,90 @@ internal fun AppNavigationDrawer(
         drawerState = state,
         // 关闭时不拦截唱片墙、横向歌架与迷你播放器手势。
         gesturesEnabled = state.isOpen,
-        scrimColor = Color.Black.copy(alpha = 0.29f),
+        scrimColor = Color.Black.copy(alpha = if (spec.isLight) 0.22f else 0.34f),
         drawerContent = {
-            // 菜单贴近左上入口并按内容测量。设置列表更长，仍在侧栏内独立滚动。
-            val frame = if (settings) Modifier.fillMaxHeight() else Modifier
-                .windowInsetsPadding(safeInsets)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-            BoxWithConstraints(frame) {
-                val width = if (settings) minOf(324.dp, maxWidth * 0.86f) else minOf(264.dp, maxWidth)
-                val inner = if (settings) {
-                    Modifier.windowInsetsPadding(safeInsets)
-                } else {
-                    Modifier.verticalScroll(rememberScrollState())
-                }
+            BoxWithConstraints(
+                modifier = Modifier
+                    .windowInsetsPadding(safeInsets)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                val targetWidth = if (settings) minOf(336.dp, maxWidth) else minOf(288.dp, maxWidth)
+                val animatedWidth by animateDpAsState(
+                    targetValue = targetWidth,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                    label = "drawerGlassWidth",
+                )
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop.takeIf { visible }) {
-                    Column(
-                        Modifier.width(width)
-                            .then(if (settings) Modifier.fillMaxHeight() else Modifier)
+                    // 严格复用与播放胶囊/底栏同一套统一液态玻璃光学参数（禁止叠涂不透明底色破坏折射）。
+                    // 两个页面各自持有独立滚动容器，避免 AnimatedContent 过渡期间出现嵌套 verticalScroll 无限约束异常。
+                    Box(
+                        modifier = Modifier
+                            .width(animatedWidth)
                             .iosLiquidGlass(
-                                cornerRadius = if (settings) 0.dp else 24.dp, tintAlpha = 0.86f,
-                                elevation = if (settings) 0.dp else 8.dp, isLight = spec.isLight,
-                                blurRadius = if (spec.isLight) 18.dp else 20.dp,
-                            )
-                            .background(spec.pageCanvas.copy(alpha = if (spec.isLight) 0.58f else 0.48f))
-                            .then(inner),
+                                cornerRadius = 28.dp,
+                                tintAlpha = if (spec.isLight) 0.72f else 0.60f,
+                                elevation = if (spec.isLight) 14.dp else 18.dp,
+                                isLight = spec.isLight,
+                            ),
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (settings) {
-                                IconButton(onClick = { settings = false }, modifier = Modifier.size(48.dp)) {
-                                    CodaSfIcon(
-                                        CodaSfGlyph.ChevronLeft,
-                                        tint = spec.foregroundInk,
-                                        size = 18.dp,
-                                        contentDescription = "返回抽屉菜单",
+                        AnimatedContent(
+                            targetState = settings,
+                            transitionSpec = {
+                                if (targetState) {
+                                    (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 380f)) { it / 5 } + fadeIn(tween(180)))
+                                        .togetherWith(slideOutHorizontally(tween(150)) { -it / 6 } + fadeOut(tween(140)))
+                                } else {
+                                    (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 380f)) { -it / 5 } + fadeIn(tween(180)))
+                                        .togetherWith(slideOutHorizontally(tween(150)) { it / 6 } + fadeOut(tween(140)))
+                                }
+                            },
+                            label = "drawerPageTransition",
+                        ) { inSettings ->
+                            if (inSettings) {
+                                Column(Modifier.fillMaxWidth().fillMaxHeight()) {
+                                    DrawerHeaderRow(
+                                        settings = true,
+                                        spec = spec,
+                                        onBack = { settings = false },
+                                        onClose = ::close,
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        thickness = 0.5.dp,
+                                        color = spec.dividerColor,
+                                    )
+                                    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp)) {
+                                        SettingsScreen(bridge, spec.isLight, onRefresh)
+                                    }
+                                }
+                            } else {
+                                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                    DrawerHeaderRow(
+                                        settings = false,
+                                        spec = spec,
+                                        onBack = { settings = false },
+                                        onClose = ::close,
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        thickness = 0.5.dp,
+                                        color = spec.dividerColor,
+                                    )
+                                    DrawerMenuBody(
+                                        spec = spec,
+                                        enabledPlatformCount = enabledPlatformCount,
+                                        localTrackCount = localTrackCount,
+                                        onOpenPlatforms = {
+                                            close()
+                                            onNavigate(ProfileSubpage.PLATFORM_MANAGER)
+                                        },
+                                        onOpenLocal = {
+                                            close()
+                                            onNavigate(ProfileSubpage.LOCAL)
+                                        },
+                                        onOpenSettings = { settings = true },
                                     )
                                 }
-                            }
-                            Text(
-                                if (settings) "设置与关于" else "Coda-Omni",
-                                Modifier.weight(1f).padding(start = if (settings) 0.dp else 18.dp),
-                                color = if (settings) spec.foregroundInk else spec.mutedInk,
-                                style = if (settings) PanelTypography.title else PanelTypography.section,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            IconButton(onClick = ::close, modifier = Modifier.size(48.dp)) {
-                                Box(
-                                    modifier = Modifier.size(26.dp).background(spec.trackBg, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CodaSfIcon(
-                                        CodaSfGlyph.Close,
-                                        tint = spec.secondaryInk,
-                                        size = 13.dp,
-                                        contentDescription = "关闭菜单",
-                                    )
-                                }
-                            }
-                        }
-                        HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = spec.dividerColor)
-                        if (settings) {
-                            Column(Modifier.padding(horizontal = 16.dp)) {
-                                SettingsScreen(bridge, spec.isLight, onRefresh)
-                            }
-                        } else {
-                            Column(Modifier.padding(vertical = 6.dp)) {
-                                DrawerAction("音乐平台与账号", CodaIconKind.AllPlatforms, spec) {
-                                    close()
-                                    onNavigate(ProfileSubpage.PLATFORM_MANAGER)
-                                }
-                                DrawerAction("本地音乐", CodaIconKind.LocalMusic, spec) {
-                                    close()
-                                    onNavigate(ProfileSubpage.LOCAL)
-                                }
-                                DrawerAction("设置与关于", CodaIconKind.Settings, spec) { settings = true }
                             }
                         }
                     }
@@ -176,17 +201,215 @@ internal fun AppNavigationDrawer(
 }
 
 @Composable
-private fun DrawerAction(label: String, icon: CodaIconKind, spec: LiquidGlassSpec, action: () -> Unit) {
+private fun DrawerHeaderRow(
+    settings: Boolean,
+    spec: LiquidGlassSpec,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val emblemFill = if (spec.isLight) Color(0x0D141518) else Color(0x16FFFFFF)
+    val emblemBorder = if (spec.isLight) Color(0x12141518) else Color(0x1CFFFFFF)
+    val controlFill = if (spec.isLight) Color(0x0D141518) else Color(0x18FFFFFF)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = action)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(start = if (settings) 4.dp else 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (settings) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Box(
+                    modifier = Modifier.size(28.dp).clip(CircleShape).background(controlFill),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.ChevronLeft,
+                        tint = spec.foregroundInk,
+                        size = 13.dp,
+                        contentDescription = "返回抽屉菜单",
+                    )
+                }
+            }
+            Text(
+                text = "设置与关于",
+                color = spec.foregroundInk,
+                style = PanelTypography.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 2.dp),
+            )
+        } else {
+            val emblemShape = IosSquircleShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(emblemShape)
+                    .background(emblemFill)
+                    .border(0.5.dp, emblemBorder, emblemShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = spec.foregroundInk, size = 17.dp)
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Coda-Omni",
+                    color = spec.foregroundInk,
+                    style = PanelTypography.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "纯净无损播放器",
+                    color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.85f else 0.74f),
+                    style = PanelTypography.caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).background(controlFill),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Close,
+                    tint = spec.secondaryInk,
+                    size = 12.dp,
+                    contentDescription = "关闭菜单",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerMenuBody(
+    spec: LiquidGlassSpec,
+    enabledPlatformCount: Int,
+    localTrackCount: Int,
+    onOpenPlatforms: () -> Unit,
+    onOpenLocal: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        DrawerSectionGroup(title = "音乐与曲库", spec = spec) {
+            DrawerActionRow(
+                label = "音乐平台与账号",
+                subtitle = if (enabledPlatformCount > 0) "已启用 $enabledPlatformCount 个音乐平台" else "下载与管理外部插件",
+                icon = CodaIconKind.AllPlatforms,
+                spec = spec,
+                onClick = onOpenPlatforms,
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 56.dp, end = 12.dp),
+                thickness = 0.5.dp,
+                color = spec.dividerColor,
+            )
+            DrawerActionRow(
+                label = "本地音乐",
+                subtitle = if (localTrackCount > 0) "已导入 $localTrackCount 首曲目" else "导入与播放本机音频",
+                icon = CodaIconKind.LocalMusic,
+                spec = spec,
+                onClick = onOpenLocal,
+            )
+        }
+
+        DrawerSectionGroup(title = "偏好与系统", spec = spec) {
+            DrawerActionRow(
+                label = "设置与关于",
+                subtitle = "缓存、播放权限与版本",
+                icon = CodaIconKind.Settings,
+                spec = spec,
+                onClick = onOpenSettings,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerSectionGroup(
+    title: String,
+    spec: LiquidGlassSpec,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val groupShape = IosSquircleShape(18.dp)
+    val groupFill = if (spec.isLight) Color(0x0A141518) else Color(0x0FFFFFFF)
+    val groupBorder = if (spec.isLight) Color(0x0E141518) else Color(0x14FFFFFF)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.88f else 0.72f),
+            style = PanelTypography.section,
+            modifier = Modifier.padding(start = 6.dp),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(groupShape)
+                .background(groupFill)
+                .border(0.5.dp, groupBorder, groupShape),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun DrawerActionRow(
+    label: String,
+    subtitle: String,
+    icon: CodaIconKind,
+    spec: LiquidGlassSpec,
+    onClick: () -> Unit,
+) {
+    val badgeShape = IosSquircleShape(10.dp)
+    val badgeFill = if (spec.isLight) Color(0x0D141518) else Color(0x16FFFFFF)
+    val iconSize = if (icon == CodaIconKind.Settings) 15.5.dp else 17.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .iosTactileClickable(pressedScale = 0.98f, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 齿轮的图形占满画布，另外两个图标自带内边距。统一视觉尺寸及标签起点。
-        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-            CodaIcon(icon, tint = spec.secondaryInk, size = if (icon == CodaIconKind.Settings) 18.dp else 22.dp)
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(badgeShape)
+                .background(badgeFill),
+            contentAlignment = Alignment.Center,
+        ) {
+            CodaIcon(icon, tint = spec.foregroundInk, size = iconSize)
         }
-        Text(label, color = spec.foregroundInk, style = PanelTypography.item)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = label,
+                color = spec.foregroundInk,
+                style = PanelTypography.item,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.85f else 0.72f),
+                style = PanelTypography.caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        CodaSfIcon(
+            glyph = CodaSfGlyph.ChevronRight,
+            tint = spec.mutedInk.copy(alpha = 0.65f),
+            size = 12.dp,
+        )
     }
 }

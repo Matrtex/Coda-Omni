@@ -1,11 +1,13 @@
-// 主页平台选择条按收起后的坐标对齐，展开与滚动共用动画时间，点击中断时从当前帧继续。
+// 主页平台选择条按收起后的坐标对齐，采用全胶囊高对比激活态与平滑色彩过渡，展开与滚动共用动画时间。
 
 package dev.codaomni.android.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -24,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -131,12 +134,17 @@ internal fun HomePlatformRail(
 
     val fade = remember {
         Brush.horizontalGradient(
-            0.0f to Color.Transparent, 0.04f to Color.Black, 1.0f to Color.Black,
+            0.0f to Color.Transparent, 0.03f to Color.Black, 1.0f to Color.Black,
         )
     }
+    val inactiveFill = if (spec.isLight) Color(0x0B141518) else Color(0x14FFFFFF)
+    val inactiveBorder = if (spec.isLight) Color(0x12141518) else Color(0x18FFFFFF)
+    val pillShape = IosSquircleShape(99.dp)
+
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
@@ -166,12 +174,29 @@ internal fun HomePlatformRail(
             key(item.id) {
                 val active = index == activeIndex
                 val expansion = fractions[index]
+                val pillBg by animateColorAsState(
+                    targetValue = if (active) spec.primaryCtaBg else inactiveFill,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    label = "platformPillBg",
+                )
+                val pillFg by animateColorAsState(
+                    targetValue = if (active) spec.primaryCtaFg else spec.secondaryInk,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    label = "platformPillFg",
+                )
+                val pillBorder by animateColorAsState(
+                    targetValue = if (active) Color.Transparent else inactiveBorder,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    label = "platformPillBorder",
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.height(36.dp)
-                        .clip(IosSquircleShape(13.dp))
-                        .background(if (active) spec.activePillBg else spec.surfaceCardBg)
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(pillShape)
+                        .background(pillBg)
+                        .border(0.5.dp, pillBorder, pillShape)
                         .selectable(selected = active, role = Role.Tab) { if (!active) onSelect(item.id) }
                         .layout { measurable, constraints ->
                             // 始终以完整文字的宽度测量；动画只改可见宽度，不反复移除或排版文字。
@@ -189,8 +214,8 @@ internal fun HomePlatformRail(
                         if (item.id == "aggregate") {
                             CodaIcon(
                                 kind = CodaIconKind.AllPlatforms,
-                                tint = if (active) spec.foregroundInk else spec.secondaryInk,
-                                size = 17.dp,
+                                tint = pillFg,
+                                size = 16.dp,
                                 active = active,
                             )
                         } else {
@@ -207,15 +232,18 @@ internal fun HomePlatformRail(
                     }
                     Text(
                         text = item.label,
-                        color = spec.foregroundInk,
-                        fontSize = 12.5.sp,
+                        color = pillFg,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.15).sp,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 112.dp).graphicsLayer {
-                            alpha = ((expansion.floatValue - 0.16f) / 0.84f).coerceIn(0f, 1f)
-                        },
+                        modifier = Modifier
+                            .widthIn(max = 112.dp)
+                            .graphicsLayer {
+                                alpha = ((expansion.floatValue - 0.16f) / 0.84f).coerceIn(0f, 1f)
+                            },
                     )
                 }
             }
