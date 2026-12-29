@@ -28,6 +28,11 @@
     </view>
   </view>
 
+  <view class="force-update-banner {{pluginUpdateState === 'failed' ? 'force-update-failed' : ''}}" a:if="{{pluginUpdateState === 'updating' || pluginUpdateState === 'failed'}}">
+    <view class="force-update-text">{{pluginUpdateMessage}}</view>
+    <view class="force-update-retry" a:if="{{pluginUpdateState === 'failed'}}" onTap="onRetryForceUpdate">重试</view>
+  </view>
+
   <view class="section-header">
     <view class="section-title">已启用插件（{{plugins.length}}）</view>
     <view class="section-sub" onTap="onRefresh">刷新</view>

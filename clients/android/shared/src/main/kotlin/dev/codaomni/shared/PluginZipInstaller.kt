@@ -37,6 +37,9 @@ data class InstalledLocalPlugin(
 internal object PluginZipInstaller {
     private const val INDEX_KEY = "coda_local_plugins_index_v1"
     private const val HUB_URL_KEY = "coda_local_hub_url_v1"
+    internal const val MAX_ZIP_FILES = 512
+    internal const val MAX_SINGLE_FILE_BYTES = 16L * 1024L * 1024L
+    internal const val MAX_TOTAL_BYTES = 64L * 1024L * 1024L
 
     fun loadHubUrl(storage: DirectStorage): String = storage.getString(HUB_URL_KEY)?.trim().orEmpty()
 
@@ -138,6 +141,8 @@ internal object PluginZipInstaller {
         expectedSha256: String? = null,
         progress: ((Long, Long) -> Unit)? = null,
         expectedId: String? = null,
+        expectedVersion: String? = null,
+        requireUpgrade: Boolean = false,
     ): InstalledLocalPlugin {
         if (!CommunityPluginDiscovery.isValidSha256Hex(expectedSha256)) {
             throw IllegalStateException("插件包缺少有效的 64 位 SHA-256 摘要，已拒绝安装")
@@ -161,7 +166,15 @@ internal object PluginZipInstaller {
                 progress = progress,
             )
             if (resp != null && resp.code in 200..299 && resp.bytes.isNotEmpty()) {
-                return installFromZipBytes(storage, resp.bytes, expectedSha256, expectedId)
+                return installFromZipBytes(
+                    storage = storage,
+                    zipBytes = resp.bytes,
+                    expectedSha256 = expectedSha256,
+                    expectedId = expectedId,
+                    expectedVersion = expectedVersion,
+                    requireSha256 = true,
+                    requireUpgrade = requireUpgrade,
+                )
             }
             lastError = IllegalStateException(
                 if (resp == null) "下载插件包失败：$target" else "插件包下载返回异常状态 HTTP ${resp.code}",
@@ -170,27 +183,71 @@ internal object PluginZipInstaller {
         throw lastError ?: IllegalStateException("下载插件包失败：$url")
     }
 
+    private fun normalizeZipEntryPath(rawName: String): String {
+        val raw = rawName.replace('\\', '/')
+        if (raw.isEmpty() || raw.startsWith('/') || raw.contains(':') || raw.contains('\u0000')) {
+            throw IllegalStateException("插件包包含非法路径：$rawName")
+        }
+        val segs = raw.split('/')
+        if (segs.any { it.isEmpty() || it == "." || it == ".." }) {
+            throw IllegalStateException("插件包包含越界或非法路径：$rawName")
+        }
+        return segs.joinToString("/")
+    }
+
     fun installFromZipBytes(
         storage: DirectStorage,
         zipBytes: ByteArray,
         expectedSha256: String? = null,
         expectedId: String? = null,
+        expectedVersion: String? = null,
+        requireSha256: Boolean = false,
+        requireUpgrade: Boolean = false,
     ): InstalledLocalPlugin {
         val actualSha = DirectHttp.sha256Hex(zipBytes)
         val expected = expectedSha256?.trim()?.lowercase().orEmpty()
+        if (requireSha256 && !CommunityPluginDiscovery.isValidSha256Hex(expected)) {
+            throw IllegalStateException("插件包缺少有效的 64 位 SHA-256 摘要，已拒绝安装")
+        }
         if (expected.isNotEmpty() && (!CommunityPluginDiscovery.isValidSha256Hex(expected) || actualSha != expected)) {
             throw IllegalStateException("插件包 SHA-256 校验失败，已拒绝安装")
         }
 
         val entries = linkedMapOf<String, ByteArray>()
+        var entryCount = 0
+        var totalBytes = 0L
+        val buf = ByteArray(8192)
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
-                if (!entry.isDirectory) {
-                    val clean = entry.name.replace('\\', '/').trimStart('/')
-                    if (clean.isNotEmpty() && !clean.contains("..")) {
-                        entries[clean] = zis.readBytes()
+                entryCount += 1
+                if (entryCount > MAX_ZIP_FILES) {
+                    throw IllegalStateException("插件包条目数量超过 $MAX_ZIP_FILES 上限，已拒绝安装")
+                }
+                if (entry.isDirectory) {
+                    val dirRaw = entry.name.trimEnd('/', '\\')
+                    if (dirRaw.isNotEmpty()) normalizeZipEntryPath(dirRaw)
+                } else {
+                    val clean = normalizeZipEntryPath(entry.name)
+                    if (entries.containsKey(clean)) {
+                        throw IllegalStateException("插件包存在重复文件路径：$clean")
                     }
+                    val baos = java.io.ByteArrayOutputStream()
+                    var singleBytes = 0L
+                    while (true) {
+                        val read = zis.read(buf)
+                        if (read <= 0) break
+                        singleBytes += read
+                        if (singleBytes > MAX_SINGLE_FILE_BYTES) {
+                            throw IllegalStateException("单文件解压体积超过 16 MiB 上限，已拒绝安装")
+                        }
+                        totalBytes += read
+                        if (totalBytes > MAX_TOTAL_BYTES) {
+                            throw IllegalStateException("插件包总解压体积超过 64 MiB 上限，已拒绝安装")
+                        }
+                        baos.write(buf, 0, read)
+                    }
+                    entries[clean] = baos.toByteArray()
                 }
                 zis.closeEntry()
             }
@@ -203,14 +260,39 @@ internal object PluginZipInstaller {
             throw IllegalStateException("非法插件 ID: $pluginId")
         }
         require(expectedId == null || pluginId == expectedId) { "插件包标识与目录不匹配" }
-        val entryFile = manifest.optString("main").trim()
-            .ifEmpty { manifest.optString("entry", "main.js").trim() }
-            .ifEmpty { "main.js" }
+        val manifestVersion = manifest.optString("version", "").trim()
+        if (expectedVersion != null) {
+            val cmp = compareSemverStrict(manifestVersion, expectedVersion)
+                ?: throw IllegalStateException("插件包版本号格式无效，已拒绝安装")
+            if (cmp != 0) {
+                throw IllegalStateException("插件包版本（$manifestVersion）与目录声明版本（$expectedVersion）不一致，已拒绝安装")
+            }
+        }
+        val entryFile = normalizeZipEntryPath(
+            manifest.optString("main").trim()
+                .ifEmpty { manifest.optString("entry", "main.js").trim() }
+                .ifEmpty { "main.js" },
+        )
         if (!entries.containsKey(entryFile)) {
             throw IllegalStateException("插件包缺少入口脚本: $entryFile")
         }
 
         val existing = loadInstalledPlugins(storage).toMutableList()
+        val existingPkg = existing.firstOrNull { it.id == pluginId }
+        if (requireUpgrade) {
+            val localVer = existingPkg?.version
+                ?: throw IllegalStateException("插件已在更新途中被卸载，已中止覆盖")
+            val diff = compareSemverStrict(manifestVersion, localVer)
+                ?: throw IllegalStateException("插件版本号格式无效，已拒绝升级")
+            if (diff <= 0) {
+                throw IllegalStateException("插件包版本未高于本机已安装版本，已保留本机插件")
+            }
+        } else if (expectedVersion != null && existingPkg != null) {
+            val diff = compareSemverStrict(manifestVersion, existingPkg.version)
+            if (diff != null && diff < 0) {
+                throw IllegalStateException("插件包版本低于已安装版本，已保留本机插件")
+            }
+        }
         val declarations = manifest.optJSONArray("sources") ?: JSONArray()
         val ids = (0 until declarations.length()).map { declarations.getJSONObject(it).getString("id").trim() }
             .ifEmpty { listOf(pluginId) }
@@ -222,18 +304,40 @@ internal object PluginZipInstaller {
         val pluginsRoot = storage.getPluginsDir()
             ?: File(System.getProperty("java.io.tmpdir"), "coda-omni-plugins").apply { mkdirs() }
         val pluginDir = File(pluginsRoot, pluginId)
-        if (pluginDir.exists()) pluginDir.deleteRecursively()
-        pluginDir.mkdirs()
+        val nonce = java.util.UUID.randomUUID().toString()
+        val stagingDir = File(pluginsRoot, ".staging-$pluginId-$nonce").apply { mkdirs() }
+        val backupDir = File(pluginsRoot, ".backup-$pluginId-$nonce")
 
-        val canonicalRoot = pluginDir.canonicalFile
-        for ((relPath, data) in entries) {
-            val target = File(pluginDir, relPath).canonicalFile
-            if (!target.path.startsWith(canonicalRoot.path + File.separator)) continue
-            target.parentFile?.mkdirs()
-            FileOutputStream(target).use { fos ->
-                fos.write(data)
-                fos.fd.sync()
+        try {
+            val canonicalStaging = stagingDir.canonicalFile
+            for ((relPath, data) in entries) {
+                val target = File(stagingDir, relPath).canonicalFile
+                if (!target.path.startsWith(canonicalStaging.path + File.separator)) {
+                    throw IllegalStateException("越界写入路径被拦截：$relPath")
+                }
+                target.parentFile?.mkdirs()
+                FileOutputStream(target).use { fos ->
+                    fos.write(data)
+                    fos.fd.sync()
+                }
             }
+            val hadBackup = if (pluginDir.exists()) {
+                if (backupDir.exists()) backupDir.deleteRecursively()
+                if (!pluginDir.renameTo(backupDir)) {
+                    throw IllegalStateException("插件目录正被占用，已保留旧版插件")
+                }
+                true
+            } else {
+                false
+            }
+            if (!stagingDir.renameTo(pluginDir)) {
+                if (hadBackup) backupDir.renameTo(pluginDir)
+                throw IllegalStateException("原子替换新插件目录失败，已回滚旧版插件")
+            }
+            if (hadBackup) runCatching { backupDir.deleteRecursively() }
+        } catch (e: Throwable) {
+            runCatching { stagingDir.deleteRecursively() }
+            throw e
         }
 
         fun localizedText(raw: Any?, fallback: String = ""): String = when (raw) {
@@ -388,6 +492,11 @@ internal object PluginZipInstaller {
                 val safeIcon = resolvedIcon.takeIf {
                     it.isNotBlank() && CommunityPluginDiscovery.isSafeCatalogUrl(it, allowLoopback)
                 }
+                val minVer = row.optString("minVersion").trim()
+                val updateAvail = inst != null && compareSemver(ver, inst.version) > 0
+                val belowMin = inst != null && minVer.isNotEmpty() && compareSemver(minVer, inst.version) > 0
+                val forceUpd = updateAvail || belowMin
+                val reqFlag = forceUpd || row.optBoolean("required", false) || row.optBoolean("forceUpdate", false)
                 add(
                     PluginRepoEntryModel(
                         id = id,
@@ -404,8 +513,12 @@ internal object PluginZipInstaller {
                         sha256 = rawSha,
                         order = row.optInt("order", 100),
                         installed = inst != null,
-                        updateAvailable = inst != null && compareSemver(ver, inst.version) > 0,
+                        updateAvailable = updateAvail,
                         enabled = inst?.enabled ?: false,
+                        minVersion = minVer,
+                        required = reqFlag,
+                        forceUpdate = forceUpd,
+                        belowMinVersion = belowMin,
                     ),
                 )
             }
@@ -443,14 +556,28 @@ internal object PluginZipInstaller {
         return changed
     }
 
-    fun compareSemver(a: String, b: String): Int {
-        val pa = a.trimStart('v', 'V').split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
-        val pb = b.trimStart('v', 'V').split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+    fun parseSemverSegments(raw: String): List<Long>? {
+        val core = raw.trim().trimStart('v', 'V').substringBefore('-').substringBefore('+')
+        if (core.isEmpty()) return null
+        val parts = core.split('.')
+        val out = ArrayList<Long>(parts.size)
+        for (seg in parts) {
+            if (seg.isEmpty() || !seg.all(Char::isDigit)) return null
+            out.add(seg.toLongOrNull() ?: return null)
+        }
+        return out.takeIf { it.isNotEmpty() }
+    }
+
+    fun compareSemverStrict(a: String, b: String): Int? {
+        val pa = parseSemverSegments(a) ?: return null
+        val pb = parseSemverSegments(b) ?: return null
         val len = maxOf(pa.size, pb.size)
         for (i in 0 until len) {
-            val diff = (pa.getOrNull(i) ?: 0) - (pb.getOrNull(i) ?: 0)
+            val diff = (pa.getOrNull(i) ?: 0L).compareTo(pb.getOrNull(i) ?: 0L)
             if (diff != 0) return diff
         }
         return 0
     }
+
+    fun compareSemver(a: String, b: String): Int = compareSemverStrict(a, b) ?: 0
 }

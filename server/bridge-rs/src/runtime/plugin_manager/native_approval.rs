@@ -7,7 +7,6 @@ use crate::domain::models::{
 };
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use url::Url;
@@ -25,32 +24,17 @@ impl PluginManager {
                 && crate::http::network::is_loopback_url_for_catalog(parsed.as_str()))
     }
 
-    fn save_registry_atomic(path: &Path, meta: &PluginMetadataFile) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(meta)
-            .map_err(|e| format!("序列化插件注册表失败: {e}"))?;
-        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let write_res = (|| -> std::io::Result<()> {
-            let mut file = fs::File::create(&temp)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()
-        })();
-        if let Err(e) = write_res.and_then(|_| fs::rename(&temp, path)) {
-            let _ = fs::remove_file(&temp);
-            return Err(format!("写入插件注册表失败: {e}"));
-        }
-        Ok(())
-    }
-
-    /// 单写锁串行化修改并经临时文件 rename 原子落盘；落盘失败时回滚内存快照并向上传播错误。
+    /// 单写锁串行化修改并经临时文件 rename 原子落盘（遵循启动只读保护态）；落盘失败时回滚内存快照并向上传播错误。
     pub(super) fn update_registry<R>(
         &self,
         mutate: impl FnOnce(&mut PluginMetadataFile) -> Result<(bool, R), String>,
     ) -> Result<R, String> {
+        self.ensure_registry_writable()?;
         let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
         let mut next = meta.clone();
         let (changed, out) = mutate(&mut next)?;
         if changed {
-            Self::save_registry_atomic(&self.meta_path, &next)?;
+            self.write_registry_atomic(&next)?;
             *meta = next;
         }
         Ok(out)
@@ -110,7 +94,6 @@ impl PluginManager {
         mark_revoked: bool,
         integrity_error: Option<&str>,
     ) -> Result<(), String> {
-        crate::runtime::native_addon::shutdown_plugin_worker(plugin_id);
         if persist {
             let set_revoked = mark_revoked || integrity_error.is_some();
             self.update_registry(|meta| {
@@ -129,6 +112,7 @@ impl PluginManager {
                 Ok((changed, ()))
             })?;
         }
+        crate::runtime::native_addon::shutdown_plugin_worker(plugin_id);
         if let Ok(mut map) = self.native_addon_approvals.write() {
             map.remove(plugin_id);
         }

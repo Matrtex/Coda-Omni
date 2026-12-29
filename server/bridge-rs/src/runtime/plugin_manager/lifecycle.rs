@@ -7,7 +7,7 @@ use crate::domain::models::{
 };
 use crate::runtime::host_net::build_plugin_sandbox_state;
 use crate::runtime::host_ops::RegisteredSourceMeta;
-use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, SandboxKind};
+use crate::runtime::js_runtime::{spawn_sandbox_actor_with_registry, PluginActorHandle, SandboxKind};
 use crate::runtime::zip_util::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -42,6 +42,15 @@ pub(super) struct PluginSlot {
 }
 
 impl PluginSlot {
+    pub(super) async fn take_actor(&self) -> Option<Arc<PluginActorHandle>> {
+        let mut running = self.running.lock().await;
+        running.actor.take()
+    }
+
+    pub(super) async fn current_actor(&self) -> Option<Arc<PluginActorHandle>> {
+        self.running.lock().await.actor.clone()
+    }
+
     fn current(&self, manager: &PluginManager) -> bool {
         manager
             .slot(&self.entry.id)
@@ -63,7 +72,9 @@ impl PluginSlot {
                     continue;
                 }
                 if running.sessions.is_empty() && Arc::strong_count(actor) == 1 {
-                    running.actor = None;
+                    let old = running.actor.take();
+                    drop(running);
+                    if let Some(old) = old { let _ = old.shutdown_and_wait(Duration::from_secs(2)).await; }
                     break;
                 }
                 next = now + idle;
@@ -80,10 +91,17 @@ impl PluginSlot {
         method: &str,
     ) -> Result<Arc<PluginActorHandle>, String> {
         let mut running = self.running.lock().await;
+        if let Some(reason) = crate::runtime::native_addon_pool::plugin_quarantine_reason(&self.entry.id) {
+            return Err(format!("插件处于故障隔离保护态，禁止调用: {reason}"));
+        }
         if !self.current(manager) {
             return Err("插件已停用或更新".into());
         }
         if running.actor.is_none() {
+            if manager.actor_registry.active_count(&self.entry.id) > 0 {
+                manager.actor_registry.shutdown_all(&self.entry.id, Duration::from_secs(2)).await?;
+            }
+            manager.ensure_plugin_can_start(&self.entry.id)?;
             let activation = match self.read_main() {
                 Ok(code) => self.activate(manager, &mut running, code).await,
                 Err(error) => Err(error),
@@ -165,7 +183,7 @@ impl PluginSlot {
             PluginFormat::Qplug => SandboxKind::Qplug,
         };
         let hash = sha256_hex(code.as_bytes());
-        let actor = spawn_sandbox_actor(kind, state.clone(), code).await?;
+        let actor = spawn_sandbox_actor_with_registry(kind, state.clone(), code, Some(manager.actor_registry.clone())).await?;
         let registered = state.registered_sources.lock().map_err(|_| "注册音源读取失败")?.clone();
         let reg = Registration {
             bridge: BRIDGE_VERSION.into(),
@@ -302,7 +320,19 @@ impl PluginManager {
         entry: &PluginMetadataEntry,
         allow_cached: bool,
     ) -> Result<InstalledPluginRecord, String> {
-        self.unload_plugin(&entry.id);
+        self.load_record_with_options(entry, allow_cached, true).await
+    }
+
+    pub(super) async fn load_record_with_options(
+        &self,
+        entry: &PluginMetadataEntry,
+        allow_cached: bool,
+        purge_blobs: bool,
+    ) -> Result<InstalledPluginRecord, String> {
+        if entry.mode != PluginEnableMode::Disabled {
+            self.ensure_plugin_can_start(&entry.id)?;
+        }
+        self.unload_plugin_with_blobs(&entry.id, purge_blobs);
         let fail_manifest = |reason: String| -> String {
             match self.revoke_native_approval(&entry.id, true, true, Some(super::native_approval::NATIVE_ADDON_TAMPER_MSG)) {
                 Ok(()) => reason,

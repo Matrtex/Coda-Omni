@@ -433,6 +433,7 @@ public sealed partial class MainViewModel
         if (snap.HasError && !snap.Stale) throw new InvalidOperationException("无法获取插件目录");
         _catalogVersion++;
         _catalogIsStale = snap.Stale;
+        ApplyForceUpdateStatus(snap.PluginUpdateStatus);
         CatalogConfigured = snap.Configured;
         DiscoveryMode = snap.DiscoveryMode;
         DisclaimerAccepted = snap.DisclaimerAccepted;

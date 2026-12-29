@@ -16,15 +16,19 @@ import dev.codaomni.shared.BootstrapCatalogModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
+import dev.codaomni.shared.PluginForceUpdateItemModel
+import dev.codaomni.shared.PluginForceUpdateStatusModel
 import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.RecommendationShelf
 import dev.codaomni.shared.SearchBundleResult
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
 import dev.codaomni.shared.fetchBootstrap
+import dev.codaomni.shared.fetchPluginUpdateStatus
 import dev.codaomni.shared.PackageProgress
 import dev.codaomni.shared.PluginRepoEntryModel
 import dev.codaomni.shared.downloadPackages
+import dev.codaomni.shared.triggerForcePluginUpdate
 import dev.codaomni.shared.DiagnosticEvent
 import dev.codaomni.shared.LocalDiagnostics
 import kotlinx.coroutines.CancellationException
@@ -82,6 +86,9 @@ class AppFeedState(private val store: AndroidLocalStore) {
     internal val checks = CatalogSchedule()
     var hubBusy by mutableStateOf<String?>(null)
     var download by mutableStateOf<PackageProgress?>(null)
+    var forceUpdateStatus by mutableStateOf<PluginForceUpdateStatusModel?>(null)
+    private val localForceUpdateInFlight = HashSet<String>()
+    private var lastForceUpdateRev = 0L
     var catalogRevision = 0
 
     suspend fun installPackages(bridge: BridgeApiClient, entries: List<PluginRepoEntryModel>): PackageProgress? {
@@ -103,9 +110,120 @@ class AppFeedState(private val store: AndroidLocalStore) {
         if (revision == catalogRevision) {
             hubCatalog = model
             hubCatalogInitialized = true
+            model.pluginUpdateStatus?.let { forceUpdateStatus = it }
             if (refresh) checks.checked(android.os.SystemClock.elapsedRealtime())
         }
         return model
+    }
+
+    /** 发现目录中已安装插件存在更高版本或强制更新要求时，自动执行去重升级并同步状态提示。 */
+    suspend fun enforceCatalogUpdates(
+        bridge: BridgeApiClient,
+        model: BootstrapCatalogModel,
+        onUpdated: suspend () -> Unit,
+    ) {
+        if (model.stale) return
+        if (bridge.remoteBridgeOnline) {
+            var status = model.pluginUpdateStatus
+            val hasPending = model.items.any { it.installed && (it.forceUpdate || it.updateAvailable || it.belowMinVersion) }
+            if (status == null && hasPending) {
+                forceUpdateStatus = PluginForceUpdateStatusModel("updating", true, 0L, "正在更新必要插件…")
+                status = bridge.triggerForcePluginUpdate()
+            }
+            if (status != null) {
+                forceUpdateStatus = status
+                var current: PluginForceUpdateStatusModel = status
+                while (current.state == "updating" || current.state == "checking") {
+                    kotlinx.coroutines.delay(1_200L)
+                    current = bridge.fetchPluginUpdateStatus() ?: break
+                    forceUpdateStatus = current
+                }
+                if (current.state == "up_to_date" && current.updatedIds.isNotEmpty() && current.revision > lastForceUpdateRev) {
+                    lastForceUpdateRev = current.revision
+                    onUpdated()
+                }
+            }
+            return
+        }
+        val candidates = model.items.filter {
+            it.installed && (it.forceUpdate || it.updateAvailable || it.belowMinVersion) && it.id !in localForceUpdateInFlight
+        }
+        if (candidates.isEmpty()) return
+        candidates.forEach { localForceUpdateInFlight.add(it.id) }
+        val names = candidates.take(2).joinToString("、") { it.name }
+        forceUpdateStatus = PluginForceUpdateStatusModel(
+            state = "updating",
+            blocking = true,
+            revision = ++lastForceUpdateRev,
+            message = "正在更新必要插件：$names…",
+        )
+        try {
+            val res = installPackages(bridge, candidates)
+            if (res == null) {
+                forceUpdateStatus = PluginForceUpdateStatusModel(
+                    state = "failed",
+                    blocking = true,
+                    revision = ++lastForceUpdateRev,
+                    message = "插件更新暂被占用，请重试",
+                    failedCount = candidates.size,
+                )
+            } else {
+                val realFailures = res.failures.filterNot { res.failureErrors[it.id]?.contains("被卸载") == true }
+                if (realFailures.isNotEmpty()) {
+                    val failNames = realFailures.take(2).joinToString("、") { it.name }
+                    val firstErr = realFailures.firstOrNull()?.let { res.failureErrors[it.id] }.orEmpty()
+                    val failItems = realFailures.map { entry ->
+                        PluginForceUpdateItemModel(
+                            id = entry.id,
+                            name = entry.name,
+                            currentVersion = entry.installedVersion,
+                            targetVersion = entry.version,
+                            minVersion = entry.minVersion,
+                            required = entry.required,
+                            forceUpdate = entry.forceUpdate,
+                            status = "failed",
+                            error = res.failureErrors[entry.id] ?: "下载或校验失败",
+                            attempts = 1,
+                        )
+                    }
+                    forceUpdateStatus = PluginForceUpdateStatusModel(
+                        state = "failed",
+                        blocking = true,
+                        revision = ++lastForceUpdateRev,
+                        message = if (firstErr.isNotBlank()) "插件更新失败（$failNames）：$firstErr" else "插件更新失败（$failNames），请重试",
+                        failedCount = realFailures.size,
+                        items = failItems,
+                    )
+                } else {
+                    forceUpdateStatus = PluginForceUpdateStatusModel(
+                        state = "up_to_date",
+                        blocking = false,
+                        revision = ++lastForceUpdateRev,
+                        message = if (res.completed > 0) "已自动更新 ${res.completed} 个插件至最新版本" else "",
+                        updatedIds = candidates.filter { c -> res.failures.none { it.id == c.id } }.map { it.id },
+                    )
+                    if (res.completed > 0) onUpdated()
+                }
+            }
+        } finally {
+            candidates.forEach { localForceUpdateInFlight.remove(it.id) }
+        }
+    }
+
+    suspend fun retryForceUpdate(bridge: BridgeApiClient, onUpdated: suspend () -> Unit) {
+        val model = loadCatalog(bridge, refresh = true)
+        if (bridge.remoteBridgeOnline) {
+            forceUpdateStatus = PluginForceUpdateStatusModel("updating", true, 0L, "正在更新必要插件…")
+            val next = bridge.triggerForcePluginUpdate()
+            if (next != null) {
+                forceUpdateStatus = next
+                if (next.state != "failed") onUpdated()
+            } else {
+                forceUpdateStatus = PluginForceUpdateStatusModel("failed", true, ++lastForceUpdateRev, "插件更新失败，请重试", 1)
+            }
+            return
+        }
+        enforceCatalogUpdates(bridge, model, onUpdated)
     }
 
     // 新发现页持久化状态（1:1 对齐 Windows 新发现：热词、平台筛选、流式并发单曲/歌手/专辑）

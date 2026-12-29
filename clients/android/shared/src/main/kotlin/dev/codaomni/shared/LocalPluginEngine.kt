@@ -82,8 +82,13 @@ class LocalPluginEngine(
             }
             runCatching {
                 check(!item.installed || !catalog.stale) { "目录已过期，请刷新后再更新" }
-                val rec = PluginZipInstaller.installFromUrl(storage, item.url, item.sha256, expectedId = item.id)
-                reloadHost(rec)
+                val rec = installPluginFromUrl(
+                    url = item.url,
+                    sha256 = item.sha256,
+                    expectedId = item.id,
+                    expectedVersion = item.version,
+                    requireUpgrade = item.installed && !force,
+                )
                 installed.add(rec.id)
             }.onFailure { err ->
                 errors.add("${item.name}: ${err.message ?: "下载失败"}")
@@ -93,9 +98,27 @@ class LocalPluginEngine(
     }
 
     suspend fun installPluginFromUrl(
-        url: String, sha256: String? = null, expectedId: String? = null, progress: ((Long, Long) -> Unit)? = null,
+        url: String,
+        sha256: String? = null,
+        expectedId: String? = null,
+        expectedVersion: String? = null,
+        requireUpgrade: Boolean = false,
+        progress: ((Long, Long) -> Unit)? = null,
     ): InstalledLocalPlugin {
-        val rec = PluginZipInstaller.installFromUrl(storage, url, sha256, progress, expectedId)
+        val rec = hostMutex.withLock {
+            if (expectedId != null) {
+                retire((hosts.values + pendingQr.values).filter { it.plugin.id == expectedId }.map { it.plugin.sourceId }.toSet())
+            }
+            PluginZipInstaller.installFromUrl(
+                storage = storage,
+                url = url,
+                expectedSha256 = sha256,
+                progress = progress,
+                expectedId = expectedId,
+                expectedVersion = expectedVersion,
+                requireUpgrade = requireUpgrade,
+            )
+        }
         reloadHost(rec)
         return rec
     }

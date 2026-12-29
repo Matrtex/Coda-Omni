@@ -8,8 +8,11 @@ export struct HomeTabView {
   @Link bridgeUrl: string;
   @Prop bridgeOnline: boolean = false;
   @Prop pluginCount: number = 0;
+  @Prop pluginUpdateState: string = 'idle';
+  @Prop pluginUpdateMessage: string = '';
   @Link recommendTracks: TrackItem[];
   onConnect: () => void = () => {};
+  onRetryForceUpdate: () => void = () => {};
   onPlayTrack: (track: TrackItem, list: TrackItem[]) => void = () => {};
 
   build() {
@@ -65,6 +68,31 @@ export struct HomeTabView {
       .padding(16)
       .backgroundColor('#141418')
       .borderRadius(18)
+
+      if (this.pluginUpdateState === 'updating' || this.pluginUpdateState === 'failed') {
+        Row({ space: 10 }) {
+          Text(this.pluginUpdateMessage)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
+            .layoutWeight(1)
+          if (this.pluginUpdateState === 'failed') {
+            Button('重试')
+              .height(30)
+              .fontSize(12)
+              .backgroundColor('#FA2D48')
+              .fontColor('#FFFFFF')
+              .borderRadius(15)
+              .onClick(() => {
+                this.onRetryForceUpdate();
+              })
+          }
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .backgroundColor(this.pluginUpdateState === 'failed' ? '#3A1620' : '#16263D')
+        .borderRadius(14)
+      }
 
       List({ space: 10 }) {
         ForEach(this.recommendTracks, (track: TrackItem) => {

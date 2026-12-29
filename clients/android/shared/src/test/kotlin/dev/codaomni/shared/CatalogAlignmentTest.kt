@@ -133,7 +133,7 @@ class CatalogAlignmentTest {
 
     @Test
     fun progressCountsPackagesAndRetriesFailuresOnly() = runBlocking {
-        reply = catalog
+        reply = """{"plugins":[{"id":"duo","version":"1.0.0","url":"/duo","sha256":"$duoSha"}]}"""
         val entry = engine.setBootstrapConfig(base).items.single()
         val failed = entry.copy(id = "other", url = "$base/missing")
         val states = mutableListOf<PackageProgress>()

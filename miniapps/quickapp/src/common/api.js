@@ -115,6 +115,18 @@ export function checkHealth() {
   return requestJson('/api/health')
 }
 
+export function getPluginUpdateStatus() {
+  return requestJson('/api/plugins/update-status').catch(() => ({
+    state: 'idle',
+    blocking: false,
+    message: ''
+  }))
+}
+
+export function triggerForcePluginUpdate() {
+  return requestJson('/api/plugins/force-update', { method: 'POST', body: { refresh: true } })
+}
+
 export function listPlugins() {
   return requestJson('/api/plugins')
 }

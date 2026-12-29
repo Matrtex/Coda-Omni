@@ -7,6 +7,11 @@ import { URL } from 'node:url';
 import { isNewerSemver } from '../installer/pluginVersion.js';
 import { isValidSha256Hex, type PluginHostManager } from '../runtime/pluginHost.js';
 import { type NodeAuthSessionStore, restoreNodeSavedSessions } from './authRoutes.js';
+import {
+  annotatePlatformForceUpdate,
+  type CatalogPlatformCandidate,
+  type NodePluginForceUpdater,
+} from './pluginForceUpdate.js';
 
 const COMMUNITY_PLUGIN_TOPIC = 'coda-omni-plugin';
 const COMMUNITY_DISCOVERY_API =
@@ -287,7 +292,7 @@ function enrichPlatforms(
   pluginManager: PluginHostManager,
   plugins: Array<Record<string, unknown>>,
   stale = false
-): Array<Record<string, unknown> & { id: string; url: string; installed: boolean; updateAvailable: boolean; sha256?: string }> {
+): Array<Record<string, unknown> & CatalogPlatformCandidate> {
   if (!stale) pluginManager.syncOrdersFromCatalog(plugins);
   const installedMap = new Map(
     pluginManager.listPlugins().map((p) => [
@@ -302,17 +307,22 @@ function enrichPlatforms(
       const id = String(item.id);
       const info = installedMap.get(id);
       const installed = Boolean(info) || activeIds.has(id);
-      const remoteVer = String(item.version || '1.0.0');
-      const updateAvailable = Boolean(info && isNewerSemver(remoteVer, info.version));
+      const policy = annotatePlatformForceUpdate(item, info?.version, stale);
       return {
         ...item,
         id,
+        name: String(item.name || id),
+        version: String(item.version || '1.0.0'),
+        minVersion: typeof item.minVersion === 'string' && item.minVersion.trim() ? item.minVersion.trim() : undefined,
         url: String(item.url || item.downloadUrl),
         sha256: item.sha256 ? String(item.sha256) : undefined,
         order: Number.isFinite(Number(item.order)) ? Number(item.order) : 100,
         installed,
         enabled: info ? info.enabled : installed,
-        updateAvailable,
+        updateAvailable: policy.updateAvailable,
+        belowMinVersion: policy.belowMinVersion,
+        required: policy.required || Boolean(item.required),
+        forceUpdate: policy.forceUpdate,
         installedVersion: info?.version,
       };
     })
@@ -329,8 +339,40 @@ export async function tryHandleBootstrapRoutes(
   pluginManager: PluginHostManager,
   authStore: NodeAuthSessionStore,
   readJson: <T = Record<string, unknown>>(r: http.IncomingMessage) => Promise<T>,
-  sendJson: (r: http.ServerResponse, status: number, payload: unknown) => void
+  sendJson: (r: http.ServerResponse, status: number, payload: unknown) => void,
+  forceUpdater?: NodePluginForceUpdater
 ): Promise<boolean> {
+  if (method === 'GET' && pathname === '/api/plugins/update-status' && forceUpdater) {
+    sendJson(res, 200, forceUpdater.snapshot());
+    return true;
+  }
+  if (method === 'GET' && pathname === '/api/plugins/update-events' && forceUpdater) {
+    forceUpdater.handleSse(req, res);
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/plugins/force-update' && forceUpdater) {
+    const body = await readJson<{ ids?: string[]; refresh?: boolean }>(req).catch(() => ({
+      ids: undefined,
+      refresh: true,
+    }));
+    const repoUrl = resolveRepoUrl(dataDir, pluginManager);
+    try {
+      const { feed, stale } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, body.refresh !== false);
+      const platforms = enrichPlatforms(pluginManager, feed.plugins, stale);
+      const filter = Array.isArray(body.ids) && body.ids.length > 0 ? new Set(body.ids) : null;
+      const candidates = stale
+        ? []
+        : platforms.filter(
+            (p) => p.installed && (p.forceUpdate || p.updateAvailable || p.belowMinVersion) && (!filter || filter.has(p.id))
+          );
+      const status = await forceUpdater.runWithCandidates(candidates, pluginManager, authStore);
+      sendJson(res, 200, status);
+    } catch {
+      sendJson(res, 200, forceUpdater.snapshot());
+    }
+    return true;
+  }
+
   if (method === 'GET' && pathname === '/api/bootstrap') {
     const forceRefresh = ['1', 'true', 'yes'].includes((url.searchParams.get('refresh') || '').toLowerCase());
     const cfg = readConfig(dataDir);
@@ -338,6 +380,8 @@ export async function tryHandleBootstrapRoutes(
     const connectedCount = pluginManager.listSources().length;
     try {
       const { mode, feed, stale } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, forceRefresh);
+      const platforms = enrichPlatforms(pluginManager, feed.plugins, stale);
+      forceUpdater?.triggerFromCatalog(platforms, stale, pluginManager, authStore);
       sendJson(res, 200, {
         configured: true,
         stale,
@@ -347,7 +391,8 @@ export async function tryHandleBootstrapRoutes(
         catalogName: feed.name || '社区扩展目录',
         disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
         connectedCount,
-        availablePlatforms: enrichPlatforms(pluginManager, feed.plugins, stale),
+        availablePlatforms: platforms,
+        ...(forceUpdater ? { pluginUpdateStatus: forceUpdater.snapshot() } : {}),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

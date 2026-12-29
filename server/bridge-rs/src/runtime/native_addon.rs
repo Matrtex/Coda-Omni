@@ -1,14 +1,15 @@
 // 插件自带原生动态库隔离调度器：权限与授权三元组校验、常驻子进程复用、取消即刻强杀及 coda.media 音频通道直写对接。
 
-#[path = "native_addon_pool.rs"]
+#[path = "native_addon_resident.rs"]
 mod pool;
 #[path = "native_addon_verify.rs"]
 mod verify;
 
-pub use pool::shutdown_plugin_worker;
+pub use pool::{shutdown_plugin_worker, shutdown_plugin_worker_checked};
 
 use crate::runtime::host_ops::SandboxState;
 use crate::runtime::js_runtime::CallCancel;
+use crate::runtime::native_addon_pool::enter_native_worker;
 use pool::call_resident_worker;
 use verify::{clean_display_path, get_cached_info, put_cached_info, verify_addon_file_cached};
 use serde_json::{json, Map, Value};
@@ -273,6 +274,7 @@ async fn handle_native_info_inner(
     }
     let ipc_dir = resolve_private_ipc_dir(&state)?;
     let staged_dir = resolve_private_staged_dir(&state)?;
+    let permit = enter_native_worker(&state.plugin_id)?;
     let plugin_id = state.plugin_id.clone();
     let addon_for_worker = addon_path.clone();
     let sha_for_worker = actual_sha.clone();
@@ -280,6 +282,7 @@ async fn handle_native_info_inner(
     let raw = tokio::task::spawn_blocking(move || {
         let check = || state_check.is_native_addon_approved_for(&sha_for_worker);
         call_resident_worker(
+            permit,
             &plugin_id,
             &addon_for_worker,
             &sha_for_worker,
@@ -349,11 +352,13 @@ pub(super) async fn handle_native_call(
     let req_json = serde_json::to_string(&Value::Object(req_obj))
         .map_err(|e| ("invalid-arg", format!("序列化调用参数失败: {e}")))?;
 
+    let permit = enter_native_worker(&state.plugin_id)?;
     let plugin_id = state.plugin_id.clone();
     let state_check = state.clone();
     tokio::task::spawn_blocking(move || {
         let check = || state_check.is_native_addon_approved_for(&actual_sha);
         call_resident_worker(
+            permit,
             &plugin_id,
             &addon_path,
             &actual_sha,
@@ -445,11 +450,13 @@ pub(super) async fn handle_native_invoke(
     let req_json = serde_json::to_string(&Value::Object(req_obj))
         .map_err(|e| ("invalid-arg", format!("序列化调用参数失败: {e}")))?;
 
+    let permit = enter_native_worker(&state.plugin_id)?;
     let plugin_id = state.plugin_id.clone();
     let state_check = state.clone();
     let worker_res = tokio::task::spawn_blocking(move || {
         let check = || state_check.is_native_addon_approved_for(&actual_sha);
         call_resident_worker(
+            permit,
             &plugin_id,
             &addon_path,
             &actual_sha,

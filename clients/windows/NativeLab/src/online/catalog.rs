@@ -177,6 +177,7 @@ impl Online {
         }
         self.accepted = root["disclaimerAccepted"] == true;
         self.updates.catalog_stale = stale;
+        self.apply_force_update_status(&root["pluginUpdateStatus"]);
         self.sync_catalog_state();
         if !stale && super::results::sync_catalog_orders(&mut self.plugins, &self.catalog) {
             self.apply_source_order();

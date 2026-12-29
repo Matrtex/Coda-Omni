@@ -55,6 +55,7 @@ from .ui.pages.platforms_page import (
     render_catalog_list,
     render_platforms_list,
     render_plugins_list,
+    sync_force_update_banner,
 )
 from .ui.pages.report_page import build_report_page
 from .ui.pages.search_page import build_search_page
@@ -250,6 +251,7 @@ def main() -> int:
 
         def on_refresh_catalog(self, _btn: object) -> None:
             boot = self.bridge.get_bootstrap(refresh=True)
+            sync_force_update_banner(self, boot.get('pluginUpdateStatus'))
             self.disclaimer_accepted = bool(boot.get('disclaimerAccepted'))
             items = list(boot.get('availablePlatforms', []))
             render_catalog_list(Gtk, self, items)
@@ -311,6 +313,7 @@ def main() -> int:
                 plugins = self.bridge.list_plugins()
                 platforms = self.bridge.get_auth_summary()
                 boot = self.bridge.get_bootstrap()
+                sync_force_update_banner(self, boot.get('pluginUpdateStatus') or self.bridge.get_plugin_update_status())
                 self.disclaimer_accepted = bool(boot.get('disclaimerAccepted'))
                 self.recommend_tracks = self.bridge.fetch_recommend()
                 self.plugin_status_label.set_text(

@@ -3,6 +3,7 @@
 use crate::runtime::host_async::coda_async_op;
 use crate::runtime::host_net::coda_fetch;
 use crate::runtime::host_ops::{handle_sync_op, SandboxState};
+use crate::runtime::native_addon_pool::{ActorShutdown, PluginActorRegistry};
 use crate::runtime::shims::{BASE_POLYFILL_JS, CODA_SHIM_JS, LX_SHIM_JS, QPLUG_SHIM_JS};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use rquickjs::prelude::Func;
@@ -164,9 +165,12 @@ enum ActorCommand {
 pub struct PluginActorHandle {
     high_tx: mpsc::Sender<ActorCommand>,
     normal_tx: mpsc::Sender<ActorCommand>,
+    shutdown: ActorShutdown,
 }
 
 impl PluginActorHandle {
+    pub async fn shutdown_and_wait(&self, timeout: Duration) -> Result<(), String> { self.shutdown.shutdown_and_wait(timeout).await }
+    pub fn is_exited(&self) -> bool { self.shutdown.is_exited() }
     pub async fn invoke_capability(
         &self,
         source_id: &str,
@@ -267,21 +271,31 @@ async fn run_promise_string<'js>(ctx: &Ctx<'js>, promise: Promise<'js>) -> Resul
         .map_err(|e| format_js_error(ctx, e))
 }
 
-/// 启动隔离的 QuickJS Actor 线程并执行插件引导脚本。
 pub async fn spawn_sandbox_actor(
-    kind: SandboxKind,
-    state: Arc<SandboxState>,
-    entry_code: String,
+    kind: SandboxKind, state: Arc<SandboxState>, entry_code: String,
+) -> Result<PluginActorHandle, String> {
+    spawn_sandbox_actor_with_registry(kind, state, entry_code, None).await
+}
+
+/// 启动隔离的 QuickJS Actor 线程并向所属 PluginManager 的退出追踪表登记句柄。
+pub async fn spawn_sandbox_actor_with_registry(
+    kind: SandboxKind, state: Arc<SandboxState>, entry_code: String, actor_registry: Option<Arc<PluginActorRegistry>>,
 ) -> Result<PluginActorHandle, String> {
     // 绑定主多线程 Tokio 运行时，避免 reqwest 连接池落入短生命周期的插件 current_thread 运行时。
     state.network.bind_io_handle(tokio::runtime::Handle::current());
     let (high_tx, mut high_rx) = mpsc::channel::<ActorCommand>(32);
     let (normal_tx, mut normal_rx) = mpsc::channel::<ActorCommand>(48);
     let (boot_tx, boot_rx) = oneshot::channel::<Result<(), String>>();
+    let (shutdown, exit_guard) = match actor_registry {
+        Some(ref reg) if kind != SandboxKind::Lx => reg.register(&state.plugin_id),
+        _ => ActorShutdown::pair(),
+    };
+    let shutdown_worker = shutdown.clone();
 
     std::thread::Builder::new()
         .name(format!("coda-qjs-{}", state.plugin_id))
         .spawn(move || {
+            let _exit_guard = exit_guard;
             let Ok(rt_tokio) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -382,7 +396,7 @@ pub async fn spawn_sandbox_actor(
 
                 // 整个 Actor 调度与并发读 Future 共享同一个 async_with，避免多任务覆盖 rquickjs 内部单一 AtomicWaker 导致丢唤醒。
                 loop {
-                    if high_closed && normal_closed && pending_exclusive.is_none() {
+                    if shutdown_worker.is_stopped() || (high_closed && normal_closed && pending_exclusive.is_none()) {
                         break;
                     }
                     let outcome = js_ctx
@@ -393,6 +407,11 @@ pub async fn spawn_sandbox_actor(
                             let mut active_bg: usize = 0;
 
                             loop {
+                                if shutdown_worker.is_stopped() {
+                                    high_closed = true; normal_closed = true; pending_exclusive = None;
+                                    high_rx.close(); normal_rx.close();
+                                    break;
+                                }
                                 if pending_exclusive.is_some() && in_flight.is_empty() {
                                     if let Some(excl) = pending_exclusive.take() {
                                         run_exclusive_command(&ctx, excl).await;
@@ -402,21 +421,20 @@ pub async fn spawn_sandbox_actor(
                                 if in_flight.is_empty() && high_closed && normal_closed {
                                     break;
                                 }
-                                let can_high = !high_closed
-                                    && pending_exclusive.is_none()
-                                    && active_reads < MAX_CONCURRENT_READS;
-                                let can_normal = !normal_closed
-                                    && pending_exclusive.is_none()
-                                    && active_reads < MAX_CONCURRENT_READS
-                                    && active_bg < MAX_BACKGROUND_READS;
+                                let can_high = !high_closed && pending_exclusive.is_none() && active_reads < MAX_CONCURRENT_READS;
+                                let can_normal = !normal_closed && pending_exclusive.is_none()
+                                    && active_reads < MAX_CONCURRENT_READS && active_bg < MAX_BACKGROUND_READS;
 
                                 tokio::select! {
                                     biased;
+                                    _ = shutdown_worker.notified() => {
+                                        high_closed = true; normal_closed = true; pending_exclusive = None;
+                                        high_rx.close(); normal_rx.close();
+                                        break;
+                                    }
                                     Some(is_high) = in_flight.next(), if !in_flight.is_empty() => {
                                         active_reads = active_reads.saturating_sub(1);
-                                        if !is_high {
-                                            active_bg = active_bg.saturating_sub(1);
-                                        }
+                                        if !is_high { active_bg = active_bg.saturating_sub(1); }
                                     }
                                     recv = high_rx.recv(), if can_high => match recv {
                                         Some(cmd) => pending_exclusive = dispatch_command(
@@ -436,13 +454,7 @@ pub async fn spawn_sandbox_actor(
                         .await;
                     match outcome {
                         Ok(()) => break,
-                        Err(job_err) => {
-                            js_ctx
-                                .with(|ctx| {
-                                    let _ = job_err.into_value(&ctx);
-                                })
-                                .await;
-                        }
+                        Err(job_err) => { js_ctx.with(|ctx| { let _ = job_err.into_value(&ctx); }).await; }
                     }
                 }
             }));
@@ -454,7 +466,7 @@ pub async fn spawn_sandbox_actor(
         .map_err(|_| "插件初始化超时（8s）".to_string())?
         .map_err(|_| "插件沙盒线程提前退出".to_string())??;
 
-    Ok(PluginActorHandle { high_tx, normal_tx })
+    Ok(PluginActorHandle { high_tx, normal_tx, shutdown })
 }
 
 fn dispatch_command<'js>(

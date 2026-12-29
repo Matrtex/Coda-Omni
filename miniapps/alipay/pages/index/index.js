@@ -13,6 +13,8 @@ Page({
     plugins: [],
     selectedPluginId: '',
     tracks: [],
+    pluginUpdateState: 'idle',
+    pluginUpdateMessage: '',
     playerState: player.getState()
   },
 
@@ -57,6 +59,7 @@ Page({
     this.setData({ loading: true });
     api.checkHealth().then(() => {
       this.setData({ bridgeOnline: true });
+      api.getPluginUpdateStatus().then((st) => this.applyForceUpdateStatus(st));
       return api.listPlugins();
     }).then((res) => {
       const list = Array.isArray(res) ? res : (res && res.plugins) || [];
@@ -100,6 +103,25 @@ Page({
 
   onPlayNext() {
     player.playNext(false);
+  },
+
+  applyForceUpdateStatus(st) {
+    if (!st || typeof st !== 'object') return;
+    const state = st.state || 'idle';
+    const message = st.message || (state === 'failed' ? '插件更新失败，请重试' : '正在更新必要插件…');
+    this.setData({ pluginUpdateState: state, pluginUpdateMessage: message });
+  },
+
+  onRetryForceUpdate() {
+    this.setData({ pluginUpdateState: 'updating', pluginUpdateMessage: '正在更新必要插件…' });
+    api.triggerForcePluginUpdate().then((st) => {
+      this.applyForceUpdateStatus(st);
+      if (!st || st.state !== 'failed') {
+        this.refreshAll();
+      }
+    }).catch(() => {
+      this.setData({ pluginUpdateState: 'failed', pluginUpdateMessage: '插件更新失败，请重试' });
+    });
   },
 
   onOpenPlayer() {

@@ -383,7 +383,7 @@ async fn revoke_and_uninstall_write_failures_keep_memory_consistent_with_restart
     assert_eq!(state.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
 
     // 2. 卸载写盘失败：必须显式返回 Err 且不删内存插件/音源/目录（与重启后状态一致，无假卸载）。
-    let uninstall_err = state.plugin_manager.uninstall_plugin("persist-guard");
+    let uninstall_err = state.plugin_manager.uninstall_plugin("persist-guard").await;
     assert!(uninstall_err.is_err(), "uninstall write failure must return error");
     assert_eq!(state.plugin_manager.list_plugins().len(), 1);
     assert_eq!(state.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
