@@ -4,8 +4,9 @@
 
 <p align="center">
   <a href="https://github.com/Matrtex/Coda-Omni/releases/latest"><strong>下载客户端</strong></a> ·
-  <a href="#支持平台">安装与更新</a> ·
-  <a href="docs/USAGE.md">使用指南</a> ·
+  <a href="#支持平台">安装</a> ·
+  <a href="#windows-实机">实机图</a> ·
+  <a href="docs/USAGE.md">指南</a> ·
   <a href="RELEASE_NOTES.md">更新日志</a>
 </p>
 
@@ -42,6 +43,22 @@
   <sub>Windows 实机与 Android 早期实机（v0.1.2）<br>在线内容需另装音源插件</sub>
 </p>
 
+## Windows 实机
+
+<p align="center">
+  <a href="docs/images/screenshots/windows/lyrics-dark.png"><img src="docs/images/screenshots/windows/laptop-playback.png" width="420" alt="正在播放，左侧显示专辑封面，右侧突出当前歌词"></a>
+  <a href="docs/images/screenshots/windows/desktop-lyrics-fisheye.png"><img src="docs/images/screenshots/windows/laptop-desktop.png" width="420" alt="桌面左侧的透明歌词"></a>
+  <br>
+  <sub>全屏逐字歌词 · 透明桌面歌词</sub>
+</p>
+
+<p align="center">
+  <a href="docs/images/screenshots/windows/playlist-cover-dark.png"><img src="docs/images/screenshots/windows/laptop-playlist.png" width="420" alt="自建歌单与自选封面"></a>
+  <a href="docs/images/screenshots/windows/sources-dark.png"><img src="docs/images/screenshots/windows/laptop-sources.png" width="420" alt="音乐平台与插件中心"></a>
+  <br>
+  <sub>自建歌单与封面 · 音乐平台与插件管理</sub>
+</p>
+
 ## 支持平台
 
 从 [GitHub Releases](https://github.com/Matrtex/Coda-Omni/releases/latest) 下载与设备匹配的文件。首次使用无需登录。
@@ -50,29 +67,11 @@
 - **[Android 8.0 及以上](clients/android/README.md)**　手机、平板和折叠屏安装 `*-Android.apk`，从资料库导入本地歌曲。
 - **Wear OS（API 30 及以上）**　在手表上安装 `*-WearOS.apk`，用表冠浏览歌曲、控制播放。
 
+把同名的 `.lrc` 或 `.ttml` 文件和歌曲放在同一目录，打开「正在播放」查看同步歌词。Windows 还可以从托盘开启透明桌面歌词。
+
 Windows 在你确认后校验完整安装包并[覆盖升级](docs/WINDOWS_MIGRATION.md)。Android 和 Wear OS 可用同一签名的新版 APK 覆盖安装。
 
 [Linux](clients/linux/README.md)、[Web / PWA](clients/web) 和[小程序](miniapps)为参考工程。当前没有 iOS、iPadOS、macOS 或 watchOS 安装包。
-
-## 逐字歌词
-
-把同名的 `.lrc` 或 `.ttml` 文件和歌曲放在同一目录，打开「正在播放」查看同步歌词。Windows 还可以从托盘开启透明桌面歌词。
-
-<p align="center">
-  <img src="docs/images/screenshots/windows/lyrics-dark.png" width="90%" alt="Windows 正在播放，左侧显示专辑封面，右侧突出当前歌词">
-</p>
-
-<details>
-<summary>更多实机图 · 桌面歌词、歌单与插件</summary>
-
-<p align="center">
-  <img src="docs/images/screenshots/windows/desktop-lyrics-fisheye.png" width="90%" alt="桌面左侧的透明歌词">
-  <br>
-  <img src="docs/images/screenshots/windows/playlist-cover-dark.png" width="48%" alt="自建歌单与自选封面">
-  <img src="docs/images/screenshots/windows/sources-dark.png" width="48%" alt="音乐平台与插件中心">
-</p>
-
-</details>
 
 ## 在线音源与隐私
 
