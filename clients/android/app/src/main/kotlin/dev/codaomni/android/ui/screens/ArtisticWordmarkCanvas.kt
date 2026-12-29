@@ -1,4 +1,4 @@
-// 海报级艺术字构图引擎与 Compose 画布承载组件（彻底摒弃 PPT 方框与竖线，落地杂志叠景/瑞士网格/黑胶侧标/撕纸拼贴）。
+// 海报级艺术字构图引擎与 Compose 画布承载组件（15 种高差异化构图全面路由，零撞脸）。
 
 package dev.codaomni.android.ui.screens
 
@@ -22,20 +22,26 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import kotlin.math.min
 
-/** 按构图类型返回艺术字画布最优高度，兼顾高挑衬线、双行叠排、环形徽章与中文竖排舒展比例。 */
+/** 按构图类型返回艺术字画布最优高度，兼顾高挑衬线、双行叠排、环形徽章、田字方印与中文竖排舒展比例。 */
 internal fun preferredWordmarkHeightDp(layout: WordmarkLayout): Dp = when (layout) {
     WordmarkLayout.CIRCULAR_EMBLEM -> 122.dp
+    WordmarkLayout.CJK_STAMP_BLOCK -> 120.dp
     WordmarkLayout.VERTICAL_CJK_SEAL -> 116.dp
     WordmarkLayout.DUAL_LINE_STACK -> 108.dp
+    WordmarkLayout.THERMAL_RECEIPT -> 104.dp
+    WordmarkLayout.TUNNEL_PERSPECTIVE -> 102.dp
     WordmarkLayout.ASYMMETRIC_GRID -> 98.dp
-    WordmarkLayout.ARCH_CREST -> 96.dp
     WordmarkLayout.STAGGERED_DROP_CAP -> 98.dp
+    WordmarkLayout.ARCH_CREST -> 96.dp
+    WordmarkLayout.WAVE_FLOW -> 96.dp
+    WordmarkLayout.CJK_GOLD_ARCH -> 96.dp
     WordmarkLayout.FRAMED_CINEMA -> 92.dp
+    WordmarkLayout.ORIGAMI_FOLD -> 88.dp
     WordmarkLayout.CUTOUT_BLOCKS -> 86.dp
     WordmarkLayout.SINGLE_LINE -> 84.dp
 }
 
-/** Compose 艺术字画布组件：零 WebView、零外部字体，直接驱动原生 Skia Canvas 渲染 30 套海报级模板。 */
+/** Compose 艺术字画布组件：自动装配内置开源展示字体并驱动原生 Skia Canvas 渲染 30 套全差异化模板。 */
 @Composable
 internal fun ArtisticWordmarkCanvas(
     title: String,
@@ -64,7 +70,7 @@ internal fun ArtisticWordmarkCanvas(
     }
 }
 
-/** 纯原生 Canvas 绘制入口：既服务 Jetpack Compose 实时渲染，也供测试导出 30 套全量高清对比图。 */
+/** 纯原生 Canvas 绘制入口：既服务 Jetpack Compose 实时渲染，也供测试导出 30 套全量高清预览图。 */
 internal fun drawArtisticWordmarkToNativeCanvas(
     canvas: Canvas,
     width: Float,
@@ -86,6 +92,18 @@ internal fun drawArtisticWordmarkToNativeCanvas(
             drawArchCrestWordmark(canvas, width, height, display, spec, palette, density)
         WordmarkLayout.VERTICAL_CJK_SEAL ->
             drawVerticalCjkSealWordmark(canvas, width, height, display, spec, palette, density)
+        WordmarkLayout.WAVE_FLOW ->
+            drawWaveKineticFlowWordmark(canvas, width, height, safeW, display, spec, palette, density)
+        WordmarkLayout.THERMAL_RECEIPT ->
+            drawThermalReceiptWordmark(canvas, width, height, safeW, display, spec, density, plan.seedHash)
+        WordmarkLayout.ORIGAMI_FOLD ->
+            drawOrigamiFoldSplitWordmark(canvas, width, height, safeW, display, spec, palette, density)
+        WordmarkLayout.TUNNEL_PERSPECTIVE ->
+            drawPerspectiveTunnelWordmark(canvas, width, height, safeW, display, spec, palette, density)
+        WordmarkLayout.CJK_STAMP_BLOCK ->
+            drawCjkCarvedStampBlockWordmark(canvas, width, height, display, spec, density, plan.seedHash)
+        WordmarkLayout.CJK_GOLD_ARCH ->
+            drawCjkPorcelainArchWordmark(canvas, width, height, safeW, display, spec, density)
         WordmarkLayout.DUAL_LINE_STACK ->
             drawDualLineStackLayout(canvas, width, height, safeW, display, spec, palette, density, plan.seedHash)
         WordmarkLayout.STAGGERED_DROP_CAP ->
@@ -117,83 +135,28 @@ private fun drawSingleLineLayout(
         drawDualLineStackLayout(canvas, width, height, safeW, display, spec, palette, density, seedHash)
         return
     }
-
     val cx = width * 0.5f
-    val effectiveSafeW = if (spec.id == ArtisticWordmarkId.ULTRA_THIN_MODERN) safeW * 0.78f else safeW
     val maxBaseSize = ((height * 0.74f) / max(spec.scaleY, 1f)).coerceIn(22f * density, 54f * density)
-    val fitted = fitTextSizePx(display, spec, effectiveSafeW, 16f * density, maxBaseSize)
-
-    // 高定雕版雅宋：手绘精致微距小圆点分隔（替代生硬系统居中圆点，呈现艺术画册呼吸感）
-    if (spec.id == ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG && display.length in 2..6 && !display.contains(' ')) {
-        val chars = display.toList()
-        val charSize = ((safeW * 0.72f) / (chars.size * 1.42f)).coerceIn(22f * density, 40f * density)
-        val stepX = charSize * 1.42f
-        val startX = cx - (chars.size - 1) * stepX * 0.5f
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette.primaryInk.copy(alpha = 0.52f).toArgb()
-        }
-        canvas.save()
-        canvas.translate(0f, height * 0.5f)
-        if (spec.scaleY != 1f) canvas.scale(1f, spec.scaleY)
-        val baseY = charSize * 0.34f
-        chars.forEachIndexed { i, ch ->
-            val x = startX + i * stepX
-            drawStyledTextLine(canvas, ch.toString(), x, baseY, charSize, spec, palette, density, seedHash xor i.toLong())
-            if (i + 1 < chars.size) {
-                canvas.drawCircle(x + stepX * 0.5f, 0f, 1.8f * density, dotPaint)
-            }
-        }
-        canvas.restore()
-        return
-    }
-
-    val renderedText = display
-    val finalSize = fitted
+    val finalSize = fitTextSizePx(display, spec, safeW, 16f * density, maxBaseSize)
 
     canvas.save()
     canvas.translate(cx, height * 0.5f)
     if (spec.scaleY != 1f) canvas.scale(1f, spec.scaleY)
     val baselineY = finalSize * 0.34f
 
-    // 动感斜切叠影体：后方两层递减速度感空心残影线框
-    if (spec.id == ArtisticWordmarkId.KINETIC_SLANT_GROTESK) {
-        for (echo in listOf(2 to 0.14f, 1 to 0.28f)) {
-            val echoPaint = createBaseTextPaint(spec, finalSize, renderedText).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 0.9f * density
-                color = palette.primaryInk.copy(alpha = echo.second).toArgb()
-            }
-            canvas.drawText(renderedText, -echo.first * 4.5f * density, baselineY + echo.first * 2.2f * density, echoPaint)
-        }
-    }
-
-    // 极简巨石双影线框：上方错位极细建筑线框叠层
     if (spec.id == ArtisticWordmarkId.MINIMAL_MONOLITH_CAPS) {
-        val echoPaint = createBaseTextPaint(spec, finalSize, renderedText).apply {
+        val echoPaint = createBaseTextPaint(spec, finalSize, display).apply {
             style = Paint.Style.STROKE
             strokeWidth = 0.95f * density
-            color = palette.primaryInk.copy(alpha = 0.34f).toArgb()
+            color = palette.primaryInk.copy(alpha = 0.36f).toArgb()
         }
-        canvas.drawText(renderedText, 0f, baselineY - 5.2f * density, echoPaint)
+        canvas.drawText(display, 0f, baselineY - 5.2f * density, echoPaint)
     }
 
-    drawStyledTextLine(canvas, renderedText, 0f, baselineY, finalSize, spec, palette, density, seedHash)
+    drawStyledTextLine(canvas, display, 0f, baselineY, finalSize, spec, palette, density, seedHash)
     canvas.restore()
-
-    // 极细摩登美术馆体：底部极简微点标尺
-    if (spec.id == ArtisticWordmarkId.ULTRA_THIN_MODERN) {
-        val lineW = min(safeW * 0.42f, 128f * density)
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette.primaryInk.copy(alpha = 0.34f).toArgb()
-            strokeWidth = 0.75f * density
-        }
-        val y = height * 0.84f
-        canvas.drawLine(cx - lineW * 0.5f, y, cx + lineW * 0.5f, y, linePaint)
-        canvas.drawCircle(cx - lineW * 0.5f, y, 1.4f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.primaryInk.copy(alpha = 0.65f).toArgb() })
-    }
 }
 
-/** 致敬参考图 3（David Bowie）：极简几何双行紧密叠排，两行按视觉宽独立对齐为雕塑方块。 */
 private fun drawDualLineStackLayout(
     canvas: Canvas,
     width: Float,
@@ -224,10 +187,6 @@ private fun drawDualLineStackLayout(
     drawStyledTextLine(canvas, line2, cx, y2, unifiedSize, spec, palette, density, seedHash xor 0x5A5A5A5AL)
 }
 
-/**
- * 彻底重做「东方诗意叠景错落 / 高定杂志叠景首字」（对标金曲奖颜伯骏/聂永真 + Tokyo TDC）：
- * 零 PPT 竖线 `|`！以大号极淡硫酸纸水印首字营造空间景深，前景字逐字高低起伏错落韵律排布。
- */
 private fun drawPoeticDepthStaggeredLayout(
     canvas: Canvas,
     width: Float,
@@ -249,14 +208,12 @@ private fun drawPoeticDepthStaggeredLayout(
             return
         }
         val leadChar = chars.first().toString()
-        // 1. 底层半透明大号宣纸毛笔水印字（营造唱片透明内页景深）
         val ghostSize = (height * 0.96f).coerceIn(48f * density, 90f * density)
         val ghostPaint = createBaseTextPaint(spec, ghostSize, leadChar).apply {
             color = palette.primaryInk.copy(alpha = if (palette.isBrightBackdrop) 0.08f else 0.10f).toArgb()
         }
         canvas.drawText(leadChar, cx - safeW * 0.24f, height * 0.76f, ghostPaint)
 
-        // 2. 前景逐字错落高低韵律（毛笔书法逐字轻倾 + 大小节奏，绝无规整平庸感）
         val baseSize = ((safeW * 0.76f) / (chars.size * 1.18f)).coerceIn(24f * density, 42f * density)
         val scalePattern = floatArrayOf(1.26f, 0.90f, 1.08f, 0.94f, 1.10f, 0.92f)
         val yShiftPattern = floatArrayOf(-0.12f, 0.10f, -0.06f, 0.08f, -0.07f, 0.05f)
@@ -277,7 +234,6 @@ private fun drawPoeticDepthStaggeredLayout(
             canvas.restore()
         }
 
-        // 3. 首字左下方极克制朱砂/暖金微短划（如金曲奖唱片装帧坐标落款）
         val accentMark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color(0xCCD84B3E).toArgb()
             strokeWidth = 1.6f * density
@@ -288,7 +244,6 @@ private fun drawPoeticDepthStaggeredLayout(
         return
     }
 
-    // 英文高定杂志叠景首字（Vogue / Criterion 风格：背景超大水印首字母 + 前景斜体/宽距叠层双行）
     val words = display.split(' ').filter { it.isNotBlank() }
     val lead = words.firstOrNull().orEmpty()
     val rest = words.drop(1).joinToString(" ")
@@ -304,13 +259,13 @@ private fun drawPoeticDepthStaggeredLayout(
         return
     }
     val topSize = fitTextSizePx(lead, spec, safeW * 0.82f, 22f * density, height * 0.46f)
-    val botSpec = spec.copy(letterSpacingEm = 0.24f, uppercase = true)
-    val botSize = fitTextSizePx(rest.uppercase(), botSpec, safeW * 0.80f, 13f * density, topSize * 0.46f)
+    val botSpec = spec.copy(glyph = WordmarkGlyphStyle.WIDE_SCULPTED_SERIF, letterSpacingEm = 0.24f, uppercase = true)
+    val botSize = fitTextSizePx(rest.uppercase(), botSpec, safeW * 0.80f, 13f * density, topSize * 0.44f)
     drawStyledTextLine(canvas, lead, cx - 8f * density, height * 0.50f, topSize, spec, palette, density, seedHash)
     drawStyledTextLine(canvas, rest.uppercase(), cx + 10f * density, height * 0.80f, botSize, botSpec, palette, density, seedHash xor 0x33L)
 }
 
-/** 瑞士国际网格错落双行排布：强字重反差（上粗左偏 + 下细宽距右偏 + 瑞士结构短杠与定位点）。 */
+/** 瑞士国际网格错落双行排布：Syne 重磅宽体左偏 + 细衬线斜切宽距右偏（避免与 MajorMono 撞脸）。 */
 private fun drawAsymmetricGridLayout(
     canvas: Canvas,
     width: Float,
@@ -328,9 +283,9 @@ private fun drawAsymmetricGridLayout(
         return
     }
     val cx = width * 0.5f
-    val heavySpec = spec.copy(glyph = WordmarkGlyphStyle.HEAVY_POSTER, letterSpacingEm = 0.02f)
-    val lightSpec = spec.copy(glyph = WordmarkGlyphStyle.ULTRA_THIN_SANS, letterSpacingEm = 0.22f)
-    val s1 = fitTextSizePx(line1, heavySpec, safeW * 0.78f, 18f * density, height * 0.44f)
+    val heavySpec = spec.copy(glyph = WordmarkGlyphStyle.GEOMETRIC_SANS, letterSpacingEm = 0.02f)
+    val lightSpec = spec.copy(glyph = WordmarkGlyphStyle.WIDE_SCULPTED_SERIF, letterSpacingEm = 0.26f, skewX = -0.16f)
+    val s1 = fitTextSizePx(line1, heavySpec, safeW * 0.78f, 18f * density, height * 0.42f)
     val s2 = fitTextSizePx(line2, lightSpec, safeW * 0.74f, 15f * density, s1 * 0.76f)
     val shift = min(safeW * 0.09f, 24f * density)
 
@@ -347,14 +302,6 @@ private fun drawAsymmetricGridLayout(
     canvas.drawCircle(barLeft + 30f * density, barY, 1.5f * density, barPaint)
 }
 
-/**
- * 彻底重做精致装帧构图（移除一切廉价闭合方框！）：
- * - 东方黑胶压印侧标（开放式极细美术馆对角标尺 + 左侧朱砂 OBI 竖条 + 窄高雅宋打凹压印）
- * - 模拟磁带精密侧标（TDK/Maxell 风格底部双色精密色带 + 极简对齐刻度）
- * - 机能雷达终端（精密带刻度光学取景器角标）
- * - 35mm 胶片字幕（左右两侧 2.39:1 胶片齿孔微刻度）
- * - 巴洛克烫金压印（上下极细雕花菱形饰线）
- */
 private fun drawEditorialAccentedLayout(
     canvas: Canvas,
     width: Float,
@@ -367,44 +314,13 @@ private fun drawEditorialAccentedLayout(
     seedHash: Long,
 ) {
     val cx = width * 0.5f
-    val maxTextH = if (spec.surface == WordmarkSurface.LETTERPRESS_OBI) height * 0.52f else height * 0.46f
-    val fitted = fitTextSizePx(display, spec, safeW * 0.84f, 16f * density, maxTextH)
+    val fitted = fitTextSizePx(display, spec, safeW * 0.84f, 16f * density, height * 0.46f)
     val paint = createBaseTextPaint(spec, fitted, display)
     val textW = min(paint.measureText(display), safeW * 0.84f)
     val accentInk = if (palette.accentLinked) palette.accentColor else palette.primaryInk
 
     when (spec.surface) {
-        WordmarkSurface.LETTERPRESS_OBI -> {
-            // 零方框！开放式极简美术馆对角折线 + 左侧精致朱砂黑胶 OBI 竖标 + 窄高雅宋打凹压印
-            val halfW = min(width * 0.45f, max(textW * 0.5f + 16f * density, 74f * density))
-            val topY = height * 0.16f
-            val botY = height * 0.84f
-            val tick = 10f * density
-            val hair = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = palette.primaryInk.copy(alpha = 0.34f).toArgb()
-                strokeWidth = 0.85f * density
-            }
-            // 仅左上与右下两处开放对角极细标尺（留白呼吸感 *Ma*）
-            canvas.drawLine(cx - halfW, topY, cx - halfW + tick * 1.6f, topY, hair)
-            canvas.drawLine(cx - halfW, topY, cx - halfW, topY + tick, hair)
-            canvas.drawLine(cx + halfW, botY, cx + halfW - tick * 1.6f, botY, hair)
-            canvas.drawLine(cx + halfW, botY, cx + halfW, botY - tick, hair)
-
-            // 左侧日系黑胶 OBI 朱砂细竖标（2.2dp × 16dp）
-            val obiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0xFFD63B2F).toArgb() }
-            val obiX = cx - textW * 0.5f - 10f * density
-            canvas.drawRect(obiX - 1.2f * density, height * 0.36f, obiX + 1.2f * density, height * 0.62f, obiPaint)
-
-            canvas.save()
-            canvas.translate(cx + 2f * density, height * 0.5f)
-            if (spec.scaleY != 1f) canvas.scale(1f, spec.scaleY)
-            drawStyledTextLine(canvas, display, 0f, fitted * 0.33f, fitted, spec, palette, density, seedHash)
-            canvas.restore()
-            return
-        }
-
         WordmarkSurface.CASSETTE_INDEX -> {
-            // 经典 1980s TDK / Maxell 模拟磁带精密多色带索引条（无套框！）
             val halfW = min(width * 0.43f, max(textW * 0.5f + 10f * density, 84f * density))
             val baseY = height * 0.49f
             drawStyledTextLine(canvas, display, cx, baseY, fitted, spec, palette, density, seedHash)
@@ -448,7 +364,6 @@ private fun drawEditorialAccentedLayout(
             canvas.drawLine(r, boxBottom, r - corner, boxBottom, hudPaint)
             canvas.drawLine(r, boxBottom, r, boxBottom - corner, hudPaint)
 
-            // 顶边微刻度点增加工业仪表精度
             val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = accentInk.copy(alpha = 0.36f).toArgb()
                 strokeWidth = 0.85f * density
@@ -459,26 +374,7 @@ private fun drawEditorialAccentedLayout(
             }
         }
 
-        WordmarkSurface.VINTAGE_HALATION -> {
-            // 35mm 电影胶片：极克制左右画幅微标尺与上下微弱宽银幕参考线
-            val halfRule = min(width * 0.42f, max(textW * 0.56f, 92f * density))
-            val ruleCol = palette.primaryInk.copy(alpha = 0.28f)
-            val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = ruleCol.toArgb()
-                strokeWidth = 0.75f * density
-            }
-            canvas.drawLine(cx - halfRule, height * 0.20f, cx + halfRule, height * 0.20f, linePaint)
-            canvas.drawLine(cx - halfRule, height * 0.80f, cx + halfRule, height * 0.80f, linePaint)
-            // 左右各两枚微胶片齿孔刻度
-            val sprocket = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.primaryInk.copy(alpha = 0.32f).toArgb() }
-            for (sx in listOf(cx - halfRule - 6f * density, cx + halfRule + 3.5f * density)) {
-                canvas.drawRect(sx, height * 0.36f, sx + 2.5f * density, height * 0.46f, sprocket)
-                canvas.drawRect(sx, height * 0.54f, sx + 2.5f * density, height * 0.64f, sprocket)
-            }
-        }
-
         else -> {
-            // 巴洛克烫金压印：上下对称极细雕花菱形饰线
             val halfRule = min(width * 0.40f, max(textW * 0.48f, 76f * density))
             val ruleCol = Color(0xB8F3CB67)
             val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -494,11 +390,7 @@ private fun drawEditorialAccentedLayout(
             fun drawDiamond(dy: Float) {
                 val r = 2.6f * density
                 val p = Path().apply {
-                    moveTo(cx, dy - r)
-                    lineTo(cx + r, dy)
-                    lineTo(cx, dy + r)
-                    lineTo(cx - r, dy)
-                    close()
+                    moveTo(cx, dy - r); lineTo(cx + r, dy); lineTo(cx, dy + r); lineTo(cx - r, dy); close()
                 }
                 canvas.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ruleCol.toArgb() })
             }
@@ -511,7 +403,6 @@ private fun drawEditorialAccentedLayout(
     drawStyledTextLine(canvas, display, cx, baselineY, fitted, spec, palette, density, seedHash)
 }
 
-/** 独立杂志撕纸拼贴剪报：手工感微梯形斜切纸片 + 纸色与墨黑高反差交替 + 柔和立体投影。 */
 private fun drawZineCutoutBlocksLayout(
     canvas: Canvas,
     width: Float,
@@ -552,7 +443,6 @@ private fun drawZineCutoutBlocksLayout(
         canvas.save()
         canvas.translate(cursorX + bw * 0.5f, cy + dy)
         canvas.rotate(angle)
-        // 手工剪裁微梯形不规则边缘（告别机械圆角矩形）
         val j1 = (((h ushr 12) and 0x1F).toInt() / 31f - 0.5f) * 2.8f * density
         val j2 = (((h ushr 18) and 0x1F).toInt() / 31f - 0.5f) * 2.8f * density
         val paperPath = Path().apply {

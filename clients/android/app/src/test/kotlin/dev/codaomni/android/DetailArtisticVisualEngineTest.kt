@@ -222,42 +222,42 @@ class DetailArtisticVisualEngineTest {
         }
         val density = 2f
         val allThirtyShowcase = listOf(
-            // 1–6: 经典参考图 DNA + 棱面浮雕升级
+            // 1–6: 经典参考图 DNA + 哥特棱面浮雕
             Triple("Nirvana", ArtisticWordmarkId.NIRVANA_TALL_SERIF, Color(0xFF6B6F74) to Color(0xFFF3C34B)),
             Triple("Korn", ArtisticWordmarkId.KORN_SCRATCH_DARK, Color(0xFF0A0B0E) to Color(0xFFFFFFFF)),
             Triple("AC/DC", ArtisticWordmarkId.ACDC_WARM_BEVEL_3D, Color(0xFF5D636C) to Color(0xFFFF7A18)),
             Triple("David Bowie", ArtisticWordmarkId.BOWIE_GEOMETRIC_STACK, Color(0xFF756C6F) to Color(0xFFFFFFFF)),
             Triple("Green Day", ArtisticWordmarkId.GREENDAY_GRUNGE_POSTER, Color(0xFF6F4D2A) to Color(0xFFFFFFFF)),
             Triple("Red Hot Chili Peppers", ArtisticWordmarkId.RHCP_CIRCULAR_EMBLEM, Color(0xFF121011) to Color(0xFFFF3A2D)),
-            // 7–11: 赛博机能与液态铬
+            // 7–11: 赛博机能、液态铬与街头喷漆滴墨
             Triple("NEON PULSE 2099", ArtisticWordmarkId.CYBER_GLITCH_SPLIT, Color(0xFF110D24) to Color(0xFF28F0FF)),
             Triple("CYBER DRIVE", ArtisticWordmarkId.CYBER_NEON_TUBE, Color(0xFF150924) to Color(0xFFFF3BC9)),
             Triple("TERMINAL 09", ArtisticWordmarkId.CYBER_HUD_TERMINAL, Color(0xFF0B1821) to Color(0xFF47FF9C)),
             Triple("OUTRUN 1984", ArtisticWordmarkId.SYNTHWAVE_CHROME, Color(0xFF1D1030) to Color(0xFFFF66C4)),
-            Triple("SILVER MERCURY", ArtisticWordmarkId.CHROME_LIQUID_METAL, Color(0xFF1B2430) to Color(0xFFB8D4F8)),
-            // 12–16: 高定杂志与雕塑衬线
-            Triple("LANA DEL REY", ArtisticWordmarkId.VOGUE_HAIRLINE_SERIF, Color(0xFF3E4B59) to Color(0xFFF2E6D8)),
+            Triple("STREET NOISE", ArtisticWordmarkId.CHROME_LIQUID_METAL, Color(0xFF121A20) to Color(0xFF47F5B8)),
+            // 12–15: 波浪丝带、杂志叠景、巴洛克烫金与波普半调网点版画
+            Triple("Solar Wave", ArtisticWordmarkId.VOGUE_HAIRLINE_SERIF, Color(0xFF243B55) to Color(0xFF7BE8FF)),
             Triple("Velvet Echoes", ArtisticWordmarkId.EDITORIAL_DROP_CAP, Color(0xFF292631) to Color(0xFFE8D5B7)),
             Triple("NOCTURNE OP.9", ArtisticWordmarkId.BAROQUE_GOLD_LEAF, Color(0xFF171412) to Color(0xFFF2C85B)),
-            Triple("GIVĒON", ArtisticWordmarkId.REGAL_WIDE_SERIF, Color(0xFF22252A) to Color(0xFFE5EAF2)),
-            Triple("OBSIDIAN ECHO", ArtisticWordmarkId.OBSIDIAN_CARVED_EMBOSS, Color(0xFF161920) to Color(0xFFA8B3C5)),
-            // 17–21: 瑞士现代与几何先锋
-            Triple("RYUICHI SAKAMOTO", ArtisticWordmarkId.ULTRA_THIN_MODERN, Color(0xFF2A323A) to Color(0xFFFFFFFF)),
+            Triple("RISO POP", ArtisticWordmarkId.REGAL_WIDE_SERIF, Color(0xFF1F2B3D) to Color(0xFFFF5252)),
+            // 16–21: 热敏小票、折纸切割、瑞士网格、光轨透视、巨石线框与撕纸拼贴
+            Triple("TRACK 08", ArtisticWordmarkId.OBSIDIAN_CARVED_EMBOSS, Color(0xFF191C22) to Color(0xFFF3EFE6)),
+            Triple("FOLD FORM", ArtisticWordmarkId.ULTRA_THIN_MODERN, Color(0xFF242D38) to Color(0xFFFFFFFF)),
             Triple("DAFT PUNK", ArtisticWordmarkId.SWISS_ASYMMETRIC_GRID, Color(0xFF2B2433) to Color(0xFFFFFFFF)),
-            Triple("dua lipa", ArtisticWordmarkId.KINETIC_SLANT_GROTESK, Color(0xFF214A63) to Color(0xFFFFFFFF)),
+            Triple("dua lipa", ArtisticWordmarkId.KINETIC_SLANT_GROTESK, Color(0xFF163D57) to Color(0xFF7CE8FF)),
             Triple("RADIOHEAD", ArtisticWordmarkId.MINIMAL_MONOLITH_CAPS, Color(0xFF20252C) to Color(0xFFFFFFFF)),
             Triple("SEX PISTOLS", ArtisticWordmarkId.PUNK_CUTOUT_RANSOM, Color(0xFF4D2B24) to Color(0xFFF4EFE6)),
-            // 22–25: 黑胶、胶片、磁带与干笔扫墨
+            // 22–25: 古典黑胶弧、35mm 双曝光、模拟磁带与黑红反白笔刷
             Triple("LUNA ARCHIVE", ArtisticWordmarkId.VINYL_ARC_CREST, Color(0xFF2A2320) to Color(0xFFE6C88C)),
-            Triple("Midnight Film", ArtisticWordmarkId.VINTAGE_FILM_35MM, Color(0xFF3A2D24) to Color(0xFFFFF4DC)),
+            Triple("Midnight Film", ArtisticWordmarkId.VINTAGE_FILM_35MM, Color(0xFF34241D) to Color(0xFFFFB86B)),
             Triple("ANALOG TAPE 90", ArtisticWordmarkId.RETRO_CASSETTE_LABEL, Color(0xFF342B26) to Color(0xFFF2AE30)),
-            Triple("BROKEN INK", ArtisticWordmarkId.INK_BRUSH_SLASH, Color(0xFF1E1C20) to Color(0xFFE04B3E)),
-            // 26–30: 东方当代美学与金曲奖中文装帧
+            Triple("BROKEN INK", ArtisticWordmarkId.INK_BRUSH_SLASH, Color(0xFF19181D) to Color(0xFFD93226)),
+            // 26–30: 东方五重独立美学（竖排毛笔印 / 鎏金微弧雕版 / 叠景毛笔 / 新东京赛博 / 朱砂田字石印）
             Triple("山海经", ArtisticWordmarkId.CJK_VERTICAL_SEAL, Color(0xFF22292E) to Color(0xFFD63B2F)),
-            Triple("青花瓷", ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG, Color(0xFF24384C) to Color(0xFFEAF2FA)),
+            Triple("青花瓷", ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG, Color(0xFF1E3245) to Color(0xFFE7C87E)),
             Triple("夜半星河", ArtisticWordmarkId.CJK_STAGGERED_POETIC, Color(0xFF1B2435) to Color(0xFFF0D49B)),
             Triple("东京夜航", ArtisticWordmarkId.CJK_NEON_TOKYOPOP, Color(0xFF100C21) to Color(0xFF2EE8FF)),
-            Triple("银翼杀手", ArtisticWordmarkId.CJK_RETRO_WOODBLOCK, Color(0xFF281F1B) to Color(0xFFD63B2F)),
+            Triple("银翼杀手", ArtisticWordmarkId.CJK_RETRO_WOODBLOCK, Color(0xFF211B18) to Color(0xFFC93026)),
         )
 
         // 校验 30 套全集无一遗漏

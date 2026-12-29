@@ -213,3 +213,144 @@ internal fun drawVerticalCjkSealWordmark(
     }
     canvas.drawText("乐", sealRect.centerX(), sealRect.centerY() + sealSize * 0.22f, sealGlyph)
 }
+
+/** #27 东方鎏金微弧雕版：站酷小薇雕塑字形柔和上拱弧排 + 鎏金微菱点间隔 + 下方细金波纹。 */
+internal fun drawCjkPorcelainArchWordmark(
+    canvas: Canvas,
+    width: Float,
+    height: Float,
+    safeW: Float,
+    display: String,
+    spec: WordmarkTemplateSpec,
+    density: Float,
+) {
+    val chars = display.filter { !it.isWhitespace() }.toList()
+    if (chars.isEmpty()) return
+    val cx = width * 0.5f
+    val charSize = ((safeW * 0.74f) / (chars.size * 1.38f)).coerceIn(24f * density, 40f * density)
+    val stepX = charSize * 1.38f
+    val startX = cx - (chars.size - 1) * stepX * 0.5f
+    val archLift = 11f * density
+    val baseMidY = height * 0.58f
+
+    val charPaint = createBaseTextPaint(spec, charSize, display).apply {
+        textAlign = Paint.Align.CENTER
+        shader = LinearGradient(
+            cx, baseMidY - charSize, cx, baseMidY + charSize * 0.3f,
+            intArrayOf(Color(0xFFFFFBF0).toArgb(), Color(0xFFE7C87E).toArgb()),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        setShadowLayer(4f * density, 0f, 2f * density, Color.Black.copy(alpha = 0.42f).toArgb())
+    }
+    val diamondPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0xCCE7C87E).toArgb() }
+
+    chars.forEachIndexed { idx, ch ->
+        val t = if (chars.size > 1) idx / (chars.size - 1f) else 0.5f
+        val lift = sin(t * PI).toFloat() * archLift
+        val x = startX + idx * stepX
+        val y = baseMidY - lift
+        canvas.drawText(ch.toString(), x, y, charPaint)
+        if (idx + 1 < chars.size) {
+            val midT = (idx + 0.5f) / (chars.size - 1f)
+            val dx = x + stepX * 0.5f
+            val dy = baseMidY - sin(midT * PI).toFloat() * archLift - charSize * 0.34f
+            val r = 2.4f * density
+            val dp = Path().apply {
+                moveTo(dx, dy - r); lineTo(dx + r, dy); lineTo(dx, dy + r); lineTo(dx - r, dy); close()
+            }
+            canvas.drawPath(dp, diamondPaint)
+        }
+    }
+
+    val arcW = max((chars.size - 1) * stepX + charSize * 0.7f, 96f * density)
+    val arcPath = Path().apply {
+        moveTo(cx - arcW * 0.5f, baseMidY + 14f * density)
+        quadTo(cx, baseMidY + 4f * density, cx + arcW * 0.5f, baseMidY + 14f * density)
+    }
+    canvas.drawPath(
+        arcPath,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.0f * density
+            color = Color(0x99E7C87E).toArgb()
+        },
+    )
+}
+
+/** #30 朱砂田字石刻方印：传统手工凿刻朱砂大方印 + 2×2 田字四宫格阴文阳刻石印纹理。 */
+internal fun drawCjkCarvedStampBlockWordmark(
+    canvas: Canvas,
+    width: Float,
+    height: Float,
+    display: String,
+    spec: WordmarkTemplateSpec,
+    density: Float,
+    seedHash: Long,
+) {
+    val rawChars = display.filter { !it.isWhitespace() }.toList()
+    if (rawChars.isEmpty()) return
+    val cells = when {
+        rawChars.size >= 4 -> rawChars.take(4)
+        rawChars.size == 3 -> listOf(rawChars[0], rawChars[1], rawChars[2], '印')
+        rawChars.size == 2 -> listOf(rawChars[0], rawChars[1], '音', '印')
+        else -> listOf(rawChars[0], '乐', '之', '印')
+    }
+
+    val cx = width * 0.5f
+    val cy = height * 0.50f
+    val sealSide = min(width * 0.34f, height * 0.86f).coerceIn(74f * density, 118f * density)
+    val half = sealSide * 0.5f
+    val rect = RectF(cx - half, cy - half, cx + half, cy + half)
+
+    canvas.save()
+    canvas.rotate(-2.2f, cx, cy)
+
+    val sealFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color(0xFFC93026).toArgb()
+        pathEffect = DiscretePathEffect(3.4f * density, 0.85f * density)
+        setShadowLayer(6f * density, 0f, 3f * density, Color.Black.copy(alpha = 0.46f).toArgb())
+    }
+    canvas.drawRoundRect(rect, 5f * density, 5f * density, sealFill)
+
+    val innerInset = 4.2f * density
+    val innerRect = RectF(rect.left + innerInset, rect.top + innerInset, rect.right - innerInset, rect.bottom - innerInset)
+    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.15f * density
+        color = Color(0xE0FBF2E6).toArgb()
+        pathEffect = DiscretePathEffect(3.0f * density, 0.45f * density)
+    }
+    canvas.drawRoundRect(innerRect, 2.5f * density, 2.5f * density, linePaint)
+    linePaint.strokeWidth = 0.7f * density
+    linePaint.color = Color(0x70FBF2E6).toArgb()
+    canvas.drawLine(cx, innerRect.top + 3f * density, cx, innerRect.bottom - 3f * density, linePaint)
+    canvas.drawLine(innerRect.left + 3f * density, cy, innerRect.right - 3f * density, cy, linePaint)
+
+    val cellSize = innerRect.width() * 0.5f
+    val charPx = cellSize * 0.68f
+    val glyphPaint = createBaseTextPaint(spec, charPx, display).apply {
+        textAlign = Paint.Align.CENTER
+        color = Color(0xFFFDF5EB).toArgb()
+    }
+    val positions = listOf(
+        Pair(cx + cellSize * 0.48f, cy - cellSize * 0.46f),
+        Pair(cx + cellSize * 0.48f, cy + cellSize * 0.50f),
+        Pair(cx - cellSize * 0.48f, cy - cellSize * 0.46f),
+        Pair(cx - cellSize * 0.48f, cy + cellSize * 0.50f),
+    )
+    cells.forEachIndexed { i, ch ->
+        val (px, py) = positions[i]
+        canvas.drawText(ch.toString(), px, py + charPx * 0.34f, glyphPaint)
+    }
+
+    val flakePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0x751B1412).toArgb() }
+    for (k in 0 until 16) {
+        val h = fnv1a64("seal:$seedHash:$k")
+        val fx = rect.left + (((h and 0xFF).toInt() / 255f) * sealSide)
+        val fy = rect.top + ((((h ushr 8) and 0xFF).toInt() / 255f) * sealSide)
+        val r = (0.6f + (((h ushr 16) and 0x3F).toInt() / 63f) * 1.1f) * density
+        canvas.drawCircle(fx, fy, r, flakePaint)
+    }
+    canvas.restore()
+}

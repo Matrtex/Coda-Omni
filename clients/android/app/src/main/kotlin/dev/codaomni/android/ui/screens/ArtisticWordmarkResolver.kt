@@ -67,6 +67,8 @@ private fun scoreTemplate(
     moodAnalysis: CoverMoodAnalysis,
 ): Int {
     if (spec.layout == WordmarkLayout.VERTICAL_CJK_SEAL && !profile.verticalCjkFriendly) return 0
+    if (spec.layout == WordmarkLayout.CJK_STAMP_BLOCK && (!profile.verticalCjkFriendly || profile.normalized.length > 4)) return 0
+    if (spec.layout == WordmarkLayout.CJK_GOLD_ARCH && !profile.verticalCjkFriendly) return 0
     if (spec.layout == WordmarkLayout.CIRCULAR_EMBLEM && !profile.badgeFriendly) return 0
     if (spec.layout == WordmarkLayout.DUAL_LINE_STACK && !profile.dualLineFriendly) return 0
     if (spec.layout == WordmarkLayout.ASYMMETRIC_GRID && !profile.dualLineFriendly) return 0
