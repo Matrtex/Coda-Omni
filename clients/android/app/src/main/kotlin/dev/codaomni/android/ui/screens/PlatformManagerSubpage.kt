@@ -4,11 +4,14 @@ package dev.codaomni.android.ui.screens
 
 import dev.codaomni.android.ui.components.iosTactileClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -72,8 +75,10 @@ internal fun PlatformManagerSubpage(
     onRetry: () -> Unit,
     onTogglePluginMode: (PluginSummaryModel) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
-        ProfileSubpageHeader("音乐平台与账号", isLight, spec, onBack)
+    val maxWidth = minOf(dev.codaomni.android.LocalPane.current.pageWidth, 720.dp)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.fillMaxHeight().widthIn(max = maxWidth).fillMaxWidth()) {
+            ProfileSubpageHeader("音乐平台与账号", isLight, spec, onBack)
         if (syncing) LibrarySyncStatus(true, spec)
         PluginHubCatalogCard(
             hubUrlInput = hubUrlInput,
@@ -131,6 +136,7 @@ internal fun PlatformManagerSubpage(
                     )
                 }
             }
+        }
         }
     }
 }

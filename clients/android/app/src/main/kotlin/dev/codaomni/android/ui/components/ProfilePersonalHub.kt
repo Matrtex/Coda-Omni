@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.screens.adaptiveRows
+import dev.codaomni.android.ui.screens.useTwoColumns
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
@@ -206,12 +208,13 @@ fun ProfileQuickAssetStrip(
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = maxWidth < 288.dp * LocalDensity.current.fontScale
+        val compact = maxWidth < 340.dp
         val tileShape = IosSquircleShape(IndexRadii.MediumCard)
         val hairline = spec.foregroundInk.copy(alpha = if (spec.isLight) 0.045f else 0.065f)
         @Composable fun tile(title: String, count: String, glyph: CodaSfGlyph, modifier: Modifier, click: () -> Unit) {
             val frame = modifier.iosTactileClickable(pressedScale = .97f, onClick = click)
                 .clip(tileShape).background(spec.groupPaper).border(0.5.dp, hairline, tileShape)
-                .padding(horizontal = 13.dp, vertical = 11.dp)
+                .padding(horizontal = if (compact) 10.dp else 13.dp, vertical = if (compact) 10.dp else 11.dp)
             val icon = @Composable { CodaSfIcon(glyph, spec.platformAccent, 19.dp) }
             val label = @Composable {
                 Text(
@@ -261,7 +264,7 @@ fun ProfileQuickAssetStrip(
             tile("本地音乐", "$localCount", CodaSfGlyph.MusicNote, frame, onOpenLocal)
         }
         if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { tiles(Modifier.fillMaxWidth()) }
-        else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)) {
             tiles(Modifier.weight(1f).fillMaxHeight())
         }
     }
@@ -370,12 +373,13 @@ fun ProfileTrackCollectionSubpage(
                 }
             }
         } else {
+            val twoColumns = useTwoColumns()
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 6.dp, bottom = bottomInset),
             ) {
-                itemsIndexed(tracks, key = { idx, s -> "prof-col-${s.songKey}-$idx" }) { idx, song ->
+                adaptiveRows(tracks, twoColumns, key = { idx, s -> "prof-col-${s.songKey}-$idx" }) { idx, song ->
                     TrackItemRow(
                         song = song,
                         isActive = activeSongKey == song.songKey,

@@ -46,7 +46,7 @@ internal fun AdaptiveDetailLayout(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
             .background(Brush.verticalGradient(0f to tone.canvasTop, .56f to tone.canvasTop, 1f to tone.canvasBottom)),
     ) {
-        if (!pane.landscape) {
+        if (!pane.splitDetail) {
             LazyColumn(
                 state = state,
                 modifier = frame.immersiveDetailBackdrop(tone, portrait, light),

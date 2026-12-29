@@ -203,6 +203,8 @@ internal fun AlbumSearchBar(
                     color = spec.platformAccent,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }

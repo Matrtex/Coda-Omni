@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -54,7 +55,7 @@ internal class SleeveTurn(private val scope: CoroutineScope) {
     var toggleTheme: (Offset) -> Unit = {}
     private var pending: Job? = null
     val ready by derivedStateOf {
-        abs(phase.value - (if (wantsB) 1f else 0f)) <= .01f && abs(phase.velocity) <= .5f
+        abs(phase.value - (if (wantsB) 1f else 0f)) <= .01f && (!phase.isRunning || abs(phase.velocity) <= .5f)
     }
     val locked by derivedStateOf { wantsB || !ready || sheet }
 
@@ -190,7 +191,7 @@ internal fun rowReveal(p: Float, i: Int): Float {
 }
 
 @Composable
-internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean) {
+internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean, compact: Boolean = false) {
     val menu = LocalHomeMenu.current
     val active = if (sheet) turn.sheet else turn.ready && turn.wantsB && turn.bound != null
     val first = remember { FocusRequester() }
@@ -236,11 +237,24 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
                     IndexSlotIcon(i, spec)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(label, fontSize = 15.sp, color = spec.foregroundInk, fontWeight = FontWeight.Medium)
-                    if (large && value != null) Text(value, fontSize = 12.sp, color = spec.indexMuted)
+                    Text(
+                        label,
+                        fontSize = if (!sheet && compact) 14.sp else 15.sp,
+                        color = spec.foregroundInk,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (large && value != null) Text(
+                        value,
+                        fontSize = 12.sp,
+                        color = spec.indexMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (value == null) CodaSfIcon(CodaSfGlyph.ChevronRight, spec.indexMuted, 11.dp)
-                else if (!large) Text(value, color = spec.indexMuted, fontSize = 12.sp)
+                else if (!large) Text(value, color = spec.indexMuted, fontSize = 12.sp, maxLines = 1, softWrap = false)
             }
         }
     }

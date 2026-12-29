@@ -211,14 +211,12 @@ internal fun LiquidGlassDock(
         if (activeTab != "search") lastPrimaryTab = activeTab
     }
 
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val sidePadding = sides.asPaddingValues()
-        val direction = LocalLayoutDirection.current
-        val horizontalEdge = if (maxWidth < 360.dp) 10.dp else 16.dp
-        val usableWidth = (maxWidth - sidePadding.calculateLeftPadding(direction) - sidePadding.calculateRightPadding(direction) - horizontalEdge * 2)
-            .coerceAtLeast(192.dp)
+    BoxWithConstraints(modifier.fillMaxWidth().windowInsetsPadding(sides)) {
+        val horizontalEdge = if (pane.width < 360.dp) 10.dp else 16.dp
+        val rawUsable = (maxWidth - horizontalEdge * 2).coerceAtLeast(192.dp)
+        val usableWidth = minOf(rawUsable, pane.dockMaxWidth)
 
-        // 常态下上排播放胶囊与下排四等分导航胶囊 100% 等宽对齐；下滑融合时平滑收缩为「左导航球 + 中播放胶囊 + 右搜索球」
+        // 常态下上排播放胶囊与下排四等分导航胶囊 100% 等宽对齐；折叠屏竖屏居中限宽防止拉伸。
         val curNavWidth = lerp(usableWidth, leftOrbSize, m)
         val mergedPlayerWidth = (usableWidth - leftOrbSize - searchSize - DockOrbGap * 2).coerceAtLeast(120.dp)
         val curPlayerWidth = lerp(usableWidth, mergedPlayerWidth, m)
@@ -228,10 +226,9 @@ internal fun LiquidGlassDock(
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .width(usableWidth)
                 .height(totalHeight)
-                .windowInsetsPadding(sides)
-                .padding(horizontal = horizontalEdge)
                 .padding(bottom = bottomPadding),
         ) {
             // 黏性水桥层：融合或展开中段在播放胶囊与左右小球之间拉出短暂柔和液颈
@@ -335,8 +332,10 @@ internal fun CollapsedNavPopoverOverlay(
     val bottomOffset = bottomInset + 10.dp + DockOrbMergedSize + 10.dp
     val accentRed = if (spec.isLight) DockLightAccentRed else IOS27_ACCENT_RED
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val horizontalEdge = if (maxWidth < 360.dp) 10.dp else 16.dp
+    BoxWithConstraints(modifier = modifier.fillMaxSize().windowInsetsPadding(sides)) {
+        val horizontalEdge = if (pane.width < 360.dp) 10.dp else 16.dp
+        val startEdge = ((maxWidth - minOf((maxWidth - horizontalEdge * 2).coerceAtLeast(192.dp), pane.dockMaxWidth)) * 0.5f)
+            .coerceAtLeast(horizontalEdge)
 
         // 点击空白处自动自然收回小球
         if (visible) {
@@ -358,8 +357,7 @@ internal fun CollapsedNavPopoverOverlay(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .windowInsetsPadding(sides)
-                .padding(start = horizontalEdge, bottom = bottomOffset)
+                .padding(start = startEdge, bottom = bottomOffset)
                 .width(148.dp)
                 .graphicsLayer {
                     alpha = p

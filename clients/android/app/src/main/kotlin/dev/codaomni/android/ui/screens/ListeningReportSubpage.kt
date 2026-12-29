@@ -4,12 +4,15 @@ package dev.codaomni.android.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,8 +59,10 @@ internal fun ListeningReportSubpage(
     SyncLiquidGlassScroll(listState)
     val bottomInset = rememberPageBottomInset()
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        ProfileSubpageHeader("听歌报告", isLight, spec, onBack)
+    val readableWidth = dev.codaomni.android.LocalPane.current.readableWidth
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(modifier = Modifier.fillMaxHeight().widthIn(max = readableWidth).fillMaxWidth()) {
+            ProfileSubpageHeader("听歌报告", isLight, spec, onBack)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -131,6 +136,7 @@ internal fun ListeningReportSubpage(
                     )
                 }
             }
+        }
         }
     }
 }

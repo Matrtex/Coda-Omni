@@ -93,8 +93,8 @@ internal fun RecordSleeve(art: ImageBitmap, side: Dp, spec: LiquidGlassSpec, tur
                 else Box(Modifier.fillMaxSize()
                     .background(matteSleeveBackground(spec.isLight))
                     .border(.75.dp, matteSleeveBorder(spec.isLight), shape)
-                    .padding(horizontal = 18.dp)) {
-                    RecordIndex(spec, turn, false)
+                    .padding(horizontal = if (side < 292.dp) 14.dp else 18.dp)) {
+                    RecordIndex(spec, turn, false, compact = side < 292.dp)
                 }
             }
         }

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -258,10 +260,13 @@ internal fun SearchScreen(
 
         Column(modifier = Modifier.fillMaxSize()) {
             if (header != null) header { SearchBarSlot() }
-            // 标题栏已有渐变，仅在输入框和标签内衬底，保留控件之间的封面。
+            // 标题栏已有渐变，仅在输入框和标签内衬底，保留控件之间的封面；宽屏下居中限宽避免拉伸过长。
             Column(
                 modifier = Modifier
                     .fillMaxWidth().then(innerFrame)
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
                     .padding(top = if (header == null) topInset else 0.dp, start = 18.dp, end = 18.dp, bottom = if (showWallBrowse) 16.dp else 8.dp),
             ) {
                 if (header == null) SearchBarSlot()

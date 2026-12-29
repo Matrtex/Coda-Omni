@@ -96,7 +96,7 @@ internal fun HomeShowcase(
         onNavigate(ProfileSubpage.PLATFORM_MANAGER)
     }
     val pane = LocalPane.current
-    val split = pane.landscape && pane.pageWidth >= 600.dp
+    val split = pane.pageWidth >= 600.dp && (pane.landscape || pane.height >= 420.dp)
     val vinyl = records.ifEmpty { listOf(welcome) }
     val pager = key(layout, feed.homeSourceId) { rememberPagerState { vinyl.size } }
     val primary: @Composable () -> Unit = {
@@ -284,10 +284,10 @@ private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: Liqui
         val item = records[index]
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val side = if (pane.landscape) minOf(maxWidth * 0.84f, (pane.height - 222.dp).coerceIn(145.dp, 288.dp))
-                else (maxWidth * 0.84f).coerceAtMost(440.dp)
+                else minOf(maxWidth * 0.84f, (pane.height - 260.dp).coerceIn(220.dp, 360.dp))
             val art = rememberCachedArtwork(item.cover, item.id, side.value.toInt(), item.referer)
             val current = index == pager.settledPage
-            val fits = side >= 292.dp && !pane.landscape && LocalDensity.current.fontScale <= 1.2f
+            val fits = side >= 260.dp && !pane.landscape && LocalDensity.current.fontScale <= 1.2f
             if (current && turn != null) {
                 SideEffect { turn.candidate = item.id.takeIf { fits && art != null } }
             }
@@ -317,9 +317,10 @@ private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: Liqui
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val titleSp = if (this@BoxWithConstraints.maxWidth < 340.dp) 24.sp else 29.sp
                     Column(Modifier.weight(1f)) {
                         Text(item.title, color = spec.foregroundInk, fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.65).sp, fontSize = 29.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            letterSpacing = (-0.65).sp, fontSize = titleSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(item.subtitle, color = spec.foregroundInk.copy(alpha = 0.64f), fontSize = 16.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }

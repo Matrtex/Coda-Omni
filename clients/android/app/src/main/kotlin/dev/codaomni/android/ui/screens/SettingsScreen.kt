@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -174,18 +176,22 @@ fun SettingsScreen(
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val close: () -> Unit = { if (section.isEmpty()) onBack() else section = "" }
     androidx.activity.compose.BackHandler(section.isNotEmpty(), close)
-    ProfileSubpageHeader(section.ifEmpty { "设置与关于" }, isLight, spec, close)
     val overview = rememberScrollState()
     val scrollState = androidx.compose.runtime.key(section) { if (section.isEmpty()) overview else rememberScrollState() }
     SyncLiquidGlassScroll(scrollState)
+    val readableWidth = dev.codaomni.android.LocalPane.current.readableWidth
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(top = 14.dp, bottom = rememberPageBottomInset() + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(modifier = Modifier.fillMaxHeight().widthIn(max = readableWidth).fillMaxWidth()) {
+            ProfileSubpageHeader(section.ifEmpty { "设置与关于" }, isLight, spec, close)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(top = 14.dp, bottom = rememberPageBottomInset() + 16.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
         if (section.isEmpty()) {
             MediaSettings(spec)
             SettingsSectionGroup(3, "系统与更新", spec) {
@@ -352,6 +358,8 @@ fun SettingsScreen(
                 }
             }
         }
+            }
+        }
     }
 }
 
@@ -404,13 +412,16 @@ internal fun SettingsActionRow(
                 Text(value, color = valueColor, style = PanelTypography.value)
             }
         } else {
-            Text(label, Modifier.weight(1f), color = spec.foregroundInk, style = PanelTypography.item)
+            Text(label, Modifier.weight(1f), color = spec.foregroundInk, style = PanelTypography.item,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 value,
                 Modifier.widthIn(max = 126.dp),
                 color = valueColor,
                 style = PanelTypography.value,
                 textAlign = TextAlign.End,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (showChevron && onClick != null) {

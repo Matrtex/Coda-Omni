@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
 internal val LiquidGlassSpec.groupPaper get() = if (isLight) Color(0xFFF0F0F3) else Color(0xFF1B1C20)
@@ -173,7 +174,8 @@ internal fun IndexToggle(label: String, value: Boolean, spec: LiquidGlassSpec, e
     val q = animateFloatAsState(if (value) 1f else 0f, tween(if (LocalMotion.current) 160 else 0, easing = indexEase))
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).alpha(if (enabled) 1f else .55f)
         .toggleable(value, enabled, Role.Switch, change), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = spec.foregroundInk, fontSize = 15.sp)
+        Text(label, Modifier.weight(1f).padding(end = 10.dp), color = spec.foregroundInk, fontSize = 15.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
         Box(Modifier.size(46.dp, 28.dp).drawBehind {
             val off = if (spec.isLight) Color(0xFFCED0D6) else Color(0xFF484950)
             drawRoundRect(lerp(off, spec.platformAccent, q.value), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
@@ -232,14 +234,16 @@ internal fun IndexSegments(labels: List<String>, selected: Int, spec: LiquidGlas
             }
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 labels.forEachIndexed { i, label ->
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).tactileSelectable(i == slot, Role.Tab) { select(i) },
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).tactileSelectable(i == slot, Role.Tab) { select(i) }
+                        .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                         if (numeric && i == slot) {
                             Box(Modifier.size(4.25.dp).background(spec.platformAccent, CircleShape))
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(4.dp))
                         }
                         Text(label, fontSize = if (numeric) 13.sp else 14.sp, color = if (i == slot) spec.foregroundInk else spec.indexMuted,
-                            fontWeight = if (i == slot) FontWeight.SemiBold else FontWeight.Normal)
+                            fontWeight = if (i == slot) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

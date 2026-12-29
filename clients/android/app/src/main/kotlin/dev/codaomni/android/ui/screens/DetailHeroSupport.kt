@@ -82,7 +82,7 @@ internal fun rememberImmersivePortraitState(
     }
     val portraitIsLight = if (layout.image > 0) tone.contrast.isBrightBackdrop
         else tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
-    val portrait = !dev.codaomni.android.LocalPane.current.landscape && showingCover
+    val portrait = !dev.codaomni.android.LocalPane.current.splitDetail && showingCover
     val canvasIsLight = tone.contrast.isBrightBackdrop
     DisposableEffect(setImmersiveHero, portrait, portraitIsLight, canvasIsLight) {
         val mode = when {

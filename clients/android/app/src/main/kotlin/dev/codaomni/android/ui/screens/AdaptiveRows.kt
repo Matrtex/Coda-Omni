@@ -16,7 +16,8 @@ import dev.codaomni.android.LocalPane
 @Composable
 internal fun useTwoColumns(): Boolean {
     val pane = LocalPane.current
-    return pane.landscape && pane.pageWidth >= 680.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val threshold = if (pane.landscape) 680.dp else 600.dp
+    return pane.pageWidth >= threshold * LocalDensity.current.fontScale.coerceAtLeast(1f)
 }
 
 internal fun <T> LazyListScope.adaptiveRows(

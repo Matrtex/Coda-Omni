@@ -230,7 +230,7 @@ internal fun ArtistDetailScreen(
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }
 
-    val wide = dev.codaomni.android.LocalPane.current.landscape
+    val wide = dev.codaomni.android.LocalPane.current.splitDetail
     val listState = rememberPersistentLazyListState("artist:$followKey:main")
     SyncLiquidGlassScroll(listState)
     val visibleSongs = hotSongs.take(8)

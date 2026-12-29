@@ -282,10 +282,11 @@ internal fun LocalPlaylistDetailScreen(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
             .background(Brush.verticalGradient(0f to tone.canvasTop, 0.56f to tone.canvasTop, 1f to tone.canvasBottom)),
     ) {
-        if (!pane.landscape) {
+        if (!pane.splitDetail) {
             LazyColumn(
                 state = listState,
-                modifier = frame.fillMaxSize(),
+                modifier = frame.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally)
+                    .widthIn(max = pane.readableWidth).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = bottomInset),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -425,8 +426,9 @@ private fun LocalPlaylistHero(
 
             Spacer(Modifier.height(if (splitPane) 14.dp else 18.dp))
 
-            val coverSize = if (splitPane) 172.dp else LocalPlaylistLayoutTokens.DetailCoverSize
-            val coverRadius = if (splitPane) 22.dp else LocalPlaylistLayoutTokens.DetailCoverRadius
+            val pane = LocalPane.current
+            val coverSize = if (splitPane) (if (pane.height < 420.dp) 120.dp else 172.dp) else LocalPlaylistLayoutTokens.DetailCoverSize
+            val coverRadius = if (splitPane) (if (pane.height < 420.dp) 18.dp else 22.dp) else LocalPlaylistLayoutTokens.DetailCoverRadius
             PlaylistEditableCover(
                 customCover = playlist.coverImage,
                 coverBitmap = coverBmp,

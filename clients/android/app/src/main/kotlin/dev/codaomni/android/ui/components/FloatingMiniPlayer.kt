@@ -279,7 +279,7 @@ fun FloatingMiniPlayer(
         val mergedCompact = merge > 0.35f
         val capsuleHeightDp = maxHeight
         val emptyCompact = song == null && (maxWidth < 340.dp || density.fontScale > 1.45f)
-        val buttonSize = if (mergedCompact) 34.dp else ((maxWidth - 120.dp) / 4).coerceIn(34.dp, 44.dp)
+        val buttonSize = if (mergedCompact) 34.dp else if (maxWidth < 350.dp) ((maxWidth - 176.dp) / 4).coerceIn(34.dp, 38.dp) else ((maxWidth - 120.dp) / 4).coerceIn(34.dp, 44.dp)
         val extraButtonsAlpha = (1f - merge * 2.5f).coerceIn(0f, 1f)
         val activeRightButtons = if (mergedCompact) 2 else if (emptyCompact) 2 else 4
         val coverSizeDp = if (mergedCompact) 36.dp else 38.dp

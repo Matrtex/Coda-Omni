@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,13 +64,17 @@ internal fun PortraitNowPlayingStage(
     onToggleLike: () -> Unit, onLyrics: (Boolean) -> Unit, onMore: () -> Unit, deck: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
+    val pane = dev.codaomni.android.LocalPane.current
     val deckAlpha = computeCoverDeckAlpha(p)
     val showDeck = !isLyricsMode || deckAlpha > 0.01f
     Column(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding()
-            .padding(horizontal = if (compact) 10.dp else 24.dp)
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .padding(horizontal = if (compact) 10.dp else if (pane.isCompactSmall) 18.dp else 24.dp)
             .padding(top = if (compact) 0.dp else 4.dp, bottom = if (compact) 4.dp else 14.dp),
     ) {
         // 顶部轻抓手条：支持轻点或下拉收起播放大屏

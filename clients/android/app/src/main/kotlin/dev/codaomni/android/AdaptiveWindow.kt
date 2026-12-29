@@ -32,19 +32,47 @@ import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.flow.map
 
+internal enum class WindowWidthTier {
+    COMPACT_SMALL,
+    STANDARD,
+    FOLD_MEDIUM,
+    FOLD_WIDE,
+    LARGE_TABLET,
+}
+
 internal data class WindowPane(
     val width: Dp,
     val height: Dp,
     val margins: WindowInsets,
     val windowHeight: Dp = height,
 ) {
+    // 五档宽度断点：360dp 小屏 / 392–430dp 标准机 / 600–720dp 常规折叠 / 720–840dp 阔折叠 / >= 840dp 大屏平板。
+    val widthTier: WindowWidthTier get() = when {
+        width < 392.dp -> WindowWidthTier.COMPACT_SMALL
+        width < 600.dp -> WindowWidthTier.STANDARD
+        width < 720.dp -> WindowWidthTier.FOLD_MEDIUM
+        width < 840.dp -> WindowWidthTier.FOLD_WIDE
+        else -> WindowWidthTier.LARGE_TABLET
+    }
+    val isCompactSmall get() = widthTier == WindowWidthTier.COMPACT_SMALL
+    val isExpandedWidth get() = width >= 600.dp
+    val isLargeTablet get() = widthTier == WindowWidthTier.LARGE_TABLET
     val short get() = height < 360.dp
     val landscape get() = width >= 480.dp && width > windowHeight
-    val useRail get() = landscape && height >= 208.dp
+    val useRail get() = (landscape || isLargeTablet) && height >= 208.dp
     val railSpace get() = if (useRail) 80.dp else 0.dp
-    val landscapePlayer get() = landscape && height >= 184.dp
-    val pageWidth get() = minOf(width - railSpace, if (landscape) 1080.dp else width)
-    val playlistColumns get() = if (landscape) ((pageWidth - 24.dp) / (if (short) 126.dp else 144.dp)).toInt().coerceIn(2, 7) else 2
+    val landscapePlayer get() = (landscape || isLargeTablet) && height >= 184.dp
+    val splitDetail get() = landscape || isLargeTablet
+    val pageWidth get() = minOf(width - railSpace, 1080.dp)
+    val readableWidth get() = minOf(pageWidth, 680.dp)
+    val dockMaxWidth get() = if (isExpandedWidth) 520.dp else width
+    val playlistColumns get() = when {
+        landscape -> ((pageWidth - 24.dp) / (if (short) 126.dp else 144.dp)).toInt().coerceIn(2, 7)
+        isLargeTablet -> ((pageWidth - 36.dp) / 168.dp).toInt().coerceIn(3, 5)
+        widthTier == WindowWidthTier.FOLD_WIDE -> 4
+        widthTier == WindowWidthTier.FOLD_MEDIUM -> 3
+        else -> 2
+    }
 }
 
 internal val LocalPane = compositionLocalOf { WindowPane(360.dp, 640.dp, WindowInsets(0)) }
