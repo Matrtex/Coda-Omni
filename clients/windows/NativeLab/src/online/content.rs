@@ -319,7 +319,7 @@ impl Song {
         }
         if self.liked_rank.is_none() { self.liked_rank = old.liked_rank; }
         if self.popularity.is_none() { self.popularity = old.popularity; }
-        if self.data.is_null() {
+        if self.stream_data().is_none() {
             self.data.clone_from(&old.data);
         }
     }

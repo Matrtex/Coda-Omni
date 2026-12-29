@@ -1,7 +1,25 @@
-// 同步收藏清单并在来源失效或暂停时清理曲目缓存。
+// 恢复在线曲目参数、同步收藏清单，并在来源失效或暂停时清理曲目缓存。
 use super::*;
 
 impl Model {
+    pub(super) fn sync_current_data(&mut self, i: usize) {
+        if let Some((_, current)) = self.shell.current.as_mut().filter(|(id, _)| *id == i) {
+            current.sync_data(self.media.stream_data(i));
+        }
+    }
+    pub(super) fn restore_streams(&mut self) {
+        for (i, source, id) in self.media.take_restored_streams() {
+            if let Some(t) = self.media.tracks.get(i) {
+                let cover = self.media.stream_cover(i).to_owned();
+                if !cover.is_empty() { self.shell.set_cover(i, cover.clone()); }
+                let song = self.shell.streams.entry(i)
+                    .or_insert_with(|| Song::restored_with_cover(source, id, t, cover));
+                song.sync_data(self.media.stream_data(i));
+                self.sync_current_data(i);
+            }
+        }
+    }
+
     pub(crate) fn favorites_total(&self) -> usize {
         self.online
             .likes_count_for(self.media.favorites.len(), self.media.local_favorites_count())
@@ -139,6 +157,7 @@ impl Model {
                 {
                     let keep_cover = std::mem::take(&mut s.cover);
                     *s = Song::restored_with_cover(source.clone(), s.id.clone(), t, keep_cover);
+                    s.sync_data(self.media.stream_data(*i));
                 }
             }
         }

@@ -193,6 +193,21 @@ pub struct Song {
     album_id: String,
     data: Value,
 }
+
+impl Song {
+    pub(crate) fn stream_data(&self) -> Option<&serde_json::Map<String, Value>> {
+        self.data.as_object().filter(|data| !data.is_empty())
+    }
+
+    pub(crate) fn sync_data(&mut self, data: Option<&serde_json::Map<String, Value>>) {
+        if let Some(data) = data {
+            if self.stream_data() != Some(data) {
+                self.data = Value::Object(data.clone());
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Shelf {
     pub artist: String,

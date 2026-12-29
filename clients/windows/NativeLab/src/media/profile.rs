@@ -280,7 +280,7 @@ impl Media {
     }
 
     fn build_session_snapshot(&self) -> Session {
-        // 远程条目只存来源、曲目 ID 与最小展示字段，重播时必须重新向 Bridge 申请票据。
+        // 远程条目保留展示字段与脱敏后的插件参数，重播时仍须向 Bridge 申请票据。
         let streams = StoredStream::collect(self);
         let tags: HashMap<_, _> = streams.iter().map(|(i, s)| (*i, &s.tag)).collect();
         let key = |i: &usize| self.keys.get(i).or_else(|| tags.get(i).copied()).cloned();
@@ -426,8 +426,13 @@ impl Media {
                 continue;
             }
             let key = stream_key_for(&s.source, &s.id, &s.kind);
-            // 用户已在恢复期间点播的在线条目保留新元数据与已解析的详情。
+            let clean_data = s.data.and_then(|d| sanitize_data_map(Some(&serde_json::Value::Object(d))));
+            // 恢复期间已经点播的条目仅补缺失参数，不覆盖较新的解析数据。
             if let Some(&i) = self.stream_keys.get(&key) {
+                if self.stream_data(i).is_none() && clean_data.is_some() {
+                    self.set_stream_meta(i, &s.kind, clean_data);
+                    self.restored_streams.push((i, s.source, s.id));
+                }
                 restored.push((s.tag, i));
                 continue;
             }
@@ -447,7 +452,6 @@ impl Media {
                     stream.cover = cover;
                 }
             }
-            let clean_data = s.data.and_then(|d| sanitize_data_map(Some(&serde_json::Value::Object(d))));
             self.set_stream_meta(i, &s.kind, clean_data);
             self.restored_streams.push((i, s.source, s.id));
             restored.push((s.tag, i));

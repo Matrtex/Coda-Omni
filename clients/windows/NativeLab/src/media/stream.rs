@@ -112,6 +112,15 @@ impl Media {
         }
     }
 
+    pub fn set_stream_data(&mut self, i: usize, data: &Map<String, Value>) {
+        if let Some(stream) = self.streams.get_mut(&i) {
+            if stream.data.as_ref() != Some(data) {
+                stream.data = Some(data.clone());
+                self.changed();
+            }
+        }
+    }
+
     pub fn stream_kind(&self, i: usize) -> &str {
         self.streams.get(&i).map_or("", |s| s.kind.as_str())
     }
@@ -342,6 +351,10 @@ impl Media {
             };
             stream.url = String::new();
             stream.lyrics = Arc::from("");
+            // 暂停来源时仅保留允许跨会话使用的参数，丢弃运行期凭据。
+            stream.data = stream.data.take().and_then(|data| {
+                super::playlist_sanitize::sanitize_data_map(Some(&Value::Object(data)))
+            });
             stream.suspended = true;
             if self.pending_stream == Some(i) {
                 self.pending_stream = None;

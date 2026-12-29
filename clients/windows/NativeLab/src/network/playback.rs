@@ -71,7 +71,9 @@ impl Model {
             return;
         }
         self.online.activate_playback(&mut p);
-        let song = p.song;
+        let mut song = p.song;
+        // 等待解析期间可能完成了会话恢复或歌单导入。
+        song.sync_data(self.media.stream_data(i));
         if !song.cover.is_empty() {
             self.media.set_stream_cover(i, &song.cover);
             self.shell.set_cover(i, song.cover.clone());
