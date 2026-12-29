@@ -17,9 +17,32 @@ interface SavedSession {
 export class SessionConflict extends Error {}
 export class LoginRequired extends Error {}
 
+// 仅消费明确的会话信号，网络异常、资料为空和普通业务失败不表示撤权。
+export function sessionSignal(value: unknown): 'account_changed' | 'login_required' | undefined {
+  const result = value as Record<string, unknown> | null;
+  const fields = [result?.code, result?.reason, result?.status, result?.statusCode, result?.message, value];
+  if (fields.includes('account_changed')) return 'account_changed';
+  if (result?.loggedIn === false || result?.revoked === true || fields.some((field) =>
+    field === 401 || field === '401' || field === 'login_required' || field === 'session_revoked' ||
+    field === 'session_expired' || field === 'invalid_session' || field === 'unauthorized'
+  )) return 'login_required';
+}
+
+// 资料能力可选。无论插件返回错误对象还是拒绝 Promise，都不能把明确失效当成资料暂缺。
+export async function readProfileField(request: Promise<unknown>, onRevoked?: () => void) {
+  const value = await request.catch((error) => sessionSignal(error) ? error : null);
+  const signal = sessionSignal(value);
+  if (signal === 'account_changed') throw new SessionConflict();
+  if (signal === 'login_required') {
+    onRevoked?.();
+    throw new LoginRequired();
+  }
+  return value;
+}
+
 export function rejectedLogin(value: unknown): boolean {
   const result = value as { ok?: boolean; loggedIn?: boolean; success?: boolean; error?: unknown } | null;
-  return value === false || value === null || result?.ok === false ||
+  return value === false || value === null || sessionSignal(value) !== undefined || result?.ok === false ||
     result?.loggedIn === false || result?.success === false || Boolean(result?.error);
 }
 
@@ -100,18 +123,33 @@ export class NodeAuthSessionStore {
     return rt && this.confirmed.get(rt) === saved ? saved : undefined;
   }
 
+  private onRevocation(id: string, saved: SavedSession | undefined) {
+    const rt = this.manager.getSourceRuntime(id);
+    const queue = this.queue(id);
+    const generation = queue.generation;
+    return () => {
+      if (!rt || !saved || generation !== queue.generation ||
+          rt !== this.manager.getSourceRuntime(id) || saved !== this.get(id)) throw new SessionConflict();
+      this.confirmed.delete(rt);
+      queue.generation++;
+    };
+  }
+
   async refreshProfile(id: string, saved: SavedSession) {
     const queue = this.queue(id);
     const check = () => {
       if (queue.changing || this.get(id) !== saved) throw new SessionConflict();
     };
+    const revoke = this.onRevocation(id, saved);
     // 旧的资料请求不能把已被替换的账号写回缓存，也不能将旧凭据交给新实例。
     await queue.enqueue(check, async (guard) => {
       const read = async (method: string) => {
         check();
         queue.assertIdle();
-        return this.manager.invokeCapability(id, 'auth@1', method, [{ ...saved.credentials }], undefined, guard)
-          .catch(() => null);
+        return readProfileField(
+          this.manager.invokeCapability(id, 'auth@1', method, [{ ...saved.credentials }], undefined, guard),
+          revoke
+        );
       };
       const profile = await read('getProfile');
       const membership = await read('getMembership');
@@ -192,6 +230,7 @@ export class NodeAuthSessionStore {
     const queue = this.queue(id);
     const { generation, changing } = queue;
     const saved = this.get(id);
+    const revoke = this.onRevocation(id, saved);
     const check = () => {
       if (changing || queue.changing || generation !== queue.generation ||
           rt !== this.manager.getSourceRuntime(id) || capability !== this.manager.commentWriter(id) ||
@@ -200,9 +239,17 @@ export class NodeAuthSessionStore {
     };
     return async (input: PostCommentRequest) => {
       check();
-      return queue.enqueue(check, (guard) =>
-        this.manager.invokeCapability(id, capability, 'postComment', [input], 10000, guard)
-      );
+      return queue.enqueue(check, async (guard) => {
+        const checkResponse = (value: unknown) => {
+          if (sessionSignal(value) !== 'login_required') return;
+          revoke();
+          throw new LoginRequired();
+        };
+        const value = await this.manager.invokeCapability(id, capability, 'postComment', [input], 10000, guard)
+          .catch((error) => { checkResponse(error); throw error; });
+        checkResponse(value);
+        return value;
+      });
     };
   }
 }

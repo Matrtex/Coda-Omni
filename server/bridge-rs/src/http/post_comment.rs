@@ -31,6 +31,14 @@ fn login_required() -> Response {
     )
 }
 
+fn account_changed() -> Response {
+    error(
+        StatusCode::CONFLICT,
+        "account_changed",
+        "账号已变化，发表结果待确认，请刷新评论",
+    )
+}
+
 fn unsupported() -> Response {
     error(
         StatusCode::NOT_IMPLEMENTED,
@@ -84,12 +92,12 @@ pub(crate) async fn post_comment(
             .invoke_post_comment(&source, &rt.post_capability, args, &scope),
     )
     .await;
+    // 本次明确撤权会主动使旧代次失效，不能把它误报为切号。
+    if matches!(result, Ok(Ok(None))) {
+        return login_required();
+    }
     if !scope.current() {
-        return error(
-            StatusCode::CONFLICT,
-            "account_changed",
-            "账号已变化，请刷新评论",
-        );
+        return account_changed();
     }
     let failed = || {
         error(
@@ -99,11 +107,15 @@ pub(crate) async fn post_comment(
         )
     };
     let mut item = match result {
-        Ok(Ok(item)) => item,
+        Ok(Ok(Some(item))) => item,
+        Ok(Err(e)) if e.contains("account_changed") => return account_changed(),
         Ok(Err(e)) if e == "comment_unsupported" => return unsupported(),
         Ok(Err(e)) if e.contains("login_required") => return login_required(),
         _ => return failed(),
     };
+    if item["code"] == "account_changed" || item["reason"] == "account_changed" {
+        return account_changed();
+    }
     if item["code"] == "login_required" || item["reason"] == "login_required" {
         return login_required();
     }

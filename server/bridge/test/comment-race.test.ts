@@ -28,6 +28,7 @@ async function fixture(t: test.TestContext) {
     fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
   const login = (cookie: string) => post(account + 'cookie', { cookie });
   const comment = (content = '新评论') => post(url, { content });
+  const state = async () => (await (await fetch(account + 'state')).json()) as { loggedIn: boolean };
   const entered = gate();
   const release = gate();
   const writes: string[] = [];
@@ -53,6 +54,12 @@ async function fixture(t: test.TestContext) {
             return cookie !== 'denied';
           },
           async getProfile() {
+            if (owner === 'no-profile') {
+              if (hooks.profile === 'revoked') throw { status: 401 };
+              if (hooks.profile === 'offline') throw new Error('临时网络异常');
+              return null;
+            }
+            if (owner === 'expired') return { code: 'session_expired' };
             const nickname = owner;
             if (nickname === 'B') {
               hooks.entered.open();
@@ -64,11 +71,18 @@ async function fixture(t: test.TestContext) {
         },
         'comments@1': {
           async postComment({content}) {
-            if (content === 'hold') {
+            hooks.attempts.push(content);
+            if (content === 'resolve') return { ok: false, code: 'account_changed' };
+            if (content === 'conflict') throw { code: 'account_changed' };
+            if (content === 'revoked') return { ok: false, code: 'login_required' };
+            if (content === 'offline') throw new Error('临时网络异常');
+            if (content === 'hold' || content === 'late-revoked') {
               hooks.entered.open();
               await hooks.release.ready;
             }
+            if (content === 'late-revoked') throw { code: 'session_revoked' };
             hooks.writes.push(owner);
+            if (content === 'receipt') return { ok: false, code: 'account_changed' };
             return { id: 'posted', content, user: {nickname: owner} };
           }
         }
@@ -81,10 +95,10 @@ async function fixture(t: test.TestContext) {
   ]);
   const install = await fetch(base + '/api/plugins/install-zip', { method: 'POST', body: new Uint8Array(zip) });
   assert.equal(install.status, 200);
-  const hooks = { entered, release, writes, restores };
+  const hooks = { entered, release, writes, restores, profile: '', attempts: [] as string[] };
   await bridge.pluginManager.invokeCapability('demo', 'auth@1', 'configure', [hooks]);
   assert.equal((await login('A')).status, 200);
-  return { hooks, ...hooks, dataDir, account, url, headers, post, bridge, login, comment };
+  return { state, hooks, ...hooks, dataDir, account, url, headers, post, bridge, login, comment };
 }
 
 test('切号已修改插件但尚未提交资料时，发评返回冲突且零写入', { timeout: 5000 }, async (t) => {
@@ -230,4 +244,69 @@ test('发评超时但插件仍在执行时，拒绝换号和后续发评，直�
   f.release.open();
   assert.equal((await f.login('C')).status, 200);
   assert.deepEqual(f.writes, ['A']);
+});
+
+test('插件在解析曲目标识时报告切号，返回 409 且未发送', async (t) => {
+  const f = await fixture(t);
+  const response = await f.comment('resolve');
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { code: string }).code, 'account_changed');
+  assert.deepEqual(f.attempts, ['resolve']);
+  assert.deepEqual(f.writes, []);
+});
+
+test('插件已发送后等待回执时报告切号，返回 409 提示结果待确认且不重试', async (t) => {
+  const f = await fixture(t);
+  const response = await f.comment('receipt');
+  assert.equal(response.status, 409);
+  const body = await response.json() as { ok: boolean; code: string; error: string };
+  assert.equal(body.ok, false);
+  assert.equal(body.code, 'account_changed');
+  assert.match(body.error, /发表结果待确认/);
+  assert.doesNotMatch(body.error, /未发送|已成功/);
+  assert.deepEqual(f.attempts, ['receipt']);
+  assert.deepEqual(f.writes, ['A']);
+});
+
+test('发评明确撤权才失效当前确认态，切号异常和临时网络错误保留会话', async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.comment('conflict')).status, 409);
+  assert.equal((await f.comment('offline')).status, 502);
+  assert.equal((await f.state()).loggedIn, true);
+  assert.equal((await f.comment('revoked')).status, 401);
+  assert.equal((await f.state()).loggedIn, false);
+  assert.equal((await f.comment()).status, 401);
+  assert.deepEqual(f.attempts, ['conflict', 'offline', 'revoked']);
+  assert.deepEqual(f.writes, []);
+});
+
+test('资料暂缺和网络故障不影响确认态，资料核验明确返回 401 后停止发评', async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.login('no-profile')).status, 200);
+  assert.equal((await f.state()).loggedIn, true);
+  f.hooks.profile = 'offline';
+  assert.equal((await f.state()).loggedIn, true);
+  f.hooks.profile = 'revoked';
+  assert.equal((await f.state()).loggedIn, false);
+  assert.equal((await f.comment()).status, 401);
+  assert.equal((await f.login('expired')).status, 401);
+  assert.equal((await f.state()).loggedIn, false);
+  assert.deepEqual(f.attempts, []);
+});
+
+test('旧代次的撤权回执不会撤销新账号的确认态', { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  const stale = f.comment('late-revoked');
+  await f.entered.ready;
+  const arrived = once(f.bridge.server, 'request');
+  const next = f.login('C');
+  const [req] = await arrived;
+  if (!req.readableEnded) await once(req, 'end');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  f.release.open();
+  assert.equal((await stale).status, 409);
+  assert.equal((await next).status, 200);
+  assert.equal((await f.state()).loggedIn, true);
+  assert.equal((await f.comment()).status, 200);
+  assert.deepEqual(f.writes, ['C']);
 });

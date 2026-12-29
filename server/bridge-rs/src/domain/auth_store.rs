@@ -232,16 +232,18 @@ impl AuthSessionStore {
         self.sessions.read().ok()?.get(source_id).cloned()
     }
 
-    pub(crate) fn record_restore(&self, source_id: &str, scope: &Scope, restored: bool) {
+    pub(crate) fn record_restore(&self, source_id: &str, scope: &Scope, restored: bool) -> bool {
         if let Ok(mut map) = self.sessions.write() {
             if let Some(entry) = map.get_mut(source_id) {
                 let failed = !restored;
                 if scope.current() && entry.restore_failed != failed {
                     self.invalidate(source_id);
                     entry.restore_failed = failed;
+                    return true;
                 }
             }
         }
+        false
     }
 
     pub fn list_ids(&self) -> Vec<String> {

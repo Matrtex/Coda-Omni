@@ -385,6 +385,8 @@ impl LoginAttempt<'_> {
         let args = [serde_json::json!(creds)];
         // 资料能力可选，但不能吞掉登录期间发生的清理、取消或代次变更。
         let optional = |result| match result {
+            Ok(ref v) if revoked(v) => Err("账号授权已失效，请重新登录"),
+            Err(LoginFailure::Host(ref e)) if revoked_error(e) => Err("账号授权已失效，请重新登录"),
             Ok(Value::Null) | Err(LoginFailure::Host(_)) => Ok(None),
             Ok(value) => Ok(Some(value)),
             Err(LoginFailure::Retry(message)) => Err(message),
@@ -573,4 +575,22 @@ impl PluginSlot {
         }
         Ok(sessions)
     }
+}
+
+// 只接受明确的会话错误，资料为空、超时、上游失败均不代表撤权。
+pub(super) fn revoked(v: &Value) -> bool {
+    let fields = [&v["code"], &v["reason"], &v["status"], &v["statusCode"]];
+    if fields.iter().any(|f| **f == "account_changed") {
+        return false;
+    }
+    v["loggedIn"] == false
+        || v["revoked"] == true
+        || fields.into_iter().any(|f| *f == 401 || f.as_str().is_some_and(revoked_error))
+}
+
+pub(super) fn revoked_error(e: &str) -> bool {
+    matches!(
+        e.trim().strip_prefix("Error: ").unwrap_or(e.trim()),
+        "login_required" | "session_revoked" | "session_expired" | "invalid_session" | "unauthorized" | "401"
+    )
 }

@@ -54,6 +54,24 @@ impl PluginSlot {
         self.running.lock().await.actor.clone()
     }
 
+    // 确认回执仍来自同一运行实例，账号代次在会话写锁内再次核对。
+    pub(super) async fn mark_revoked(
+        &self,
+        manager: &PluginManager,
+        source: &str,
+        actor: &Arc<PluginActorHandle>,
+        scope: &crate::domain::session_scope::Scope,
+    ) -> bool {
+        let running = self.running.lock().await;
+        let Ok(actors) = manager.actors.read() else { return false };
+        let Ok(sources) = manager.sources.read() else { return false };
+        running.actor.as_ref().is_some_and(|current| Arc::ptr_eq(current, actor))
+            && !actor.is_stopped()
+            && actors.get(&self.entry.id).is_some_and(|slot| std::ptr::eq(slot.as_ref(), self))
+            && sources.get(source).is_some_and(|rt| rt.plugin_id == self.entry.id)
+            && manager.auth_store.record_restore(source, scope, false)
+    }
+
     fn current(&self, manager: &PluginManager) -> bool {
         manager
             .slot(&self.entry.id)

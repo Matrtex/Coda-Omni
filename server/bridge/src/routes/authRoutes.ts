@@ -3,7 +3,7 @@
 import type http from 'node:http';
 import QRCode from 'qrcode';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
-import { NodeAuthSessionStore, rejectedLogin, SessionConflict } from './authSessions.js';
+import { LoginRequired, NodeAuthSessionStore, readProfileField, rejectedLogin, SessionConflict } from './authSessions.js';
 export { NodeAuthSessionStore };
 
 function toStringMap(raw: unknown): Record<string, string> {
@@ -101,9 +101,9 @@ function changeAccount(authStore: NodeAuthSessionStore, id: string, action: stri
       const restored = await invoke('restoreSession', creds).catch(() => false);
       if (rejectedLogin(restored)) return { error: '恢复登录会话失败', statusCode: 401 };
     }
-    const profile = (await invoke('getProfile', creds).catch(() => null)) ??
+    const profile = (await readProfileField(invoke('getProfile', creds))) ??
       (raw?.nickname ? { nickname: String(raw.nickname) } : null);
-    const membership = await invoke('getMembership', creds).catch(() => null);
+    const membership = await readProfileField(invoke('getMembership', creds));
     commit(creds, profile, membership);
     return action === 'qr/poll'
       ? { status: 'confirmed', nickname: raw?.nickname ?? null, profile, membership }
@@ -198,6 +198,10 @@ export async function tryHandleAuthRoutes(
       if (result.statusCode) sendJson(res, result.statusCode, { error: result.error });
       else sendJson(res, 200, result);
     } catch (error) {
+      if (error instanceof LoginRequired) {
+        sendJson(res, 401, { code: 'login_required', error: '账号授权已失效，请重新登录' });
+        return true;
+      }
       if (!(error instanceof SessionConflict)) throw error;
       sendJson(res, 409, { code: 'account_changed', error: '账号或插件已变化，请刷新后重试' });
     }

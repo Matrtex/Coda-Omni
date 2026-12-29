@@ -1,4 +1,5 @@
 // 卸载意图同时保存会话来源与旧包清单，正常提交和重启恢复共用同一条幂等清理路径。
+use super::login::{revoked, revoked_error};
 use super::{parse_and_validate_manifest, PluginManager, PluginMetadataEntry, PluginMetadataFile};
 use crate::domain::{
     auth_store::SavedAuthSession, session_scope::Scope, SessionOwner, UninstallCleanup,
@@ -94,7 +95,7 @@ impl PluginManager {
         capability: &str,
         args: Value,
         scope: &Scope,
-    ) -> Result<Value, String> {
+    ) -> Result<Option<Value>, String> {
         let rt = self.get_source_runtime(source).ok_or("comment_unsupported")?;
         let slot = self.slot(&rt.plugin_id)?;
         let (_access, actor) = slot.acquire(self, source, capability, "postComment").await?;
@@ -106,7 +107,17 @@ impl PluginManager {
             return Err("comment_unsupported".into());
         }
         let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
-        actor.invoke_capability_with_cookies(source, capability, "postComment", &[args], cookies).await
+        let result = actor
+            .invoke_capability_with_cookies(source, capability, "postComment", &[args], cookies)
+            .await;
+        if result.as_ref().map_or_else(|e| revoked_error(e), revoked) {
+            // 仅本次调用确实撤销了当前会话时返回空值，供路由区分撤权与外部切号。
+            if slot.mark_revoked(self, source, &actor, scope).await {
+                return Ok(None);
+            }
+            return Err("account_changed".into());
+        }
+        result.map(Some)
     }
 
     // 取得宿主后再核对身份和会话代次。校验与调用使用同一个 actor，避免等待中来源被接管。
@@ -125,9 +136,16 @@ impl PluginManager {
         }
         let creds = serde_json::to_value(saved.credentials).map_err(|e| e.to_string())?;
         let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
-        actor
+        let result = actor
             .invoke_capability_with_cookies(source, "auth@1", method, &[creds], cookies)
-            .await
+            .await;
+        if matches!(method, "getProfile" | "getMembership")
+            && result.as_ref().map_or_else(|e| revoked_error(e), revoked)
+        {
+            slot.mark_revoked(self, source, &actor, scope).await;
+            return Err("login_required".into());
+        }
+        result
     }
 
     pub(crate) fn has_uninstall_target(&self, id: &str) -> bool {

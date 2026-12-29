@@ -34,7 +34,7 @@ export interface PostCommentRequest {
 
 export type PostCommentResult =
   | CommentItem
-  | { ok: false; code: 'login_required' | 'comment_unsupported' | 'comment_failed' };
+  | { ok: false; code: 'login_required' | 'account_changed' | 'comment_unsupported' | 'comment_failed' };
 
 /** 两种评论读取协议共用的可选写入方法。 */
 export interface CommentCapability {

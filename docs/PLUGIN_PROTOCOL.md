@@ -75,7 +75,7 @@ const blob = coda.media.publishAudio(fullAudioBytes, { mimeType: 'audio/mp4', ex
 
 - `GET /api/sources` 的音源条目及 `GET /api/tracks/{source}/{id}/comments`、`POST /api/comments` 的评论页返回 `canPostComment`。它表示已启用的插件提供写入方法，登录状态在提交时另行校验。匹配到其他音源的评论页只读。旧版 Bridge 缺少此字段时，客户端隐藏输入框。
 - 发表使用 `POST /api/tracks/{source}/{id}/comments`，两个路径段分别进行 URL 编码。请求体为 JSON 对象，例如 `{"content":"前奏很好听","replyToCommentId":"c42"}`。正文去除首尾空白后为 1 至 2000 个 Unicode 码点。回复目标为可选的非空字符串，最多 256 个码点。宿主从路径取 `trackId`，只向指定音源传递正文、曲目标识和可选回复标识。
-- 插件使用该音源已恢复的账号会话，成功时返回新发布的 `CommentItem`，支持 Promise。必须包含非空字符串 `id` 和 `content`，同时应提供 `user.nickname`、毫秒时间戳 `time` 及可选头像、点赞数。会话过期时可返回 `{"ok":false,"code":"login_required"}`。不得以本机草稿或布尔值代替平台回执。
+- 插件使用该音源已恢复的账号会话，成功时返回新发布的 `CommentItem`，支持 Promise。必须包含非空字符串 `id` 和 `content`，同时应提供 `user.nickname`、毫秒时间戳 `time` 及可选头像、点赞数。会话过期时可返回 `{"ok":false,"code":"login_required"}`。若解析曲目或等待回执期间账号发生变化，返回 `{"ok":false,"code":"account_changed"}`。宿主不自动重试，需刷新评论确认结果。不得以本机草稿或布尔值代替平台回执。
 - Bridge 成功返回 HTTP 200 和 `{"ok":true,"comment":{"id":"c43","content":"前奏很好听","time":1700000000000,"user":{"nickname":"听友"}}}`。Android 本机 QuickJS 使用相同插件参数和回执。客户端只在确认成功后清空草稿、更新计数并显示该条评论。发表不跨源、不自动重试，也不允许从通用 `/invoke` 路由调用。
 
 失败响应包含 `ok: false`、`code` 和 `error`。
@@ -84,7 +84,7 @@ const blob = coda.media.publishAudio(fullAudioBytes, { mimeType: 'audio/mp4', ex
 | --- | --- | --- |
 | 400 | `invalid_comment` | 正文、回复目标或路径参数无效 |
 | 401 | `login_required` | 请先登录该平台账号后再发表评论 |
-| 409 | `account_changed` | 提交期间账号已变化，需刷新评论 |
+| 409 | `account_changed` | 账号已变化，发表结果待确认，请刷新评论 |
 | 501 | `comment_unsupported` | 音源未启用或插件不支持在线发评 |
 | 502 | `comment_failed` | 插件拒绝、超时或回执无效，刷新列表确认结果 |
 

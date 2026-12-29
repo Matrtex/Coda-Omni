@@ -4,7 +4,7 @@ import type { URL } from 'node:url';
 import type { PostCommentRequest, Song } from '@coda-omni/core';
 import { readJson, sendJson } from '../http/requestUtils.js';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
-import { LoginRequired, type NodeAuthSessionStore, SessionConflict } from './authSessions.js';
+import { LoginRequired, type NodeAuthSessionStore, SessionConflict, sessionSignal } from './authSessions.js';
 
 async function handleCommentsResolve(
   pluginManager: PluginHostManager,
@@ -57,6 +57,7 @@ async function postComment(
   trackId: string
 ) {
   const fail = (status: number, code: string, error: string) => sendJson(res, status, { ok: false, code, error });
+  const changed = () => fail(409, 'account_changed', '账号已变化，发表结果待确认，请刷新评论');
   const login = () => fail(401, 'login_required', '请先登录该平台账号后再发表评论');
   const unsupported = () => fail(501, 'comment_unsupported', '当前来源暂不支持发表评论');
   const failed = () => fail(502, 'comment_failed', '未确认发表结果，请刷新评论');
@@ -78,7 +79,7 @@ async function postComment(
   if (typeof reply === 'string') input.replyToCommentId = reply.trim();
   try {
     const item = (await publish(input)) as Record<string, unknown>;
-    if (item?.code === 'login_required' || item?.reason === 'login_required') return login();
+    if (sessionSignal(item) === 'account_changed') return changed();
     if (item?.supported === false || item?.code === 'comment_unsupported') return unsupported();
     if (
       item?.ok === false || item?.error != null || typeof item?.id !== 'string' || !item.id.trim() ||
@@ -86,8 +87,8 @@ async function postComment(
     ) return failed();
     sendJson(res, 200, { ok: true, comment: item });
   } catch (e) {
-    if (e instanceof SessionConflict) return fail(409, 'account_changed', '账号已变化，请刷新评论');
-    if (e instanceof LoginRequired || (e as { code?: string })?.code === 'login_required') return login();
+    if (e instanceof SessionConflict || sessionSignal(e) === 'account_changed') return changed();
+    if (e instanceof LoginRequired) return login();
     failed();
   }
 }
