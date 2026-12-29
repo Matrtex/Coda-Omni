@@ -6,13 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonColors
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.codaomni.shared.BridgeApiClient
@@ -39,8 +32,6 @@ internal fun LxScriptSection(
     code: String,
     onChange: (String) -> Unit,
     spec: LiquidGlassSpec,
-    fieldColors: TextFieldColors,
-    colors: ButtonColors,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -77,36 +68,29 @@ internal fun LxScriptSection(
             busy = false
         }
     }
-    OutlinedTextField(
-        code, onChange, enabled = !busy, modifier = Modifier.fillMaxWidth(), maxLines = 4,
-        label = { Text("洛雪 JS 脚本 · $target") }, colors = fieldColors,
-    )
+    Text("洛雪 JS 脚本 · $target", color = spec.foregroundInk)
+    PlatformField(code, onChange, "粘贴脚本或选择文件", spec, enabled = !busy, lines = 4)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ picker.launch(arrayOf("*/*")) }, enabled = !busy, colors = colors) { Text("选择文件") }
-        Button({ confirm = true }, enabled = !busy && code.isNotBlank(), colors = colors) { Text("导入脚本") }
+        PlatformPill("选择文件", spec, !busy, accent = false) { picker.launch(arrayOf("*/*")) }
+        PlatformPill("导入脚本", spec, !busy && code.isNotBlank()) { confirm = true }
     }
     if (notice.isNotEmpty()) Text(notice, color = spec.secondaryInk)
-    if (confirm) PaneAlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text("在$target 执行第三方脚本？") },
-        text = { Text("脚本可访问网络和曲目信息。请只安装可信来源提供的脚本。") },
-        confirmButton = {
-            TextButton({
-                confirm = false
-                busy = true
-                scope.launch {
-                    val result = bridge.importLxScript(code)
-                    notice = result.message
-                    if (result.ok) {
-                        onChange("")
-                        reload()
-                    }
-                    busy = false
-                }
-            }) { Text("确认导入") }
-        },
-        dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
-    )
+    if (confirm) PlatformConfirm(
+        "在$target 执行第三方脚本？", "脚本可访问网络和曲目信息。请只安装可信来源提供的脚本。",
+        "确认导入", spec, { confirm = false },
+    ) {
+        confirm = false
+        busy = true
+        scope.launch {
+            val result = bridge.importLxScript(code)
+            notice = result.message
+            if (result.ok) {
+                onChange("")
+                reload()
+            }
+            busy = false
+        }
+    }
     sources.forEach { source ->
         fun change(enabled: Boolean?) {
             busy = true
@@ -120,8 +104,8 @@ internal fun LxScriptSection(
         Text("${source.name} v${source.version} · ${source.platforms.joinToString()}", color = spec.foregroundInk)
         if (source.error != null) Text("初始化失败，请检查脚本兼容性", color = spec.secondaryInk)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ change(!source.enabled) }, enabled = !busy, colors = colors) { Text(if (source.enabled) "停用" else "启用") }
-            Button({ change(null) }, enabled = !busy, colors = colors) { Text("移除") }
+            PlatformPill(if (source.enabled) "停用" else "启用", spec, !busy, accent = false) { change(!source.enabled) }
+            PlatformPill("移除", spec, !busy) { change(null) }
         }
     }
 }
