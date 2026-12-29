@@ -37,12 +37,14 @@ class NowPlayingDeckTest {
             var opened by remember { mutableStateOf(false) }
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.6f)) {
                 Box(Modifier.width(272.dp)) {
-                    NowPlayingDeck(0.1f, 1000, 9000, "原声", false, false, null, {}, {}, {}, {}, {}, {}, { opened = true })
+                    NowPlayingDeck(0.1f, 1000, 9000, "原声", false, true, null, {}, {}, {}, {}, {}, {}, { opened = true })
                 }
-                if (opened) PlaybackTools(
-                    "随机播放", 12, "扬声器", false, "10万+", 8, {}, {}, {}, {},
-                    { selected = true; opened = false }, {}, { opened = false },
-                )
+                Box {
+                    PlaybackToolsOverlay(
+                        opened, false, "随机播放", 12, "原声", false, "10万+", 8, {}, {}, {}, {},
+                        { selected = true; opened = false }, {}, { opened = false },
+                    )
+                }
             }
         }
         rule.onNodeWithText("评论").assertDoesNotExist()
@@ -50,7 +52,7 @@ class NowPlayingDeckTest {
             rule.onNodeWithContentDescription(name).assertIsDisplayed()
         }
         rule.onNodeWithContentDescription("更多").performClick()
-        for (name in listOf("随机播放", "剩余 12 分钟", "音频输出", "歌词", "10万+", "播放队列")) {
+        for (name in listOf("随机播放", "12 分钟", "播放音质", "歌词", "10万+", "播放队列")) {
             rule.onNodeWithText(name).performScrollTo().assertIsDisplayed()
         }
         rule.onNodeWithText("评论").performScrollTo().performClick()

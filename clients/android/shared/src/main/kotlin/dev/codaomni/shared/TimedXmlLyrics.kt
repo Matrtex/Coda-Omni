@@ -1,4 +1,4 @@
-// 按层级解析 TTML，跳过整棵背景声子树，支持 dur、缺省段首时间回退、主唱空白保留与逐字单调规整。
+// 按层级解析 TTML，将显式 x-bg 和声拆分为独立伴唱行（保留真实逐字时间、不混入主句、无异常空行），支持 dur 与缺省段首回退。
 package dev.codaomni.shared
 
 import org.xml.sax.Attributes
@@ -15,106 +15,178 @@ internal fun parseTimedXml(xml: String): List<LyricLineModel> {
         // Android 与 JVM 的命名空间默认值不同，部分插件省略了 ttm 前缀声明。
         val factory = SAXParserFactory.newInstance().apply { isNamespaceAware = false }
         factory.newSAXParser().parse(InputSource(StringReader(input)), handler)
-        handler.lines.sortedBy { it.startMs }
+        handler.lines.sortedWith(compareBy<LyricLineModel>({ it.startMs }, { if (it.isBacking) 1 else 0 }))
     }.getOrDefault(emptyList())
 }
 
-private class TimedXmlHandler : DefaultHandler() {
-    val lines = mutableListOf<LyricLineModel>()
-    private val roles = mutableListOf<String>()
-    private val text = StringBuilder()
-    private val translation = StringBuilder()
-    private val roman = StringBuilder()
-    private val words = mutableListOf<LyricWordModel>()
-    private var inParagraph = false
-    private var start: Long? = null
-    private var explicitEnd: Long? = null
-    private var paragraphDur: Long? = null
-    private var secondary = false
-    private var previous = 0
+private class XmlLineDraft(
+    var start: Long?,
+    var explicitEnd: Long?,
+    var dur: Long?,
+    val secondary: Boolean,
+    val backing: Boolean,
+) {
+    val text = StringBuilder()
+    val translation = StringBuilder()
+    val roman = StringBuilder()
+    val words = mutableListOf<LyricWordModel>()
+    var openWord: LyricWordModel? = null
+    var previous = 0
 
-    override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
-        val parent = roles.lastOrNull().orEmpty()
-        val role = attrs.getValue("ttm:role") ?: attrs.getValue("role")
-        roles += if (parent.isNotEmpty()) parent else when (role) {
-            "x-bg", "x-translation", "x-roman", "x-romanization" -> role
-            else -> ""
-        }
-        if (roles.last() == "x-bg") return
-        fun time(key: String) = attrs.getValue(key)?.takeIf { it.isNotBlank() }?.let(LyricParser::timestamp)
-        when (qName.substringAfter(':')) {
-            "p" -> {
-                inParagraph = true
-                start = time("begin")
-                explicitEnd = time("end")
-                paragraphDur = time("dur")
-                val agent = (attrs.getValue("ttm:agent") ?: attrs.getValue("agent"))?.trim()
-                secondary = agent.equals("v2", ignoreCase = true)
-                text.clear()
-                translation.clear()
-                roman.clear()
-                words.clear()
-                previous = 0
-            }
-            "span" -> {
-                if (!inParagraph || roles.last().isNotEmpty()) return
-                val begin = time("begin") ?: return
-                finishWord(begin)
-                val wordEnd = time("end") ?: time("dur")?.let { begin + it } ?: -1L
-                words += LyricWordModel("", begin, wordEnd)
-            }
-        }
+    fun startWord(begin: Long, end: Long) {
+        finishWord(begin)
+        openWord = LyricWordModel("", begin, end)
     }
 
-    override fun characters(ch: CharArray, offset: Int, length: Int) {
-        if (!inParagraph) return
-        val raw = String(ch, offset, length)
-        if (raw.isBlank() && '\n' in raw) return
-        when (roles.lastOrNull()) {
-            "x-bg" -> return
-            "x-translation" -> translation.append(raw)
-            "x-roman", "x-romanization" -> roman.append(raw)
-            else -> text.append(raw)
-        }
-    }
-
-    private fun finishWord(next: Long) {
-        if (words.isEmpty()) return
-        val word = words.removeAt(words.lastIndex)
+    fun finishWord(next: Long) {
+        val word = openWord ?: return
+        openWord = null
         val part = text.substring(previous)
         if (part.isNotEmpty()) {
-            val until = if (word.endMs < 0) next else word.endMs
+            val until = if (word.endMs < 0L) next else word.endMs
             words += word.copy(text = part, endMs = maxOf(word.startMs + 1L, until))
         }
         previous = text.length
     }
 
-    override fun endElement(uri: String?, localName: String?, qName: String) {
-        roles.removeAt(roles.lastIndex)
-        if (qName.substringAfter(':') != "p") return
-        if (!inParagraph) return
-        inParagraph = false
-        val begin = start ?: words.firstOrNull()?.startMs ?: return
-        val resolvedEnd = explicitEnd ?: paragraphDur?.let { begin + it } ?: (begin + 4000L)
+    fun build(fallbackStart: Long? = null, fallbackEnd: Long? = null): LyricLineModel? {
+        val firstWordStart = words.firstOrNull()?.startMs ?: openWord?.startMs
+        val begin = start ?: firstWordStart ?: fallbackStart ?: return null
+        val lastWordEnd = openWord?.endMs?.takeIf { it > begin } ?: words.lastOrNull()?.endMs?.takeIf { it > begin }
+        val resolvedEnd = explicitEnd
+            ?: dur?.let { begin + it }
+            ?: lastWordEnd
+            ?: fallbackEnd
+            ?: (begin + 4000L)
         finishWord(resolvedEnd)
-        val plain = text.toString().trim()
-        if (plain.isEmpty()) return
+        val plain = if (words.isNotEmpty()) {
+            LyricParser.normalizeTrimmedWords(words)
+        } else {
+            LyricParser.trimInvisiblePadding(text.toString())
+        }
+        if (plain.isEmpty()) return null
         if (words.isNotEmpty()) {
-            words[0] = words.first().copy(text = words.first().text.trimStart())
-            words[words.lastIndex] = words.last().copy(text = words.last().text.trimEnd())
             LyricParser.normalizeWordTimeline(words)
         }
         val finalEnd = maxOf(resolvedEnd, words.lastOrNull()?.endMs ?: begin, begin + 1L)
-        val rawTrans = translation.toString().trim()
+        val rawTrans = LyricParser.trimInvisiblePadding(translation.toString())
         val finalTrans = rawTrans.takeIf {
-            it.isNotBlank() && it != "//" && !LyricParser.isRedundantTranslation(plain, it)
+            !backing && it.isNotEmpty() && it != "//" && !LyricParser.isRedundantTranslation(plain, it)
         }
-        val finalRoman = roman.toString().trim().takeIf { it.isNotBlank() && it != "//" }
-        lines += LyricLineModel(
-            begin, finalEnd, plain, words = words.toList(),
+        val finalRoman = LyricParser.trimInvisiblePadding(roman.toString()).takeIf {
+            !backing && it.isNotEmpty() && it != "//"
+        }
+        return LyricLineModel(
+            startMs = begin,
+            endMs = finalEnd,
+            text = plain,
+            words = words.toList(),
             translation = finalTrans,
             romanization = finalRoman,
             isSecondaryAgent = secondary,
+            isBacking = backing,
         )
+    }
+}
+
+private class TimedXmlHandler : DefaultHandler() {
+    val lines = mutableListOf<LyricLineModel>()
+    private val roles = mutableListOf<Pair<String, Boolean>>()
+    private var current: XmlLineDraft? = null
+    private var savedMain: XmlLineDraft? = null
+
+    override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
+        val parentRole = roles.lastOrNull()?.first.orEmpty()
+        val rawRole = attrs.getValue("ttm:role") ?: attrs.getValue("role")
+        val local = qName.substringAfter(':')
+        fun time(key: String) = attrs.getValue(key)?.takeIf { it.isNotBlank() }?.let(LyricParser::timestamp)
+
+        var nextRole = if (parentRole == "x-translation" || parentRole == "x-roman" || parentRole == "x-romanization") {
+            parentRole
+        } else {
+            when (rawRole) {
+                "x-bg", "x-translation", "x-roman", "x-romanization" -> rawRole
+                else -> parentRole
+            }
+        }
+        var popBackingOnEnd = false
+
+        when (local) {
+            "p" -> {
+                val agent = (attrs.getValue("ttm:agent") ?: attrs.getValue("agent"))?.trim()
+                val secondary = agent.equals("v2", ignoreCase = true)
+                val isBg = rawRole == "x-bg"
+                current = XmlLineDraft(
+                    start = time("begin"),
+                    explicitEnd = time("end"),
+                    dur = time("dur"),
+                    secondary = secondary,
+                    backing = isBg,
+                )
+                savedMain = null
+                nextRole = if (isBg) "x-bg" else ""
+            }
+            "span" -> {
+                val active = current
+                if (active != null) {
+                    if (rawRole == "x-bg" && !active.backing && savedMain == null) {
+                        val bgStart = time("begin")
+                        val bgEnd = time("end")
+                        val bgDur = time("dur")
+                        active.finishWord(bgStart ?: active.explicitEnd ?: (active.start ?: 0L))
+                        savedMain = active
+                        current = XmlLineDraft(
+                            start = bgStart,
+                            explicitEnd = bgEnd,
+                            dur = bgDur,
+                            secondary = active.secondary,
+                            backing = true,
+                        )
+                        nextRole = "x-bg"
+                        popBackingOnEnd = true
+                    } else if (nextRole == "" || nextRole == "x-bg") {
+                        val begin = time("begin")
+                        if (begin != null) {
+                            val wordEnd = time("end") ?: time("dur")?.let { begin + it } ?: -1L
+                            active.startWord(begin, wordEnd)
+                        }
+                    }
+                }
+            }
+        }
+        roles += nextRole to popBackingOnEnd
+    }
+
+    override fun characters(ch: CharArray, offset: Int, length: Int) {
+        val active = current ?: return
+        val raw = String(ch, offset, length)
+        if (raw.isBlank() && '\n' in raw) return
+        when (roles.lastOrNull()?.first) {
+            "x-translation" -> active.translation.append(raw)
+            "x-roman", "x-romanization" -> active.roman.append(raw)
+            else -> active.text.append(raw)
+        }
+    }
+
+    override fun endElement(uri: String?, localName: String?, qName: String) {
+        if (roles.isEmpty()) return
+        val (_, popBacking) = roles.removeAt(roles.lastIndex)
+        if (popBacking) {
+            val bg = current
+            val main = savedMain
+            savedMain = null
+            current = main
+            if (bg != null) {
+                val mainStart = main?.start ?: main?.words?.firstOrNull()?.startMs
+                val mainEnd = main?.explicitEnd ?: main?.dur?.let { d -> mainStart?.let { it + d } }
+                bg.build(fallbackStart = mainStart, fallbackEnd = mainEnd)?.let(lines::add)
+            }
+            return
+        }
+        if (qName.substringAfter(':') != "p") return
+        val finished = current ?: return
+        current = null
+        savedMain = null
+        finished.build()?.let(lines::add)
     }
 }

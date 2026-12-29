@@ -29,7 +29,8 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.storage.AndroidLocalStore
-import dev.codaomni.android.ui.components.AppNavigationDrawer
+import dev.codaomni.android.ui.components.HomeMenuHost
+import dev.codaomni.android.ui.components.HomeMenu
 import dev.codaomni.android.ui.components.LiquidGlassDock
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalGlassSpec
@@ -88,11 +89,10 @@ class DrawerNavigationTest {
 
             CompositionLocalProvider(LocalGlassSpec provides spec, LocalMotion provides false) {
                 WindowContent(emptyList(), WindowInsets(0)) {
-                    AppNavigationDrawer(
+                    HomeMenuHost(
                         spec = spec,
-                        bridge = bridge,
+                        menu = HomeMenu(),
                         backdrop = null,
-                        onRefresh = {},
                         onNavigate = { destination -> state.openSubpage(destination) },
                         safeInsets = WindowInsets(0),
                     ) { openDrawer, _ ->
@@ -122,6 +122,7 @@ class DrawerNavigationTest {
                                 onAuthChanged = {},
                                 onImportLocalAudio = {},
                                 onRefreshAll = {},
+                                onOrderChanged = {},
                                 onPullSync = {},
                             )
                             if (!state.hasSubpage) {
@@ -132,6 +133,7 @@ class DrawerNavigationTest {
                                     onThemeButtonPositioned = {},
                                     onToggleTheme = {},
                                     onOpenPlatformManager = { state.openSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+                                    onOpenSettings = { state.openSubpage(ProfileSubpage.SETTINGS) },
                                     onOpenDrawer = openDrawer,
                                     modifier = Modifier.align(Alignment.TopCenter),
                                 )
@@ -203,7 +205,7 @@ class DrawerNavigationTest {
         dockTab("我的").assertIsNotSelected()
 
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed().performClick()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_HOME, nav.activeTab)
@@ -226,10 +228,10 @@ class DrawerNavigationTest {
     fun drawerEntriesFromDiscoverAndSearchPreserveSourceTabOnBack() {
         val nav = mountShell(TAB_HOME)
 
-        // 从「新发现」打开「音乐平台与账号」，点返回按钮回到「新发现」。
+        // 从「新发现」打开「音乐平台与插件」，点返回按钮回到「新发现」。
         dockTab("新发现").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed().performClick()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_DISCOVER, nav.activeTab)
@@ -244,16 +246,17 @@ class DrawerNavigationTest {
         dockTab("新发现").assertIsSelected()
         rule.onNodeWithText("tab:discover").assertIsDisplayed()
 
-        // 从「搜索」打开「本地音乐」，按系统返回回到「搜索」。
+        // 从「搜索」打开「听歌报告」，按系统返回回到「搜索」。
         dockTab("搜索").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("本地音乐").assertIsDisplayed().performClick()
+        rule.onNodeWithText("听歌报告").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_SEARCH, nav.activeTab)
-        assertEquals(ProfileSubpage.LOCAL, nav.activeSubpage)
+        assertEquals(ProfileSubpage.REPORT, nav.activeSubpage)
         dockTab("搜索").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
+        rule.onNodeWithText("听歌概览").assertIsDisplayed()
 
         pressSystemBack()
 
@@ -262,7 +265,7 @@ class DrawerNavigationTest {
         dockTab("搜索").assertIsSelected()
         rule.onNodeWithText("tab:search").assertIsDisplayed()
 
-        // 从「搜索」打开「设置与关于」，两次系统返回依次退回抽屉与「搜索」。
+        // 从「搜索」打开「设置与关于」，系统返回直接退回「搜索」。
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
         rule.onNodeWithText("设置与关于").assertIsDisplayed().performClick()
         rule.waitForIdle()
@@ -270,11 +273,8 @@ class DrawerNavigationTest {
         assertEquals(TAB_SEARCH, nav.activeTab)
         dockTab("搜索").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithContentDescription("返回抽屉菜单").assertIsDisplayed()
-
-        pressSystemBack()
-        rule.onNodeWithText("Coda-Omni").assertIsDisplayed()
-        assertEquals(TAB_SEARCH, nav.activeTab)
+        rule.onNodeWithText("外观与播放").assertIsDisplayed()
+        assertEquals(ProfileSubpage.SETTINGS, nav.activeSubpage)
 
         pressSystemBack()
         assertEquals(TAB_SEARCH, nav.activeTab)
@@ -287,7 +287,7 @@ class DrawerNavigationTest {
         val nav = mountShell(TAB_HOME)
 
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").performClick()
+        rule.onNodeWithText("音乐平台与插件").performClick()
         rule.waitForIdle()
         assertEquals(ProfileSubpage.PLATFORM_MANAGER, nav.activeSubpage)
 
@@ -299,16 +299,16 @@ class DrawerNavigationTest {
     }
 
     @Test
-    fun drawerFromProfileReturnsToProfileAndSaverPreservesState() {
+    fun settingsFromProfileReturnsToProfileAndSaverPreservesState() {
         val nav = mountShell(TAB_PROFILE)
         dockTab("我的").assertIsSelected()
 
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("本地音乐").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("打开导航菜单").assertDoesNotExist()
+        rule.onNodeWithContentDescription("设置与关于").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_PROFILE, nav.activeTab)
-        assertEquals(ProfileSubpage.LOCAL, nav.activeSubpage)
+        assertEquals(ProfileSubpage.SETTINGS, nav.activeSubpage)
         dockTab("我的").assertIsSelected()
 
         val saved = with(MainNavigationState.Saver) {
@@ -316,7 +316,7 @@ class DrawerNavigationTest {
         }
         val restored = MainNavigationState.Saver.restore(saved!!)!!
         assertEquals(TAB_PROFILE, restored.activeTab)
-        assertEquals(ProfileSubpage.LOCAL, restored.activeSubpage)
+        assertEquals(ProfileSubpage.SETTINGS, restored.activeSubpage)
 
         pressSystemBack()
         assertEquals(TAB_PROFILE, nav.activeTab)

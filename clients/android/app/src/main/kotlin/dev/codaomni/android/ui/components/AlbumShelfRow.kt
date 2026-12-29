@@ -1,13 +1,11 @@
-// Android 横向 1:1 热门新碟唱片发现货架组件：支持点击进入专辑详情页与一键液态玻璃播放。
+// Android 横向 1:1 热门新碟唱片发现货架、分区标题头与查看更多引导组件。
 
 package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +46,10 @@ fun HorizontalAlbumRow(
     showSourceBadge: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val coverStroke = if (isLight) Color(0x12141518) else Color(0x18FFFFFF)
+    val subtitleColor = if (isLight) spec.mutedInk else spec.mutedInk.copy(alpha = 0.80f)
+    val pane = dev.codaomni.android.LocalPane.current
+    val card = if (pane.landscape) (pane.height - 218.dp).coerceIn(108.dp, 160.dp) else 144.dp
     val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
         state = rowState,
@@ -54,7 +57,7 @@ fun HorizontalAlbumRow(
             .fillMaxWidth()
             .trailingEdgeFade(),
         contentPadding = PaddingValues(end = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         itemsIndexed(albums.distinctBy { it.albumKey }, key = { _, al -> al.albumKey }) { _, album ->
             val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey, 156)
@@ -63,23 +66,24 @@ fun HorizontalAlbumRow(
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
-                    .width(142.dp)
+                    .width(card)
                     .iosTactileClickable(pressedScale = 0.96f) { onOpenAlbum(album) },
             ) {
-                Box(
+                GlassCoverBox(
+                    thumb,
                     modifier = Modifier
-                        .size(142.dp)
+                        .size(card)
                         .clip(shape)
                         .background(spec.surfaceCardBg)
-                        .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, shape) else Modifier),
+                        .border(0.5.dp, coverStroke, shape),
                     contentAlignment = Alignment.Center,
-                ) {
+                ) { capture ->
                     if (thumb != null) {
                         Image(
-                            bitmap = thumb!!,
+                            bitmap = thumb,
                             contentDescription = album.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = capture.fillMaxSize(),
                         )
                     } else {
                         CodaSfIcon(
@@ -130,20 +134,24 @@ fun HorizontalAlbumRow(
                             .padding(8.dp),
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = album.name,
                     color = spec.foregroundInk,
-                    fontSize = 13.sp,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
+                    letterSpacing = (-0.1).sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 val sub = if (album.publishDate.isNotBlank()) "${album.artistName} · ${album.publishDate}" else album.artistName
                 Text(
                     text = sub,
-                    color = spec.secondaryInk,
-                    fontSize = 11.5.sp,
+                    color = subtitleColor,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -152,38 +160,63 @@ fun HorizontalAlbumRow(
     }
 }
 
-/** 主页分区标题头：标题 + 可选箭头（传入 onClick 时显示）+ 可选数量角标。 */
+/** 主页分区标题头：Apple Music 21sp 粗标题 + 轻盈右箭头 + 尾部对齐等宽计数。 */
 @Composable
 fun HomeSectionHeader(
     title: String,
     countBadge: String?,
     spec: LiquidGlassSpec,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
     Row(
-        modifier = Modifier
-            .clip(IosSquircleShape(10.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.iosTactileClickable(pressedScale = 0.985f, onClick = onClick) else Modifier)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(text = title, color = spec.foregroundInk, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        if (onClick != null) {
-            CodaSfIcon(
-                glyph = CodaSfGlyph.ChevronRight,
-                tint = spec.mutedInk,
-                size = 15.dp,
-                contentDescription = "查看全部",
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.weight(1f, fill = false),
+        ) {
+            Text(
+                text = title,
+                color = spec.foregroundInk,
+                fontSize = 21.sp,
+                lineHeight = 26.sp,
+                letterSpacing = (-0.35).sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (onClick != null) {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.ChevronRight,
+                    tint = spec.mutedInk.copy(alpha = 0.72f),
+                    size = 14.dp,
+                    contentDescription = "查看全部",
+                )
+            }
         }
         if (!countBadge.isNullOrBlank()) {
-            Text(text = countBadge, color = spec.mutedInk, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = countBadge,
+                color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.85f else 0.72f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(start = 8.dp),
+            )
         }
     }
 }
 
-/** 移动端「为你挑选」底部的查看更多引导胶囊卡片。 */
+/** 移动端「为你挑选」底部的克制查看更多引导行。 */
 @Composable
 fun HomeMoreSectionFooter(
     label: String,
@@ -191,22 +224,30 @@ fun HomeMoreSectionFooter(
     onClick: () -> Unit,
 ) {
     val shape = IosSquircleShape(14.dp)
+    val fill = if (spec.isLight) Color(0x09141518) else Color(0x10FFFFFF)
+    val stroke = if (spec.isLight) Color(0x10141518) else Color(0x14FFFFFF)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(spec.surfaceCardBg)
-            .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, shape) else Modifier)
-            .clickable(onClick = onClick)
+            .background(fill)
+            .border(0.5.dp, stroke, shape)
+            .iosTactileClickable(pressedScale = 0.985f, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
-        Text(text = label, color = spec.secondaryInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = label,
+            color = spec.secondaryInk,
+            fontSize = 13.5.sp,
+            letterSpacing = (-0.1).sp,
+            fontWeight = FontWeight.SemiBold,
+        )
         CodaSfIcon(
             glyph = CodaSfGlyph.ChevronRight,
-            tint = spec.mutedInk,
-            size = 14.dp,
+            tint = spec.mutedInk.copy(alpha = 0.75f),
+            size = 13.dp,
             contentDescription = label,
         )
     }

@@ -49,16 +49,33 @@ class LyricParserTest {
         val ttml = """
             <tt><body><p begin="0s" end="6000ms" ttm:agent="v2">
             <span begin="1s">A</span> <span begin="2s">B&amp;C</span><span ttm:role="x-bg">
-            <span begin="3s">和声</span><span begin="4s">和声二</span></span><span ttm:role="x-translation">译文</span>
+            <span begin="3s" end="4s">和声</span><span begin="4s" end="5s">和声二</span></span><span ttm:role="x-translation">译文</span>
             <span ttm:role="x-roman">abc</span></p><p begin="">错误时间</p></body></tt>
         """.trimIndent()
-        val line = LyricParser.parseTtml(ttml).single()
-        assertEquals("A B&C", line.text)
-        assertEquals(line.text, line.words.joinToString("") { it.text })
-        assertEquals(6000L, line.endMs)
-        assertEquals("译文", line.translation)
-        assertEquals("abc", line.romanization)
-        assertTrue(line.isSecondaryAgent)
+        val lines = LyricParser.parseTtml(ttml)
+        assertEquals(2, lines.size)
+        val main = lines[0]
+        val backing = lines[1]
+        assertEquals("A B&C", main.text)
+        assertEquals(main.text, main.words.joinToString("") { it.text })
+        assertEquals(6000L, main.endMs)
+        assertEquals("译文", main.translation)
+        assertEquals("abc", main.romanization)
+        assertTrue(main.isSecondaryAgent)
+        assertTrue(!main.isBacking)
+
+        assertEquals("和声和声二", backing.text)
+        assertTrue(backing.isBacking)
+        assertEquals(2, backing.words.size)
+        assertEquals(3000L, backing.startMs)
+        assertEquals(5000L, backing.endMs)
+        // 叠唱时主句保持焦点，伴唱按真实时间独立扫光；跳过空和声避免异常空行
+        assertEquals(0, LyricParser.resolveFocusIndex(lines, 1, 3500L))
+        assertTrue(LyricParser.isBackingActive(backing, 3500L))
+        assertTrue(!LyricParser.isBackingActive(backing, 5500L))
+
+        val blankBg = """<tt><p begin="1s" end="4s">主唱<span ttm:role="x-bg">   &#x200B; </span></p></tt>"""
+        assertEquals(1, LyricParser.parseTtml(blankBg).size)
         assertTrue(LyricParser.parseTtml("""<!DOCTYPE tt [<!ENTITY x "外部">]><tt><p begin="1s">&x;</p></tt>""").isEmpty())
     }
 

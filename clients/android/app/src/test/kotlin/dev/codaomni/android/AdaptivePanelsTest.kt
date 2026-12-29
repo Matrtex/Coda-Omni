@@ -47,7 +47,7 @@ class AdaptivePanelsTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
                 Box(Modifier.size(640.dp, 520.dp)) {
                     WindowContent(hinges, safe) {
-                        AppNavigationDrawer(LiquidGlassSpec.Light, remember { BridgeApiClient() }, null, {}, {}, safe) {
+                        HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(), {}, safeInsets = safe) {
                             open, _ -> TextButton(onClick = open) { Text("打开") }
                         }
                     }
@@ -134,7 +134,9 @@ class AdaptivePanelsTest {
                                 onPlayList = { _, _, _ -> }, onEnqueueNext = {})
                             if (height == 268) Box(Modifier.fillMaxSize()) {
                                 LiquidGlassDock(true, "search", {}, Modifier.align(Alignment.BottomCenter),
-                                    safeInsets = WindowInsets(0), onCompactPlayer = { opened = true }) {}
+                                    safeInsets = WindowInsets(0)) {
+                                    TextButton(onClick = { opened = true }) { Text("打开播放台") }
+                                }
                             }
                         }
                     }
@@ -142,7 +144,7 @@ class AdaptivePanelsTest {
             }
         }
         val filter = rule.onNodeWithText("你的资料库").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val player = rule.onNodeWithContentDescription("打开播放台").assertIsDisplayed()
+        val player = rule.onNodeWithText("打开播放台").assertIsDisplayed()
         assertTrue(filter.bottom <= player.fetchSemanticsNode().boundsInRoot.top)
         player.performClick()
         assertTrue(opened)
@@ -168,7 +170,7 @@ class AdaptivePanelsTest {
                     WindowContent(emptyList()) {
                         when (page) {
                             0 -> HomeScreen(feed, rememberLazyListState(), emptyList(), emptyList(),
-                                null, null, false, false, {}, {}, { _, _, _ -> }, {}, {}, { page++ })
+                                null, null, false, false, {}, { _, _, _ -> }, {}, {}, { page++ }, {})
                             1 -> DiscoverScreen(bridge, feed, rememberLazyListState(), emptyList(),
                                 null, null, false, false, { _, _, _ -> }, {}, { page++ })
                             2 -> ProfileTrackCollectionSubpage("本地音乐", "暂无音乐", longText,
@@ -178,8 +180,12 @@ class AdaptivePanelsTest {
                 }
             }
         }
-        for (label in listOf("导入本地音频", "前往平台中心", "选择本机音频文件")) {
-            if (page < 2) rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+        rule.onNodeWithText("导入本地").assertDoesNotExist()
+        for (label in listOf("本地音乐", "前往平台中心", "选择本机音频文件")) {
+            if (page < 2) {
+                val vertical = SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
+                rule.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText(label))
+            }
             rule.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
         }
         rule.runOnIdle { assertEquals(3, page) }
@@ -238,18 +244,31 @@ class AdaptivePanelsTest {
         rule.runOnIdle { assertTrue(playing) }
         rule.onNodeWithContentDescription("更多").performClick()
         rule.onNodeWithText("歌词").performScrollTo().performClick()
+        // 纯歌词态隐藏全部底部播控菜单，右上角仅保留三点菜单并可连续分裂至三级环形黏球菜单
+        rule.onNodeWithContentDescription("上一首").assertDoesNotExist()
         for ((w, h) in listOf(320 to 360, 890 to 626, 466 to 678, 640 to 240, 800 to 660, 320 to 480)) {
             rule.runOnIdle {
                 width = w
                 height = h
                 folds = if (w == 800) listOf(IntRect(380, 0, 420, h)) else emptyList()
             }
-            val buttons = listOf("上一首", "暂停", "下一首", "更多").map {
-                rule.onNodeWithContentDescription(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            if (w == 890 || w == 640) {
+                val play = rule.onNodeWithContentDescription("暂停").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val heading = rule.onNodeWithText("歌词").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("$play $heading", play.right < heading.left && play.bottom <= h)
+                rule.onNodeWithContentDescription("打开待播队列").performClick()
+                val close = rule.onNodeWithContentDescription("收起队列").assertIsDisplayed()
+                assertTrue(close.fetchSemanticsNode().boundsInRoot.left > play.right)
+                rule.onNodeWithContentDescription("暂停").assertIsDisplayed()
+                close.performClick()
+                continue
             }
-            assertTrue("$w x $h $buttons", buttons.zipWithNext().all { (a, b) -> a.right <= b.left })
-            assertTrue(buttons.last().right <= if (w == 800) 380f else w.toFloat())
-            rule.onNodeWithContentDescription("切换歌词对齐").assertIsDisplayed()
+            val trigger = rule.onNodeWithContentDescription("歌词更多菜单").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("$w x $h $trigger", trigger.right <= if (w == 800) 380f else w.toFloat())
         }
+        rule.onNodeWithContentDescription("歌词更多菜单").performClick()
+        rule.onNodeWithContentDescription("下一首").assertIsDisplayed()
+        rule.onNodeWithContentDescription("歌词").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("+0.5s").assertIsDisplayed()
     }
 }

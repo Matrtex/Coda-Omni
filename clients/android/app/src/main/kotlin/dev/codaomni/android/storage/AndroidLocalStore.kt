@@ -41,6 +41,13 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         prefs.edit().putBoolean("pref_dark_theme", isDark).apply()
     }
 
+    fun loadDockVisualStyle(defaultId: String = "plan_a"): String =
+        prefs.getString("pref_dock_visual_style", defaultId) ?: defaultId
+
+    fun saveDockVisualStyle(styleId: String) {
+        prefs.edit().putString("pref_dock_visual_style", styleId).apply()
+    }
+
     fun loadPreferredQuality(sourceId: String): String = prefs.getString("platform_quality_$sourceId", "").orEmpty()
 
     fun savePreferredQuality(sourceId: String, quality: String) {

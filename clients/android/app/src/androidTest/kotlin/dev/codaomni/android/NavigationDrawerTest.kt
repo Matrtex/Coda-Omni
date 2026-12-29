@@ -1,4 +1,4 @@
-// 验证左上角抽屉入口打开平台管理、本地音乐与设置时保留原标签，返回后准确回到来源页。
+// 验证账户菜单打开平台管理、本地音乐与设置时保留原标签，返回后准确回到来源页。
 package dev.codaomni.android
 
 import androidx.compose.ui.semantics.Role
@@ -27,19 +27,19 @@ class NavigationDrawerTest {
         dockTab("新发现").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
         rule.onNodeWithText("设置与关于").assertIsDisplayed().performClick()
-        rule.onNodeWithText("已播放音乐缓存").assertIsDisplayed()
-        rule.onNodeWithContentDescription("返回抽屉菜单").performClick()
-        rule.onNodeWithContentDescription("关闭菜单").performClick()
+        rule.onNodeWithText("音频缓存").assertIsDisplayed()
+        rule.onNodeWithText("外观与播放").assertIsDisplayed()
+        rule.onNodeWithContentDescription("返回").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
         dockTab("新发现").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
     }
 
     @Test
-    fun platformManagerAndLocalMusicReturnToSourceTab() {
+    fun platformManagerAndReportReturnToSourceTab() {
         dockTab("主页").assertIsSelected()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed().performClick()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         dockTab("主页").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
         rule.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
@@ -48,7 +48,7 @@ class NavigationDrawerTest {
 
         dockTab("新发现").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("本地音乐").assertIsDisplayed().performClick()
+        rule.onNodeWithText("听歌报告").assertIsDisplayed().performClick()
         dockTab("新发现").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
         rule.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()

@@ -65,10 +65,11 @@ internal class LibraryActions(
 }
 
 @Composable
-internal fun SongLinks(song: SongModel, color: Color, size: TextUnit = 12.sp, fallback: (() -> Unit)? = null) {
+internal fun SongLinks(song: SongModel, color: Color, size: TextUnit = 12.sp, centered: Boolean = false, fallback: (() -> Unit)? = null) {
     val actions = LocalActions.current
     val online = song.sourceId != "local"
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    val align = if (centered) androidx.compose.ui.Alignment.CenterHorizontally else androidx.compose.ui.Alignment.Start
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp, align)) {
         Text(song.artistText, color = color, fontSize = size, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.alignByBaseline().weight(1f, fill = false).clickable(enabled = online && (actions != null || fallback != null)) {
                 if (actions != null) actions.artist(song) else fallback?.invoke()

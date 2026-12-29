@@ -2,6 +2,8 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.compactGlass
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -16,7 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -185,7 +186,7 @@ internal fun AudioOutputPickerDropdown(
                             .fillMaxWidth()
                             .clip(IosSquircleShape(12.dp))
                             .background(if (dev.isActive) panel.activeAccent.copy(alpha = 0.16f) else Color.Transparent)
-                            .clickable {
+                            .iosTactileClickable {
                                 if (!dev.isActive) {
                                     if (!OemMediaCompat.openSystemAudioOutputSwitcher(context)) {
                                         OemMediaCompat.openSoundOrVolumePanel(context)
@@ -239,9 +240,9 @@ internal fun AudioOutputPickerDropdown(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(IosSquircleShape(99.dp))
+                        .compactGlass(panel.isLight)
                         .background(panel.activeAccent.copy(alpha = 0.16f))
-                        .clickable {
+                        .iosTactileClickable {
                             if (!OemMediaCompat.openSystemAudioOutputSwitcher(context)) {
                                 OemMediaCompat.openSoundOrVolumePanel(context)
                             }
@@ -261,9 +262,9 @@ internal fun AudioOutputPickerDropdown(
                 }
                 Box(
                     modifier = Modifier
-                        .clip(IosSquircleShape(99.dp))
+                        .compactGlass(panel.isLight)
                         .background(panel.activeAccent.copy(alpha = 0.11f))
-                        .clickable {
+                        .iosTactileClickable {
                             OemMediaCompat.openBluetoothSettings(context)
                             onDismiss()
                         }

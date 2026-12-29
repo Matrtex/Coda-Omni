@@ -45,7 +45,8 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-// 与 Windows ThemeWaveEffect.fx 1:1 对齐的 AGSL 像素着色器：2+3 阶切比雪夫 5 瓣不规则液态前沿 + 厚透镜折射 + RGB 色散 + 双层弯月高光。
+// 沿用 Windows 的液态波纹，靠近底栏和侧栏时收敛位移与色散，保护小图标和文字。
+// 2+3 阶切比雪夫 5 瓣不规则液态前沿 + 厚透镜折射 + RGB 色散 + 双层弯月高光。
 private const val THEME_WAVE_AGSL = """
 uniform shader oldTex;
 uniform shader newTex;
@@ -75,7 +76,10 @@ half4 main(float2 fragCoord) {
     float u = d * params2.x;
     float uu = u * u;
 
-    float env = exp2(-uu * 2.55);
+    float edge = params0.y - fragCoord.y;
+    if (params0.x > params0.y) edge = min(edge, fragCoord.x);
+    float optics = mix(0.055, 1.0, smoothstep(1.6, 2.45, edge * params2.x));
+    float env = exp2(-uu * 2.55) * optics;
     float slope = -u * env;
     float2 refractPx = dir * (slope * params2.y) + tang * (organicPx * env * params2.w);
     float2 basePx = fragCoord + refractPx;
@@ -89,12 +93,12 @@ half4 main(float2 fragCoord) {
     half3 oldRgb = half3(oldTex.eval(pR).r, oldTex.eval(pG).g, oldTex.eval(pB).b);
     half3 newRgb = half3(newTex.eval(pR).r, newTex.eval(pG).g, newTex.eval(pB).b);
 
-    float reveal = clamp(0.5 - d * revealSlope, 0.0, 1.0) * params4.w;
+    float reveal = clamp(0.5 - d * revealSlope * mix(3.0, 1.0, optics), 0.0, 1.0) * params4.w;
     half3 sceneRgb = mix(oldRgb, newRgb, half(reveal));
 
-    float crest = exp2(-uu * 42.0) * params1.w;
+    float crest = exp2(-uu * 42.0) * params1.w * optics;
     float uEcho = u + 0.38;
-    float echo = exp2(-uEcho * uEcho * 22.0);
+    float echo = exp2(-uEcho * uEcho * 22.0) * optics;
 
     half3 outRgb = sceneRgb + half3(params4.xyz) * half(env * 0.36 + echo * 0.48) + half3(half(crest));
     return half4(clamp(outRgb, half3(0.0), half3(1.0)), 1.0);

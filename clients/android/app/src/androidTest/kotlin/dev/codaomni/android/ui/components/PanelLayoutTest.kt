@@ -20,11 +20,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
-import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.ui.nowplaying.NowPlayingQueueOverlay
 import dev.codaomni.android.ui.screens.SettingsActionRow
-import dev.codaomni.shared.BridgeApiClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,6 +29,37 @@ import org.junit.Test
 
 class PanelLayoutTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun pressedPlatformPillsKeepFeedbackInsideRoundedEdges() {
+        var clicks = 0
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(2f, 1f)) {
+                Column(Modifier.testTag("pills").background(Color(0xFFC5D0DE)).padding(12.dp)) {
+                    PlatformPill("登录", LiquidGlassSpec.Light) { clicks++ }
+                    PlatformPill("管理", LiquidGlassSpec.Dark, accent = false) { clicks++ }
+                }
+            }
+        }
+        listOf("登录", "管理").forEach { label ->
+            val pill = rule.onNodeWithText(label)
+            val root = rule.onNodeWithTag("pills")
+            val bounds = pill.fetchSemanticsNode().boundsInRoot.translate(-root.fetchSemanticsNode().boundsInRoot.topLeft)
+            val idle = root.captureToImage().toPixelMap()
+            assertTrue("触区不应缩小", bounds.height >= 96)
+            pill.performTouchInput { down(center) }
+            rule.mainClock.advanceTimeBy(450)
+            val pressed = root.captureToImage().toPixelMap()
+            // 触区四角必须保持原色，按钮外层不得绘制矩形水波纹。
+            val xs = listOf(bounds.left.toInt() + 5, bounds.right.toInt() - 6)
+            val ys = listOf(bounds.top.toInt() + 5, bounds.bottom.toInt() - 6)
+            for (x in xs) for (y in ys) {
+                assertEquals("胶囊外侧变色", idle[x, y].green, pressed[x, y].green, 0.02f)
+            }
+            pill.performTouchInput { up() }
+            rule.waitForIdle()
+        }
+        assertEquals(2, clicks)
+    }
 
     @Test fun lightMenuRespectsSafeArea() = checkDrawer(true)
     @Test fun darkMenuRespectsSafeArea() = checkDrawer(false)
@@ -52,8 +80,8 @@ class PanelLayoutTest {
                     drawRect(Color.Magenta)
                 }
                 Box(Modifier.size(320.dp, 560.dp).then(backdrop).testTag("root")) {
-                    AppNavigationDrawer(
-                        LiquidGlassSpec.of(light), remember { BridgeApiClient() }, host.takeIf { live }, {}, {},
+                    HomeMenuHost(
+                        LiquidGlassSpec.of(light), host.takeIf { live }, HomeMenu(), {},
                         safeInsets = WindowInsets(left = 10, top = 42, bottom = 30),
                     ) { open, _ -> TextButton(onClick = open) { Text("打开") } }
                 }
@@ -63,51 +91,21 @@ class PanelLayoutTest {
         val root = rule.onNodeWithTag("root")
         val bounds = root.fetchSemanticsNode().boundsInRoot
         val close = rule.onNodeWithContentDescription("关闭菜单").fetchSemanticsNode().boundsInRoot
-        assertEquals(bounds.top + 42f + 8f, close.top, 1f)
-        assertEquals(bounds.top + 42f + 8f + 24f, close.center.y, 1f)
+        assertTrue("关闭按钮未避让安全区 $close", close.top >= bounds.top + 42f + 10f)
         assertTrue("关闭触区 $close", close.height >= 48f && close.width >= 48f)
-        val title = rule.onNodeWithText("Coda-Omni").fetchSemanticsNode().boundsInRoot
-        assertEquals(bounds.left + 10f + 12f + 18f, title.left, 1f)
+        val title = rule.onNodeWithText("目录").fetchSemanticsNode().boundsInRoot
+        assertTrue("标题超出左安全区 $title", title.left >= bounds.left + 10f + 12f)
         assertTrue(title.right <= close.left)
         val pixels = root.captureToImage().toPixelMap()
-        // 安全区和菜单下方只剩遮罩。品红底图在菜单内应仅有微弱的颜色变化。
-        for (y in listOf(10, 360, pixels.height - 12)) {
-            assertEquals(0.71f, pixels[100, y].red, 0.025f)
-            assertEquals(0f, pixels[100, y].green, 0.025f)
+        // 半屏上方保留遮罩，底部玻璃延伸至系统手势区。
+        assertTrue(pixels[100, 10].green < 0.04f)
+        val inside = pixels[200, pixels.height - 12]
+        assertTrue("菜单未铺底 $inside", if (light) inside.green > 0.35f else inside.red < 0.75f)
+        val items = listOf("音乐平台与插件", "外观模式", "音质与缓存", "听歌报告", "设置与关于").map {
+            rule.onNodeWithText(it).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
-        val inside = pixels[245, 78]
-        assertTrue("菜单透色过强 $inside", if (light) inside.green > 0.84f else inside.red < 0.20f)
-        // 右侧到圆角前保持同色，避免出现整条灰带。
-        for (x in 267..280) {
-            val pixel = pixels[x, 120]
-            val base = pixels[245, 120]
-            assertEquals(base.red, pixel.red, 0.04f)
-            assertEquals(base.green, pixel.green, 0.04f)
-        }
-        val items = listOf("音乐平台与账号", "本地音乐", "设置与关于").map {
-            rule.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        }
-        assertTrue(items.all { it.height >= 48 && it.bottom < bounds.bottom - 30 })
-        assertTrue(items.zipWithNext().all { (a, b) -> a.bottom <= b.top })
-        assertEquals(close.bottom + 1f + 6f, items.first().top, 1f)
-        if (live) {
-            // 独立 Compose 宿主未运行主 Activity，先初始化设置页依赖的缓存配置。
-            PlayedAudioCache.initialize(InstrumentationRegistry.getInstrumentation().targetContext)
-            rule.onNodeWithText("设置与关于").performClick()
-            val header = rule.onNodeWithContentDescription("返回抽屉菜单")
-            assertEquals(bounds.top + 42f, header.fetchSemanticsNode().boundsInRoot.top, 1f)
-            val sheet = root.captureToImage().toPixelMap()
-            for (y in listOf(10, sheet.height - 12)) {
-                val pixel = sheet[100, y]
-                assertTrue(if (light) pixel.green > 0.84f else pixel.red < 0.20f)
-            }
-            header.performClick()
-            root.performTouchInput { swipeLeft() }
-            rule.onNodeWithContentDescription("关闭菜单").assertIsNotDisplayed()
-            rule.onNodeWithText("打开").performClick()
-            rule.onNodeWithContentDescription("关闭菜单").assertIsDisplayed()
-        }
-        rule.onNodeWithContentDescription("关闭菜单").performClick()
+        assertTrue(items.all { it.height >= 48 && it.bottom <= bounds.bottom - 30 })
+        rule.onNodeWithContentDescription("关闭菜单").performScrollTo().performClick()
         rule.onNodeWithText("打开").assertIsDisplayed()
     }
 
@@ -143,7 +141,9 @@ class PanelLayoutTest {
         fun bounds(text: String) = rule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue(bounds("导出脱敏诊断").bottom <= bounds("保存到文件").top)
         assertTrue(bounds("待播队列").bottom <= bounds("列表循环").top)
-        assertTrue(bounds("手机号").bottom <= bounds("Cookie").top)
+        // 大字时分段器收为带勾菜单，保留完整选项和当前值。
+        rule.onNodeWithText("手机号").performClick()
+        rule.onNodeWithText("✓").assertIsDisplayed()
         rule.onNodeWithText("Cookie").assertIsDisplayed().performClick()
         rule.runOnIdle { assertEquals("Cookie", selected) }
     }

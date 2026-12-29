@@ -16,6 +16,8 @@ class PlatformPreferences internal constructor(private val storage: DirectStorag
         return items.sortedBy { rank[id(it)] ?: Int.MAX_VALUE }
     }
 
+    fun orderedAccounts(accounts: List<PlatformAccountModel>) = sorted(accounts) { it.sourceId }
+
     fun move(current: List<String>, source: String, position: Int) {
         val ids = current.distinct().toMutableList()
         if (!ids.remove(source)) return

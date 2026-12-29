@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.codaomni.android.playback.PlaybackCoordinator
+import dev.codaomni.android.ui.screens.ArtistTitleEntry
 import dev.codaomni.shared.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -13,8 +14,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal fun AlbumItemModel.target() = DetailTarget(sourceId, id, name, DetailKind.ALBUM, coverUrl, artistName, artistId, trackCount)
-internal fun PlaylistItemModel.target() = DetailTarget(sourceId, id, name, DetailKind.PLAYLIST, coverUrl, count = trackCount)
+internal fun AlbumItemModel.target() = DetailTarget(
+    sourceId, id, name, DetailKind.ALBUM, coverUrl, artistName, artistId, trackCount, publishDate,
+)
+internal fun PlaylistItemModel.target() =
+    DetailTarget(sourceId, id, name, DetailKind.PLAYLIST, coverUrl, count = trackCount, playlist = this)
 
 internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
     private val bridge = bridge
@@ -35,26 +39,46 @@ internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
         else -> meta?.total ?: target.count
     }
 
+    var artistReady by mutableStateOf(false)
+        private set
+    var supplementFailed by mutableStateOf(false)
+        private set
+
     suspend fun fillArtist() {
-        val current = meta ?: return
-        if (current.cover != null && current.description.isNotBlank()) return
+        if (artistReady) return
         try {
-            val info = reader.artistMetadata() ?: return
-            meta = current.copy(
-                cover = info.cover ?: current.cover, referer = info.referer ?: current.referer,
-                description = current.description.ifBlank { info.description }, name = info.name,
-            )
+            supplementArtist()
+            artistReady = true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // 补图失败时保留已加载的作品与分页位置。
+            supplementFailed = true
+            artistReady = true
         }
+    }
+
+    private suspend fun supplementArtist() {
+        val current = meta ?: return
+        if (current.cover != null && current.description.isNotBlank()) return
+        val info = reader.artistMetadata() ?: return
+        meta = current.copy(
+            cover = info.cover ?: current.cover, referer = info.referer ?: current.referer,
+            description = current.description.ifBlank { info.description }, name = info.name,
+            aliases = (current.aliases + info.aliases).distinct(),
+            music = current.music.copy(
+                tags = (current.music.tags + info.music.tags).distinct(),
+                genres = (current.music.genres + info.music.genres).distinct(),
+                subtitle = current.music.subtitle.ifBlank { info.music.subtitle },
+            ),
+        )
     }
 
     suspend fun retryEmpty() {
         mutex.withLock {
             if (songs.isNotEmpty() || albums.isNotEmpty() || (next == 0 && !error)) return
             reader = DetailReader(bridge, target)
+            artistReady = false
+            supplementFailed = false
             meta = null
             error = false
             next = 0
@@ -82,7 +106,9 @@ internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
     }
 }
 
-internal class DetailEntry(val rows: DetailRows, val albums: DetailRows? = null, val expanded: Boolean = false)
+internal class DetailEntry(val rows: DetailRows, val albums: DetailRows? = null, val expanded: Boolean = false) {
+    val titleEntry = if (!expanded && albums != null) ArtistTitleEntry() else null
+}
 
 internal class DetailNavigation {
     val stack = mutableStateListOf<DetailEntry>()

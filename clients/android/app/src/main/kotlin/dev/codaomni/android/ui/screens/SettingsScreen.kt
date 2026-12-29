@@ -1,4 +1,4 @@
-// 抽屉内的设置与关于页共用一层玻璃，分组仅用标题和细线分隔。
+// 唱片内页设置保留首页滚动位置，系统权限和更新使用独立的二级读数。
 
 package dev.codaomni.android.ui.screens
 
@@ -6,12 +6,14 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -52,6 +55,9 @@ import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PanelTypography
+import dev.codaomni.android.ui.components.*
+
+import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.shared.BridgeApiClient
 import java.io.File
@@ -65,6 +71,7 @@ fun SettingsScreen(
     bridge: BridgeApiClient,
     isLight: Boolean,
     onRefreshBridge: () -> Unit,
+    onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -98,7 +105,7 @@ fun SettingsScreen(
     var hasUpdate by remember { mutableStateOf(false) }
     var showCompatNotes by remember { mutableStateOf(false) }
 
-    val okGreen = if (isLight) Color(0xFF0D622D) else Color(0xFF4ADE80)
+    val accent = spec.platformAccent
     val warnAmber = if (isLight) Color(0xFF854507) else Color(0xFFFBBF24)
 
     fun triggerApkInstall(file: File) {
@@ -166,22 +173,78 @@ fun SettingsScreen(
         }
     }
 
-    val scrollState = rememberScrollState()
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val close: () -> Unit = { if (section.isEmpty()) onBack() else section = "" }
+    androidx.activity.compose.BackHandler(section.isNotEmpty(), close)
+    val overview = rememberScrollState()
+    val scrollState = androidx.compose.runtime.key(section) { if (section.isEmpty()) overview else rememberScrollState() }
     SyncLiquidGlassScroll(scrollState)
+    val readableWidth = dev.codaomni.android.LocalPane.current.readableWidth
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(top = 16.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(modifier = Modifier.fillMaxHeight().widthIn(max = readableWidth).fillMaxWidth()) {
+            ProfileSubpageHeader(section.ifEmpty { "设置与关于" }, isLight, spec, close)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(top = 14.dp, bottom = rememberPageBottomInset() + 16.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+        if (section.isEmpty()) {
+            MediaSettings(spec)
+            SettingsSectionGroup(3, "系统与更新", spec) {
+                SettingsActionRow("系统权限", "通知与后台播放", spec) { section = "系统权限" }
+                SettingsGroupDivider(spec)
+                SettingsActionRow("关于与更新", if (hasUpdate) "v$latestVersion 可用" else "检查更新", spec) {
+                    section = "关于与更新"
+                }
+            }
+            return@Column
+        }
         if (statusText.isNotBlank()) {
-            Text(statusText, color = spec.secondaryInk, fontSize = 13.sp)
+            Text(
+                text = statusText,
+                color = spec.secondaryInk,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
 
-        // 分组 1：应用更新与数据
-        SettingsSectionGroup(title = "更新与数据", spec = spec) {
+        if (section == "系统权限") {
+            SettingsSectionGroup(1, title = "播放与后台", spec = spec) {
+                SettingsActionRow(
+                    label = "当前音频输出",
+                    value = audioOut,
+                    spec = spec,
+                    showChevron = false,
+                    onClick = null,
+                )
+                SettingsGroupDivider(spec)
+                SettingsActionRow(
+                    label = "通知与锁屏播控",
+                    value = if (notifGranted) "已开启" else "去开启",
+                    valueColor = if (notifGranted) accent else warnAmber,
+                    spec = spec,
+                    onClick = { OemMediaCompat.openNotificationSettings(context) },
+                )
+                SettingsGroupDivider(spec)
+                SettingsActionRow(
+                    label = "后台播放保活",
+                    value = if (batteryOk) "已允许" else "去设置",
+                    valueColor = if (batteryOk) accent else warnAmber,
+                    spec = spec,
+                    onClick = { OemMediaCompat.openBatteryOptimizationSettings(context) },
+                )
+                SettingsGroupDivider(spec)
+                DiagnosticsRow(spec) { statusText = it }
+            }
+
+            return@Column
+        }
+        SettingsSectionGroup(1, title = "更新与数据", spec = spec) {
             SettingsActionRow(
                 label = "检查软件更新",
                 value = when {
@@ -189,7 +252,7 @@ fun SettingsScreen(
                     hasUpdate -> "v$latestVersion 可用"
                     else -> "v$installedVersion"
                 },
-                valueColor = if (hasUpdate) okGreen else spec.mutedInk,
+                valueColor = if (hasUpdate) accent else spec.mutedInk,
                 spec = spec,
                 onClick = ::checkForUpdate,
             )
@@ -198,7 +261,7 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp, top = 2.dp),
+                        .padding(start = 2.dp, end = 2.dp, bottom = 12.dp, top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (downloading) {
@@ -206,13 +269,13 @@ fun SettingsScreen(
                             LinearProgressIndicator(
                                 progress = { downloadProgress },
                                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(IosSquircleShape(99.dp)),
-                                color = okGreen,
+                                color = accent,
                                 trackColor = spec.dividerColor,
                             )
                         } else {
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(IosSquircleShape(99.dp)),
-                                color = okGreen,
+                                color = accent,
                                 trackColor = spec.dividerColor,
                             )
                         }
@@ -221,8 +284,8 @@ fun SettingsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(IosSquircleShape(13.dp))
-                            .background(if (downloading) okGreen.copy(alpha = 0.55f) else okGreen)
+                            .clip(IosSquircleShape(concentricRadius(IndexRadii.GroupCard, 8.dp)))
+                            .background(if (downloading) accent.copy(alpha = 0.55f) else accent)
                             .clickable(enabled = !downloading, onClick = ::startInAppDownload)
                             .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center,
@@ -262,7 +325,7 @@ fun SettingsScreen(
                 }
             }
 
-
+            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = if (bridge.pluginEngine.recoveryRequired) "重试插件恢复并刷新歌单" else "歌单与推荐",
                 value = "立即刷新",
@@ -274,37 +337,11 @@ fun SettingsScreen(
             )
         }
 
-        MediaSettings(spec) { statusText = it }
-
-        // 分组 2：系统播放与后台权限
-        SettingsSectionGroup(title = "播放与系统权限", spec = spec) {
-            SettingsActionRow(
-                label = "当前音频输出",
-                value = audioOut,
-                spec = spec,
-                showChevron = false,
-                onClick = null,
-            )
-            SettingsActionRow(
-                label = "通知与锁屏播控",
-                value = if (notifGranted) "已开启" else "去开启",
-                valueColor = if (notifGranted) okGreen else warnAmber,
-                spec = spec,
-                onClick = { OemMediaCompat.openNotificationSettings(context) },
-            )
-            SettingsActionRow(
-                label = "后台播放保活",
-                value = if (batteryOk) "已允许" else "去设置",
-                valueColor = if (batteryOk) okGreen else warnAmber,
-                spec = spec,
-                onClick = { OemMediaCompat.openBatteryOptimizationSettings(context) },
-            )
-        }
-
-        // 分组 3：关于与设备信息（简洁键值行，兼容说明默认折叠）
-        SettingsSectionGroup(title = "关于", spec = spec) {
+        SettingsSectionGroup(2, title = "关于", spec = spec) {
             SettingsActionRow(label = "系统环境", value = "${oemProfile.romName} · $abiText", spec = spec, showChevron = false, onClick = null)
+            SettingsGroupDivider(spec)
             SettingsActionRow(label = "开源许可", value = "PolyForm Noncommercial", spec = spec, showChevron = false, onClick = null)
+            SettingsGroupDivider(spec)
             SettingsActionRow(
                 label = "锁屏播控说明",
                 value = if (showCompatNotes) "收起" else "展开",
@@ -313,7 +350,7 @@ fun SettingsScreen(
             )
             AnimatedVisibility(visible = showCompatNotes) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp, top = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(oemProfile.nativeFeature, color = spec.secondaryInk, fontSize = 11.5.sp, lineHeight = 17.sp)
@@ -321,24 +358,33 @@ fun SettingsScreen(
                 }
             }
         }
+            }
+        }
     }
 }
 
 @Composable
+internal fun SettingsGroupDivider(spec: LiquidGlassSpec) {
+    HorizontalDivider(color = spec.rule, thickness = 0.5.dp)
+}
+
+@Composable
 internal fun SettingsSectionGroup(
+    number: Int,
     title: String,
     spec: LiquidGlassSpec,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            color = spec.secondaryInk,
-            style = PanelTypography.section,
-            modifier = Modifier.padding(bottom = 6.dp),
+    val groupShape = IosSquircleShape(IndexRadii.GroupCard)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        IndexHeading(number, title, spec)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(groupShape)
+                .background(spec.groupPaper).padding(horizontal = 16.dp),
+            content = content,
         )
-        HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp)
-        content()
     }
 }
 
@@ -347,15 +393,16 @@ internal fun SettingsActionRow(
     label: String,
     value: String,
     spec: LiquidGlassSpec,
-    valueColor: Color = spec.mutedInk,
+    valueColor: Color = spec.indexMuted,
     showChevron: Boolean = true,
     onClick: (() -> Unit)?,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .heightIn(min = 48.dp).padding(vertical = 6.dp),
+            .then(if (onClick != null) Modifier.iosTactileClickable(onClick = onClick) else Modifier)
+            .heightIn(min = 48.dp)
+            .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -365,15 +412,23 @@ internal fun SettingsActionRow(
                 Text(value, color = valueColor, style = PanelTypography.value)
             }
         } else {
-            Text(label, Modifier.weight(1f), color = spec.foregroundInk, style = PanelTypography.item)
-            Text(value, Modifier.widthIn(max = 118.dp), color = valueColor, style = PanelTypography.value,
-                textAlign = TextAlign.End)
+            Text(label, Modifier.weight(1f), color = spec.foregroundInk, style = PanelTypography.item,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                value,
+                Modifier.widthIn(max = 126.dp),
+                color = valueColor,
+                style = PanelTypography.value,
+                textAlign = TextAlign.End,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (showChevron && onClick != null) {
             CodaSfIcon(
                 glyph = CodaSfGlyph.ChevronRight,
-                tint = spec.mutedInk,
-                size = 12.dp,
+                tint = spec.mutedInk.copy(alpha = 0.68f),
+                size = 11.5.dp,
             )
         }
     }

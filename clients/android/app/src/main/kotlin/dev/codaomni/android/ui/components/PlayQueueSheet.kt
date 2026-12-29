@@ -38,7 +38,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -123,11 +123,22 @@ fun PlayQueueSheet(
                         .fillMaxHeight(if (LocalPane.current.short) 1f else 0.78f)
                         .safeDrawingPadding()
                         .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .drawBehind {
+                            drawSoftCapsuleAmbientShadow(
+                                left = 0f,
+                                top = 0f,
+                                width = size.width,
+                                height = size.height,
+                                cornerRadius = 28.dp.toPx(),
+                                isLight = isLight,
+                            )
+                        }
                         .iosLiquidGlass(
-                            cornerRadius = 26.dp,
-                            tintAlpha = if (isLight) 0.90f else 0.80f,
-                            elevation = 22.dp,
+                            cornerRadius = 28.dp,
+                            tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight),
+                            elevation = 18.dp,
                             isLight = isLight,
+                            blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight),
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -182,9 +193,8 @@ fun PlayQueueSheet(
                             Spacer(modifier = Modifier.height(16.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(IosSquircleShape(99.dp))
-                                    .background(spec.primaryCtaBg)
-                                    .clickable {
+                                    .compactGlass(spec.isLight)
+                                    .iosTactileClickable {
                                         onDismiss()
                                         onGoHome()
                                     }
@@ -192,7 +202,7 @@ fun PlayQueueSheet(
                             ) {
                                 Text(
                                     text = "去主页发现音乐",
-                                    color = spec.primaryCtaFg,
+                                    color = spec.platformAccent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -299,11 +309,8 @@ internal fun QueueHeader(
                     Text("$count 首", color = spec.mutedInk, style = PanelTypography.value, maxLines = 1)
                 }
                 if (!stacked) actions()
-                IconButton(onClick = close) {
-                    Box(Modifier.size(30.dp).clip(CircleShape).background(spec.secondaryCtaBg),
-                        contentAlignment = Alignment.Center) {
-                        CodaSfIcon(icon, tint = spec.secondaryInk, size = 15.dp, contentDescription = closeLabel)
-                    }
+                LiquidGlassOrbButton(32.dp, close, isLight = spec.isLight, touchSize = 48.dp) {
+                    CodaSfIcon(icon, tint = spec.foregroundInk, size = 15.dp, contentDescription = closeLabel)
                 }
             }
             if (stacked) Row { actions() }
@@ -320,16 +327,15 @@ private fun QueueActionPill(
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
+            .iosTactileClickable(onClick = onClick)
             .padding(horizontal = 3.dp, vertical = 7.dp)
-            .clip(IosSquircleShape(99.dp))
-            .background(spec.secondaryCtaBg)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .compactGlass(spec.isLight)
+            .padding(horizontal = 11.dp, vertical = 5.5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = spec.secondaryCtaFg,
+            color = spec.foregroundInk.copy(alpha = 0.92f),
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -354,100 +360,120 @@ private fun QueueSheetRow(
     val thumb = dev.codaomni.android.ui.components.rememberCachedArtwork(
         song.coverUrl, song.songKey, referer = song.coverReferer,
     )
-    val rowShape = IosSquircleShape(13.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                translationY = dragOffsetY
-                val s = if (isDragged) 1.024f else 1f
-                scaleX = s
-                scaleY = s
-            }
-            .then(if (isDragged) Modifier.shadow(12.dp, rowShape, clip = false) else Modifier)
-            .clip(rowShape)
-            .background(if (isDragged || isCurrent) spec.activePillBg else Color.Transparent)
-            .then(if (isDragged) Modifier.border(0.8.dp, spec.inputFocusBorder, rowShape) else Modifier)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
+    val accentRed = if (spec.isLight) Color(0xFFE52240) else IOS27_ACCENT_RED
+    val rowShape = IosSquircleShape(12.dp)
+    val highlightBg = if (isDragged) {
+        if (spec.isLight) Color(0xE8F4F5F9) else Color(0xB8222532)
+    } else {
+        Color.Transparent
+    }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .size(40.dp)
-                .clip(IosSquircleShape(9.dp))
-                .background(spec.inputBg),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = dragOffsetY
+                    val s = if (isDragged) 1.022f else 1f
+                    scaleX = s
+                    scaleY = s
+                }
+                .then(if (isDragged) Modifier.shadow(12.dp, rowShape, clip = false) else Modifier)
+                .clip(rowShape)
+                .background(highlightBg)
+                .then(if (isDragged) Modifier.border(0.75.dp, spec.inputFocusBorder, rowShape) else Modifier)
+                .iosTactileClickable(onClick = onClick)
+                .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (thumb != null) {
-                Image(
-                    bitmap = thumb,
-                    contentDescription = song.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.MusicNote,
-                    tint = spec.mutedInk,
-                    size = 18.dp,
-                )
-            }
-            if (isPlaying) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.42f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AnimatedEqualizerWave(color = Color.White, size = 14.dp)
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(IosSquircleShape(9.dp))
+                    .background(spec.inputBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb,
+                        contentDescription = song.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.MusicNote,
+                        tint = spec.mutedInk,
+                        size = 18.dp,
+                    )
+                }
+                if (isCurrent) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.42f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AnimatedEqualizerWave(
+                            color = Color.White,
+                            size = 15.dp,
+                            animated = isPlaying,
+                        )
+                    }
                 }
             }
+            Spacer(modifier = Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = song.title,
+                    color = if (isCurrent) accentRed else spec.foregroundInk,
+                    fontSize = 14.sp,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = song.artistText,
+                    color = spec.secondaryInk,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (song.durationMs > 0L && LocalPane.current.width >= 360.dp * LocalDensity.current.fontScale) {
+                Text(
+                    text = MusicFormatters.formatDuration(song.durationMs),
+                    color = spec.mutedInk,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(end = 2.dp),
+                )
+            }
+            Box(
+                modifier = dragHandleModifier
+                    .semantics { contentDescription = "拖动排序" }
+                    .size(48.dp)
+                    .clip(CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.DragHandle,
+                    tint = spec.mutedInk.copy(alpha = if (isDragged) 0.95f else 0.72f),
+                    size = 15.dp,
+                )
+            }
+            LiquidGlassOrbButton(30.dp, onRemove, isLight = spec.isLight, touchSize = 48.dp) {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Close,
+                    tint = spec.mutedInk,
+                    size = 13.dp,
+                    contentDescription = "从队列移除",
+                )
+            }
         }
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = song.title,
-                color = spec.foregroundInk,
-                fontSize = 13.5.sp,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = song.artistText,
-                color = spec.secondaryInk,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (song.durationMs > 0L && LocalPane.current.width >= 360.dp * LocalDensity.current.fontScale) {
-            Text(
-                text = MusicFormatters.formatDuration(song.durationMs),
-                color = spec.mutedInk,
-                fontSize = 11.sp,
-            )
-        }
-        Box(
-            modifier = dragHandleModifier
-                .semantics { contentDescription = "拖动排序" }
-                .size(48.dp)
-                .clip(CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            CodaSfIcon(
-                glyph = CodaSfGlyph.DragHandle,
-                tint = spec.mutedInk,
-                size = 15.dp,
-            )
-        }
-        IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
-            CodaSfIcon(
-                glyph = CodaSfGlyph.Close,
-                tint = spec.mutedInk,
-                size = 13.dp,
-                contentDescription = "从队列移除",
+        if (!isDragged) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 61.dp, end = 12.dp),
+                color = spec.dividerColor.copy(alpha = 0.55f),
+                thickness = 0.5.dp,
             )
         }
     }

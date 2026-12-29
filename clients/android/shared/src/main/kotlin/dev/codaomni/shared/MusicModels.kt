@@ -78,6 +78,7 @@ data class PlaylistItemModel(
     val isCloud: Boolean = true,
     val groupName: String = "",
     val isSubscribed: Boolean = false,
+    val music: DetailMusicInfo = DetailMusicInfo(),
 ) {
     val playlistKey: String get() = "$sourceId:$id"
 
@@ -171,6 +172,7 @@ data class AlbumDetailModel(
     val company: String = "",
     val description: String = "",
     val tracks: List<SongModel> = emptyList(),
+    val music: DetailMusicInfo = DetailMusicInfo(),
 )
 
 data class ArtistItemModel(
@@ -196,6 +198,7 @@ data class ArtistDetailModel(
     val albumSize: Int = 0,
     val hotSongs: List<SongModel> = emptyList(),
     val albums: List<AlbumItemModel> = emptyList(),
+    val music: DetailMusicInfo = DetailMusicInfo(),
 )
 
 data class AppUpdateInfoModel(
@@ -227,6 +230,7 @@ data class LyricLineModel(
     val translation: String? = null,
     val romanization: String? = null,
     val isSecondaryAgent: Boolean = false,
+    val isBacking: Boolean = false,
     val synced: Boolean = true,
 )
 

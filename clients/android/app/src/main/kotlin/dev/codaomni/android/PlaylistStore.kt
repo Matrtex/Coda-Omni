@@ -34,10 +34,28 @@ internal class PlaylistStore(context: Context, private val scope: CoroutineScope
         private set
     var corruptBackupName by mutableStateOf<String?>(null)
         private set
+    var creating by mutableStateOf(false)
     var open by mutableStateOf(false)
     var selected by mutableStateOf<String?>(null)
     var adding by mutableStateOf<SongModel?>(null)
     var actions by mutableStateOf<SongModel?>(null)
+
+    /** 直接进入指定自建歌单的全屏详情页，同时关闭底层管理弹窗。 */
+    fun openPlaylist(playlistId: String) {
+        selected = playlistId
+        open = false
+    }
+
+    /** 打开自建歌单管理弹窗（不打开具体歌单详情）。 */
+    fun openManager() {
+        selected = null
+        open = true
+    }
+
+    /** 退出当前自建歌单全屏详情页。 */
+    fun closePlaylist() {
+        selected = null
+    }
 
     init {
         initJob = scope.launch {

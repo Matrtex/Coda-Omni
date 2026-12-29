@@ -2,9 +2,9 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.compactGlass
 import dev.codaomni.android.ui.components.LocalRenderEffects
-import android.graphics.Bitmap
-import android.graphics.Matrix
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -72,7 +72,6 @@ import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -90,13 +89,24 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.FluidColors
+import dev.codaomni.android.ui.components.IOS27_ACCENT_RED
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
+import dev.codaomni.android.ui.components.LiquidGlassOpticalParams
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
+import dev.codaomni.android.ui.components.drawSoftCapsuleAmbientShadow
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.QualityTierOption
 import kotlin.math.roundToInt
 
+
+/** 严格还原 v0.1.2（tag v0.1.2 / commit 4d598322）对角大气柔光护字参数，杜绝 1963175d 重暗罩把流光压闷。 */
+internal fun computeBackdropScrimStops(isBrightCover: Boolean): Triple<Color, Color, Color> =
+    if (isBrightCover) {
+        Triple(Color(0x5E11131C), Color(0x740F111A), Color(0x900B0D14))
+    } else {
+        Triple(Color(0x2E11131C), Color(0x460F111A), Color(0x6A0B0D14))
+    }
 
 /** 正在播放页实时光学背景舞台：将多彩流光背景录制至 GPU Layer，供底栏歌词球、音质胶囊、输出胶囊与水状黏性球实时折射。 */
 @Composable
@@ -140,7 +150,7 @@ internal fun NowPlayingBackdropStage(
     }
 }
 
-/** 竖屏优化版 Coda 多彩流体虚化光幕：FillBounds 完整保留封面四角色彩（告别竖屏 Crop 裁成单色）+ 双层高饱和旋转弥散 + 四色流体云团。 */
+/** 1:1 还原 v0.1.2（4d598322）竖屏多彩流体虚化光幕：FillBounds 完整保留封面四角色彩 + 38dp/56dp 双层高饱和旋转弥散 + 完整四色流体云团 + 1:1 像素级银盐胶片颗粒。 */
 @Composable
 internal fun NowPlayingBackdrop(
     artwork: ImageBitmap?,
@@ -165,10 +175,11 @@ internal fun NowPlayingBackdrop(
     val satBase = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.62f) }) }
     val satCloud = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.85f) }) }
     val isBrightCover = fluidColors.luminance >= 0.62f
+    val (scrimTop, scrimMid, scrimBottom) = remember(isBrightCover) { computeBackdropScrimStops(isBrightCover) }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF10121A))) {
         if (artwork != null && LocalRenderEffects.current) {
-            // 第一层：FillBounds 完整展开封面全部象限色彩（避免竖屏 Crop 把蓝/黄/青等边缘色裁掉导致变单色），搭配 38dp 柔润虚化
+            // 第一层（v0.1.2 原版参数）：FillBounds 完整展开封面全部象限色彩，搭配 38dp 柔润大虚化与 1.62x 饱和提振
             Image(
                 bitmap = artwork,
                 contentDescription = null,
@@ -184,7 +195,7 @@ internal fun NowPlayingBackdrop(
                     .blur(38.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
             )
 
-            // 第二层：旋转错位流光云团（复刻 Windows 终版双层旋转弥散 + 缓慢呼吸漂移，让封面辅色在上下象限自然流淌）
+            // 第二层（v0.1.2 原版参数）：高饱和 1.85x 旋转错位流光云团（56dp 柔化 + 缓慢呼吸漂移，让封面辅色在上下象限自然流淌）
             Image(
                 bitmap = artwork,
                 contentDescription = null,
@@ -205,7 +216,7 @@ internal fun NowPlayingBackdrop(
             )
         }
 
-        // 第三层：四色独立鲜活流体光团（对齐 core/src/color/palette.ts 四色提取，确保多彩封面每个主辅色区都清晰透出）
+        // 第三层（v0.1.2 原版参数）：四色独立鲜活流体光团（完整 0.48 / 0.56 / 0.54 / 0.46 层次，确保多彩封面主辅色区丰盈透出）
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -242,59 +253,27 @@ internal fun NowPlayingBackdrop(
             )
         }
 
-        // 第四层：通透对角大气柔光幕（保留鲜活多彩层次，同时确保高白封面与暗色封面纯白歌词/控件始终清晰易读）
+        // 第四层（v0.1.2 原版参数）：通透对角大气柔光幕（0x2E -> 0x46 -> 0x6A，保留鲜活多彩层次同时保证纯白文字与控件易读）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.linearGradient(
-                        0.0f to Color(if (isBrightCover) 0xB811131C else 0x8511131C),
-                        0.5f to Color(if (isBrightCover) 0xBA0F111A else 0x8A0F111A),
-                        1.0f to Color(if (isBrightCover) 0xC00B0D14 else 0x960B0D14),
+                        0.0f to scrimTop,
+                        0.5f to scrimMid,
+                        1.0f to scrimBottom,
                     ),
                 ),
         )
 
-        // 第五层：与 Windows FilmGrainHelper 1:1 同源的纯银盐胶片微颗粒平铺纹理（单次 GPU ShaderBrush 绘制，零逐像素循环）
-        val grainScale = (LocalDensity.current.density * 0.52f).coerceIn(1.1f, 1.85f)
-        val grainBrush = remember(grainScale) {
-            val shader = ImageShader(AndroidFilmGrainTile, TileMode.Repeated, TileMode.Repeated)
-            shader.setLocalMatrix(Matrix().apply { setScale(grainScale, grainScale) })
-            ShaderBrush(shader)
+        // 第五层：1:1 物理像素级纯银盐胶片微颗粒（复用 ef0826a4 三角分布颗粒纹理，移除非整数双线性缩放抹平，清晰细腻且零 OLED 色带）
+        val grainBrush = remember {
+            ShaderBrush(ImageShader(AndroidFilmGrainTile, TileMode.Repeated, TileMode.Repeated))
         }
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(brush = grainBrush, alpha = if (isBrightCover) 0.042f else 0.052f)
+            drawRect(brush = grainBrush, alpha = if (isBrightCover) 0.082f else 0.105f)
         }
     }
-}
-
-/** 一次生成并缓存的 256×256 三角分布纯银盐胶片颗粒纹理（与 Windows FilmGrainHelper.CreateStageGrainBrush 算法 1:1 对齐）。 */
-private val AndroidFilmGrainTile: ImageBitmap by lazy {
-    val size = 256
-    val pixels = IntArray(size * size)
-    var state = 0x5A17C93D
-    for (i in pixels.indices) {
-        state = state xor (state shl 13)
-        state = state xor (state ushr 17)
-        state = state xor (state shl 5)
-        val r1 = state and 0xFF
-        state = state xor (state shl 13)
-        state = state xor (state ushr 17)
-        state = state xor (state shl 5)
-        val r2 = state and 0xFF
-        val centered = ((r1 + r2) shr 1) - 128
-        val lum: Int
-        val alpha: Int
-        if (centered >= 0) {
-            lum = 242
-            alpha = (centered * 1.15f).roundToInt().coerceIn(0, 155)
-        } else {
-            lum = 10
-            alpha = (-centered).coerceIn(0, 130)
-        }
-        pixels[i] = (alpha shl 24) or (lum shl 16) or (lum shl 8) or lum
-    }
-    Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
 /** 轻触和拖动共用一条手势链，预览期间显示圆点，正常松开时提交一次。 */
@@ -424,13 +403,13 @@ internal fun QualityPillTrigger(
     Text(
         qualityLabel.ifBlank { "当前音质" }, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp,
         modifier = modifier.then(
-            if (onClick == null) Modifier else Modifier.clickable(onClickLabel = "切换播放音质", onClick = onClick),
-        ).padding(vertical = 12.dp),
+            if (onClick == null) Modifier else Modifier.iosTactileClickable(onClickLabel = "切换播放音质", onClick = onClick),
+        ).padding(vertical = 6.dp).compactGlass(false).padding(horizontal = 9.dp, vertical = 6.dp),
         maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }
 
-/** 音质胶囊正上方弹性展开的动态液态玻璃音质选择器（按来源平台能力目录动态渲染）。 */
+/** 音质按钮正上方弹性展开的统一液态玻璃音质切换浮层（严格复用播放胶囊清透液态玻璃材质，不改变大屏任何组件颜色）。 */
 @Composable
 internal fun QualityPickerDropdown(
     visible: Boolean,
@@ -440,35 +419,50 @@ internal fun QualityPickerDropdown(
     onSelectQuality: (String) -> Unit,
     onUnavailableQuality: (QualityTierOption) -> Unit = {},
     modifier: Modifier = Modifier,
+    currentQualityLabel: String = "",
+    showCurrentFallback: Boolean = false,
+    anchorFromStart: Boolean = false,
 ) {
-    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
-    if (qualities.size < 2) return
+    if (qualities.size < 2 && !showCurrentFallback) return
     val headerTitle = if (sourceName.isNotBlank()) "$sourceName · 播放音质" else "选择播放音质"
+    val originX = if (anchorFromStart) 0.18f else 0.5f
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
         enter = expandVertically(
             expandFrom = Alignment.Bottom,
-            animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
         ) + scaleIn(
-            initialScale = 0.92f,
-            transformOrigin = TransformOrigin(0.5f, 1f),
-            animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
+            initialScale = 0.90f,
+            transformOrigin = TransformOrigin(originX, 1f),
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
         ) + fadeIn(tween(150)),
         exit = shrinkVertically(
             shrinkTowards = Alignment.Bottom,
-            animationSpec = tween(150),
-        ) + fadeOut(tween(130)),
+            animationSpec = tween(140),
+        ) + fadeOut(tween(120)),
     ) {
         Column(
             modifier = Modifier
                 .width(248.dp)
                 .heightIn(max = 320.dp)
+                .drawWithContent {
+                    drawSoftCapsuleAmbientShadow(
+                        left = 0f,
+                        top = 0f,
+                        width = size.width,
+                        height = size.height,
+                        cornerRadius = 22.dp.toPx(),
+                        isLight = false,
+                    )
+                    drawContent()
+                }
                 .iosLiquidGlass(
-                    cornerRadius = 18.dp,
-                    tintAlpha = 0.88f,
-                    elevation = 20.dp,
-                    isLight = panel.isLight,
+                    cornerRadius = 22.dp,
+                    tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
+                    elevation = 16.dp,
+                    isLight = false,
+                    blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
                 )
                 .padding(horizontal = 8.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState()),
@@ -476,66 +470,106 @@ internal fun QualityPickerDropdown(
         ) {
             Text(
                 text = headerTitle,
-                color = panel.secondaryInk,
-                fontSize = 10.5.sp,
+                color = Color.White.copy(alpha = 0.68f),
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
-            qualities.forEach { tier ->
-                val canSelect = tier.available && tier.selectable
-                val selected = preferredQuality == tier.id
-                val rowAlpha = if (canSelect) 1f else 0.45f
-                val disabledHint = tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用"
+            if (qualities.size < 2) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(IosSquircleShape(11.dp))
-                        .background(if (selected) panel.activeAccent.copy(alpha = 0.16f) else Color.Transparent)
-                        .then(
-                            if (canSelect) {
-                                Modifier.clickable { onSelectQuality(tier.id) }
-                            } else {
-                                Modifier
-                                    .clickable(enabled = false, onClick = {})
-                                    .pointerInput(tier.id) {
-                                        detectTapGestures { onUnavailableQuality(tier) }
-                                    }
-                            },
-                        )
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .clip(IosSquircleShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (selected) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.5.dp)
-                                    .clip(CircleShape)
-                                    .background(panel.activeAccent),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(IOS27_ACCENT_RED),
+                        )
                         Text(
-                            text = tier.label,
-                            color = (if (selected) panel.activeAccent else panel.activeAccent.copy(alpha = 0.88f)).copy(alpha = rowAlpha),
-                            fontSize = 12.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            text = currentQualityLabel.ifBlank { "当前默认音质" },
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Text(
-                        text = if (canSelect) tier.tag else disabledHint,
-                        color = (if (selected && canSelect) panel.activeAccent else panel.secondaryInk).copy(alpha = rowAlpha),
-                        fontSize = 10.5.sp,
+                        text = "当前",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+            } else {
+                qualities.forEach { tier ->
+                    val canSelect = tier.available && tier.selectable
+                    val selected = preferredQuality == tier.id
+                    val rowAlpha = if (canSelect) 1f else 0.44f
+                    val disabledHint = tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(IosSquircleShape(14.dp))
+                            .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                            .then(
+                                if (canSelect) {
+                                    Modifier.clickable { onSelectQuality(tier.id) }
+                                } else {
+                                    Modifier
+                                        .clickable(enabled = false, onClick = {})
+                                        .pointerInput(tier.id) {
+                                            detectTapGestures { onUnavailableQuality(tier) }
+                                        }
+                                },
+                            )
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(IOS27_ACCENT_RED),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = tier.label,
+                                color = (if (selected) Color.White else Color.White.copy(alpha = 0.90f)).copy(alpha = rowAlpha),
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Text(
+                            text = if (canSelect) tier.tag else disabledHint,
+                            color = (if (selected && canSelect) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.62f)).copy(alpha = rowAlpha),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

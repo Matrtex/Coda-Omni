@@ -408,6 +408,7 @@ class BridgeApiClient(
             isCloud = p.optBoolean("isCloud", true),
             groupName = groupName,
             isSubscribed = subscribed,
+            music = p.summaryMusicInfo(),
         )
     }
 

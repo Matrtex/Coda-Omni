@@ -94,3 +94,21 @@
 
 **验证限制**
 - 未修改历史 GitHub Release（`v0.1.18` 保留原资产），未开 PR、未发布、未部署、未改标签；未对本机真实 `HKCU` 安装登记或真实用户数据执行实机 `/SILENT /RESTART` 覆盖安装，真实线上 GitHub Release 自动升级与 GitHub Actions `windows-latest` 托管覆盖安装流水线待复审合并与发版后验证。
+
+## Android v0.1.22 预览版社区扩展刷新不可达与 0/10 下载失败诊断（待后续补齐 Android 端兜底与可观测性）
+
+**基线与状态**　基于 `drydraft/android-v0122-ui`（`d5562d87`，对照发版分支 `origin/main` / `v0.1.20` `a5a0faa0` 与 PR #68 `f3de84e8`）；仅只读诊断并保留模拟器现场，未改产品代码，待后续独立排期补齐 Android 漏同步项。
+
+**现象**　在 `CodaOmni_Pixel_API35` 预览版进入「音乐平台与账号」后显示“社区扩展发现网络不可达，正在显示缓存，请重试”，点击「全部下载与更新」全部失败（`已完成 0/10，失败 10`）。
+
+**直接根因（环境层，非代码回归）**
+- 预览分支相对 `origin/main`（`v0.1.20`）在 `clients/android/shared` 与 `AndroidManifest.xml` 为 0 改动；应用联网权限正常（`INTERNET` / `ACCESS_NETWORK_STATE` 均 `granted=true`），时钟与 TLS 握手正常（宿主机直连 `api.github.com`、jsDelivr 三节点 `cdn/fastly/gcore.jsdelivr.net` 目录与 `.codaplugin` 包均返回 `HTTP 200`）。
+- 现场模拟器彻底断网：`dumpsys wifi` 显示 `AndroidWifi` 被系统永久禁用（`reason=NETWORK_SELECTION_DISABLED_NO_INTERNET_PERMANENT`，冷启动后拒绝自动重连）；`dumpsys telephony.registry` 为 `OUT_OF_SERVICE`；`ip -brief addr` 显示 `eth0`/`wlan0` 均 `DOWN`、路由表为空、`Active default network: none`，模拟器内 `ping` 全部返回 `Network is unreachable`（老板原图右上角亦无 Wi-Fi/蜂窝图标）。
+
+**对照 Windows / Bridge（PR #68 `f3de84e8`）漏同步与待改进项（非本次 0/10 主因）**
+- **老缓存反推仓库兜底漏同步**：Bridge `server/bridge-rs/src/http/discovery.rs::read_persisted_community_repos` 在缺少 `discovered-repos.json` 时会从旧 `bootstrap-cache.json` 反推仓库名免依赖 `api.github.com`；Android `CommunityPluginDiscovery.kt::loadPersistedRepos` 仅读 `coda_community_repos_v1` 且未从旧缓存 `coda_community_catalog_cache_v2` 的 URL 反推仓库（现场缓存建于 `2026-12-28 10:54:40` PR #68 合入前，无 `coda_community_repos_v1`）。
+- **自定义源目录镜像回退漏同步**：Bridge `bootstrap.rs::fetch_custom_feed_with_fallback` 对自定义源启用多节点 jsDelivr 回退；Android `PluginZipInstaller.fetchHubCatalog()` 仅直连单次请求未回退镜像（社区发现与包下载 `installFromUrl` 已在 PR #68 同步三节点 jsDelivr + Raw 回退）。
+- **无网预检与脱敏错误日志缺失**：`DirectHttp.send()` 与 `PackageDownloads.kt` 吞掉底层异常且不输出脱敏日志（导致 `logcat` 零报错、UI 仅显示“失败 10”），亦未通过 `ConnectivityManager` 区分“设备离线/无活跃网络”与“远端源不可达”。
+
+**临时恢复办法（不改代码）**
+- 在当前模拟器系统「设置 → 网络和互联网 → 互联网」手动点击连接 `AndroidWifi` 清除 `NETWORK_SELECTION_DISABLED_NO_INTERNET_PERMANENT`（或允许操作时执行 `adb shell cmd wifi connect-network AndroidWifi open`）；若需防国内无代理下再次被 Google 204 探测判无外网，可在后续启动模拟器时指定 `-dns-server 223.5.5.5,114.114.114.114`（必要时加 `-http-proxy http://10.0.2.2:10808`）。

@@ -26,6 +26,8 @@ Coda-Omni 的核心音乐业务源码、算法、插件运行时、极简矢量�
 | lofty、rusqlite、SQLite | MIT、Apache-2.0 或公有领域，依组件而定 | 音频标签、曲库索引与全文检索 |
 | lzma-rust2、tar、windows、windows-registry、embed-resource、static_vcruntime | Apache-2.0、MIT 或 Zlib，依组件而定 | Windows 原生向导、压缩、注册表与构建资源 |
 | Google Fonts 精选海报展示字体（Abril Fatface、Audiowide、Black Ops One、Bungee、Cinzel Decorative、Monoton、Pirata One、Poiret One、Sedgwick Ave Display） | SIL OFL 1.1 | Windows 原生端详情页智能海报艺术字引擎内置展示字体（位于 `clients/windows/NativeLab/assets/fonts/`，见同目录 `OFL-NOTICE.txt`） |
+| Google Fonts 开源展示字体集（Abril Fatface、Audiowide、Bungee、Cinzel、Major Mono Display、Metal Mania、Monoton、Orbitron、Sedgwick Ave Display、Syne） | SIL OFL 1.1 | Android 详情页海报级艺术字展示字体（`clients/android/app/src/main/assets/fonts/`） |
+| Permanent Marker（Google Fonts） | Apache-2.0 | Android 详情页粗犷海报艺术字展示字体（`clients/android/app/src/main/assets/fonts/permanent_marker.ttf`） |
 
 Windows Full 随附 RUST-NOTICES.txt，按锁定版本列出 Rust 构建依赖、随依赖提供的许可文件和源代码下载地址。第三方组件保留各自许可。Symphonia 原版源码也可从 [项目仓库](https://github.com/pdeljanov/Symphonia) 获取。
 
