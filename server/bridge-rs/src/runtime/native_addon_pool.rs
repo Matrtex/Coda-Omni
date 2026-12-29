@@ -1,6 +1,6 @@
 // 原生扩展常驻隔离子进程池：复用已加载动态库进程，支持取消即刻强杀、大响应文件回传与空闲回收。
 
-use super::verify::{clean_display_path, clear_plugin_cache};
+use super::verify::{clean_display_path, clear_plugin_cache, verify_exact_path_sha256};
 use crate::runtime::js_runtime::CallCancel;
 use crate::runtime::native_addon_worker::{WORKER_ARG, WORKER_RESIDENT_ARG, WORKER_RESULT_PREFIX};
 use serde_json::{json, Value};
@@ -27,6 +27,7 @@ struct ResidentProcess {
     stdin: Option<ChildStdin>,
     rx: mpsc::Receiver<String>,
     stderr_buf: Arc<Mutex<Vec<u8>>>,
+    verified_sha256: String,
     last_used: Instant,
 }
 
@@ -120,6 +121,20 @@ fn resolve_worker_executable() -> Result<PathBuf, (&'static str, String)> {
         .map_err(|e| ("internal", format!("无法定位原生扩展 worker 可执行文件: {e}")))
 }
 
+pub(super) fn has_live_worker_for(canon_addon: &Path, expected_sha: &str) -> bool {
+    let slot = pool().slots.lock().ok().and_then(|m| m.get(canon_addon).cloned());
+    let Some(slot) = slot else {
+        return false;
+    };
+    let Ok(mut guard) = slot.process.try_lock() else {
+        return false;
+    };
+    guard.as_mut().is_some_and(|p| {
+        p.verified_sha256.eq_ignore_ascii_case(expected_sha)
+            && matches!(p.child.try_wait(), Ok(None))
+    })
+}
+
 pub(super) fn kill_worker_by_path(canon_addon: &Path) {
     let slot = pool().slots.lock().ok().and_then(|mut m| m.remove(canon_addon));
     if let Some(slot) = slot {
@@ -156,9 +171,13 @@ pub fn shutdown_plugin_worker(plugin_id: &str) {
 }
 
 fn spawn_resident_process(
+    plugin_id: &str,
     addon_path: &Path,
+    expected_sha256: &str,
     cancel: Option<&CallCancel>,
 ) -> Result<ResidentProcess, (&'static str, String)> {
+    // 每次首次加载或重启子进程前，必须对实际待加载文件重算完整 SHA-256 与系统文件身份。
+    verify_exact_path_sha256(plugin_id, addon_path, expected_sha256)?;
     let worker_bin = resolve_worker_executable()?;
     let mut cmd = Command::new(&worker_bin);
     cmd.arg(WORKER_ARG)
@@ -253,6 +272,7 @@ fn spawn_resident_process(
         stdin: Some(stdin),
         rx,
         stderr_buf,
+        verified_sha256: expected_sha256.to_string(),
         last_used: Instant::now(),
     };
 
@@ -344,27 +364,74 @@ fn get_or_create_slot(plugin_id: &str, addon_path: &Path) -> Arc<WorkerSlot> {
         .clone()
 }
 
-/// 在该插件专属常驻隔离子进程中执行一次调用；收到取消或超时时立即强杀子进程，杜绝孤儿进程争抢带宽与写入废曲。
+fn read_response_file_safe(path: &Path) -> Result<Value, (&'static str, String)> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| ("invalid-addon-response", format!("读取原生扩展响应文件失败: {e}")))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(("invalid-addon-response", "原生扩展响应文件为非法重解析点".to_string()));
+        }
+    }
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(("invalid-addon-response", "原生扩展响应文件为非法链接或非普通文件".to_string()));
+    }
+    let file = fs::File::open(path)
+        .map_err(|e| ("invalid-addon-response", format!("打开原生扩展响应文件失败: {e}")))?;
+    let fmeta = file
+        .metadata()
+        .map_err(|e| ("invalid-addon-response", format!("读取响应文件元数据失败: {e}")))?;
+    if fmeta.len() > MAX_WORKER_STDOUT_BYTES {
+        return Err(("invalid-addon-response", "原生扩展响应文件超过体积上限".to_string()));
+    }
+    let mut file_bytes = Vec::new();
+    file.take(MAX_WORKER_STDOUT_BYTES + 1)
+        .read_to_end(&mut file_bytes)
+        .map_err(|e| ("invalid-addon-response", format!("读取原生扩展响应文件失败: {e}")))?;
+    if file_bytes.len() as u64 > MAX_WORKER_STDOUT_BYTES {
+        return Err(("invalid-addon-response", "原生扩展响应文件超过体积上限".to_string()));
+    }
+    serde_json::from_slice(&file_bytes)
+        .map_err(|e| ("invalid-addon-response", format!("解析原生扩展响应文件失败: {e}")))
+}
+
+/// 在该插件专属常驻隔离子进程中执行一次调用；收到取消、撤权或超时时立即强杀子进程并清理私有响应文件。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn call_resident_worker(
     plugin_id: &str,
     addon_path: &Path,
+    expected_sha256: &str,
     action: &str,
     method: Option<&str>,
     req_json: Option<&str>,
     work_dir: Option<&Path>,
+    ipc_dir: &Path,
     timeout_ms: u64,
+    force_rehash: bool,
     cancel: Option<&CallCancel>,
+    is_approved: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<Value, (&'static str, String)> {
     if cancel.is_some_and(CallCancel::is_cancelled) {
         return Err(("cancelled", "当前曲目请求已取消".to_string()));
     }
+    if !is_approved() {
+        return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string()));
+    }
     let slot = get_or_create_slot(plugin_id, addon_path);
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+
+    let req_id = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
+    let resp_path = ipc_dir.join(format!("resp-{}.json", uuid::Uuid::new_v4().simple()));
+    let _resp_guard = TempFileGuard(resp_path.clone());
 
     let mut proc_guard = loop {
         if cancel.is_some_and(CallCancel::is_cancelled) {
             return Err(("cancelled", "当前曲目请求已取消".to_string()));
+        }
+        if !is_approved() {
+            return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string()));
         }
         if Instant::now() >= deadline {
             return Err((
@@ -379,12 +446,21 @@ pub(super) fn call_resident_worker(
         }
     };
 
-    let req_id = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
-    let resp_path = std::env::temp_dir().join(format!(
-        "coda-addon-resp-{}-{req_id}.json",
-        std::process::id()
-    ));
-    let _resp_guard = TempFileGuard(resp_path.clone());
+    if !is_approved() {
+        if let Some(mut p) = proc_guard.take() {
+            p.kill_and_reap();
+        }
+        return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string()));
+    }
+    if force_rehash {
+        if let Err(err) = verify_exact_path_sha256(plugin_id, addon_path, expected_sha256) {
+            if let Some(mut p) = proc_guard.take() {
+                p.kill_and_reap();
+            }
+            return Err(err);
+        }
+    }
+
     let line = json!({
         "id": req_id,
         "action": action,
@@ -396,11 +472,23 @@ pub(super) fn call_resident_worker(
     .to_string();
 
     for attempt in 0..2 {
-        let alive = proc_guard
-            .as_mut()
-            .is_some_and(|p| matches!(p.child.try_wait(), Ok(None)));
+        let alive = proc_guard.as_mut().is_some_and(|p| {
+            p.verified_sha256.eq_ignore_ascii_case(expected_sha256)
+                && matches!(p.child.try_wait(), Ok(None))
+        });
         if !alive {
-            *proc_guard = Some(spawn_resident_process(addon_path, cancel)?);
+            if let Some(mut old) = proc_guard.take() {
+                old.kill_and_reap();
+            }
+            if !is_approved() {
+                return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string()));
+            }
+            *proc_guard = Some(spawn_resident_process(
+                plugin_id,
+                addon_path,
+                expected_sha256,
+                cancel,
+            )?);
         }
         let proc = proc_guard.as_mut().unwrap();
         let write_ok = proc
@@ -423,6 +511,11 @@ pub(super) fn call_resident_worker(
             proc.kill_and_reap();
             *proc_guard = None;
             return Err(("cancelled", "当前曲目请求已取消".to_string()));
+        }
+        if !is_approved() {
+            proc.kill_and_reap();
+            *proc_guard = None;
+            return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string()));
         }
         let now = Instant::now();
         if now >= deadline {
@@ -447,18 +540,7 @@ pub(super) fn call_resident_worker(
                     continue;
                 }
                 if parsed.get("responseFile").and_then(Value::as_bool) == Some(true) {
-                    let meta = fs::metadata(&resp_path).map_err(|e| {
-                        ("invalid-addon-response", format!("读取原生扩展响应文件失败: {e}"))
-                    })?;
-                    if meta.len() > MAX_WORKER_STDOUT_BYTES {
-                        return Err(("invalid-addon-response", "原生扩展响应文件超过体积上限".to_string()));
-                    }
-                    let file_bytes = fs::read(&resp_path).map_err(|e| {
-                        ("invalid-addon-response", format!("读取原生扩展响应文件失败: {e}"))
-                    })?;
-                    let full: Value = serde_json::from_slice(&file_bytes).map_err(|e| {
-                        ("invalid-addon-response", format!("解析原生扩展响应文件失败: {e}"))
-                    })?;
+                    let full = read_response_file_safe(&resp_path)?;
                     proc.last_used = Instant::now();
                     break full;
                 }
@@ -474,6 +556,12 @@ pub(super) fn call_resident_worker(
         }
     };
 
+    if !is_approved() {
+        if let Some(mut p) = proc_guard.take() {
+            p.kill_and_reap();
+        }
+        return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string()));
+    }
     if let Some(ok_val) = envelope.get("ok") {
         return Ok(ok_val.clone());
     }

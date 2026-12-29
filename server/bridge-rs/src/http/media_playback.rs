@@ -195,10 +195,17 @@ async fn resolve_from_single_plugin(
     let mut consecutive_timeouts = 0u8;
     let total_tiers = tiers.len();
     for (idx, tier) in tiers.into_iter().enumerate() {
-        if idx > 0 && started.elapsed() >= total_budget {
+        let elapsed = started.elapsed();
+        if idx > 0 && elapsed >= total_budget {
             break;
         }
-        let timeout_ms = if idx == 0 { first_timeout_ms } else { next_timeout_ms };
+        let base_timeout_ms = if idx == 0 { first_timeout_ms } else { next_timeout_ms };
+        let timeout_ms = if idx == 0 {
+            base_timeout_ms
+        } else {
+            let remaining_ms = total_budget.saturating_sub(elapsed).as_millis() as u64;
+            base_timeout_ms.min(remaining_ms.max(1))
+        };
         let invoked = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
             st.plugin_manager.invoke_capability(

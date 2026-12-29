@@ -63,11 +63,55 @@ fn sweep_stale_work_files(dir: &std::path::Path, max_age: Duration) {
     }
 }
 
+/// 创建受限私有目录（Unix 0o700，并禁止目录为符号链接），供原生扩展工作文件与 IPC 响应复用。
+fn ensure_private_dir(dir: &std::path::Path) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(dir) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if (meta.file_attributes() & 0x0400) != 0 {
+                return Err("私有隔离目录为非法重解析点".to_string());
+            }
+        }
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("私有隔离目录类型无效或为符号链接".to_string());
+        }
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .map_err(|e| format!("创建受限私有目录失败: {e}"))?;
+        }
+        #[cfg(not(unix))]
+        {
+            fs::create_dir_all(dir).map_err(|e| format!("创建受限私有目录失败: {e}"))?;
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
 impl MediaBlobStore {
+    /// 获取或创建桥接进程私有的大响应 IPC 隔离目录（禁止使用全局共享临时目录），并自动清理超龄残留文件。
+    pub fn native_ipc_dir(&self) -> Result<PathBuf, String> {
+        let dir = self.root_dir.join("native-ipc");
+        ensure_private_dir(&dir)?;
+        sweep_stale_work_files(&dir, self.staging_ttl);
+        Ok(dir)
+    }
+
     /// 获取或创建当前插件专属的原生扩展隔离工作目录，并顺带清理超龄未发布临时文件。
     pub fn native_work_dir(&self, plugin_id: &str) -> Result<PathBuf, String> {
         let dir = plugin_work_dir_path(&self.root_dir, plugin_id);
-        fs::create_dir_all(&dir).map_err(|e| format!("创建原生扩展工作目录失败: {e}"))?;
+        ensure_private_dir(&dir)?;
         sweep_stale_work_files(&dir, self.staging_ttl);
         Ok(dir)
     }

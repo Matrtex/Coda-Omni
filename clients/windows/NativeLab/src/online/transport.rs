@@ -178,8 +178,8 @@ impl Client {
         let body = encode(payload).map_err(str::to_owned)?;
         let mut bytes = Vec::new();
         let mut error_body = Vec::new();
-        // 对齐插件最高 45s 的音频解析超时预算，避免本机回环连接在 35s 提前误中断。
-        match self.read_inner("POST", path, &body, 16 << 20, 50_000, Some(&mut error_body), |chunk| {
+        // 覆盖 Bridge 最高 60s 的 resolveTimeoutMs 上限并留 5s 裕量，避免客户端先于桥接切断结构化错误响应。
+        match self.read_inner("POST", path, &body, 16 << 20, 65_000, Some(&mut error_body), |chunk| {
             bytes.extend_from_slice(chunk);
             Ok(())
         }) {

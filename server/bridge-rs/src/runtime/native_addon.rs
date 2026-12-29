@@ -138,9 +138,49 @@ pub fn compute_verified_addon_sha256(
         .map_err(|(_, msg)| msg)
 }
 
+fn resolve_private_ipc_dir(state: &SandboxState) -> Result<PathBuf, (&'static str, String)> {
+    if let Some(store) = state.media_blobs.as_ref() {
+        return store.native_ipc_dir().map_err(|e| ("media", e));
+    }
+    let dir = state
+        .storage_file
+        .parent()
+        .unwrap_or(&state.directory)
+        .join("native-ipc");
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if (meta.file_attributes() & 0x0400) != 0 {
+                return Err(("permission-denied", "私有 IPC 目录为非法重解析点".to_string()));
+            }
+        }
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(("permission-denied", "私有 IPC 目录类型无效或为符号链接".to_string()));
+        }
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)
+                .map_err(|e| ("io-error", format!("创建私有 IPC 目录失败: {e}")))?;
+        }
+        #[cfg(not(unix))]
+        {
+            fs::create_dir_all(&dir)
+                .map_err(|e| ("io-error", format!("创建私有 IPC 目录失败: {e}")))?;
+        }
+    }
+    Ok(dir)
+}
+
 /// 严格校验权限声明、目录边界、禁止符号链接逃逸、实时/缓存 SHA-256 摘要及三元组授权绑定。
 fn resolve_and_verify_addon(
     state: &SandboxState,
+    allow_cache: bool,
 ) -> Result<(String, PathBuf, String), (&'static str, String)> {
     if !state.permissions.contains("native-addon") {
         return Err(("permission-denied", "插件未声明 native-addon 权限".to_string()));
@@ -155,7 +195,7 @@ fn resolve_and_verify_addon(
         ));
     }
     let (canon_addon, actual_sha) =
-        verify_addon_file_cached(&state.plugin_id, &state.directory, decl, true)?;
+        verify_addon_file_cached(&state.plugin_id, &state.directory, decl, allow_cache)?;
     if !state.is_native_addon_approved_for(&actual_sha) {
         return Err((
             "native-not-approved",
@@ -182,13 +222,21 @@ fn validate_method_name(method: &str) -> Result<&str, (&'static str, String)> {
 pub(super) async fn handle_native_is_available(
     state: Arc<SandboxState>,
 ) -> Result<Value, (&'static str, String)> {
-    Ok(Value::Bool(resolve_and_verify_addon(&state).is_ok()))
+    Ok(Value::Bool(resolve_and_verify_addon(&state, true).is_ok()))
 }
 
 /// 查询当前插件可用且已授权的原生扩展信息；未声明、未授权或当前架构无二进制时返回 null。
 pub(super) async fn handle_native_info(
     state: Arc<SandboxState>,
     cancel: Option<Arc<CallCancel>>,
+) -> Result<Value, (&'static str, String)> {
+    handle_native_info_inner(state, cancel, false).await
+}
+
+async fn handle_native_info_inner(
+    state: Arc<SandboxState>,
+    cancel: Option<Arc<CallCancel>>,
+    force_rehash: bool,
 ) -> Result<Value, (&'static str, String)> {
     let Some((_, decl)) = find_declared_target_in(&state.native_addons) else {
         return Ok(Value::Null);
@@ -198,22 +246,32 @@ pub(super) async fn handle_native_info(
     {
         return Ok(Value::Null);
     }
-    let (target_key, addon_path, actual_sha) = resolve_and_verify_addon(&state)?;
-    if let Some(cached) = get_cached_info(&addon_path, &actual_sha) {
-        return Ok(cached);
+    let (target_key, addon_path, actual_sha) = resolve_and_verify_addon(&state, !force_rehash)?;
+    if !force_rehash {
+        if let Some(cached) = get_cached_info(&addon_path, &actual_sha) {
+            return Ok(cached);
+        }
     }
+    let ipc_dir = resolve_private_ipc_dir(&state)?;
     let plugin_id = state.plugin_id.clone();
     let addon_for_worker = addon_path.clone();
+    let sha_for_worker = actual_sha.clone();
+    let state_check = state.clone();
     let raw = tokio::task::spawn_blocking(move || {
+        let check = || state_check.is_native_addon_approved_for(&sha_for_worker);
         call_resident_worker(
             &plugin_id,
             &addon_for_worker,
+            &sha_for_worker,
             "info",
             None,
             None,
             None,
+            &ipc_dir,
             INFO_TIMEOUT_MS,
+            force_rehash,
             cancel.as_deref(),
+            &check,
         )
     })
     .await
@@ -239,7 +297,7 @@ pub(super) async fn handle_native_call(
     args: Value,
     cancel: Option<Arc<CallCancel>>,
 ) -> Result<Value, (&'static str, String)> {
-    let (_target_key, addon_path, _actual_sha) = resolve_and_verify_addon(&state)?;
+    let (_target_key, addon_path, actual_sha) = resolve_and_verify_addon(&state, true)?;
     let method = validate_method_name(args.get("method").and_then(Value::as_str).unwrap_or(""))?
         .to_string();
     let timeout_ms = args
@@ -265,20 +323,27 @@ pub(super) async fn handle_native_call(
         Some(store) => Some(store.native_work_dir(&state.plugin_id).map_err(|e| ("media", e))?),
         None => None,
     };
+    let ipc_dir = resolve_private_ipc_dir(&state)?;
     let req_json = serde_json::to_string(&Value::Object(req_obj))
         .map_err(|e| ("invalid-arg", format!("序列化调用参数失败: {e}")))?;
 
     let plugin_id = state.plugin_id.clone();
+    let state_check = state.clone();
     tokio::task::spawn_blocking(move || {
+        let check = || state_check.is_native_addon_approved_for(&actual_sha);
         call_resident_worker(
             &plugin_id,
             &addon_path,
+            &actual_sha,
             "plugin_call",
             Some(&method),
             Some(&req_json),
             work_dir.as_deref(),
+            &ipc_dir,
             timeout_ms,
+            false,
             cancel.as_deref(),
+            &check,
         )
     })
     .await
@@ -292,7 +357,7 @@ pub(super) async fn handle_native_invoke(
     to_blob: bool,
     cancel: Option<Arc<CallCancel>>,
 ) -> Result<Value, (&'static str, String)> {
-    let (_target_key, addon_path, _actual_sha) = resolve_and_verify_addon(&state)?;
+    let (_target_key, addon_path, actual_sha) = resolve_and_verify_addon(&state, true)?;
     let method = validate_method_name(args.get("method").and_then(Value::as_str).unwrap_or(""))?
         .to_string();
     let timeout_ms = args
@@ -352,20 +417,27 @@ pub(super) async fn handle_native_invoke(
         None
     };
 
+    let ipc_dir = resolve_private_ipc_dir(&state)?;
     let req_json = serde_json::to_string(&Value::Object(req_obj))
         .map_err(|e| ("invalid-arg", format!("序列化调用参数失败: {e}")))?;
 
     let plugin_id = state.plugin_id.clone();
+    let state_check = state.clone();
     let worker_res = tokio::task::spawn_blocking(move || {
+        let check = || state_check.is_native_addon_approved_for(&actual_sha);
         call_resident_worker(
             &plugin_id,
             &addon_path,
+            &actual_sha,
             "invoke",
             Some(&method),
             Some(&req_json),
             None,
+            &ipc_dir,
             timeout_ms,
+            false,
             cancel.as_deref(),
+            &check,
         )
     })
     .await
@@ -416,6 +488,6 @@ pub fn spawn_prewarm_if_approved(state: Arc<SandboxState>) {
         return;
     }
     tokio::spawn(async move {
-        let _ = handle_native_info(state, None).await;
+        let _ = handle_native_info_inner(state, None, true).await;
     });
 }

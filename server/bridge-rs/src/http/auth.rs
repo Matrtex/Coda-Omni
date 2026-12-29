@@ -42,15 +42,37 @@ fn strip_data_url_prefix(raw: &str) -> String {
     raw.find("base64,").map_or_else(|| raw.trim().to_string(), |idx| raw[idx + 7..].trim().to_string())
 }
 
+async fn fetch_profile_and_membership_checked(
+    st: &BridgeState,
+    source_id: &str,
+    creds: &HashMap<String, String>,
+    has_membership: bool,
+) -> (Option<Value>, Option<Value>, bool) {
+    let creds_val = serde_json::to_value(creds).unwrap_or_else(|_| json!({}));
+    let profile_res = st
+        .plugin_manager
+        .invoke_capability(source_id, "auth@1", "getProfile", std::slice::from_ref(&creds_val))
+        .await;
+    let membership_res = if has_membership {
+        st.plugin_manager
+            .invoke_capability(source_id, "auth@1", "getMembership", &[creds_val])
+            .await
+    } else {
+        Ok(Value::Null)
+    };
+    let probe_ok = profile_res.is_ok() && membership_res.is_ok();
+    let profile = profile_res.ok().filter(|v| !v.is_null());
+    let membership = membership_res.ok().filter(|v| !v.is_null());
+    (profile, membership, probe_ok)
+}
+
 async fn fetch_profile_and_membership(
     st: &BridgeState,
     source_id: &str,
     creds: &HashMap<String, String>,
 ) -> (Option<Value>, Option<Value>) {
-    let creds_val = serde_json::to_value(creds).unwrap_or_else(|_| json!({}));
-    let profile = st.plugin_manager.invoke_capability(source_id, "auth@1", "getProfile", std::slice::from_ref(&creds_val)).await.ok().filter(|v| !v.is_null());
-    let membership = st.plugin_manager.invoke_capability(source_id, "auth@1", "getMembership", &[creds_val]).await.ok().filter(|v| !v.is_null());
-    (profile, membership)
+    let (p, m, _) = fetch_profile_and_membership_checked(st, source_id, creds, true).await;
+    (p, m)
 }
 
 async fn finalize_login_session(
@@ -118,16 +140,25 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().is_empty())
                 .unwrap_or(true);
-            let need_refresh = profile.is_none() || (missing_avatar && !sess.profile_checked);
+            let need_refresh = !sess.profile_checked && (profile.is_none() || missing_avatar);
             if need_refresh
                 && inspect.get("hasProfile").and_then(|v| v.as_bool()).unwrap_or(false)
             {
-                let (p, m) = fetch_profile_and_membership(st, source_id, &sess.credentials).await;
+                let has_membership =
+                    inspect.get("hasMembership").and_then(|v| v.as_bool()).unwrap_or(false);
+                let (p, m, probe_ok) = fetch_profile_and_membership_checked(
+                    st,
+                    source_id,
+                    &sess.credentials,
+                    has_membership,
+                )
+                .await;
                 if p.is_some() || m.is_some() {
                     st.auth_store.update_current_profile(source_id, &scope, p.clone(), m.clone());
                     profile = p.or(profile);
                     membership = m.or(membership);
-                } else if profile.is_some() {
+                } else if probe_ok {
+                    // 资料与会员接口正常返回空数据时记录已探测，避免同一登录周期反复触发空查询；网络报错不标记以保留重试。
                     st.auth_store.mark_profile_checked(source_id, &scope);
                 }
             }

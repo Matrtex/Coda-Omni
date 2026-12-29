@@ -455,6 +455,42 @@ fn emit_result(val: &Value) {
     let _ = out.flush();
 }
 
+fn write_response_file_exclusive(path: &str, data: &[u8]) -> Result<(), String> {
+    let target = std::path::Path::new(path);
+    let Some(parent) = target.parent() else {
+        return Err("响应文件路径缺少父目录".to_string());
+    };
+    let parent_meta = fs::symlink_metadata(parent)
+        .map_err(|e| format!("响应文件父目录不可访问: {e}"))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (parent_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err("响应文件父目录为非法重解析点".to_string());
+        }
+    }
+    if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
+        return Err("响应文件父目录为非法路径或符号链接".to_string());
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(target)
+        .map_err(|e| format!("无法独占创建响应临时文件: {e}"))?;
+    if let Err(e) = file.write_all(data).and_then(|_| file.flush()) {
+        drop(file);
+        let _ = fs::remove_file(target);
+        return Err(format!("写入响应临时文件失败: {e}"));
+    }
+    Ok(())
+}
+
 fn emit_resident_reply(id: u64, mut resp: Value, response_path: Option<&str>) {
     if let Some(obj) = resp.as_object_mut() {
         obj.insert("id".to_string(), Value::from(id));
@@ -463,9 +499,15 @@ fn emit_resident_reply(id: u64, mut resp: Value, response_path: Option<&str>) {
         .unwrap_or_else(|_| format!(r#"{{"id":{id},"error":{{"code":"worker-io","message":"序列化响应失败"}}}}"#));
     if serialized.len() > INLINE_STDOUT_THRESHOLD {
         if let Some(path) = response_path.filter(|s| !s.trim().is_empty()) {
-            if fs::write(path, serialized.as_bytes()).is_ok() {
-                emit_result(&json!({ "id": id, "responseFile": true }));
-                return;
+            match write_response_file_exclusive(path, serialized.as_bytes()) {
+                Ok(()) => {
+                    emit_result(&json!({ "id": id, "responseFile": true }));
+                    return;
+                }
+                Err(msg) => {
+                    emit_result(&json!({ "id": id, "error": { "code": "worker-io", "message": msg } }));
+                    return;
+                }
             }
         }
     }
