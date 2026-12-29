@@ -16,7 +16,7 @@ import dev.codaomni.shared.QualityTierOption
 @Composable
 internal fun SourceOptions(tiers: List<QualityTierOption>, quality: String, spec: LiquidGlassSpec,
     enabled: Boolean, select: (String) -> Unit) {
-    Column(Modifier.background(spec.groupPaper, IosSquircleShape(17.dp)).padding(horizontal = 16.dp).selectableGroup()) {
+    Column(Modifier.background(spec.groupPaper, IosSquircleShape(IndexRadii.GroupCard)).padding(horizontal = 16.dp).selectableGroup()) {
         @Composable fun option(id: String, name: String, tag: String, available: Boolean, reason: String = "") {
             val current = id == quality || (id.isEmpty() && tiers.none { it.id == quality })
             Row(Modifier.fillMaxWidth().heightIn(min = 51.dp).semantics { selected = current }

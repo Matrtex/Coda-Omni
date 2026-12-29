@@ -488,23 +488,32 @@ private fun HeaderPlatformPopover(
 internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
     val turn = LocalTurn.current
     val back = turn?.wantsB == true || turn?.sheet == true
-    Row(Modifier.then(if (turn == null) Modifier else Modifier.focusRequester(turn.trigger))
-        .semantics { contentDescription = if (back) "返回封面" else "打开导航菜单" }
-        .iosTactileClickable(onClick = open).heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Canvas(Modifier.size(25.dp, 20.dp)) {
-            val ink = spec.foregroundInk
-            val w = 1.55.dp.toPx()
-            drawRoundRect(ink, Offset(5.dp.toPx(), 3.dp.toPx()), Size(15.dp.toPx(), 14.dp.toPx()),
-                CornerRadius(3.dp.toPx()), Stroke(w))
-            for (sign in listOf(-1, 1)) {
-                val x = center.x + sign * 7.dp.toPx()
-                val y = center.y + sign * 3.dp.toPx()
-                drawArc(ink, if (sign == 1) -108f else 72f, 150f, false,
-                    Offset(x - 4.dp.toPx(), center.y - 3.dp.toPx()), Size(8.dp.toPx(), 6.dp.toPx()), style = Stroke(w))
-                drawLine(ink, Offset(x,y), Offset(x + sign * 2.dp.toPx(), y - sign * 2.dp.toPx()), w)
+    Box(
+        Modifier.then(if (turn == null) Modifier else Modifier.focusRequester(turn.trigger))
+            .semantics { contentDescription = if (back) "返回封面" else "打开导航菜单" }
+            .iosTactileClickable(pressedScale = 0.96f, onClick = open)
+            .heightIn(min = 48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.height(36.dp).compactGlass(spec.isLight).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Canvas(Modifier.size(21.dp, 17.dp)) {
+                val ink = spec.foregroundInk
+                val w = 1.45.dp.toPx()
+                drawRoundRect(ink, Offset(4.dp.toPx(), 2.5.dp.toPx()), Size(13.dp.toPx(), 12.dp.toPx()),
+                    CornerRadius(2.6.dp.toPx()), Stroke(w))
+                for (sign in listOf(-1, 1)) {
+                    val x = center.x + sign * 6.dp.toPx()
+                    val y = center.y + sign * 2.5.dp.toPx()
+                    drawArc(ink, if (sign == 1) -108f else 72f, 150f, false,
+                        Offset(x - 3.5.dp.toPx(), center.y - 2.5.dp.toPx()), Size(7.dp.toPx(), 5.dp.toPx()), style = Stroke(w))
+                    drawLine(ink, Offset(x, y), Offset(x + sign * 1.8.dp.toPx(), y - sign * 1.8.dp.toPx()), w)
+                }
             }
+            Text(if (back) "封面" else "目录", color = spec.foregroundInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
-        Text(if (back) "封面" else "目录", color = spec.foregroundInk, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
 }

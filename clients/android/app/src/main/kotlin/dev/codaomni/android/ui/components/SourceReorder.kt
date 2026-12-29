@@ -127,7 +127,7 @@ internal fun SourceList(
             last = now
         }
     }
-    Column(Modifier.fillMaxWidth().background(spec.groupPaper, IosSquircleShape(18.dp))) {
+    Column(Modifier.fillMaxWidth().background(spec.groupPaper, IosSquircleShape(IndexRadii.GroupCard))) {
         sources.forEachIndexed { index, source ->
             val id = source.account?.sourceId
             key(id, source.id) {

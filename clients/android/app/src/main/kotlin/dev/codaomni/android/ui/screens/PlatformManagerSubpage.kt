@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
+import dev.codaomni.android.ui.components.IndexRadii
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformsAdvancedSection
 import dev.codaomni.android.ui.components.PluginHubCatalogCard
@@ -99,7 +100,7 @@ internal fun PlatformManagerSubpage(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().platformGlass(spec, 18.dp)
+                    Modifier.fillMaxWidth().platformGlass(spec, IndexRadii.GroupCard)
                         .iosTactileClickable(onClick = onToggleAdvanced).padding(15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

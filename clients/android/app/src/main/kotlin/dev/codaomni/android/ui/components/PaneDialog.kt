@@ -58,7 +58,7 @@ internal fun PaneAlertDialog(
     dismissButton: (@Composable () -> Unit)? = null,
 ) {
     PaneDialog(onDismissRequest) {
-        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Surface(shape = IosSquircleShape(IndexRadii.ConfirmDialog), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

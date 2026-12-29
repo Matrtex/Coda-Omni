@@ -37,6 +37,7 @@ import dev.codaomni.android.ui.components.ProfileSubpage
 import dev.codaomni.android.ui.components.ProfileTrackCollectionSubpage
 import dev.codaomni.android.ui.components.pageBackground
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.ListeningRecordModel
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginRepoEntryModel
 import dev.codaomni.shared.PluginSummaryModel
@@ -61,6 +62,7 @@ internal fun ProfileSubpageHost(
     plugins: List<PluginSummaryModel>,
     localTracks: List<SongModel>,
     recentTracks: List<SongModel>,
+    listeningRecords: List<ListeningRecordModel> = emptyList(),
     activeSongKey: String?,
     isPlaying: Boolean,
     syncStatus: String,
@@ -197,6 +199,20 @@ internal fun ProfileSubpageHost(
                         onPlayTrack = { idx -> onPlayTracks(localTracks, idx, null) },
                         onEnqueueNext = onEnqueueNext,
                         onImportLocal = onImportLocalAudio,
+                    )
+                }
+
+                ProfileSubpage.REPORT -> {
+                    ListeningReportSubpage(
+                        records = listeningRecords,
+                        recentTracks = recentTracks,
+                        activeSongKey = activeSongKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        spec = spec,
+                        onBack = back,
+                        onPlayTrack = { idx -> onPlayTracks(recentTracks, idx, null) },
+                        onEnqueueNext = onEnqueueNext,
                     )
                 }
 

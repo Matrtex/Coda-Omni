@@ -14,6 +14,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 
+internal val MatteSleeveLightBg = Color(0xFFF4F5F8)
+internal val MatteSleeveDarkBg = Color(0xFF16171C)
+internal val MatteSleeveLightBorder = Color(0x16141518)
+internal val MatteSleeveDarkBorder = Color(0x18FFFFFF)
+internal val SleeveCornerRadius = 10.dp
+
+internal fun matteSleeveBackground(isLight: Boolean): Color =
+    if (isLight) MatteSleeveLightBg else MatteSleeveDarkBg
+
+internal fun matteSleeveBorder(isLight: Boolean): Color =
+    if (isLight) MatteSleeveLightBorder else MatteSleeveDarkBorder
+
 internal fun sleeveAngle(q: Float) = 180f * q.coerceIn(-.015f, 1.015f)
 internal fun sleeveSide(q: Float, width: Float): Int {
     val angle = sleeveAngle(q)
@@ -27,7 +39,7 @@ private fun lift(q: Float) = sin(PI * q.coerceIn(0f, 1f)).toFloat().let { it * i
 
 @Composable
 internal fun RecordSleeve(art: ImageBitmap, side: Dp, spec: LiquidGlassSpec, turn: SleeveTurn) {
-    val shape = remember { IosSquircleShape(6.dp) }
+    val shape = remember { IosSquircleShape(SleeveCornerRadius) }
     val effects = LocalRenderEffects.current
     val reduced = turn.reduced
     val phase = turn.phase
@@ -43,7 +55,7 @@ internal fun RecordSleeve(art: ImageBitmap, side: Dp, spec: LiquidGlassSpec, tur
                 paint.setShadowLayer((8 + 6 * u).dp.toPx(), 0f, offset, Color.Black.copy(.08f * u).toArgb())
                 paint.color = Color.Black.copy(.08f * u).toArgb()
                 drawContext.canvas.nativeCanvas.drawRoundRect(center.x - half, 0f, center.x + half, size.height,
-                    6.dp.toPx(), 6.dp.toPx(), paint)
+                    SleeveCornerRadius.toPx(), SleeveCornerRadius.toPx(), paint)
             }
         }) {}
         for (back in listOf(false, true)) {
@@ -78,9 +90,10 @@ internal fun RecordSleeve(art: ImageBitmap, side: Dp, spec: LiquidGlassSpec, tur
                 }
             }) {
                 if (!back) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(if (spec.isLight)
-                    listOf(Color(0xFFF4F3EF), Color(0xFFE6E4DF)) else listOf(Color(0xFF29292D), Color(0xFF1B1C20))))
-                    .border(.6.dp, spec.foregroundInk.copy(.19f), shape).padding(horizontal = 18.dp)) {
+                else Box(Modifier.fillMaxSize()
+                    .background(matteSleeveBackground(spec.isLight))
+                    .border(.75.dp, matteSleeveBorder(spec.isLight), shape)
+                    .padding(horizontal = 18.dp)) {
                     RecordIndex(spec, turn, false)
                 }
             }

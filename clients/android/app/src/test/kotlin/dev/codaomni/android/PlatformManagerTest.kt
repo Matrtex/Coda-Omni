@@ -261,4 +261,36 @@ class PlatformManagerTest {
         rule.onNodeWithText("获取").assertDoesNotExist()
         assertEquals(listOf("sync:cloud", "logout:cloud"), actions)
     }
+
+    @Test
+    fun sourceSheetAlignsAllTextBaselinesAcrossLoggedOutAndLoggedInStates() {
+        val secondary = account.copy(sourceId = "second", name = "苹果音乐", loginButtonLabel = "登录 苹果音乐")
+        val loggedIn = account.copy(sourceId = "cloud", name = "云朵音乐", loggedIn = true, nickname = "晨星")
+        catalog = catalog.copy(items = listOf(installed.copy(updateAvailable = false)))
+        mount(listOf(loggedIn, secondary), light = true)
+
+        // 未登录态：启用音源、优先音质、设为主音源、登录主按钮、卸载整包及底注全部共享同一左基准线。
+        rule.onNodeWithContentDescription("管理苹果音乐").performClick()
+        rule.waitForIdle()
+        val unloggedLabels = listOf("启用音源", "优先音质", "设为主音源", "登录 苹果音乐", "卸载整包", "同时移除此插件提供的所有音源。")
+        val unloggedBaseline = rule.onNodeWithText(unloggedLabels.first(), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        unloggedLabels.forEach { label ->
+            val node = rule.onNodeWithText(label, useUnmergedTree = true)
+            val left = node.fetchSemanticsNode().boundsInRoot.left
+            assertEquals("未登录 Sheet 文本未左对齐: $label", unloggedBaseline, left, 1f)
+        }
+        rule.onNodeWithText("完成").performClick()
+        rule.waitForIdle()
+
+        // 已登录态：启用音源、优先音质、同步资料库、退出登录、卸载整包及底注全部共享同一左基准线。
+        rule.onNodeWithText("云朵音乐").performClick()
+        rule.waitForIdle()
+        val loggedInLabels = listOf("启用音源", "优先音质", "同步资料库", "退出登录", "卸载整包", "同时移除此插件提供的所有音源。")
+        val loggedInBaseline = rule.onNodeWithText(loggedInLabels.first(), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        loggedInLabels.forEach { label ->
+            val node = rule.onNodeWithText(label, useUnmergedTree = true)
+            val left = node.fetchSemanticsNode().boundsInRoot.left
+            assertEquals("已登录 Sheet 文本未左对齐: $label", loggedInBaseline, left, 1f)
+        }
+    }
 }

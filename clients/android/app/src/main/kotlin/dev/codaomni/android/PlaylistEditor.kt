@@ -3,15 +3,16 @@ package dev.codaomni.android
 
 import dev.codaomni.android.ui.components.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -185,7 +186,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
     }
 
     if (editing == null && deleting == null) IndexSheet(
-        "LIBRARY / INDEX", spec, dismiss = ::close,
+        "INDEX", spec, dismiss = ::close,
         back = if (current != null && adding == null) ::close else null,
     ) {
         Text(if (adding != null) "加入自建歌单" else current?.title ?: "自建歌单", maxLines = 2,
@@ -229,7 +230,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
                 }
             }
             if (lists.isEmpty() && !store.corrupted) Text("可混合收录不同平台的歌曲，离线也能编辑。")
-            LazyColumn(Modifier.heightIn(max = 320.dp).clip(IosSquircleShape(17.dp)).background(spec.groupPaper)) {
+            LazyColumn(Modifier.heightIn(max = 320.dp).clip(IosSquircleShape(IndexRadii.GroupCard)).background(spec.groupPaper)) {
                 itemsIndexed(lists, key = { _, item -> item.id }) { index, list ->
                     EditorRow(
                         title = list.title,
@@ -287,7 +288,7 @@ internal fun PlaylistEditor(actions: LibraryActions) {
             }
             if (current.songs.isEmpty()) Text("点曲目旁的 ••• 或播放页红心，可添加歌曲。")
             else PlatformPill("播放全部 · ${current.songs.size} 首", spec) { play(current, 0) }
-            LazyColumn(Modifier.heightIn(max = 320.dp).clip(IosSquircleShape(17.dp)).background(spec.groupPaper)) {
+            LazyColumn(Modifier.heightIn(max = 320.dp).clip(IosSquircleShape(IndexRadii.GroupCard)).background(spec.groupPaper)) {
                 itemsIndexed(current.songs, key = { _, song -> song.songKey }) { index, song ->
                     EditorRow(
                         title = song.title,
@@ -381,6 +382,7 @@ private fun PlaylistAction(enabled: Boolean = true, danger: Boolean = false, onC
 @Composable
 internal fun PlaylistSquareCover(cover: PlaylistCoverImage?, size: Dp, radius: Dp, fallback: String? = null) {
     val spec = LocalGlassSpec.current
+    val shape = IosSquircleShape(radius)
     val bitmap = when {
         cover != null -> key(cover) {
             produceState<ImageBitmap?>(null, cover) {
@@ -390,16 +392,25 @@ internal fun PlaylistSquareCover(cover: PlaylistCoverImage?, size: Dp, radius: D
         !fallback.isNullOrBlank() -> rememberCachedArtwork(fallback, fallback, targetDp = size.value.toInt())
         else -> null
     }
-    Box(Modifier.size(size).clip(IosSquircleShape(radius)).background(spec.pageCanvas),
-        contentAlignment = Alignment.Center) {
-        if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Box(Modifier.fillMaxSize().drawBehind {
-            val r = this.size.minDimension * .41f
-            drawCircle(if (spec.isLight) Color(0xFF28282D) else Color(0xFF393A40), r)
-            repeat(4) { drawCircle(Color.White.copy(.16f), r * (.53f + it * .11f), style = Stroke(.6.dp.toPx())) }
-            drawCircle(spec.platformAccent, r * .4f)
-            drawCircle(spec.pageCanvas, r * .09f)
-        })
+    val placeholderGradient = if (spec.isLight) {
+        Brush.linearGradient(listOf(Color(0xFFECEEF3), Color(0xFFE3E6EE)))
+    } else {
+        Brush.linearGradient(listOf(Color(0xFF2B2D36), Color(0xFF20222A)))
+    }
+    val borderColor = if (spec.isLight) Color(0x0F141518) else Color(0x14FFFFFF)
+    Box(
+        Modifier.size(size).clip(shape).background(placeholderGradient).border(0.5.dp, borderColor, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            CodaSfIcon(
+                glyph = CodaSfGlyph.MusicNote,
+                tint = spec.platformAccent.copy(alpha = if (spec.isLight) 0.72f else 0.82f),
+                size = size * 0.42f,
+            )
+        }
     }
 }
 
@@ -429,7 +440,7 @@ private fun EditorRow(
     }, verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).fillMaxHeight().iosTactileClickable(pressedScale = .985f, onClick = click),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (showCover) PlaylistSquareCover(cover, 40.dp, 9.dp, fallback)
+            if (showCover) PlaylistSquareCover(cover, 40.dp, concentricRadius(IndexRadii.GroupCard, 12.dp), fallback)
             Column {
                 Text(title, color = spec.foregroundInk, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, color = spec.indexMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -310,7 +310,7 @@ private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: Liqui
                         drawCircle(Color(0xFF424245), r, style = Stroke(1.dp.toPx()))
                     }
                     if (current && fits && turn != null && art != null) RecordSleeve(art, side, spec, turn)
-                    else Box(Modifier.size(side).shadow(5.dp, IosSquircleShape(6.dp))) {
+                    else Box(Modifier.size(side).shadow(5.dp, IosSquircleShape(SleeveCornerRadius))) {
                         if (art == null) RecordArtwork(index)
                         else Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }

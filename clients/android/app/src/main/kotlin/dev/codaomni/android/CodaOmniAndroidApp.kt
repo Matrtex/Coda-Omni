@@ -273,10 +273,25 @@ internal fun CodaOmniAndroidApp(
         navPopoverOpen = false
         navState.selectTab(tab)
     }
+    fun toggleThemeWithWave(nextDark: Boolean, origin: Offset = themeBtnCenter) {
+        if (nextDark == isDarkTheme) return
+        scope.launch {
+            themeWaveController.toggleWithWave(rootCaptureLayer, origin, !nextDark, eco) { onThemeChange(nextDark) }
+        }
+    }
+    val primaryPlatform = authPlatforms.firstOrNull { it.enabled } ?: authPlatforms.firstOrNull()
+    val primaryQualityId = primaryPlatform?.let { bridge.pluginEngine.preferences.quality(it.sourceId) }.orEmpty()
+    val primaryQualityLabel = if (primaryQualityId.isBlank()) "自动最高" else {
+        primaryPlatform?.let { pf ->
+            (pf.qualityCatalog?.menuQualities ?: pf.qualities).firstOrNull { it.id == primaryQualityId }?.label
+        } ?: dev.codaomni.shared.MusicFormatters.qualityName(primaryQualityId)
+    }
     HomeMenuHost(
         spec = spec, backdrop = backdropHost.takeIf { foreground && !eco },
         menu = HomeMenu(signedIn = authPlatforms.count { it.loggedIn },
-            local = localTracks.size, theme = onThemeChange,
+            local = localTracks.size, quality = primaryQualityLabel,
+            theme = { toggleThemeWithWave(it) },
+            themeFrom = { nextDark, origin -> toggleThemeWithWave(nextDark, origin) },
             available = feedState.hubCatalog.items.takeIf { it.isNotEmpty() }?.count { !it.installed }),
         home = homeRoot, foreground = foreground, motion = !eco,
         atTop = { homeListState.firstVisibleItemIndex == 0 && homeListState.firstVisibleItemScrollOffset < 16 },
@@ -312,14 +327,7 @@ internal fun CodaOmniAndroidApp(
                 onOpenSettings = { navState.openSubpage(ProfileSubpage.SETTINGS) },
                 onOpenDrawer = openDrawer,
                 onOpenLocal = { navState.openSubpage(ProfileSubpage.LOCAL) },
-                onToggleTheme = {
-                    val nextDark = !isDarkTheme
-                    scope.launch {
-                        themeWaveController.toggleWithWave(rootCaptureLayer, themeBtnCenter, !nextDark, eco) {
-                            onThemeChange(nextDark)
-                        }
-                    }
-                },
+                onToggleTheme = { toggleThemeWithWave(!isDarkTheme, themeBtnCenter) },
                 modifier = if (inlineHeader) Modifier else pageFrame,
                 innerFrame = if (wall) pageFrame else Modifier,
                 inlineContent = inline,
@@ -472,6 +480,7 @@ internal fun CodaOmniAndroidApp(
                                     plugins = plugins,
                                     localTracks = localTracks,
                                     recentTracks = recentTracks,
+                                    listeningRecords = playback.records,
                                     activeSongKey = playback.currentSong?.songKey,
                                     isPlaying = playback.isPlaying,
                                     syncStatus = syncStatus,

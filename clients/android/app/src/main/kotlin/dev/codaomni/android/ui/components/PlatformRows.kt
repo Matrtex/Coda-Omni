@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -124,9 +126,9 @@ internal fun InstalledSourceRow(
         }
     }
     val heading = when {
-        signingIn -> "ACCOUNT / LOGIN"
-        choosing -> "AUDIO / QUALITY"
-        else -> "SOURCE / INDEX"
+        signingIn -> "LOGIN"
+        choosing -> "QUALITY"
+        else -> "INDEX"
     }
     fun close() { manage = false; choosing = false; signingIn = false }
     if (manage || signingIn) IndexSheet(heading, spec, ::close,
@@ -153,38 +155,83 @@ internal fun InstalledSourceRow(
             }
             return@IndexSheet
         }
-        account?.sessionError?.takeIf { it.isNotBlank() }?.let { Text(it, color = spec.secondaryInk) }
+        val cardShape = IosSquircleShape(IndexRadii.GroupCard)
+        account?.sessionError?.takeIf { it.isNotBlank() }?.let {
+            Text(it, Modifier.padding(horizontal = 16.dp), color = spec.secondaryInk)
+        }
         if (account != null) {
-            Column(Modifier.fillMaxWidth().background(spec.groupPaper, IosSquircleShape(17.dp)).padding(horizontal = 16.dp)) {
+            Column(Modifier.fillMaxWidth().clip(cardShape).background(spec.groupPaper).padding(horizontal = 16.dp)) {
                 IndexToggle("启用音源", account.enabled, spec, idle) { toggle(account) }
                 if (qualityLabel != null) {
                     Spacer(Modifier.fillMaxWidth().height(.5.dp).background(spec.rule))
                     dev.codaomni.android.ui.screens.SettingsActionRow("优先音质", qualityLabel, spec,
                         onClick = if (idle) ({ choosing = true }) else null)
                 }
-                if (index > 0 && !primary) SourceAction("设为主音源", spec, idle) { move(account.sourceId, 0) }
-            }
-            if (canLogin && update != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("可更新至 v${update.version}", Modifier.weight(1f), color = spec.indexMuted, fontSize = 14.sp)
-                PackageAction(update, true, spec, progress, busyId) { manage = false; download(it) }
-            }
-            if (canLogin) SourceAction(resolvePlatformLoginLabel(account), spec, idle) { signingIn = true }
-            if (account.loggedIn && account.enabled && account.hasLibrary) {
-                Row(Modifier.fillMaxWidth().background(spec.groupPaper, IosSquircleShape(17.dp)).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("同步资料库", Modifier.weight(1f), color = spec.foregroundInk, fontSize = 15.sp)
-                    SourceAction("立即同步", spec, idle) { manage = false; sync(account) }
+                if (index > 0 && !primary) {
+                    Spacer(Modifier.fillMaxWidth().height(.5.dp).background(spec.rule))
+                    SourceAction("设为主音源", spec, idle, Modifier.fillMaxWidth()) { move(account.sourceId, 0) }
                 }
             }
-            if (!message.isNullOrBlank()) Text(message, Modifier.padding(horizontal = 14.dp), color = spec.indexMuted, fontSize = 12.sp)
-            if (account.loggedIn) SourceAction("退出登录", spec, idle,
-                Modifier.fillMaxWidth().background(spec.groupPaper, IosSquircleShape(17.dp)).padding(horizontal = 16.dp)) {
-                manage = false
-                confirmLogout = true
+            if (canLogin && update != null) {
+                Row(
+                    Modifier.fillMaxWidth().clip(cardShape).background(spec.groupPaper)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("可更新至 v${update.version}", Modifier.weight(1f), color = spec.indexMuted, fontSize = 14.sp)
+                    PackageAction(update, true, spec, progress, busyId) { manage = false; download(it) }
+                }
+            }
+            if (canLogin) {
+                val primaryFill = spec.platformAccent.copy(alpha = if (spec.isLight) 0.10f else 0.16f)
+                val primaryBorder = spec.platformAccent.copy(alpha = if (spec.isLight) 0.18f else 0.28f)
+                val primaryInk = if (idle) spec.platformAccent else spec.indexMuted
+                Row(
+                    Modifier.fillMaxWidth().clip(cardShape).background(primaryFill)
+                        .border(0.75.dp, primaryBorder, cardShape)
+                        .heightIn(min = 52.dp)
+                        .iosTactileClickable(enabled = idle, onClick = { signingIn = true })
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        resolvePlatformLoginLabel(account),
+                        Modifier.weight(1f),
+                        color = primaryInk,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    CodaSfIcon(CodaSfGlyph.ChevronRight, primaryInk.copy(alpha = 0.72f), 11.5.dp)
+                }
+            }
+            if (account.loggedIn && account.enabled && account.hasLibrary) {
+                Row(
+                    Modifier.fillMaxWidth().clip(cardShape).background(spec.groupPaper).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("同步资料库", Modifier.weight(1f), color = spec.foregroundInk, fontSize = 15.sp)
+                    SourceAction("立即同步", spec, idle, emphasized = true) { manage = false; sync(account) }
+                }
+            }
+            if (!message.isNullOrBlank()) {
+                Text(message, Modifier.padding(horizontal = 16.dp), color = spec.indexMuted, fontSize = 12.sp)
             }
         }
-        SourceAction("卸载整包", spec, idle, Modifier.padding(start = 16.dp)) { manage = false; confirmRemoval = true }
-        Text("同时移除此插件提供的所有音源。", Modifier.padding(start = 16.dp), fontSize = 12.sp, color = spec.indexMuted)
+        Column(Modifier.fillMaxWidth().clip(cardShape).background(spec.groupPaper).padding(horizontal = 16.dp)) {
+            if (account?.loggedIn == true) {
+                SourceAction("退出登录", spec, idle, Modifier.fillMaxWidth()) {
+                    manage = false
+                    confirmLogout = true
+                }
+                Spacer(Modifier.fillMaxWidth().height(.5.dp).background(spec.rule))
+            }
+            SourceAction("卸载整包", spec, idle, Modifier.fillMaxWidth(), danger = true) {
+                manage = false
+                confirmRemoval = true
+            }
+        }
+        Text("同时移除此插件提供的所有音源。", Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = spec.indexMuted)
     }
     if (confirmLogout && account != null) PlatformConfirm("退出「${source.name}」登录？",
         "将结束当前账号会话，再次同步资料库需重新登录。", "退出", spec,
@@ -212,7 +259,7 @@ internal fun StorePluginCard(
     account: PlatformAccountModel?, first: Boolean, last: Boolean,
 ) {
     PlatformRow(
-        Modifier.fillMaxWidth().background(spec.groupPaper, IosSquircleShape(17.dp)).drawBehind {
+        Modifier.fillMaxWidth().background(spec.groupPaper, IosSquircleShape(IndexRadii.GroupCard)).drawBehind {
             val half = size.height / 2
             if (!first) {
                 drawRect(spec.groupPaper, size = Size(size.width, half))
@@ -321,10 +368,25 @@ private fun SourceStatus(primary: Boolean, status: String, spec: LiquidGlassSpec
 }
 
 @Composable
-private fun SourceAction(label: String, spec: LiquidGlassSpec, enabled: Boolean, modifier: Modifier = Modifier,
-    action: () -> Unit) {
+private fun SourceAction(
+    label: String,
+    spec: LiquidGlassSpec,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false,
+    danger: Boolean = false,
+    action: () -> Unit,
+) {
+    val activeInk = if (danger) {
+        if (spec.isLight) Color(0xFFD92D20) else Color(0xFFFF453A)
+    } else spec.platformAccent
     Box(modifier.heightIn(min = 48.dp).iosTactileClickable(enabled = enabled, onClick = action),
         contentAlignment = Alignment.CenterStart) {
-        Text(label, color = if (enabled) spec.platformAccent else spec.indexMuted, fontSize = 15.sp)
+        Text(
+            label,
+            color = if (enabled) activeInk else spec.indexMuted,
+            fontSize = 15.sp,
+            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+        )
     }
 }

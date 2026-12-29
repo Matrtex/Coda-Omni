@@ -205,7 +205,7 @@ class DrawerNavigationTest {
         dockTab("我的").assertIsNotSelected()
 
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed().performClick()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_HOME, nav.activeTab)
@@ -228,10 +228,10 @@ class DrawerNavigationTest {
     fun drawerEntriesFromDiscoverAndSearchPreserveSourceTabOnBack() {
         val nav = mountShell(TAB_HOME)
 
-        // 从「新发现」打开「音乐平台与账号」，点返回按钮回到「新发现」。
+        // 从「新发现」打开「音乐平台与插件」，点返回按钮回到「新发现」。
         dockTab("新发现").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed().performClick()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_DISCOVER, nav.activeTab)
@@ -246,16 +246,17 @@ class DrawerNavigationTest {
         dockTab("新发现").assertIsSelected()
         rule.onNodeWithText("tab:discover").assertIsDisplayed()
 
-        // 从「搜索」打开「本地音乐」，按系统返回回到「搜索」。
+        // 从「搜索」打开「听歌报告」，按系统返回回到「搜索」。
         dockTab("搜索").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("本地音乐").assertIsDisplayed().performClick()
+        rule.onNodeWithText("听歌报告").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_SEARCH, nav.activeTab)
-        assertEquals(ProfileSubpage.LOCAL, nav.activeSubpage)
+        assertEquals(ProfileSubpage.REPORT, nav.activeSubpage)
         dockTab("搜索").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
+        rule.onNodeWithText("听歌概览").assertIsDisplayed()
 
         pressSystemBack()
 
@@ -286,7 +287,7 @@ class DrawerNavigationTest {
         val nav = mountShell(TAB_HOME)
 
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").performClick()
+        rule.onNodeWithText("音乐平台与插件").performClick()
         rule.waitForIdle()
         assertEquals(ProfileSubpage.PLATFORM_MANAGER, nav.activeSubpage)
 

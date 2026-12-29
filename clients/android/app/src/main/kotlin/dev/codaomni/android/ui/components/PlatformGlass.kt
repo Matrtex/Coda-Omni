@@ -2,6 +2,7 @@
 package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -41,7 +42,7 @@ import androidx.compose.ui.unit.sp
 internal val LiquidGlassSpec.platformAccent: Color
     get() = if (isLight) Color(0xFFE52240) else IOS27_ACCENT_RED
 
-internal fun Modifier.platformGlass(spec: LiquidGlassSpec, radius: Dp = 22.dp, elevation: Dp = 4.dp) =
+internal fun Modifier.platformGlass(spec: LiquidGlassSpec, radius: Dp = IndexRadii.GroupCard, elevation: Dp = 4.dp) =
     if (radius >= 48.dp) compactGlass(spec.isLight) else iosLiquidGlass(
         cornerRadius = radius,
         isLight = spec.isLight,
@@ -66,7 +67,7 @@ internal fun PlatformPill(
     ) {
         val tint = if (enabled) ink else spec.mutedInk.copy(alpha = 0.55f)
         Row(
-            Modifier.clip(IosSquircleShape(9.dp)).background(ink.copy(alpha =
+            Modifier.clip(IosSquircleShape(IndexRadii.Pill)).background(ink.copy(alpha =
                 if (!accent || !enabled) .045f else if (spec.isLight) .085f else .15f))
                 .heightIn(min = 30.dp).padding(horizontal = 14.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -94,7 +95,7 @@ internal fun PlatformField(
     BasicTextField(
         value = value,
         onValueChange = onChange,
-        modifier = modifier.fillMaxWidth().clip(IosSquircleShape(14.dp)).background(spec.groupPaper)
+        modifier = modifier.fillMaxWidth().clip(IosSquircleShape(IndexRadii.Input)).background(spec.groupPaper)
             .semantics { contentDescription = hint },
         textStyle = TextStyle(color = spec.foregroundInk, fontSize = 15.sp, lineHeight = 21.sp),
         cursorBrush = SolidColor(spec.platformAccent),
@@ -130,7 +131,7 @@ internal fun PlatformDialog(
 ) {
     PaneDialog(dismiss) {
         Column(
-            Modifier.fillMaxWidth().platformGlass(spec, 26.dp, 10.dp)
+            Modifier.fillMaxWidth().platformGlass(spec, IndexRadii.Dialog, 10.dp)
                 .verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -148,7 +149,7 @@ internal fun PlatformConfirm(
     PaneDialog(dismiss) {
         val cancel = remember { FocusRequester() }
         val vertical = LocalDensity.current.fontScale > 1.2f
-        Column(Modifier.widthIn(max = 310.dp).fillMaxWidth().platformGlass(spec, 24.dp, 10.dp)
+        Column(Modifier.widthIn(max = 310.dp).fillMaxWidth().platformGlass(spec, IndexRadii.ConfirmDialog, 10.dp)
             .verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, Modifier.padding(18.dp), color = spec.foregroundInk, fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
@@ -201,10 +202,12 @@ internal fun IndexSheet(label: String, spec: LiquidGlassSpec, dismiss: () -> Uni
             AnimatedVisibility(state, enter = if (motion) slideInVertically(tween(240, easing = indexEase)) { it }
                 else fadeIn(tween(140)), exit = if (motion) slideOutVertically(tween(180, easing = indexEase)) { it }
                 else fadeOut(tween(140))) {
+                val sheetShape = IosSquircleShape(IndexRadii.Sheet)
                 Column(Modifier.windowInsetsPadding(LocalPane.current.margins).imePadding()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .widthIn(max = 540.dp).fillMaxWidth().menuGlass(spec, 30.dp)
-                    .background(if (spec.isLight) Color(0xADE5E6EB) else Color(0xB323242A), IosSquircleShape(30.dp))
+                    .widthIn(max = 540.dp).fillMaxWidth().menuGlass(spec, IndexRadii.Sheet)
+                    .background(if (spec.isLight) Color(0x66ECEEF3) else Color(0x521C1D24), sheetShape)
+                    .border(0.75.dp, if (spec.isLight) Color(0x90FFFFFF) else Color(0x22FFFFFF), sheetShape)
                     .pointerInput(Unit) { detectTapGestures {} }.grooves(spec)
                     .navigationBarsPadding().verticalScroll(key(label) { rememberScrollState() }).padding(horizontal = 20.dp)
                     .padding(top = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

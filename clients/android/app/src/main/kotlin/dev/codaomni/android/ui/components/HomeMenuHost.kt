@@ -13,8 +13,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
@@ -24,8 +27,13 @@ import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 
 internal data class HomeMenu(
-    val signedIn: Int = 0, val local: Int = 0,
-    val available: Int? = null, val store: Boolean = false, val theme: (Boolean) -> Unit = {},
+    val signedIn: Int = 0,
+    val local: Int = 0,
+    val available: Int? = null,
+    val quality: String = "自动最高",
+    val store: Boolean = false,
+    val theme: (Boolean) -> Unit = {},
+    val themeFrom: ((Boolean, Offset) -> Unit)? = null,
     val sources: () -> Unit = {},
 )
 
@@ -43,6 +51,7 @@ internal class SleeveTurn(private val scope: CoroutineScope) {
     var bound by mutableStateOf<String?>(null)
     var scrolling by mutableStateOf(false)
     var navigate: (Int) -> Unit = {}
+    var toggleTheme: (Offset) -> Unit = {}
     private var pending: Job? = null
     val ready by derivedStateOf {
         abs(phase.value - (if (wantsB) 1f else 0f)) <= .01f && abs(phase.velocity) <= .5f
@@ -109,15 +118,25 @@ internal fun HomeMenuHost(
     val reduce = !motion || !LocalMotion.current || scale < 1f
     SideEffect {
         turn.reduced = reduce
+        turn.toggleTheme = { origin ->
+            val ready = turn.sheet || (turn.wantsB && turn.ready)
+            if (ready) {
+                val nextDark = spec.isLight
+                menu.themeFrom?.invoke(nextDark, origin) ?: menu.theme(nextDark)
+            }
+        }
         turn.navigate = { i ->
-            if (!navigating && (turn.sheet || (turn.wantsB && turn.ready))) {
+            val ready = turn.sheet || (turn.wantsB && turn.ready)
+            if (ready && i == 1) {
+                turn.toggleTheme(Offset.Unspecified)
+            } else if (!navigating && ready) {
                 navigating = true
-                shop = i == 1
+                shop = false
                 turn.sheet = false
                 onNavigate(when (i) {
-                    0, 1 -> ProfileSubpage.PLATFORM_MANAGER
-                    2 -> ProfileSubpage.LOCAL
-                    3 -> ProfileSubpage.RECENT
+                    0 -> ProfileSubpage.PLATFORM_MANAGER
+                    2 -> ProfileSubpage.SETTINGS
+                    3 -> ProfileSubpage.REPORT
                     else -> ProfileSubpage.SETTINGS
                 })
             }
@@ -152,7 +171,7 @@ internal fun HomeMenuHost(
                 exit = if (reduce) fadeOut(tween(140)) else slideOutVertically(tween(180, easing = indexEase)) { it }) {
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {
                     Column(Modifier.windowInsetsPadding(safeInsets.only(WindowInsetsSides.Top))
-                        .widthIn(max = 520.dp).fillMaxWidth().menuGlass(spec, 30.dp)
+                        .widthIn(max = 520.dp).fillMaxWidth().menuGlass(spec, IndexRadii.Sheet)
                         .windowInsetsPadding(safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
                         .padding(top = 10.dp, bottom = 20.dp)) {
                         Box(Modifier.align(Alignment.CenterHorizontally).size(38.dp, 4.dp)
@@ -176,37 +195,46 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
     val active = if (sheet) turn.sheet else turn.ready && turn.wantsB && turn.bound != null
     val first = remember { FocusRequester() }
     val large = LocalDensity.current.fontScale > 1.2f
+    var themeRowOrigin by remember { mutableStateOf(Offset.Unspecified) }
     LaunchedEffect(active) { if (active && !sheet) first.requestFocus() }
     val description = if (active) Modifier.semantics { paneTitle = "管理目录，共五项" } else Modifier.clearAndSetSemantics {}
     Column(Modifier.fillMaxWidth().then(description).grooves(spec)) {
         val frame = if (sheet) Modifier.heightIn(min = 50.dp) else Modifier.weight(1f)
         Row(frame.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IndexMark(spec)
-            Text(if (large) "目录" else "CODA / INDEX", Modifier.weight(1f).padding(start = 10.dp),
+            Text(if (large) "目录" else "INDEX", Modifier.weight(1f).padding(start = 10.dp),
                 fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
                 letterSpacing = .55.sp, color = spec.foregroundInk)
             if (sheet) LiquidGlassOrbButton(32.dp, { turn.close() }, isLight = spec.isLight, touchSize = 48.dp) {
                 CodaSfIcon(CodaSfGlyph.Close, spec.foregroundInk, 14.dp, contentDescription = "关闭菜单")
-            } else Text("B 面", fontSize = 12.sp, color = spec.indexMuted)
+            }
         }
-        listOf("音乐平台与账号", "插件商店", "本地音乐", "最近播放", "设置与关于").forEachIndexed { i, label ->
+        listOf("音乐平台与插件", "外观模式", "音质与缓存", "听歌报告", "设置与关于").forEachIndexed { i, label ->
             val value = when (i) {
-                0 -> "${menu.signedIn} 个已登录"
-                1 -> menu.available?.let { "$it 个可获取" }
-                2 -> "${menu.local} 首"
+                0 -> "${menu.signedIn} 已登录"
+                1 -> if (spec.isLight) "浅色" else "深色"
+                2 -> menu.quality.ifBlank { "自动最高" }
                 else -> null
             }
-            Spacer(Modifier.fillMaxWidth().padding(start = if (i == 0) 0.dp else 32.dp)
+            Spacer(Modifier.fillMaxWidth().padding(start = if (i == 0) 0.dp else 28.dp)
                 .height(.5.dp).background(spec.rule))
-            Row(frame.fillMaxWidth().graphicsLayer {
-                val e = if (sheet || turn.reduced) 1f else rowReveal(turn.phase.value, i)
-                alpha = e
-                translationY = 4.dp.toPx() * (1 - e)
-            }.then(if (i == 0) Modifier.focusRequester(first) else Modifier)
-                .then(if (active) Modifier.iosTactileClickable(role = Role.Button) { turn.navigate(i) } else Modifier),
+            Row(frame.fillMaxWidth()
+                .then(if (i == 1) Modifier.onGloballyPositioned { coords ->
+                    val pos = coords.positionInRoot()
+                    themeRowOrigin = Offset(pos.x + coords.size.width * 0.72f, pos.y + coords.size.height / 2f)
+                } else Modifier)
+                .graphicsLayer {
+                    val e = if (sheet || turn.reduced) 1f else rowReveal(turn.phase.value, i)
+                    alpha = e
+                    translationY = 4.dp.toPx() * (1 - e)
+                }.then(if (i == 0) Modifier.focusRequester(first) else Modifier)
+                .then(if (active) Modifier.iosTactileClickable(role = Role.Button) {
+                    if (i == 1) turn.toggleTheme(themeRowOrigin) else turn.navigate(i)
+                } else Modifier),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("0${i + 1}", Modifier.width(32.dp).clearAndSetSemantics {}, fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp, color = spec.indexMuted)
+                Box(Modifier.width(28.dp).clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
+                    IndexSlotIcon(i, spec)
+                }
                 Column(Modifier.weight(1f)) {
                     Text(label, fontSize = 15.sp, color = spec.foregroundInk, fontWeight = FontWeight.Medium)
                     if (large && value != null) Text(value, fontSize = 12.sp, color = spec.indexMuted)

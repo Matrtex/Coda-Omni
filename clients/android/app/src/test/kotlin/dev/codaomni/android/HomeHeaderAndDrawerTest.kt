@@ -163,18 +163,82 @@ class HomeHeaderAndDrawerTest {
     }
 
     @Test
-    fun fallbackShowsLiveCountsAndOpensStoreOnce() {
+    fun bSideFiveSlotsThemeToggleMatteSleeveAndConcentricRadii() {
+        val pages = mutableListOf<ProfileSubpage>()
+        val origins = mutableListOf<Offset>()
+        var isDark by mutableStateOf(false)
+        rule.setContent {
+            val spec = LiquidGlassSpec.of(!isDark)
+            HomeMenuHost(
+                spec, null,
+                HomeMenu(
+                    signedIn = 1,
+                    quality = "自动最高",
+                    theme = { isDark = it },
+                    themeFrom = { nextDark, origin -> origins.add(origin); isDark = nextDark },
+                ),
+                { pages.add(it) },
+            ) { open, _ ->
+                HomeMenuButton(spec, open)
+            }
+        }
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF4F5F8), matteSleeveBackground(true))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF16171C), matteSleeveBackground(false))
+        assertEquals(20.dp, IndexRadii.GroupCard)
+        assertEquals(18.dp, IndexRadii.MediumCard)
+        assertEquals(14.dp, IndexRadii.SegmentTrack)
+        assertEquals(3.dp, IndexRadii.SegmentInset)
+        assertEquals(11.dp, IndexRadii.SegmentThumb)
+        assertEquals(10.dp, concentricRadius(IndexRadii.MediumCard, 8.dp))
+        assertEquals(10.dp, concentricRadius(IndexRadii.GroupCard, 10.dp))
+        assertEquals(6.dp, concentricRadius(10.dp, 8.dp))
+
+        rule.onNodeWithText("目录").performClick()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed()
+        rule.onNodeWithText("1 已登录").assertIsDisplayed()
+        rule.onNodeWithText("外观模式").assertIsDisplayed()
+        rule.onNodeWithText("浅色").assertIsDisplayed()
+        rule.onNodeWithText("音质与缓存").assertIsDisplayed()
+        rule.onNodeWithText("自动最高").assertIsDisplayed()
+        rule.onNodeWithText("听歌报告").assertIsDisplayed()
+        rule.onNodeWithText("设置与关于").assertIsDisplayed()
+        rule.onAllNodes(hasText("一键切", substring = true)).assertCountEquals(0)
+        rule.onNodeWithText("B 面").assertDoesNotExist()
+        listOf("01", "02", "03", "04", "05").forEach { rule.onNodeWithText(it).assertDoesNotExist() }
+
+        // 点击外观模式直接复用全应用主题水波切换回调，并传入该行在根节点中的真实坐标作为扩散圆心。
+        val rowBounds = rule.onNodeWithText("外观模式").fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithText("外观模式").performClick()
+        rule.waitForIdle()
+        assertEquals(true, isDark)
+        assertEquals(1, origins.size)
+        check(origins.single() != Offset.Unspecified && origins.single().y in rowBounds.top..rowBounds.bottom)
+        rule.onNodeWithText("深色").assertIsDisplayed()
+        assertEquals(emptyList<ProfileSubpage>(), pages)
+
+        rule.onNodeWithText("外观模式").performClick()
+        rule.waitForIdle()
+        assertEquals(false, isDark)
+        assertEquals(2, origins.size)
+        rule.onNodeWithText("浅色").assertIsDisplayed()
+
+        rule.onNodeWithText("听歌报告").performClick()
+        assertEquals(listOf(ProfileSubpage.REPORT), pages)
+    }
+
+    @Test
+    fun bSideQualitySlotRoutesToSettingsAndPlatformSlotRoutesToManager() {
         val pages = mutableListOf<ProfileSubpage>()
         rule.setContent {
-            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(local = 12, signedIn = 1), { pages.add(it) }) { open, _ ->
+            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(signedIn = 2, quality = "无损"), { pages.add(it) }) { open, _ ->
                 HomeMenuButton(LiquidGlassSpec.Light, open)
             }
         }
         rule.onNodeWithText("目录").performClick()
-        rule.onNodeWithText("1 个已登录").assertIsDisplayed()
-        rule.onNodeWithText("12 首").assertIsDisplayed()
-        rule.onNodeWithText("插件商店").performClick()
-        assertEquals(listOf(ProfileSubpage.PLATFORM_MANAGER), pages)
+        rule.onNodeWithText("2 已登录").assertIsDisplayed()
+        rule.onNodeWithText("无损").assertIsDisplayed()
+        rule.onNodeWithText("音质与缓存").performClick()
+        assertEquals(listOf(ProfileSubpage.SETTINGS), pages)
     }
 
     @Test
@@ -201,12 +265,12 @@ class HomeHeaderAndDrawerTest {
         }
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        rule.onNodeWithText("音乐平台与账号").assertDoesNotExist()
+        rule.onNodeWithText("音乐平台与插件").assertDoesNotExist()
         rule.onNodeWithText("目录").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed()
         rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.onNodeWithText("目录").assertIsDisplayed()
-        rule.onNodeWithText("音乐平台与账号").assertDoesNotExist()
+        rule.onNodeWithText("音乐平台与插件").assertDoesNotExist()
     }
 
     @Test

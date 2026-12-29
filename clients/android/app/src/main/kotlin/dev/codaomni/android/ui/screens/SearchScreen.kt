@@ -207,7 +207,8 @@ internal fun SearchScreen(
     }
 
     val header = LocalLandscapeHeader.current
-    val searchBar: @Composable () -> Unit = {
+    @Composable
+    fun SearchBarSlot() {
         AlbumSearchBar(
             keyword = keyword,
             hasResults = hasResults,
@@ -216,8 +217,9 @@ internal fun SearchScreen(
             onKeywordChange = onKeywordChange,
             onClearSearch = {
                 composing = false
-                focus.clearFocus()
+                focused = false
                 onClearSearch()
+                focus.clearFocus(force = true)
             },
             onFocus = { focused = it },
             onComposing = { composing = it },
@@ -255,14 +257,14 @@ internal fun SearchScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            if (header != null) header(searchBar)
+            if (header != null) header { SearchBarSlot() }
             // 标题栏已有渐变，仅在输入框和标签内衬底，保留控件之间的封面。
             Column(
                 modifier = Modifier
                     .fillMaxWidth().then(innerFrame)
                     .padding(top = if (header == null) topInset else 0.dp, start = 18.dp, end = 18.dp, bottom = if (showWallBrowse) 16.dp else 8.dp),
             ) {
-                if (header == null) searchBar()
+                if (header == null) SearchBarSlot()
 
                 if (!hasResults && LocalPane.current.height >= 132.dp) {
                     Column(Modifier.padding(bottom = bottomInset).verticalScroll(rememberScrollState())) {

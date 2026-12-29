@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,9 +82,9 @@ fun PlatformsScreen(
     val assets: @Composable () -> Unit = {
         ProfileQuickAssetStrip(
             likedCount = when {
-                library.syncing -> "同步中"
-                library.failed -> "部分同步"
-                else -> "${listing.total} 首"
+                library.syncing -> "…"
+                library.failed && listing.total == 0 -> "--"
+                else -> "${listing.total}"
             },
             recentCount = recentTracks.size,
             localCount = localTracks.size,
@@ -116,7 +117,7 @@ fun PlatformsScreen(
         if (store != null) item(key = "local-playlists") { PersonalShelf(store, spec) }
         item(key = "profile-playlists-header") {
             Column(Modifier.padding(top = 10.dp, bottom = 6.dp)) {
-                LibraryHeading(if (store == null) "01" else "02", "我的歌单", visiblePlaylists.size, spec) {
+                LibraryHeading("我的歌单", visiblePlaylists.size, spec) {
                     Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics { contentDescription = "刷新歌单" }
                         .iosTactileClickable(enabled = !library.syncing, role = Role.Button, onClick = onRefreshAll),
@@ -144,7 +145,7 @@ fun PlatformsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(IosSquircleShape(16.dp))
+                        .clip(IosSquircleShape(IndexRadii.GroupCard))
                         .background(spec.groupPaper)
                         .iosTactileClickable { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) }
                         .padding(horizontal = 16.dp, vertical = 16.dp),
@@ -205,13 +206,11 @@ internal fun LibraryFilters(groups: List<PlaylistGroupSection>, selected: String
 }
 
 @Composable
-private fun LibraryHeading(number: String, title: String, count: Int?, spec: LiquidGlassSpec,
+private fun LibraryHeading(title: String, count: Int?, spec: LiquidGlassSpec,
     actions: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text(number, Modifier.clearAndSetSemantics {}, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
-            color = spec.indexMuted, letterSpacing = .6.sp)
-        Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.Medium, fontSize = 16.sp,
+    Row(Modifier.fillMaxWidth().padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
             color = spec.foregroundInk)
         if (count != null) Text("$count", color = spec.indexMuted, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
         Spacer(Modifier.weight(1f))
@@ -223,13 +222,31 @@ private fun LibraryHeading(number: String, title: String, count: Int?, spec: Liq
 private fun PersonalShelf(store: PlaylistStore, spec: LiquidGlassSpec) {
     val lists = store.lists
     val large = LocalDensity.current.fontScale > 1.2f
+    val cardInset = 8.dp
+    val coverRadius = concentricRadius(IndexRadii.MediumCard, cardInset)
     Column(Modifier.padding(top = 12.dp)) {
-        LibraryHeading("01", "自建歌单", lists.size.takeIf { store.ready }, spec) {
-            if (store.ready && !large) PlatformPill("新建", spec) { store.creating = true }
-            Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .iosTactileClickable(enabled = store.ready || store.corrupted, role = Role.Button) { store.open = true },
-                contentAlignment = Alignment.Center) {
-                Text("更多", color = spec.platformAccent, fontSize = 14.sp)
+        LibraryHeading("自建歌单", lists.size.takeIf { store.ready }, spec) {
+            if (store.ready && !large) {
+                Row(
+                    Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .iosTactileClickable(role = Role.Button) { store.creating = true }
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    CodaSfIcon(CodaSfGlyph.Plus, spec.platformAccent, 13.dp)
+                    Text("新建", color = spec.platformAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Row(
+                Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .iosTactileClickable(enabled = store.ready || store.corrupted, role = Role.Button) { store.open = true }
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text("更多", color = spec.indexMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                CodaSfIcon(CodaSfGlyph.ChevronRight, spec.indexMuted, 11.dp)
             }
         }
         if (lists.isEmpty()) {
@@ -238,7 +255,7 @@ private fun PersonalShelf(store: PlaylistStore, spec: LiquidGlassSpec) {
                 store.ready -> "新建或导入歌单"
                 else -> "正在读取歌单…"
             }
-            Row(Modifier.fillMaxWidth().clip(IosSquircleShape(16.dp)).background(spec.groupPaper)
+            Row(Modifier.fillMaxWidth().clip(IosSquircleShape(IndexRadii.MediumCard)).background(spec.groupPaper)
                 .iosTactileClickable(enabled = store.ready || store.corrupted) { store.open = true }
                 .heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), color = if (store.corrupted) spec.platformAccent else spec.indexMuted)
@@ -247,18 +264,19 @@ private fun PersonalShelf(store: PlaylistStore, spec: LiquidGlassSpec) {
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(lists, key = { it.id }, contentType = { "personal-list" }) { list ->
-                    Row(Modifier.width(if (large) 226.dp else 166.dp)
+                    Row(Modifier.width(if (large) 226.dp else 172.dp)
                         .iosTactileClickable(pressedScale = .97f, role = Role.Button) {
                             store.selected = list.id
                             store.open = true
-                        }.clip(IosSquircleShape(16.dp)).background(spec.groupPaper).padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PlaylistSquareCover(list.coverImage, 46.dp, 10.dp, list.songs.firstOrNull()?.coverUrl)
+                        }.clip(IosSquircleShape(IndexRadii.MediumCard)).background(spec.groupPaper)
+                        .padding(start = cardInset, top = cardInset, bottom = cardInset, end = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        PlaylistSquareCover(list.coverImage, 48.dp, coverRadius, list.songs.firstOrNull()?.coverUrl)
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(list.title, fontSize = 14.sp, color = spec.foregroundInk, fontWeight = FontWeight.Medium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${list.songs.size} 首", color = spec.indexMuted, fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp)
+                            Text("${list.songs.size} 首", color = spec.indexMuted,
+                                style = TextStyle(fontFeatureSettings = "tnum"), fontSize = 12.sp)
                         }
                     }
                 }

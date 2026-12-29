@@ -36,10 +36,10 @@ class NavigationDrawerTest {
     }
 
     @Test
-    fun platformManagerAndLocalMusicReturnToSourceTab() {
+    fun platformManagerAndReportReturnToSourceTab() {
         dockTab("主页").assertIsSelected()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed().performClick()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         dockTab("主页").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
         rule.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
@@ -48,7 +48,7 @@ class NavigationDrawerTest {
 
         dockTab("新发现").performClick()
         rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("本地音乐").assertIsDisplayed().performClick()
+        rule.onNodeWithText("听歌报告").assertIsDisplayed().performClick()
         dockTab("新发现").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
         rule.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()

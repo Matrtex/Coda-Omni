@@ -6,12 +6,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -40,6 +41,7 @@ enum class ProfileSubpage {
     LIKED,
     RECENT,
     LOCAL,
+    REPORT,
     PLATFORM_MANAGER,
     SETTINGS,
 }
@@ -78,7 +80,7 @@ fun ProfileSubpageHeader(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (title in listOf("设置与关于", "音乐平台与账号", "系统权限", "关于与更新")) {
+        if (title in listOf("设置与关于", "音乐平台与账号", "系统权限", "关于与更新", "听歌报告")) {
             Box(Modifier.size(68.dp, 44.dp).clipToBounds().grooves(spec), contentAlignment = Alignment.Center) {
                 IndexMark(spec)
             }
@@ -98,21 +100,26 @@ fun ProfileIdentityStrip(
     onOpenPlatformManager: () -> Unit,
     wide: Boolean = false,
 ) {
+    val cardShape = IosSquircleShape(IndexRadii.GroupCard)
+    val hairline = spec.foregroundInk.copy(alpha = if (spec.isLight) 0.045f else 0.065f)
+    val avatarRing = spec.foregroundInk.copy(alpha = if (spec.isLight) 0.09f else 0.16f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .iosTactileClickable(pressedScale = 0.985f, onClick = onOpenPlatformManager)
-            .clip(IosSquircleShape(18.dp))
+            .clip(cardShape)
             .background(spec.groupPaper)
-            .padding(vertical = if (wide) 25.dp else 13.dp, horizontal = 16.dp),
+            .border(0.5.dp, hairline, cardShape)
+            .padding(vertical = if (wide) 18.dp else 11.dp, horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(13.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(50.dp)
+                .size(46.dp)
                 .clip(CircleShape)
-                .background(spec.pageCanvas),
+                .background(spec.pageCanvas)
+                .border(0.75.dp, avatarRing, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             if (headerAvatarBmp != null) {
@@ -126,19 +133,19 @@ fun ProfileIdentityStrip(
                 Text(
                     text = loggedInAccount.nickname.take(1).uppercase().ifEmpty { "乐" },
                     color = spec.foregroundInk,
-                    fontSize = 20.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             } else {
-                CodaIcon(kind = CodaIconKind.Platforms, tint = spec.indexMuted, size = 24.dp)
+                CodaIcon(kind = CodaIconKind.Platforms, tint = spec.indexMuted, size = 22.dp)
             }
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = loggedInAccount?.nickname?.ifBlank { "已登录听友" } ?: "点击登录账号",
                 color = spec.foregroundInk,
-                fontSize = 17.sp,
+                fontSize = 16.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -152,7 +159,7 @@ fun ProfileIdentityStrip(
                         PlatformLogoIcon(
                             sourceId = pf.sourceId,
                             name = pf.shortName.ifBlank { pf.name },
-                            size = 16.dp,
+                            size = 15.dp,
                             radius = 4.dp,
                             iconUrl = pf.iconUrl,
                             brandColorHex = pf.brandColor,
@@ -180,8 +187,8 @@ fun ProfileIdentityStrip(
 
         CodaSfIcon(
             glyph = CodaSfGlyph.ChevronRight,
-            tint = spec.mutedInk,
-            size = 13.dp,
+            tint = spec.indexMuted.copy(alpha = 0.72f),
+            size = 12.5.dp,
             contentDescription = "管理音乐平台与账号",
         )
     }
@@ -199,13 +206,34 @@ fun ProfileQuickAssetStrip(
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = maxWidth < 288.dp * LocalDensity.current.fontScale
+        val tileShape = IosSquircleShape(IndexRadii.MediumCard)
+        val hairline = spec.foregroundInk.copy(alpha = if (spec.isLight) 0.045f else 0.065f)
         @Composable fun tile(title: String, count: String, glyph: CodaSfGlyph, modifier: Modifier, click: () -> Unit) {
             val frame = modifier.iosTactileClickable(pressedScale = .97f, onClick = click)
-                .clip(IosSquircleShape(16.dp)).background(spec.groupPaper)
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-            val icon = @Composable { CodaSfIcon(glyph, spec.platformAccent, 22.dp) }
-            val label = @Composable { Text(title, color = spec.foregroundInk, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-            val value = @Composable { Text(count, color = spec.indexMuted, fontSize = 13.sp, fontFamily = FontFamily.Monospace) }
+                .clip(tileShape).background(spec.groupPaper).border(0.5.dp, hairline, tileShape)
+                .padding(horizontal = 13.dp, vertical = 11.dp)
+            val icon = @Composable { CodaSfIcon(glyph, spec.platformAccent, 19.dp) }
+            val label = @Composable {
+                Text(
+                    title,
+                    color = spec.foregroundInk.copy(alpha = 0.88f),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val value = @Composable {
+                Text(
+                    count,
+                    color = spec.foregroundInk,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
             if (stacked) {
                 Row(frame.heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -214,17 +242,23 @@ fun ProfileQuickAssetStrip(
                     value()
                 }
             } else {
-                Column(frame, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    icon()
+                Column(frame, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        icon()
+                        value()
+                    }
                     label()
-                    value()
                 }
             }
         }
         @Composable fun tiles(frame: Modifier) {
-            tile("我喜欢的", likedCount, CodaSfGlyph.HeartOutline, frame, onOpenLiked)
-            tile("最近播放", "$recentCount 首", CodaSfGlyph.Timer, frame, onOpenRecent)
-            tile("本地音乐", "$localCount 首", CodaSfGlyph.MusicNote, frame, onOpenLocal)
+            tile("我喜欢的", likedCount, CodaSfGlyph.HeartFill, frame, onOpenLiked)
+            tile("最近播放", "$recentCount", CodaSfGlyph.Timer, frame, onOpenRecent)
+            tile("本地音乐", "$localCount", CodaSfGlyph.MusicNote, frame, onOpenLocal)
         }
         if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { tiles(Modifier.fillMaxWidth()) }
         else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -373,10 +407,10 @@ fun ProfilePlaylistListRow(
     last: Boolean,
 ) {
     val coverBmp = rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, targetDp = 48)
-    val coverShape = IosSquircleShape(10.dp)
+    val coverShape = IosSquircleShape(concentricRadius(IndexRadii.GroupCard, 10.dp))
     // 每行独立懒加载，首尾保留连续圆角，行间用同色底拼合。
     Column(Modifier.fillMaxWidth().drawWithCache {
-        val outline = if (first || last) IosSquircleShape(18.dp).createOutline(size, layoutDirection, this) else null
+        val outline = if (first || last) IosSquircleShape(IndexRadii.GroupCard).createOutline(size, layoutDirection, this) else null
         val half = Size(size.width, size.height / 2)
         onDrawBehind {
             if (outline == null) drawRect(spec.groupPaper) else {

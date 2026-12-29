@@ -278,7 +278,7 @@ fun SettingsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(IosSquircleShape(13.dp))
+                            .clip(IosSquircleShape(concentricRadius(IndexRadii.GroupCard, 8.dp)))
                             .background(if (downloading) accent.copy(alpha = 0.55f) else accent)
                             .clickable(enabled = !downloading, onClick = ::startInAppDownload)
                             .padding(vertical = 11.dp),
@@ -367,7 +367,7 @@ internal fun SettingsSectionGroup(
     spec: LiquidGlassSpec,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val groupShape = IosSquircleShape(16.dp)
+    val groupShape = IosSquircleShape(IndexRadii.GroupCard)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         IndexHeading(number, title, spec)
         Column(

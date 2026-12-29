@@ -58,10 +58,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -349,7 +351,7 @@ fun FloatingMiniPlayer(
                 )
             }
 
-            // 2b. 右侧播控按钮组（融合紧凑态保留播放/暂停 + 下一首双键，间距舒适不拥挤）
+            // 2b. 右侧播控按钮组（纯前景图标直接落于液态玻璃胶囊表面，零圆底套叠，融合紧凑态保留播放/暂停 + 下一首双键）
             Row(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -367,7 +369,12 @@ fun FloatingMiniPlayer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!emptyCompact || mergedCompact) {
-                    LiquidGlassOrbButton(buttonSize - 8.dp, onTogglePlay, enabled = expanded, isLight = isLight, touchSize = buttonSize) {
+                    MiniPlayerControlButton(
+                        touchSize = buttonSize,
+                        isLight = isLight,
+                        enabled = expanded,
+                        onClick = onTogglePlay,
+                    ) {
                         if (isLoading && song != null) {
                             CircularProgressIndicator(
                                 color = spec.foregroundInk,
@@ -383,10 +390,11 @@ fun FloatingMiniPlayer(
                             )
                         }
                     }
-                    LiquidGlassOrbButton(
-                        size = buttonSize - 8.dp, touchSize = buttonSize, isLight = isLight,
-                        onClick = onNext,
+                    MiniPlayerControlButton(
+                        touchSize = buttonSize,
+                        isLight = isLight,
                         enabled = expanded,
+                        onClick = onNext,
                     ) {
                         CodaSfIcon(
                             glyph = CodaSfGlyph.Forward,
@@ -397,10 +405,11 @@ fun FloatingMiniPlayer(
                     }
                 }
                 if (!mergedCompact && extraButtonsAlpha > 0.05f) {
-                    LiquidGlassOrbButton(
-                        size = buttonSize - 8.dp, touchSize = buttonSize, isLight = isLight,
-                        onClick = onOpenQueue,
+                    MiniPlayerControlButton(
+                        touchSize = buttonSize,
+                        isLight = isLight,
                         enabled = expanded,
+                        onClick = onOpenQueue,
                         modifier = Modifier.graphicsLayer { alpha = extraButtonsAlpha },
                     ) {
                         CodaSfIcon(
@@ -410,10 +419,11 @@ fun FloatingMiniPlayer(
                             size = 16.dp,
                         )
                     }
-                    LiquidGlassOrbButton(
-                        size = buttonSize - 8.dp, touchSize = buttonSize, isLight = isLight,
-                        onClick = onToggleExpanded,
+                    MiniPlayerControlButton(
+                        touchSize = buttonSize,
+                        isLight = isLight,
                         enabled = expanded,
+                        onClick = onToggleExpanded,
                         modifier = Modifier.graphicsLayer { alpha = extraButtonsAlpha },
                     ) {
                         CodaSfIcon(
@@ -522,5 +532,53 @@ fun FloatingMiniPlayer(
                     ),
             )
         }
+    }
+}
+
+/** 播放胶囊内无底圆纯图标控制按钮：常态零背景直接落于玻璃胶囊上，按压态给轻缩放与微亮反馈。 */
+@Composable
+private fun MiniPlayerControlButton(
+    touchSize: Dp,
+    isLight: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 560f),
+        label = "miniCtrlScale",
+    )
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed && enabled) (if (isLight) 0.08f else 0.14f) else 0f,
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+        label = "miniCtrlGlow",
+    )
+    val pressTint = if (isLight) Color(0xFF141518) else Color.White
+    Box(
+        modifier = modifier
+            .size(touchSize)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .drawBehind {
+                if (pressAlpha > 0.002f) {
+                    drawCircle(pressTint.copy(alpha = pressAlpha), radius = (size.minDimension - 6.dp.toPx()) * 0.5f)
+                }
+            }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }

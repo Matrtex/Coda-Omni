@@ -101,11 +101,10 @@ class PanelLayoutTest {
         assertTrue(pixels[100, 10].green < 0.04f)
         val inside = pixels[200, pixels.height - 12]
         assertTrue("菜单未铺底 $inside", if (light) inside.green > 0.35f else inside.red < 0.75f)
-        val items = listOf("音乐平台与账号", "本地音乐", "设置与关于").map {
+        val items = listOf("音乐平台与插件", "外观模式", "音质与缓存", "听歌报告", "设置与关于").map {
             rule.onNodeWithText(it).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
         assertTrue(items.all { it.height >= 48 && it.bottom <= bounds.bottom - 30 })
-        rule.onNodeWithText("插件商店").performScrollTo().assertIsDisplayed()
         rule.onNodeWithContentDescription("关闭菜单").performScrollTo().performClick()
         rule.onNodeWithText("打开").assertIsDisplayed()
     }
