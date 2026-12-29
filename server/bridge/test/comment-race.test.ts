@@ -54,6 +54,7 @@ async function fixture(t: test.TestContext) {
             return cookie !== 'denied';
           },
           async getProfile() {
+            if (owner === 'A' && hooks.profile === 'revoked') return { status: 401 };
             if (owner === 'no-profile') {
               if (hooks.profile === 'revoked') throw { status: 401 };
               if (hooks.profile === 'offline') throw new Error('临时网络异常');
@@ -227,11 +228,11 @@ test('切号后账号无法落盘时，不准使用旧记录或未提交的新�
   assert.deepEqual(f.writes, []);
 });
 
-function shortenCommentTimeout(t: test.TestContext, f: Awaited<ReturnType<typeof fixture>>) {
+function shortenCommentTimeout(t: test.TestContext, f: Awaited<ReturnType<typeof fixture>>, ms = 20) {
   const manager = f.bridge.pluginManager;
   const invoke = manager.invokeCapability.bind(manager);
   t.mock.method(manager, 'invokeCapability', (...args: Parameters<typeof invoke>) => {
-    if (args[2] === 'postComment') args[4] = 20;
+    if (args[2] === 'postComment') args[4] = ms;
     return invoke(...args);
   });
 }
@@ -307,6 +308,7 @@ test('资料暂缺和网络故障不影响确认态，资料核验明确返回 4
 
 test('旧代次的撤权回执不会撤销新账号的确认态', { timeout: 5000 }, async (t) => {
   const f = await fixture(t);
+  const calls = t.mock.method(f.bridge.pluginManager, 'invokeCapability');
   const stale = f.comment('late-revoked');
   await f.entered.ready;
   const arrived = once(f.bridge.server, 'request');
@@ -317,6 +319,13 @@ test('旧代次的撤权回执不会撤销新账号的确认态', { timeout: 500
   f.release.open();
   assert.equal((await stale).status, 409);
   assert.equal((await next).status, 200);
+  // 直接验证在新账号完成提交之后，旧调用持有的撤权处理器已无权删除新账号。
+  const oldGuard = calls.mock.calls.find((call) => call.arguments[2] === 'postComment')?.arguments[5];
+  assert.ok(oldGuard?.settled);
+  assert.throws(() => oldGuard.settled!({ code: 'login_required' }), SessionConflict);
+  const restarted = new NodeAuthSessionStore(f.dataDir, f.bridge.pluginManager);
+  await restarted.restoreAll();
+  assert.equal(restarted.get('demo')?.credentials.cookie, 'C');
   assert.equal((await f.state()).loggedIn, true);
   assert.equal((await f.comment()).status, 200);
   assert.deepEqual(f.writes, ['C']);
@@ -383,5 +392,82 @@ for (const content of ['late-login', 'late-revoked']) {
     assert.equal((await f.login('C')).status, 200);
     assert.equal((await f.comment()).status, 200);
     assert.deepEqual(f.writes, ['C']);
+  });
+}
+
+for (const content of ['late-login', 'late-revoked']) {
+  test('超时前排队的登录因忙被拒，仍处理原账号的迟到撤权 ' + content, { timeout: 5000 }, async (t) => {
+    const f = await fixture(t);
+    shortenCommentTimeout(t, f, 200);
+    const pending = f.comment(content);
+    await f.entered.ready;
+    const arrived = once(f.bridge.server, 'request');
+    const switching = f.login('B');
+    const [req] = await arrived;
+    if (!req.readableEnded) await once(req, 'end');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal((await pending).status, 502);
+    assert.equal((await switching).status, 409);
+    assert.deepEqual(f.restores, ['A']);
+    f.release.open();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal((await f.state()).loggedIn, false);
+    assert.equal((await f.comment()).status, 401);
+    const restarted = new NodeAuthSessionStore(f.dataDir, f.bridge.pluginManager);
+    await restarted.restoreAll();
+    assert.equal(restarted.get('demo'), undefined);
+    assert.deepEqual(f.restores, ['A']);
+    assert.deepEqual(f.attempts, [content]);
+    assert.deepEqual(f.writes, []);
+  });
+}
+
+test('同凭据重登时资料返回 401，旧记录不得在恢复时复活', async (t) => {
+  const f = await fixture(t);
+  f.hooks.profile = 'revoked';
+  assert.equal((await f.login('A')).status, 401);
+  const restarted = new NodeAuthSessionStore(f.dataDir, f.bridge.pluginManager);
+  await restarted.restoreAll();
+  assert.equal(restarted.get('demo'), undefined);
+  assert.deepEqual(f.restores, ['A', 'A']);
+  assert.equal((await f.comment()).status, 401);
+  assert.deepEqual(f.attempts, []);
+  assert.equal((await f.login('C')).status, 200);
+  assert.equal((await f.comment()).status, 200);
+  assert.deepEqual(f.writes, ['C']);
+});
+
+test('不同凭据的资料核验失败不删除旧账号的持久记录', async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.login('expired')).status, 401);
+  const store = new NodeAuthSessionStore(f.dataDir, f.bridge.pluginManager);
+  await store.restoreAll();
+  assert.equal(store.get('demo')?.credentials.cookie, 'A');
+});
+
+for (const blockMarker of [false, true]) {
+  test('撤权写入失败后旧文件不能直接恢复，重新登录可解除限制，标记文件受阻 ' + blockMarker, async (t) => {
+    const f = await fixture(t);
+    const file = path.join(f.dataDir, 'auth-sessions.json');
+    const stale = file + '.old';
+    const marker = path.join(f.dataDir, 'auth-pending-logouts.json');
+    fs.renameSync(file, stale);
+    fs.mkdirSync(file);
+    if (blockMarker) fs.mkdirSync(marker);
+    assert.equal((await f.comment('revoked')).status, 401);
+    fs.rmdirSync(file);
+    if (blockMarker) fs.rmdirSync(marker);
+    else assert.deepEqual(JSON.parse(fs.readFileSync(marker, 'utf8')), ['demo']);
+    fs.renameSync(stale, file);
+    const reopened = new NodeAuthSessionStore(f.dataDir, f.bridge.pluginManager);
+    await reopened.restoreAll();
+    assert.equal(reopened.get('demo'), undefined);
+    assert.deepEqual(f.restores, ['A']);
+    assert.equal((await f.comment()).status, 401);
+    assert.equal((await f.login('C')).status, 200);
+    const fresh = new NodeAuthSessionStore(f.dataDir, f.bridge.pluginManager);
+    await fresh.restoreAll();
+    assert.equal(fresh.get('demo')?.credentials.cookie, 'C');
+    assert.deepEqual(f.restores, ['A', 'C', 'C']);
   });
 }

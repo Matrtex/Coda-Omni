@@ -442,15 +442,23 @@ impl AuthSessionStore {
     }
 
     pub fn remove(&self, source_id: &str) -> Result<(), String> {
+        self.remove_current(source_id, None).map(|_| ())
+    }
+
+    // 撤权与退出复用同一持久化路径，在写锁内核实代次，禁止迟到的回执删除新账号。
+    pub(crate) fn remove_current(&self, source_id: &str, scope: Option<&Scope>) -> Result<bool, String> {
         let mut unreadable = self.persist_lock.lock().map_err(|_| "会话存储锁失败")?;
         let mut map = self.sessions.write().map_err(|_| "会话锁失败")?;
+        if scope.is_some_and(|s| !s.current() || !map.contains_key(source_id)) {
+            return Ok(false);
+        }
         self.invalidate(source_id);
         map.remove(source_id);
         if !*unreadable
             && Self::read_sessions(&self.file_path).is_ok()
             && self.write_sessions(&map).is_ok()
         {
-            return Ok(());
+            return Ok(true);
         }
         // 主表不可用时独立持久化退出意图。冷启动和卸载重试均先过滤这些账号。
         *unreadable = true;
@@ -460,6 +468,7 @@ impl AuthSessionStore {
             &self.file_path.with_file_name("auth-pending-logouts.json"),
             &pending,
         )
+        .map(|_| true)
         .map_err(|e| format!("退出账号未能持久化，请修复存储后重试: {e}"))
     }
 }

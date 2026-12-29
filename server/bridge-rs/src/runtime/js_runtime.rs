@@ -561,11 +561,14 @@ async fn run_exclusive_command<'js>(ctx: &Ctx<'js>, cmd: ActorCommand) {
             let res = call_wrapped_json(ctx, "__codaInvoke", (source_id, capability, method, args_json))
                 .await
                 .map(|w| w.get("ok").cloned().unwrap_or(Value::Null));
-            let revoked = session.filter(|_| crate::runtime::plugin_manager::reports_revocation(&res));
-            let _ = reply.send(res);
-            if let Some(session) = revoked {
-                session.wait_processed().await;
+            // 在放行下一条命令前完成撤权，不能依赖调用方仍在等待回执。
+            if let Some(session) = session.filter(|_| crate::runtime::plugin_manager::reports_revocation(&res)) {
+                if !session.revoke().await {
+                    let _ = reply.send(Err("account_changed".into()));
+                    return;
+                }
             }
+            let _ = reply.send(res);
         }
         ActorCommand::InspectAuth { source_id, reply } => {
             let _guard = CallContextGuard::enter(CallContext::default());

@@ -5,25 +5,21 @@ use crate::domain::{auth_store::AuthSessionStore, session_scope::Scope};
 pub(crate) struct SessionCall {
     store: Arc<AuthSessionStore>,
     scope: Scope,
-    processed: oneshot::Receiver<()>,
+    revoke: Pin<Box<dyn Future<Output = bool> + Send>>,
 }
 
 impl SessionCall {
-    pub(crate) fn new(store: Arc<AuthSessionStore>, scope: &Scope) -> (Self, oneshot::Sender<()>) {
-        let (done, processed) = oneshot::channel();
-        (
-            Self {
-                store,
-                scope: scope.clone(),
-                processed,
-            },
-            done,
-        )
+    pub(crate) fn new(
+        store: Arc<AuthSessionStore>,
+        scope: Scope,
+        revoke: impl Future<Output = bool> + Send + 'static,
+    ) -> Self {
+        Self { store, scope, revoke: Box::pin(revoke) }
     }
 
-    // 宿主处理完撤权回执后才允许下一条命令开始。调用方取消也会释放发送端。
-    pub(super) async fn wait_processed(self) {
-        let _ = self.processed.await;
+    // 由执行器直接消费撤权。HTTP 调用方超时或丢弃接收端不影响已开始的任务。
+    pub(super) async fn revoke(self) -> bool {
+        self.revoke.await
     }
 }
 
