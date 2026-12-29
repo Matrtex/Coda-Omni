@@ -1,155 +1,113 @@
-// 以页面语义、封面色彩、年代、构图与内容规模评分，对相近候选使用稳定哈希决胜。
+// 歌手标题两阶段选择，只有经过实际排版、颜色与墨迹验收的候选才能参加层间比较。
 package dev.codaomni.android.ui.screens
 
-import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-@Immutable
-internal data class ResolvedWordmarkPlan(
-    val template: WordmarkTemplateSpec,
-    val textProfile: TitleTextProfile,
-    val accentLinked: Boolean,
-    val seedHash: Long,
+internal sealed interface TitleDecision {
+    data class Plain(val reason: Reject) : TitleDecision
+    data class Poster(val plan: RenderPlan) : TitleDecision
+}
+
+internal data class WordmarkSlot(val width: Int, val height: Int, val density: Float, val fontScale: Float) {
+    fun accepts(plan: RenderPlan) = width >= plan.bitmap.width && height >= plan.bitmap.height &&
+        density == plan.slot.density && fontScale == plan.slot.fontScale
+}
+
+internal data class RenderPlan(
+    val id: ArtisticWordmarkId,
+    val bitmap: ImageBitmap,
+    val colors: PosterColors,
+    val slot: WordmarkSlot,
+    val geometry: Double,
+    val seed: Long,
+    val retention: Float,
+    val bottomExtension: Int,
 )
 
-internal data class ThemeScore(
-    val template: WordmarkTemplateSpec,
-    val semantic: Float,
-    val visual: Float,
-    val era: Float,
-    val composition: Float,
-    val page: Float,
-    val accentLinked: Boolean,
+internal data class Ranked(val id: ArtisticWordmarkId, val score: Int)
+
+internal fun winner(rows: List<Ranked>): ArtisticWordmarkId? {
+    val eligible = rows.filter { it.score >= it.id.tier.threshold }
+        .sortedWith(compareByDescending<Ranked> { it.score }.thenBy { it.id.number })
+    val c = eligible.firstOrNull { it.id.tier == Tier.C }
+    if (c != null && eligible.all { it == c || c.score >= it.score + 500 }) return c.id
+    val a = eligible.firstOrNull { it.id.tier == Tier.A }
+    val b = eligible.firstOrNull { it.id.tier == Tier.B }
+    return if (b != null && (a == null || b.score >= a.score + 300)) b.id else a?.id
+}
+
+internal fun score(semantic: Double, visual: Double, geometry: Double, quality: Float) =
+    (5000 * semantic + 2000 * visual + 2000 * geometry + 1000 * quality).roundToInt()
+
+internal fun visualFit(id: ArtisticWordmarkId, cover: CoverMoodAnalysis): Double {
+    val target = id.target
+    val luma = .4 * cover.overallLuminance + .2 * cover.topLuminance + .4 * cover.lowerLuminance
+    val hue = if (cover.accentHue == null || target.hue == null) .5 else
+        (1 - circularHueDistance(cover.accentHue, target.hue) / 90.0).coerceAtLeast(0.0)
+    return (if (cover.mood in id.moods) .4 else 0.0) + .30 * (1 - abs(luma - target.light)) +
+        .15 * (1 - abs(cover.contrastSpread - target.contrast)) + .15 * hue
+}
+
+internal data class Proposal(
+    val id: ArtisticWordmarkId,
+    val display: String,
+    val semantic: Double,
+    val visual: Double,
+    val quality: Float,
 ) {
-    val total = semantic + visual + era + composition + page + if (accentLinked) 1f else 0f
+    fun points(geometry: Double) = score(semantic, visual, geometry, quality)
 }
 
 internal fun resolveArtisticWordmark(
-    title: String,
-    entityKey: String,
-    kind: DetailEntityKind,
-    moodAnalysis: CoverMoodAnalysis,
-): ResolvedWordmarkPlan = resolveArtisticWordmark(ArtisticThemeContext(title, entityKey, kind, moodAnalysis))
+    input: ArtisticThemeContext,
+    slot: WordmarkSlot,
+    backdrop: Color,
+    render: (ArtisticWordmarkId, String, PosterColors, WordmarkSlot, Long) -> TitleDecision,
+): TitleDecision {
+    fun plain(reason: Reject) = TitleDecision.Plain(reason)
+    if (input.kind != DetailEntityKind.ARTIST) return plain(Reject.PAGE_DISABLED)
+    if (!input.enabled) return plain(Reject.USER_OFF)
+    val name = analyzeTitleText(input.title)
+    name.error?.let { return plain(it) }
+    val cover = input.cover
+    if (input.origin != CoverOrigin.ARTIST || !cover.fromArtwork) return plain(Reject.COVER_ABSENT)
+    if (!cover.usable || cover.quality < .65f || cover.shortEdge < 160) return plain(Reject.COVER_LOW_QUALITY)
+    if (slot.height < 22 * slot.density * slot.fontScale || slot.width <= 0) return plain(Reject.NO_SPACE)
+    val evidence = ArtistEvidence(input)
+    val proposals = ArtisticWordmarkId.entries.mapNotNull { id ->
+        if (!input.complete && id.tier != Tier.A) return@mapNotNull null
+        val display = name.display(id) ?: return@mapNotNull null
+        val strength = evidence.strength(id) ?: return@mapNotNull null
+        val visual = visualFit(id, cover)
+        if (id.tier == Tier.C && (cover.quality < .80f || cover.shortEdge < 256 || visual < .65)) return@mapNotNull null
+        if (id.tier == Tier.B && visual < .45) return@mapNotNull null
+        Proposal(id, display, strength, visual, cover.quality).takeIf { it.points(1.0) >= id.tier.threshold }
+    }.sortedByDescending { it.points(1.0) }
+    if (proposals.isEmpty()) return plain(if (evidence.veto) Reject.VETO else Reject.WEAK_EVIDENCE)
 
-internal fun resolveArtisticWordmark(context: ArtisticThemeContext): ResolvedWordmarkPlan {
-    val seed = "${context.kind.name}:${context.entityKey.trim().lowercase()}:${context.text.normalized.lowercase()}"
-    val scores = scoreArtisticThemes(context)
-    val best = scores.maxBy { it.total }
-    // 语义越明确，允许的分差越小。逐模板哈希避免候选顺序或新增无关模板造成大范围重排。
-    val tolerance = when {
-        best.semantic >= 38f -> 3.5f
-        best.semantic > 0f -> 6f
-        else -> 8.5f
-    }
-    val chosen = scores.asSequence().filter { it.total >= best.total - tolerance }
-        .maxBy { fnv1a64("${it.template.id.name}:$seed") }
-    return ResolvedWordmarkPlan(chosen.template, context.text, chosen.accentLinked, fnv1a64(seed))
-}
-
-internal fun shouldTriggerAccentLinkage(policy: AccentLinkagePolicy, mood: CoverVisualMood): Boolean =
-    when (policy) {
-        AccentLinkagePolicy.RESTRAINED_NEUTRAL -> false
-        AccentLinkagePolicy.MONOCHROME_LINK -> mood == CoverVisualMood.MONOCHROME_HIGH_CONTRAST
-        AccentLinkagePolicy.CYBER_OR_DARK_LINK ->
-            mood == CoverVisualMood.NEON_CYBER || mood == CoverVisualMood.DARK_DRAMATIC ||
-                mood == CoverVisualMood.MONOCHROME_HIGH_CONTRAST
-    }
-
-// 缺图时的占位配色不作为真实视觉证据，低反差灰图也不触发黑白联动。
-internal fun scoreArtisticThemes(context: ArtisticThemeContext): List<ThemeScore> =
-    ARTISTIC_WORDMARK_CATALOG.mapNotNull { spec ->
-        val text = context.text
-        if (!spec.canCompose(text)) return@mapNotNull null
-        val profile = THEME_PROFILES.getValue(spec.id)
-        val cover = context.cover
-        val linked = cover.fromArtwork && shouldTriggerAccentLinkage(spec.linkage, cover.mood) &&
-            (cover.mood != CoverVisualMood.MONOCHROME_HIGH_CONTRAST || cover.contrastSpread >= .34f)
-        val era = context.eraDistribution.entries.fold(0f) { sum, (era, weight) ->
-            sum + weight * profile.era.weights[era.ordinal]
+    val seed = fnv1a64(input.entityKey)
+    val results = mutableMapOf<ArtisticWordmarkId, RenderPlan>()
+    val ranks = mutableListOf<Ranked>()
+    var failure: Reject? = null
+    for (candidate in proposals.take(3)) {
+        val id = candidate.id
+        val colors = posterColors(id.ink, backdrop, cover.accentHue)
+        when (val check = render(id, candidate.display, colors, slot, seed)) {
+            is TitleDecision.Plain -> if (failure == null) failure = check.reason
+            is TitleDecision.Poster -> {
+                results[id] = check.plan
+                ranks += Ranked(id, candidate.points(check.plan.geometry))
+            }
         }
-        ThemeScore(
-            template = spec,
-            semantic = profile.semanticScore(context.semantics),
-            visual = if (cover.fromArtwork) profile.color.score(cover, cover.mood in spec.preferredMoods) else 0f,
-            era = 10f * era,
-            composition = spec.compositionScore(text, profile),
-            page = profile.pageScore(context),
-            accentLinked = linked,
-        )
     }
-
-// 最可信的风格控制方向，其余意象只加有限佐证，关键词堆叠无法无限抬分。
-private fun ThemeProfile.semanticScore(vector: Map<ThemeSignal, Float>): Float {
-    val a = vector.getOrDefault(primary, 0f)
-    val b = vector.getOrDefault(secondary, 0f) * .67f
-    val c = vector.getOrDefault(tertiary, 0f) * .4f
-    val strongest = maxOf(a, b, c)
-    return 55f * strongest + 19f * (a + b + c - strongest)
-}
-
-private fun ThemeColor.score(cover: CoverMoodAnalysis, matchingMood: Boolean): Float {
-    // 标题在下半区，亮度和局部对比应更多参考该区域；低饱和封面不强行推断色相。
-    val luma = .4f * cover.overallLuminance + .2f * cover.topLuminance + .4f * cover.lowerLuminance
-    val chroma = .45f * cover.meanSaturation + .3f * cover.p85Saturation + .25f * cover.highSatRatio
-    val temperature = cover.warmRatio - cover.coolRatio
-    val hueFit = if (hue == null || chroma < .14f) {
-        0f
-    } else {
-        val dominant = (1f - circularHueDistance(hue, cover.dominantHue) / 92f).coerceAtLeast(0f)
-        val accent = (1f - circularHueDistance(hue, cover.accentHue) / 75f).coerceAtLeast(0f)
-        .74f * dominant * cover.dominantSat + .26f * accent * cover.accentSat * chroma
-    }
-    val warmthGap = if (chroma < .14f) 0f else abs(temperature - warmth)
-    return (if (matchingMood) 12f else 0f) + hueFit * 9f +
-        5f * (1f - abs(luma - light)) + 4f * (1f - abs(chroma - saturation)) +
-        4f * (1f - abs(cover.contrastSpread - contrast)) + 2f * (1f - warmthGap)
-}
-
-private fun WordmarkTemplateSpec.canCompose(text: TitleTextProfile): Boolean {
-    if (latinFocused && text.script != TitleScript.LATIN) return false
-    if (cjkFocused && text.script != TitleScript.CJK && text.script != TitleScript.MIXED) return false
-    return when (layout) {
-        WordmarkLayout.VERTICAL_CJK_SEAL, WordmarkLayout.CJK_GOLD_ARCH, WordmarkLayout.CJK_INK_ENSO ->
-            text.verticalCjkFriendly && text.normalized.all { it.isCjkGlyph() }
-        WordmarkLayout.CJK_STAMP_BLOCK -> text.verticalCjkFriendly &&
-            text.normalized.length <= 4 && text.normalized.all { it.isCjkGlyph() }
-        WordmarkLayout.CIRCULAR_EMBLEM -> text.badgeFriendly
-        WordmarkLayout.DUAL_LINE_STACK, WordmarkLayout.ASYMMETRIC_GRID -> text.dualLineFriendly
-        WordmarkLayout.CUTOUT_BLOCKS -> text.wordCount <= 4 && text.visualLength <= 17f
-        else -> true
-    }
-}
-
-private fun WordmarkTemplateSpec.compositionScore(text: TitleTextProfile, profile: ThemeProfile): Float {
-    val width = text.visualLength
-    val range = profile.idealWidth
-    val distance = maxOf(0f, range.first - width, width - range.last)
-    val language = when (text.language) {
-        TitleLanguage.CHINESE -> if (cjkFocused) 8f else 0f
-        TitleLanguage.JAPANESE -> if (id == ArtisticWordmarkId.CJK_NEON_TOKYOPOP) 7f else if (cjkFocused) 3f else 0f
-        TitleLanguage.KOREAN -> if (profile.primary == ThemeSignal.POP) 3f else if (cjkFocused) -4f else 0f
-        TitleLanguage.LATIN -> if (latinFocused) 2f else 0f
-        TitleLanguage.MIXED -> if (layout == WordmarkLayout.SINGLE_LINE || text.wordCount > 1) 2f else 0f
-        TitleLanguage.OTHER -> 0f
-    }
-    val layoutFit = when {
-        text.hasSlashOrSymbol && surface == WordmarkSurface.BEVEL_3D_WARM -> 5f
-        layout == WordmarkLayout.DUAL_LINE_STACK || layout == WordmarkLayout.ASYMMETRIC_GRID ->
-            if (text.wordCount == 2 || width > 14f) 4f else 2f
-        text.wordCount == 1 && layout == WordmarkLayout.SINGLE_LINE -> 2f
-        text.wordCount >= 3 && layout == WordmarkLayout.CIRCULAR_EMBLEM -> 4f
-        else -> 0f
-    }
-    return language + layoutFit + 5f - distance.coerceAtMost(10f)
-}
-
-private fun ThemeProfile.pageScore(context: ArtisticThemeContext): Float {
-    val page = context.page
-    val scope = when {
-        page.albumCount >= 8 || page.trackCount >= 40 -> DetailEntityKind.PLAYLIST
-        page.albumCount == 1 || page.trackCount in 2..16 -> DetailEntityKind.ALBUM
-        page.trackCount == 1 -> DetailEntityKind.ARTIST
-        else -> null
-    }
-    return (if (context.kind == kind) 3f else 0f) + (if (scope == kind) 1.5f else 0f)
+    // 未测量的候选若仍有竞争力，就不能证明高风险领先。
+    val allowed = if (proposals.size > 3) {
+        val unmeasuredA = proposals.drop(3).filter { it.id.tier == Tier.A }.maxOfOrNull { it.points(1.0) } ?: 0
+        ranks.filter { it.id.tier == Tier.A && it.score > unmeasuredA }
+    } else ranks
+    val best = winner(allowed) ?: return plain(if (ranks.isEmpty()) failure ?: Reject.UNREADABLE else Reject.LOW_MARGIN)
+    return TitleDecision.Poster(results.getValue(best))
 }

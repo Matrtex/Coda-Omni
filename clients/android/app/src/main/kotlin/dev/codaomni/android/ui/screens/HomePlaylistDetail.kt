@@ -54,16 +54,8 @@ fun HomePlaylistDetail(
     tail: @Composable () -> Unit,
 ) {
     val coverBmp = rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, 360, referer)
-    val playlistTone = rememberDetailTonePalette(
-        coverBmp = coverBmp,
-        entityKey = playlist.playlistKey,
-        title = playlist.name,
-        kind = DetailEntityKind.PLAYLIST,
-        isLight = isLight,
-        metadata = remember(playlist, tracks) { playlistThemeMetadata(playlist, tracks) },
-    )
+    val playlistTone = rememberDetailTonePalette(coverBmp, isLight)
     var infoExpanded by remember(playlist.playlistKey) { mutableStateOf(false) }
-    var artisticTitleEnabled by remember(playlist.playlistKey) { mutableStateOf(shouldEnableArtisticTitle(playlist.name)) }
 
     val listState = rememberPersistentLazyListState("playlist:${playlist.playlistKey}")
     SyncLiquidGlassScroll(listState)
@@ -95,7 +87,6 @@ fun HomePlaylistDetail(
                     coverBmp = coverBmp,
                     placeholderGlyph = CodaSfGlyph.MusicNote,
                     tone = playlistTone,
-                    artisticTitleEnabled = artisticTitleEnabled,
                     canPlay = tracks.isNotEmpty(),
                     infoExpanded = infoExpanded,
                     rightOrbGlyph = CodaSfGlyph.PlaylistAdd,
@@ -105,7 +96,6 @@ fun HomePlaylistDetail(
                     playDescription = "播放歌单",
                     metaLine = metaLine,
                     onBack = onBack,
-                    onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
                     onToggleInfo = { infoExpanded = !infoExpanded },
                     onPlayAll = onPlayAll,
                     onRightOrbClick = onAddAllToQueue,

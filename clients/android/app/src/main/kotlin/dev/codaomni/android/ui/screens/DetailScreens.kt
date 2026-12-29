@@ -79,13 +79,8 @@ fun AlbumDetailScreen(
     val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
     val tracks = detail?.tracks.orEmpty()
     val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title, 360, referer)
-    val metadata = remember(detail, artistName, subtitle, total) {
-        albumThemeMetadata(detail, artistName, subtitle, total)
-    }
-    val albumTone = rememberDetailTonePalette(coverBmp, albumKey, displayTitle, DetailEntityKind.ALBUM, isLight, metadata)
-
+    val albumTone = rememberDetailTonePalette(coverBmp, isLight)
     var infoExpanded by remember(albumKey) { mutableStateOf(false) }
-    var artisticTitleEnabled by remember(albumKey) { mutableStateOf(shouldEnableArtisticTitle(displayTitle)) }
 
     val listState = rememberPersistentLazyListState("album:$albumKey:main")
     SyncLiquidGlassScroll(listState)
@@ -114,7 +109,6 @@ fun AlbumDetailScreen(
                     coverBmp = coverBmp,
                     placeholderGlyph = CodaSfGlyph.MusicNote,
                     tone = albumTone,
-                    artisticTitleEnabled = artisticTitleEnabled,
                     canPlay = tracks.isNotEmpty(),
                     infoExpanded = infoExpanded,
                     rightOrbGlyph = CodaSfGlyph.PlaylistAdd,
@@ -130,7 +124,6 @@ fun AlbumDetailScreen(
                     },
                     metaLine = metaLine,
                     onBack = onBack,
-                    onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
                     onToggleInfo = { infoExpanded = !infoExpanded },
                     onPlayAll = { onPlayTracks(tracks, 0) },
                     onRightOrbClick = { onAddAllToQueue(tracks) },
@@ -206,7 +199,7 @@ fun AlbumDetailScreen(
 }
 
 @Composable
-fun ArtistDetailScreen(
+internal fun ArtistDetailScreen(
     artistName: String,
     detail: ArtistDetailModel?,
     loading: Boolean,
@@ -223,6 +216,11 @@ fun ArtistDetailScreen(
     referer: String?,
     songStatus: @Composable () -> Unit,
     albumStatus: @Composable () -> Unit,
+    titleEntry: ArtistTitleEntry,
+    ready: Boolean,
+    complete: Boolean,
+    firstTitles: List<String>,
+    biography: String,
 ) {
     val context = LocalContext.current
     val spec = LiquidGlassSpec.of(isLight)
@@ -233,11 +231,11 @@ fun ArtistDetailScreen(
     val albums = detail?.albums.orEmpty()
     val latestAlbum = albums.firstOrNull()
 
-    val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-$followKey", 360, referer)
-    val metadata = remember(detail) { artistThemeMetadata(detail) }
-    val artistTone = rememberDetailTonePalette(avatarBmp, followKey, displayName, DetailEntityKind.ARTIST, isLight, metadata)
+    val hero = rememberArtistHero(
+        titleEntry, displayName, followKey, detail, referer, ready, complete, firstTitles, biography, isLight,
+    )
+    val artistTone = hero.tone
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
-    var artisticTitleEnabled by remember(followKey) { mutableStateOf(shouldEnableArtisticTitle(displayName)) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }
 
     val listState = rememberPersistentLazyListState("artist:$followKey:main")
@@ -258,15 +256,11 @@ fun ArtistDetailScreen(
         item(key = "artist-cinematic-hero") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 ArtistDetailHeroCard(
-                    artistName = displayName,
-                    avatarBmp = avatarBmp,
-                    tone = artistTone,
-                    artisticTitleEnabled = artisticTitleEnabled,
+                    hero = hero,
                     canPlay = hotSongs.isNotEmpty(),
                     infoExpanded = infoExpanded,
                     followed = followed,
                     onBack = onBack,
-                    onToggleArtisticTitle = { artisticTitleEnabled = !artisticTitleEnabled },
                     onToggleInfo = { infoExpanded = !infoExpanded },
                     onPlayAll = { onPlayTracks(hotSongs, 0) },
                     onToggleFollow = { followed = toggleArtistFollowed(context, followKey) },

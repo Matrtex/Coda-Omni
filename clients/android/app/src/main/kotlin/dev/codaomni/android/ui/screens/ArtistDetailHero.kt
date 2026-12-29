@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -66,8 +71,6 @@ import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
 import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.iosLiquidGlass
 
-internal val ArtistPortraitHeight = 452.dp
-
 private const val FOLLOW_PREFS_NAME = "coda_omni_followed_artists"
 private const val FOLLOW_PREFS_KEY = "artist_keys"
 
@@ -92,42 +95,43 @@ internal fun toggleArtistFollowed(context: Context, key: String): Boolean {
     return nowFollowed
 }
 
-/** 歌手、专辑和歌单的通顶封面、艺术字及播放控制共享同一主题色板。 */
+/** 详情共用封面与播放控制，只有歌手首页可注入已验收的标题。 */
 @Composable
 internal fun CinematicDetailHero(
     title: String,
     coverBmp: ImageBitmap?,
     placeholderGlyph: CodaSfGlyph,
     tone: ArtistTonePalette,
-    artisticTitleEnabled: Boolean,
+    artist: ArtistHero? = null,
     canPlay: Boolean,
     infoExpanded: Boolean,
     rightOrbGlyph: CodaSfGlyph,
     rightOrbDescription: String,
-    rightOrbTintOverride: Color? = null,
     rightOrbEnabled: Boolean = true,
     infoDescription: String = "查看详情",
     playDescription: String = "播放全部",
-    subtitleText: String = "",
+    subtitleText: String? = null,
     subtitleClickable: (() -> Unit)? = null,
     metaLine: String = "",
     onBack: () -> Unit,
-    onToggleArtisticTitle: () -> Unit,
     onToggleInfo: () -> Unit,
     onPlayAll: () -> Unit,
     onRightOrbClick: () -> Unit,
 ) {
+    val layout = currentHeroLayout()
+    val split = layout.image > 0f
+    val density = LocalDensity.current
     val allowBlur = LocalMotion.current
     val heroBgLayer = rememberGraphicsLayer()
     val heroBackdropHost = remember(heroBgLayer) { LiquidGlassBackdropHost(heroBgLayer) }
-    val topLight = tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
+    val topLight = if (split) tone.contrast.isBrightBackdrop else tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
     val canvasLight = tone.contrast.isBrightBackdrop
 
     LaunchedEffect(coverBmp, title, tone) {
         heroBackdropHost.notifyChanged()
     }
 
-    val dissolveBrush = remember(tone) {
+    val dissolveBrush = remember(tone, topLight) {
         Brush.verticalGradient(
             0.00f to Color.Black.copy(alpha = if (topLight) 0.10f else 0.24f),
             0.18f to Color.Transparent,
@@ -142,14 +146,14 @@ internal fun CinematicDetailHero(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(ArtistPortraitHeight)
+            .heightIn(min = layout.height.dp)
             .background(tone.canvasTop)
             .clipToBounds(),
     ) {
         // 1. 全幅封面底景录制层（供悬浮液态玻璃按钮实时取景折射）
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .onGloballyPositioned { coords ->
                     heroBackdropHost.originInRoot = coords.positionInRoot()
                     heroBackdropHost.sizePx = coords.size
@@ -158,7 +162,7 @@ internal fun CinematicDetailHero(
                 .drawWithContent {
                     heroBgLayer.record {
                         this@drawWithContent.drawContent()
-                        drawRect(brush = dissolveBrush)
+                        if (!split) drawRect(brush = dissolveBrush)
                     }
                     drawLayer(heroBgLayer)
                     drawRect(
@@ -168,7 +172,16 @@ internal fun CinematicDetailHero(
                     )
                 },
         ) {
-            if (coverBmp != null) {
+            if (split) {
+                Box(
+                    Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 18.dp)
+                        .size(layout.image.dp).clip(IosSquircleShape(18.dp)).background(tone.contrast.surface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (coverBmp != null) Image(coverBmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else CodaSfIcon(glyph = placeholderGlyph, tint = tone.contrast.inkMuted, size = 56.dp)
+                }
+            } else if (coverBmp != null) {
                 Image(
                     bitmap = coverBmp,
                     contentDescription = null,
@@ -187,7 +200,7 @@ internal fun CinematicDetailHero(
                 )
                 Image(
                     bitmap = coverBmp,
-                    contentDescription = title,
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize(),
@@ -217,6 +230,7 @@ internal fun CinematicDetailHero(
                 onClick = onBack,
                 modifier = Modifier
                     .align(Alignment.TopStart)
+                    .zIndex(1f)
                     .statusBarsPadding()
                     .padding(start = 18.dp, top = 12.dp),
             ) {
@@ -231,6 +245,7 @@ internal fun CinematicDetailHero(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .zIndex(1f)
                     .statusBarsPadding()
                     .padding(end = 18.dp, top = 12.dp)
                     .height(38.dp)
@@ -245,23 +260,19 @@ internal fun CinematicDetailHero(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 val topInk = if (topLight) Color(0xE8141518) else Color(0xF6FFFFFF)
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .semantics { contentDescription = "切换艺术字体" }
-                        .clickable(onClick = onToggleArtisticTitle),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.Sparkles,
-                        tint = if (artisticTitleEnabled) {
-                            if (tone.accentLinked) tone.accentColor else topInk
-                        } else {
-                            topInk.copy(alpha = 0.52f)
-                        },
-                        size = 16.dp,
-                    )
+                if (artist?.toggle != null) {
+                    Box(
+                        modifier = Modifier.size(32.dp).clip(CircleShape)
+                            .semantics { contentDescription = if (artist.plan == null) "启用自动艺术字" else "使用常规标题" }
+                            .clickable(onClick = artist.toggle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.Sparkles,
+                            tint = if (artist.plan != null) topInk else topInk.copy(alpha = .52f),
+                            size = 16.dp,
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -282,40 +293,52 @@ internal fun CinematicDetailHero(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .statusBarsPadding()
+                    .padding(top = 62.dp, start = if (split) (layout.image + 20).dp else 0.dp)
                     .fillMaxWidth()
+                    .drawBehind {
+                        val fade = 46.dp.toPx()
+                        drawRect(
+                            brush = Brush.verticalGradient(listOf(Color.Transparent, tone.canvasTop), -fade, 0f),
+                            topLeft = Offset(0f, -fade), size = Size(size.width, fade + size.height),
+                        )
+                    }
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (artist != null) 12.dp else 8.dp),
             ) {
-                ArtistHeroTitleText(
-                    artistName = title,
-                    tone = tone,
-                    artisticEnabled = artisticTitleEnabled,
-                )
+                Box(
+                    Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    ArtistHeroTitleText(title, tone, artist != null, layout.compact, artist?.waiting == true, artist?.plan)
+                }
 
-                if (subtitleText.isNotBlank() || metaLine.isNotBlank()) {
+                if (artist == null) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (subtitleText.isNotBlank()) {
-                            val subInk = if (tone.accentLinked) tone.accentColor else tone.contrast.inkPrimary
+                        if (subtitleText != null) {
+                            val subInk = tone.contrast.inkPrimary
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier
+                                    .height(with(density) { 24.sp.toDp() })
                                     .clip(IosSquircleShape(99.dp))
                                     .then(
                                         if (subtitleClickable != null) Modifier.clickable(onClick = subtitleClickable)
                                         else Modifier,
                                     )
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    .padding(horizontal = 8.dp),
                             ) {
                                 Text(
                                     text = subtitleText,
                                     color = subInk,
-                                    fontSize = 13.5.sp,
+                                    fontSize = 14.sp,
+                                    lineHeight = 18.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -325,11 +348,12 @@ internal fun CinematicDetailHero(
                                 }
                             }
                         }
-                        if (metaLine.isNotBlank()) {
+                        Box(Modifier.height(with(density) { 20.sp.toDp() }), contentAlignment = Alignment.Center) {
                             Text(
                                 text = metaLine,
                                 color = tone.contrast.inkSecondary,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -347,7 +371,6 @@ internal fun CinematicDetailHero(
                     playDescription = playDescription,
                     rightOrbGlyph = rightOrbGlyph,
                     rightOrbDescription = rightOrbDescription,
-                    rightOrbTintOverride = rightOrbTintOverride,
                     rightOrbEnabled = rightOrbEnabled,
                     onToggleInfo = onToggleInfo,
                     onPlayAll = onPlayAll,
@@ -368,13 +391,12 @@ private fun HeroActionOrbsRow(
     playDescription: String,
     rightOrbGlyph: CodaSfGlyph,
     rightOrbDescription: String,
-    rightOrbTintOverride: Color?,
     rightOrbEnabled: Boolean,
     onToggleInfo: () -> Unit,
     onPlayAll: () -> Unit,
     onRightOrbClick: () -> Unit,
 ) {
-    val sideTint = tone.sideOrbIconTint
+    val sideTint = tone.primaryButtonBg
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -392,7 +414,8 @@ private fun HeroActionOrbsRow(
                 CodaSfIcon(glyph = CodaSfGlyph.Info, tint = tone.primaryButtonFg, size = 16.dp, contentDescription = infoDescription)
             }
         } else {
-            LiquidGlassOrbButton(size = 38.dp, isLight = canvasLight, onClick = onToggleInfo) {
+            LiquidGlassOrbButton(size = 42.dp, isLight = canvasLight, onClick = onToggleInfo) {
+                Box(Modifier.size(34.dp).background(tone.canvasTop, CircleShape))
                 CodaSfIcon(glyph = CodaSfGlyph.Info, tint = sideTint, size = 16.dp, contentDescription = infoDescription)
             }
         }
@@ -410,7 +433,7 @@ private fun HeroActionOrbsRow(
                 .graphicsLayer(scaleX = playScale, scaleY = playScale)
                 .shadow(16.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.42f))
                 .clip(CircleShape)
-                .background(tone.primaryButtonBg.copy(alpha = if (canPlay) 0.98f else 0.56f))
+                .background(tone.primaryButtonBg.copy(alpha = if (canPlay) 1f else 0.56f))
                 .clickable(
                     interactionSource = playInteraction,
                     indication = null,
@@ -422,44 +445,39 @@ private fun HeroActionOrbsRow(
             CodaSfIcon(glyph = CodaSfGlyph.Play, tint = tone.primaryButtonFg, size = 23.dp, contentDescription = playDescription)
         }
 
-        LiquidGlassOrbButton(size = 38.dp, isLight = canvasLight, onClick = { if (rightOrbEnabled) onRightOrbClick() }) {
-            val effectiveTint = (rightOrbTintOverride ?: sideTint).copy(alpha = if (rightOrbEnabled) 1f else 0.44f)
+        LiquidGlassOrbButton(size = 42.dp, isLight = canvasLight, onClick = { if (rightOrbEnabled) onRightOrbClick() }) {
+            Box(Modifier.size(34.dp).background(tone.canvasTop, CircleShape))
+            val effectiveTint = sideTint.copy(alpha = if (rightOrbEnabled) 1f else 0.44f)
             CodaSfIcon(glyph = rightOrbGlyph, tint = effectiveTint, size = 16.dp, contentDescription = rightOrbDescription)
         }
     }
 }
 
-/** 歌手详情页电影级 Hero 包装入口（兼容既有签名并委托至统一 CinematicDetailHero）。 */
+/** 歌手标题与关注状态。 */
 @Composable
 internal fun ArtistDetailHeroCard(
-    artistName: String,
-    avatarBmp: ImageBitmap?,
-    tone: ArtistTonePalette,
-    artisticTitleEnabled: Boolean,
+    hero: ArtistHero,
     canPlay: Boolean,
     infoExpanded: Boolean,
     followed: Boolean,
     onBack: () -> Unit,
-    onToggleArtisticTitle: () -> Unit,
     onToggleInfo: () -> Unit,
     onPlayAll: () -> Unit,
     onToggleFollow: () -> Unit,
 ) {
     CinematicDetailHero(
-        title = artistName,
-        coverBmp = avatarBmp,
+        title = hero.title,
+        coverBmp = hero.image,
         placeholderGlyph = CodaSfGlyph.Person,
-        tone = tone,
-        artisticTitleEnabled = artisticTitleEnabled,
+        tone = hero.tone,
+        artist = hero,
         canPlay = canPlay,
         infoExpanded = infoExpanded,
         rightOrbGlyph = if (followed) CodaSfGlyph.StarFill else CodaSfGlyph.StarOutline,
         rightOrbDescription = if (followed) "取消关注" else "关注歌手",
-        rightOrbTintOverride = if (followed) Color(0xFFFFD60A) else null,
         infoDescription = "歌手简介",
         playDescription = "播放热门单曲",
         onBack = onBack,
-        onToggleArtisticTitle = onToggleArtisticTitle,
         onToggleInfo = onToggleInfo,
         onPlayAll = onPlayAll,
         onRightOrbClick = onToggleFollow,

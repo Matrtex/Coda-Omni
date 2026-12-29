@@ -1,114 +1,52 @@
-// 详情页海报级艺术字开源展示字体加载器（SIL OFL 1.1 / Apache-2.0）：支持 Android Assets 与离线单测加载并自动按中英文语种路由。
-
+// 校验私有字体的 Unicode 映射并装载同一字体，缺字或装载异常时拒绝海报。
 package dev.codaomni.android.ui.screens
 
 import android.content.res.AssetManager
 import android.graphics.Typeface
-import android.os.Build
-import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
-internal object ArtisticWordmarkFonts {
-    private val cache = ConcurrentHashMap<String, Typeface>()
-    @Volatile
-    private var assetManager: AssetManager? = null
-    @Volatile
-    private var localFontDir: File? = null
+internal class DisplayFont(val typeface: Typeface, private val cmap: ByteBuffer) {
+    private fun u16(offset: Int) = cmap.getShort(offset).toInt() and 65535
 
-    fun initialize(assets: AssetManager) {
-        if (assetManager == null) {
-            assetManager = assets
+    // 当前目录仅认证基本多文种平面的单码点拉丁字素，读取 Unicode 格式 4 分段表。
+    fun covers(code: Int): Boolean {
+        val count = u16(6) / 2
+        for (i in 0 until count) {
+            if (code > u16(14 + 2 * i)) continue
+            val start = u16(16 + 2 * count + 2 * i)
+            if (code < start) return false
+            val delta = u16(16 + 4 * count + 2 * i)
+            val address = 16 + 6 * count + 2 * i
+            val offset = u16(address)
+            val index = if (offset == 0) code else u16(address + offset + 2 * (code - start))
+            return index != 0 && ((index + delta) and 65535) != 0
         }
+        return false
     }
+}
 
-    /** 供离线单测/渲染验证直接指向 assets/fonts 目录。 */
-    internal fun overrideFontDirectory(dir: File?) {
-        localFontDir = dir
-        cache.clear()
-    }
+internal class ArtisticWordmarkFonts(private val assets: AssetManager) {
+    private val cache = ConcurrentHashMap<WordmarkGlyphStyle, DisplayFont>()
 
-    fun resolve(style: WordmarkGlyphStyle, text: String = ""): Typeface {
-        val hasCjk = text.any { it.isCjkGlyph() }
-        val fileName = if (hasCjk) {
-            cjkFontFileFor(style)
-        } else {
-            latinFontFileFor(style)
-        }
-        loadBundled(fileName)?.let { return it }
-        return fallbackSystemTypeface(style)
-    }
-
-    private fun cjkFontFileFor(style: WordmarkGlyphStyle): String = when (style) {
-        WordmarkGlyphStyle.CALLIGRAPHY_SERIF,
-        WordmarkGlyphStyle.SCRATCH_HAND,
-        WordmarkGlyphStyle.GRUNGE_MARKER -> "coda_cjk_brush.ttf"
-        else -> "coda_cjk_sculpt.ttf"
-    }
-
-    private fun latinFontFileFor(style: WordmarkGlyphStyle): String = when (style) {
-        WordmarkGlyphStyle.TALL_SERIF -> "abril_fatface.ttf"
-        WordmarkGlyphStyle.HAIRLINE_SERIF,
-        WordmarkGlyphStyle.WIDE_SCULPTED_SERIF,
-        WordmarkGlyphStyle.CALLIGRAPHY_SERIF -> "coda_cinzel_bold.ttf"
-        WordmarkGlyphStyle.METAL_GOTHIC -> "metal_mania.ttf"
-        WordmarkGlyphStyle.GEOMETRIC_SANS -> "coda_syne_extrabold.ttf"
-        WordmarkGlyphStyle.ULTRA_THIN_SANS -> "major_mono.ttf"
-        WordmarkGlyphStyle.HEAVY_POSTER -> "bungee.ttf"
-        WordmarkGlyphStyle.GRUNGE_MARKER -> "permanent_marker.ttf"
-        WordmarkGlyphStyle.SCRATCH_HAND -> "sedgwick_brush.ttf"
-        WordmarkGlyphStyle.CYBER_MECH -> "coda_orbitron_extrabold.ttf"
-        WordmarkGlyphStyle.NEON_INLINE -> "monoton.ttf"
-        WordmarkGlyphStyle.MONO_TECH -> "major_mono.ttf"
-        WordmarkGlyphStyle.BOLD_ITALIC -> "audiowide.ttf"
-        WordmarkGlyphStyle.SCULPTED_CJK -> "coda_cinzel_bold.ttf"
-    }
-
-    private fun loadBundled(fileName: String): Typeface? {
-        cache[fileName]?.let { return it }
-        val loaded = localFontDir?.let { dir ->
-            val f = File(dir, fileName)
-            if (f.isFile) runCatching { Typeface.createFromFile(f) }.getOrNull() else null
-        } ?: assetManager?.let { am ->
-            runCatching { Typeface.createFromAsset(am, "fonts/$fileName") }.getOrNull()
-        }
-        if (loaded != null) {
-            cache[fileName] = loaded
-        }
-        return loaded
-    }
-
-    private fun fallbackSystemTypeface(style: WordmarkGlyphStyle): Typeface {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return when (style) {
-                WordmarkGlyphStyle.TALL_SERIF,
-                WordmarkGlyphStyle.METAL_GOTHIC -> Typeface.create(Typeface.SERIF, 800, false)
-                WordmarkGlyphStyle.HAIRLINE_SERIF -> Typeface.create(Typeface.SERIF, 300, false)
-                WordmarkGlyphStyle.GEOMETRIC_SANS,
-                WordmarkGlyphStyle.CYBER_MECH -> Typeface.create(Typeface.SANS_SERIF, 800, false)
-                WordmarkGlyphStyle.ULTRA_THIN_SANS -> Typeface.create(Typeface.SANS_SERIF, 200, false)
-                WordmarkGlyphStyle.HEAVY_POSTER,
-                WordmarkGlyphStyle.GRUNGE_MARKER,
-                WordmarkGlyphStyle.NEON_INLINE -> Typeface.create(Typeface.SANS_SERIF, 900, false)
-                WordmarkGlyphStyle.SCRATCH_HAND -> Typeface.create(Typeface.SERIF, 600, true)
-                WordmarkGlyphStyle.MONO_TECH -> Typeface.create(Typeface.MONOSPACE, 700, false)
-                WordmarkGlyphStyle.CALLIGRAPHY_SERIF,
-                WordmarkGlyphStyle.SCULPTED_CJK,
-                WordmarkGlyphStyle.WIDE_SCULPTED_SERIF -> Typeface.create(Typeface.SERIF, 700, false)
-                WordmarkGlyphStyle.BOLD_ITALIC -> Typeface.create(Typeface.SANS_SERIF, 900, true)
-            }
-        }
-        return when (style) {
-            WordmarkGlyphStyle.TALL_SERIF,
-            WordmarkGlyphStyle.METAL_GOTHIC,
-            WordmarkGlyphStyle.WIDE_SCULPTED_SERIF,
-            WordmarkGlyphStyle.SCULPTED_CJK,
-            WordmarkGlyphStyle.CALLIGRAPHY_SERIF -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            WordmarkGlyphStyle.HAIRLINE_SERIF -> Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-            WordmarkGlyphStyle.ULTRA_THIN_SANS -> Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            WordmarkGlyphStyle.SCRATCH_HAND -> Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
-            WordmarkGlyphStyle.MONO_TECH -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            WordmarkGlyphStyle.BOLD_ITALIC -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
-            else -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
+    fun load(style: WordmarkGlyphStyle): DisplayFont? {
+        cache[style]?.let { return it }
+        val path = "fonts/" + style.file
+        val font = runCatching {
+            val buf = ByteBuffer.wrap(assets.open(path).use { it.readBytes() })
+            val table = (0 until buf.getShort(4).toInt()).map { 12 + 16 * it }
+                .first { buf.getInt(it) == 0x636d6170 }
+            val base = buf.getInt(table + 8)
+            val offset = (0 until buf.getShort(base + 2).toInt()).map { base + 4 + it * 8 }
+                .filter {
+                    buf.getShort(it).toInt() == 0 ||
+                        (buf.getShort(it).toInt() == 3 && buf.getShort(it + 2).toInt() == 1)
+                }
+                .map { base + buf.getInt(it + 4) }.first { buf.getShort(it).toInt() == 4 }
+            buf.position(offset)
+            DisplayFont(Typeface.Builder(assets, path).build() ?: return null, buf.slice())
+        }.getOrNull() ?: return null
+        cache[style] = font
+        return font
     }
 }

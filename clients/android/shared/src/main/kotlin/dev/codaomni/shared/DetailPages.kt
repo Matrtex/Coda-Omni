@@ -80,6 +80,7 @@ internal fun parseDetailPage(
     val albums = mutableListOf<AlbumItemModel>()
     val tags = linkedSetOf<String>()
     val years = mutableListOf<Int>()
+    val trackGenres = linkedMapOf<String, List<String>>()
     for (i in start until end) {
         val item = rows.optJSONObject(i) ?: continue
         if (item.optCleanString("sourceId", target.source) != target.source) continue
@@ -92,6 +93,11 @@ internal fun parseDetailPage(
             if (offset == 0 && songs.size <= kind.limit) {
                 val sources = listOfNotNull(item, item.optJSONObject("data") ?: item.optJSONObject("extra"), item.optJSONObject("album"))
                 sources.forEach { tags.addAll(it.musicTags()) }
+                // 分母包括无标签曲目，专辑和无法溯源的扁平标签不得成为独立曲目票。
+                if (kind == DetailKind.ARTIST_SONGS && trackGenres.size < kind.limit) {
+                    val direct = listOfNotNull(item, item.optJSONObject("data") ?: item.optJSONObject("extra"))
+                    trackGenres.putIfAbsent(song.songKey, direct.flatMap { it.genres() }.distinct())
+                }
                 sources.firstNotNullOfOrNull { it.musicYear() }?.let(years::add)
             }
         }
@@ -125,6 +131,8 @@ internal fun parseDetailPage(
             subtitle = text("subtitle", "subTitle").ifBlank { target.playlist?.music?.subtitle.orEmpty() },
             trackTags = tags.toList(),
             releaseYears = years,
+            genres = objects.flatMap { it.genres() }.distinct(),
+            trackGenres = trackGenres,
         ),
     )
 }

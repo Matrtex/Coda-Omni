@@ -62,11 +62,18 @@ internal fun rememberImmersivePortraitState(
     val setImmersiveHero = LocalImmersiveHeroSetter.current
     val bars = WindowInsets.statusBars
     val density = LocalDensity.current
-    val threshold = with(density) { (ArtistPortraitHeight * 0.84f).roundToPx() } - bars.getTop(density)
-    val portrait by remember(listState, threshold) {
-        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < threshold }
+    val layout = currentHeroLayout()
+    val top = bars.getTop(density)
+    val estimate = with(density) { layout.height.dp.roundToPx() }
+    val portrait by remember(listState, estimate, top) {
+        derivedStateOf {
+            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+            val anchor = first?.takeIf { it.index == 0 }?.size?.coerceAtMost(estimate) ?: estimate
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < anchor * .84f - top
+        }
     }
-    val portraitIsLight = tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
+    val portraitIsLight = if (layout.image > 0) tone.contrast.isBrightBackdrop
+        else tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
     val canvasIsLight = tone.contrast.isBrightBackdrop
     DisposableEffect(setImmersiveHero, portrait, portraitIsLight, canvasIsLight) {
         val mode = when {

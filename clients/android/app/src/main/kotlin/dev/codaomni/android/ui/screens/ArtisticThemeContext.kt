@@ -1,130 +1,69 @@
-// 将详情页首屏、曲库与封面归并为一次主题决策的输入，分页和播放状态互不干扰。
+// 仅接受由展示字体逐字验证的拉丁艺名，原名用于常规排版和读屏。
 package dev.codaomni.android.ui.screens
 
-import dev.codaomni.shared.AlbumDetailModel
-import dev.codaomni.shared.AlbumItemModel
-import dev.codaomni.shared.ArtistDetailModel
-import dev.codaomni.shared.DetailKind
 import dev.codaomni.shared.DetailMusicInfo
-import dev.codaomni.shared.PlaylistItemModel
-import dev.codaomni.shared.SongModel
-import dev.codaomni.shared.musicReleaseYear
+import java.text.Normalizer
 
-internal data class ArtisticPageMetadata(
-    val subtitle: String = "",
-    val description: String = "",
-    val tags: List<String> = emptyList(),
-    val artists: List<String> = emptyList(),
-    val songTitles: List<String> = emptyList(),
-    val albumNames: List<String> = emptyList(),
-    val trackTags: List<String> = emptyList(),
-    val releaseYears: List<Int> = emptyList(),
-    val trackCount: Int = 0,
-    val albumCount: Int = 0,
-)
-
-internal enum class ReleaseEra {
-    EARLY, SEVENTIES, EIGHTIES, NINETIES, MILLENNIUM, MODERN;
-
-    companion object {
-        fun of(year: Int) = when {
-            year < 1970 -> EARLY
-            year < 1980 -> SEVENTIES
-            year < 1990 -> EIGHTIES
-            year < 2000 -> NINETIES
-            year < 2010 -> MILLENNIUM
-            else -> MODERN
-        }
-    }
+internal enum class Reject {
+    PAGE_DISABLED, USER_OFF, UNSUPPORTED_SCRIPT, NAME_NOISE, COVER_ABSENT, COVER_LOW_QUALITY,
+    FONT_UNAVAILABLE, GLYPH_MISSING, VETO, WEAK_EVIDENCE, UNREADABLE, COLOR_CONFLICT, NO_SPACE, LOW_MARGIN, TIMEOUT,
 }
+
+internal enum class CoverOrigin { ARTIST, TRACK, PLACEHOLDER, UNKNOWN }
 
 internal data class ArtisticThemeContext(
     val title: String,
     val entityKey: String,
     val kind: DetailEntityKind,
     val cover: CoverMoodAnalysis,
-    val page: ArtisticPageMetadata = ArtisticPageMetadata(),
-) {
-    val text = analyzeTitleText(title)
-    val semantics = analyzeThemeSemantics(text.normalized, kind, page)
-    val eraDistribution = page.releaseYears.filter { it in 1900..2099 }
-        .ifEmpty { mentionedDecades(text.normalized, page) }
-        .groupingBy(ReleaseEra::of).eachCount().let { counts ->
-            val size = counts.values.sum().toFloat()
-            counts.mapValues { it.value / size }
+    val origin: CoverOrigin,
+    val music: DetailMusicInfo = DetailMusicInfo(),
+    val description: String = "",
+    val titles: List<String> = emptyList(),
+    val complete: Boolean = true,
+    val enabled: Boolean = true,
+)
+
+internal data class TitleName(val text: String, val error: Reject?) {
+    val count = text.count { it != ' ' }
+    val words = text.split(' ')
+
+    fun display(id: ArtisticWordmarkId): String? {
+        if (error != null || count !in id.length) return null
+        if ('(' in text && id != ArtisticWordmarkId.NIRVANA_TALL_SERIF) return null
+        if (id.tier == Tier.C && (words.size > 2 || !strongName.matches(text))) return null
+        if (id == ArtisticWordmarkId.BOWIE_GEOMETRIC_STACK && words.size < 2) return null
+        if (id == ArtisticWordmarkId.PUNK_CUTOUT_RANSOM && words.size != 2) return null
+        val result = when (id) {
+            ArtisticWordmarkId.VOGUE_HAIRLINE_SERIF, ArtisticWordmarkId.VINTAGE_FILM_35MM -> text
+            else -> text.uppercase()
         }
+        // 拒绝扩张、组合附标与未认证的变体，防止任何字符被拆成多个字形。
+        return result.takeIf { it.length == text.length && supported.matches(it) }
+    }
 }
 
-private val DECADE = Regex("""(?<!\d)(?:(?:19)?([789]0)|(?:20)?(00|10|20))(?:['’]?[sS]|年代)|([七八九])十年代|千禧年|(?i:y2k)""")
+private val strongName = Regex("[\\p{IsLatin}0-9]+(?:[-/’'][\\p{IsLatin}0-9]+)?(?: [\\p{IsLatin}0-9]+)?")
+private val suffix = Regex("(?i)(?<![a-z0-9])(remix|live|feat|ft|featuring|cover|version|instrumental|edit|demo|karaoke)(?![a-z0-9])")
+private val spaces = Regex("[\\s\\p{Z}]+")
+private val supported = Regex("[\\p{IsLatin}0-9 '/’().&+-]+")
 
-// 没有结构化发行日期时才读取明确的年代标记，避免把简介中的出生年份当作作品年代。
-private fun mentionedDecades(title: String, page: ArtisticPageMetadata): List<Int> {
-    val text = listOf(title, page.subtitle, page.description.take(2048)) + page.tags.take(32)
-    return DECADE.findAll(text.joinToString("\n")).map { match ->
-        when {
-            match.groupValues[1].isNotEmpty() -> 1900 + match.groupValues[1].toInt()
-            match.groupValues[2].isNotEmpty() -> 2000 + match.groupValues[2].toInt()
-            match.groupValues[3].isNotEmpty() -> 1970 + "七八九".indexOf(match.groupValues[3]) * 10
-            else -> 2000
-        }
-    }.distinct().toList()
-}
-
-internal fun artistThemeMetadata(detail: ArtistDetailModel?): ArtisticPageMetadata {
-    val albums = detail?.albums.orEmpty()
-    val library = libraryMetadata(detail?.hotSongs.orEmpty(), detail?.music, detail?.musicSize ?: 0, albums)
-    return library.copy(
-        subtitle = detail?.music?.subtitle.orEmpty(),
-        description = detail?.briefDesc.orEmpty(),
-        artists = (detail?.aliases.orEmpty() + library.artists + albums.take(DetailKind.ARTIST_ALBUMS.limit).map { it.artistName }).distinct(),
-        albumCount = maxOf(detail?.albumSize ?: 0, albums.size, library.albumCount),
-    )
-}
-
-internal fun albumThemeMetadata(
-    detail: AlbumDetailModel?,
-    artistName: String,
-    subtitle: String,
-    total: Int,
-): ArtisticPageMetadata {
-    val tracks = libraryMetadata(detail?.tracks.orEmpty(), detail?.music, total)
-    val albumYear = musicReleaseYear(detail?.publishDate.orEmpty())
-    return tracks.copy(
-        subtitle = listOf(subtitle, detail?.music?.subtitle.orEmpty(), detail?.company.orEmpty())
-            .filter { it.isNotBlank() && it != artistName }.distinct().joinToString(" · "),
-        description = detail?.description.orEmpty(),
-        artists = (listOf(artistName) + tracks.artists).distinct(),
-        albumCount = 1,
-        releaseYears = albumYear?.let { listOf(it) } ?: tracks.releaseYears,
-    )
-}
-
-internal fun playlistThemeMetadata(playlist: PlaylistItemModel, tracks: List<SongModel>): ArtisticPageMetadata =
-    libraryMetadata(tracks, playlist.music, playlist.trackCount).copy(
-        subtitle = listOf(playlist.music.subtitle, playlist.sourceName).filter(String::isNotBlank).joinToString(" · "),
-        description = playlist.copywriter,
-        tags = playlist.music.tags + listOfNotNull(playlist.groupName.takeIf(String::isNotBlank)),
-    )
-
-// 固定采用首批排行与专辑，滚动加载后续页不会稀释热门作品；同名专辑只贡献一次语义证据。
-private fun libraryMetadata(
-    tracks: List<SongModel>,
-    music: DetailMusicInfo?,
-    total: Int,
-    albums: List<AlbumItemModel> = emptyList(),
-): ArtisticPageMetadata {
-    val songs = tracks.take(DetailKind.PLAYLIST.limit)
-    val releases = albums.take(DetailKind.ARTIST_ALBUMS.limit)
-    val albumNames = (releases.map { it.name } + songs.map { it.albumName }).filter(String::isNotBlank).distinct()
-    val years = releases.mapNotNull { musicReleaseYear(it.publishDate) }
-    return ArtisticPageMetadata(
-        artists = songs.map { it.artistText }.distinct(),
-        songTitles = songs.map { it.title }.distinct(),
-        albumNames = albumNames,
-        tags = music?.tags.orEmpty(),
-        trackTags = music?.trackTags.orEmpty(),
-        releaseYears = years.ifEmpty { music?.releaseYears.orEmpty() },
-        trackCount = maxOf(total, tracks.size),
-        albumCount = albumNames.size,
-    )
+internal fun analyzeTitleText(raw: String): TitleName {
+    val text = Normalizer.normalize(raw.trim(), Normalizer.Form.NFC).replace(spaces, " ")
+    val compact = text.replace(" ", "")
+    val n = compact.length
+    fun fail(reason: Reject) = TitleName(text, reason)
+    if (!supported.matches(text) || text.none(Char::isLetter) || text.any(Char::isSurrogate)) {
+        return fail(Reject.UNSUPPORTED_SCRIPT)
+    }
+    if (n !in 2..18 || text.count { it == ' ' } >= 4 || suffix.containsMatchIn(text) ||
+        compact.count { !it.isLetterOrDigit() } * 5 > n || text.lowercase() in
+        setOf("unknown", "unknown artist", "various artists", "null", "artist", "n/a")) return fail(Reject.NAME_NOISE)
+    val start = compact.indexOf('(')
+    val end = compact.indexOf(')')
+    if (start >= 0 || end >= 0) {
+        if (start < 0 || end <= start + 1 || compact.lastIndexOf('(') != start ||
+            compact.lastIndexOf(')') != end || (end - start + 1) * 5 > n) return fail(Reject.NAME_NOISE)
+    }
+    return TitleName(text, null)
 }
