@@ -1,4 +1,4 @@
-// Android 主页面可折叠顶栏：支持主页大标题滚动吸顶、统一液态玻璃平台快切浮层、三种首页菜单入口与主题切换。
+// Android 主页面可折叠顶栏：支持主页大标题滚动吸顶、统一液态玻璃平台快切浮层、目录与个人页快捷操作。
 
 package dev.codaomni.android.ui.components
 
@@ -130,6 +130,7 @@ fun MainHeaderBar(
     innerFrame: Modifier = Modifier,
     inlineContent: (@Composable () -> Unit)? = null,
     onOpenLocal: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val compact = LocalPane.current.landscape
@@ -246,21 +247,6 @@ fun MainHeaderBar(
                         )
                     }
 
-                    if (activeTab == "plugins" && onOpenPlatformManager != null) {
-                        LiquidGlassOrbButton(
-                            size = 40.dp,
-                            isLight = isLight,
-                            modifier = Modifier.semantics { contentDescription = "音乐平台与账号管理" },
-                            onClick = onOpenPlatformManager,
-                        ) {
-                            CodaIcon(
-                                kind = CodaIconKind.AllPlatforms,
-                                tint = spec.foregroundInk,
-                                size = 17.dp,
-                            )
-                        }
-                    }
-
                     if (!isHomeCollapsible) LiquidGlassOrbButton(
                         size = 40.dp,
                         isLight = isLight,
@@ -286,7 +272,15 @@ fun MainHeaderBar(
                             size = 18.dp,
                         )
                     }
-                    HomeMenuButton(spec) {
+                    if (activeTab == "plugins") {
+                        if (onOpenSettings != null) LiquidGlassOrbButton(
+                            size = 40.dp, isLight = isLight,
+                            modifier = Modifier.semantics { contentDescription = "设置与关于" },
+                            onClick = onOpenSettings,
+                        ) {
+                            CodaIcon(CodaIconKind.Settings, tint = spec.foregroundInk, size = 19.dp)
+                        }
+                    } else HomeMenuButton(spec) {
                         platformMenuOpen = false
                         onOpenDrawer()
                     }

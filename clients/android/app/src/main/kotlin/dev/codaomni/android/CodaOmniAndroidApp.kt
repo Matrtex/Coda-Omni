@@ -309,6 +309,7 @@ internal fun CodaOmniAndroidApp(
                 isLight = isLight,
                 onThemeButtonPositioned = { themeBtnCenter = it },
                 onOpenPlatformManager = { navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+                onOpenSettings = { navState.openSubpage(ProfileSubpage.SETTINGS) },
                 onOpenDrawer = openDrawer,
                 onOpenLocal = { navState.openSubpage(ProfileSubpage.LOCAL) },
                 onToggleTheme = {

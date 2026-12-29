@@ -1,7 +1,13 @@
 // 通过系统文件选择器交换 JSON 与自选封面，支持 Activity 重建保活、损坏库安全恢复与离线歌单编辑。
 package dev.codaomni.android
 
-import dev.codaomni.android.ui.components.PaneAlertDialog
+import dev.codaomni.android.ui.components.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -10,7 +16,6 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -154,7 +159,13 @@ internal fun PlaylistEditor(actions: LibraryActions) {
     }
 
     val adding = store.adding
-    if (!store.open && adding == null) return
+    val spec = LocalGlassSpec.current
+    if (store.creating) LaunchedEffect(Unit) {
+        title = ""
+        editing = ""
+        store.creating = false
+    }
+    if (!store.open && adding == null && editing == null) return
     var deleting by remember { mutableStateOf<LocalPlaylist?>(null) }
 
     fun close() {
@@ -173,127 +184,129 @@ internal fun PlaylistEditor(actions: LibraryActions) {
         actions.nav.playback.playSongList(list.songs, index, "local:${list.id}")
     }
 
-    PaneAlertDialog(
-        onDismissRequest = ::close,
-        title = { Text(if (adding != null) "加入自建歌单" else current?.title ?: "自建歌单", maxLines = 2) },
-        text = {
-            Column {
-                if (store.corrupted) {
-                    Text(
-                        "检测到本地歌单文件损坏，已保留原件并暂停写入，避免误覆盖。",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 13.sp,
-                    )
-                    TextButton(onClick = { store.recoverCorruptStore() }) { Text("备份原件并恢复空库") }
-                }
-                if (exportRetryPending && pendingExportToken != null) {
-                    FlowRow {
-                        TextButton(onClick = {
-                            saveFile.launch(pendingExportFilename ?: "coda-playlists.json")
-                        }) { Text("重试导出") }
-                        TextButton(onClick = {
-                            val tok = pendingExportToken
-                            pendingExportToken = null
-                            pendingExportFilename = null
-                            exportRetryPending = false
-                            if (tok != null) scope.launch(Dispatchers.IO) { store.clearPendingExport(tok) }
-                        }) { Text("放弃导出") }
-                    }
-                }
-                if (current == null || adding != null) {
-                    FlowRow {
-                        TextButton(enabled = store.ready, onClick = {
-                            resetEditDraft()
-                            editing = ""
-                            title = ""
-                        }) { Text("新建") }
-                        if (adding == null) {
-                            TextButton(enabled = store.ready, onClick = {
-                                openFile.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
-                            }) { Text("导入") }
-                            TextButton(enabled = lists.isNotEmpty(), onClick = {
-                                launchExport("coda-playlists.json") { PlaylistJson.encodeAll(lists) }
-                            }) { Text("导出全部") }
-                        }
-                    }
-                    if (lists.isEmpty() && !store.corrupted) Text("可混合收录不同平台的歌曲，离线也能编辑。")
-                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        itemsIndexed(lists, key = { _, item -> item.id }) { index, list ->
-                            EditorRow(
-                                title = list.title,
-                                subtitle = "${list.songs.size} 首",
-                                index = index,
-                                cover = list.coverImage,
-                                move = { to -> store.edit { it.moved(index, to) } },
-                                click = {
-                                    if (adding == null) store.selected = list.id else {
-                                        store.edit("已加入「${list.title}」") { all ->
-                                            all.map {
-                                                if (it.id == list.id && it.songs.none { row -> row.songKey == adding.songKey }) {
-                                                    it.update(it.songs + adding)
-                                                } else it
-                                            }
-                                        }
-                                        store.adding = null
-                                    }
-                                },
-                            ) {
-                                if (adding == null) TextButton(onClick = { deleting = list }) { Text("删除") }
-                            }
-                        }
-                    }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
-                        PlaylistSquareCover(current.coverImage, 56.dp, 12.dp)
-                        Spacer(Modifier.width(12.dp))
-                        FlowRow(Modifier.weight(1f)) {
-                            TextButton(onClick = {
-                                pendingCoverTarget = current.id
-                                pickCover.launch(arrayOf("image/*"))
-                            }) { Text(if (current.coverImage != null) "更换封面" else "自选封面") }
-                            if (current.coverImage != null) {
-                                TextButton(onClick = {
-                                    store.edit("已移除自选封面，恢复默认封面") { all ->
-                                        all.map {
-                                            if (it.id == current.id) it.copy(coverImage = null, updatedAt = System.currentTimeMillis()) else it
-                                        }
-                                    }
-                                }) { Text("移除封面") }
-                            }
-                            TextButton(onClick = {
-                                resetEditDraft()
-                                editing = current.id
-                                title = current.title
-                            }) { Text("编辑") }
-                            TextButton(onClick = {
-                                launchExport("${current.title.ifBlank { "coda-playlist" }}.json") { PlaylistJson.encodeSingle(current) }
-                            }) { Text("导出") }
-                        }
-                    }
-                    if (current.songs.isEmpty()) Text("点曲目旁的 ••• 或播放页红心，可添加歌曲。")
-                    else TextButton(onClick = { play(current, 0) }) { Text("播放全部 · ${current.songs.size} 首") }
-                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        itemsIndexed(current.songs, key = { _, song -> song.songKey }) { index, song ->
-                            EditorRow(
-                                title = song.title,
-                                subtitle = "${song.artistText} · ${song.sourceId}",
-                                index = index,
-                                cover = null,
-                                move = { to -> update(current) { it.update(it.songs.moved(index, to)) } },
-                                click = { play(current, index) },
-                            ) {
-                                TextButton(onClick = {
-                                    update(current) { list -> list.update(list.songs.filterNot { it.songKey == song.songKey }) }
-                                }) { Text("移除") }
-                            }
-                        }
-                    }
-                }
-                Text("长按 ≡ 拖动排序，自选封面仅离线保存、默认不上传服务器。", fontSize = 12.sp)
+    if (editing == null && deleting == null) IndexSheet(
+        "LIBRARY / INDEX", spec, dismiss = ::close,
+        back = if (current != null && adding == null) ::close else null,
+    ) {
+        Text(if (adding != null) "加入自建歌单" else current?.title ?: "自建歌单", maxLines = 2,
+            overflow = TextOverflow.Ellipsis, color = spec.foregroundInk, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        if (store.corrupted) {
+            Text(
+                "检测到本地歌单文件损坏，已保留原件并暂停写入，避免误覆盖。",
+                color = MaterialTheme.colorScheme.error,
+                fontSize = 13.sp,
+            )
+            PlaylistAction(onClick = { store.recoverCorruptStore() }) { Text("备份原件并恢复空库") }
+        }
+        if (exportRetryPending && pendingExportToken != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlaylistAction(onClick = {
+                    saveFile.launch(pendingExportFilename ?: "coda-playlists.json")
+                }) { Text("重试导出") }
+                PlaylistAction(onClick = {
+                    val tok = pendingExportToken
+                    pendingExportToken = null
+                    pendingExportFilename = null
+                    exportRetryPending = false
+                    if (tok != null) scope.launch(Dispatchers.IO) { store.clearPendingExport(tok) }
+                }) { Text("放弃导出") }
             }
-        },
-        confirmButton = { TextButton(onClick = ::close) { Text(if (current != null) "返回" else "完成") } },
-    )
+        }
+        if (current == null || adding != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlatformPill("新建", spec, enabled = store.ready) {
+                    resetEditDraft()
+                    editing = ""
+                    title = ""
+                }
+                if (adding == null) {
+                    PlatformPill("导入", spec, enabled = store.ready) {
+                        openFile.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
+                    }
+                    PlatformPill("导出全部", spec, enabled = lists.isNotEmpty()) {
+                        launchExport("coda-playlists.json") { PlaylistJson.encodeAll(lists) }
+                    }
+                }
+            }
+            if (lists.isEmpty() && !store.corrupted) Text("可混合收录不同平台的歌曲，离线也能编辑。")
+            LazyColumn(Modifier.heightIn(max = 320.dp).clip(IosSquircleShape(17.dp)).background(spec.groupPaper)) {
+                itemsIndexed(lists, key = { _, item -> item.id }) { index, list ->
+                    EditorRow(
+                        title = list.title,
+                        subtitle = "${list.songs.size} 首",
+                        index = index,
+                        cover = list.coverImage,
+                        showCover = true,
+                        fallback = list.songs.firstOrNull()?.coverUrl,
+                        divider = index < lists.lastIndex,
+                        move = { to -> store.edit { it.moved(index, to) } },
+                        click = {
+                            if (adding == null) store.selected = list.id else {
+                                store.edit("已加入「${list.title}」") { all ->
+                                    all.map {
+                                        if (it.id == list.id && it.songs.none { row -> row.songKey == adding.songKey }) {
+                                            it.update(it.songs + adding)
+                                        } else it
+                                    }
+                                }
+                                store.adding = null
+                            }
+                        },
+                    ) {
+                        if (adding == null) PlaylistAction(danger = true, onClick = { deleting = list }) { Text("删除") }
+                    }
+                }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+                PlaylistSquareCover(current.coverImage, 56.dp, 12.dp)
+                Spacer(Modifier.width(12.dp))
+                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlaylistAction(onClick = {
+                        pendingCoverTarget = current.id
+                        pickCover.launch(arrayOf("image/*"))
+                    }) { Text(if (current.coverImage != null) "更换封面" else "自选封面") }
+                    if (current.coverImage != null) {
+                        PlaylistAction(onClick = {
+                            store.edit("已移除自选封面，恢复默认封面") { all ->
+                                all.map {
+                                    if (it.id == current.id) it.copy(coverImage = null, updatedAt = System.currentTimeMillis()) else it
+                                }
+                            }
+                        }) { Text("移除封面") }
+                    }
+                    PlaylistAction(onClick = {
+                        resetEditDraft()
+                        editing = current.id
+                        title = current.title
+                    }) { Text("编辑") }
+                    PlaylistAction(onClick = {
+                        launchExport("${current.title.ifBlank { "coda-playlist" }}.json") { PlaylistJson.encodeSingle(current) }
+                    }) { Text("导出") }
+                }
+            }
+            if (current.songs.isEmpty()) Text("点曲目旁的 ••• 或播放页红心，可添加歌曲。")
+            else PlatformPill("播放全部 · ${current.songs.size} 首", spec) { play(current, 0) }
+            LazyColumn(Modifier.heightIn(max = 320.dp).clip(IosSquircleShape(17.dp)).background(spec.groupPaper)) {
+                itemsIndexed(current.songs, key = { _, song -> song.songKey }) { index, song ->
+                    EditorRow(
+                        title = song.title,
+                        subtitle = "${song.artistText} · ${song.sourceId}",
+                        index = index,
+                        cover = null,
+                        divider = index < current.songs.lastIndex,
+                        move = { to -> update(current) { it.update(it.songs.moved(index, to)) } },
+                        click = { play(current, index) },
+                    ) {
+                        PlaylistAction(danger = true, onClick = {
+                            update(current) { list -> list.update(list.songs.filterNot { it.songKey == song.songKey }) }
+                        }) { Text("移除") }
+                    }
+                }
+            }
+        }
+        if (lists.isNotEmpty()) Text("长按右侧手柄拖动排序。自选封面仅保存在本机。", fontSize = 12.sp, color = spec.indexMuted)
+    }
     editing?.let { id ->
         val existingList = lists.firstOrNull { it.id == id }
         val previewCover = when {
@@ -302,96 +315,91 @@ internal fun PlaylistEditor(actions: LibraryActions) {
             else -> existingList?.coverImage
         }
         val valid = title.isNotBlank() && lists.none { it.id != id && it.title.equals(title.trim(), true) }
-        PaneAlertDialog(
-            onDismissRequest = ::resetEditDraft,
-            title = { Text(if (id.isEmpty()) "新建歌单" else "编辑歌单") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        PlaylistSquareCover(previewCover, 64.dp, 12.dp)
-                        Spacer(Modifier.width(12.dp))
-                        FlowRow {
-                            TextButton(onClick = {
-                                pendingCoverTarget = "__draft__"
-                                pickCover.launch(arrayOf("image/*"))
-                            }) { Text(if (previewCover != null) "更换封面" else "自选封面") }
-                            if (previewCover != null) {
-                                TextButton(onClick = {
-                                    val old = draftCoverToken
-                                    draftCoverToken = null
-                                    draftCoverCleared = true
-                                    if (old != null) scope.launch(Dispatchers.IO) { store.clearDraftCover(old) }
-                                }) { Text("移除封面") }
-                            }
-                        }
+        PlatformDialog(if (id.isEmpty()) "新建歌单" else "编辑歌单", spec, ::resetEditDraft) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PlaylistSquareCover(previewCover, 64.dp, 12.dp)
+                Spacer(Modifier.width(12.dp))
+                FlowRow {
+                    PlaylistAction(onClick = {
+                        pendingCoverTarget = "__draft__"
+                        pickCover.launch(arrayOf("image/*"))
+                    }) { Text(if (previewCover != null) "更换封面" else "自选封面") }
+                    if (previewCover != null) {
+                        PlaylistAction(onClick = {
+                            val old = draftCoverToken
+                            draftCoverToken = null
+                            draftCoverCleared = true
+                            if (old != null) scope.launch(Dispatchers.IO) { store.clearDraftCover(old) }
+                        }) { Text("移除封面") }
                     }
-                    OutlinedTextField(
-                        title,
-                        { title = it },
-                        singleLine = true,
-                        isError = title.isNotBlank() && !valid,
-                        label = { Text("歌单名称") },
-                    )
                 }
-            },
-            dismissButton = { TextButton(onClick = ::resetEditDraft) { Text("取消") } },
-            confirmButton = {
-                TextButton(enabled = valid, onClick = {
-                    val name = title.trim()
-                    val finalCover = previewCover
-                    store.edit("歌单已保存") { all ->
-                        if (id.isEmpty()) {
-                            all + LocalPlaylist(name, listOfNotNull(adding), coverImage = finalCover)
-                        } else {
-                            all.map {
-                                if (it.id == id) {
-                                    it.copy(title = name, coverImage = finalCover, updatedAt = System.currentTimeMillis())
-                                } else it
-                            }
+            }
+            PlatformField(title, { title = it }, "歌单名称", spec)
+            if (title.isNotBlank() && !valid) Text("已有同名歌单", color = spec.platformAccent, fontSize = 13.sp)
+            PrimaryAuthActionPill("保存", spec, enabled = valid && store.ready) {
+                val name = title.trim()
+                val finalCover = previewCover
+                store.edit("歌单已保存") { all ->
+                    if (id.isEmpty()) {
+                        all + LocalPlaylist(name, listOfNotNull(adding), coverImage = finalCover)
+                    } else {
+                        all.map {
+                            if (it.id == id) {
+                                it.copy(title = name, coverImage = finalCover, updatedAt = System.currentTimeMillis())
+                            } else it
                         }
                     }
-                    resetEditDraft()
-                    store.adding = null
-                }) { Text("保存") }
-            },
-        )
+                }
+                resetEditDraft()
+                store.adding = null
+            }
+            SecondaryAuthActionPill("取消", spec, true, Modifier.fillMaxWidth(), onClick = ::resetEditDraft)
+        }
     }
     deleting?.let { list ->
-        PaneAlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("删除「${list.title}」？") },
-            text = { Text("只移除此歌单，保留音频文件及其他收藏。") },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
-            confirmButton = {
-                TextButton(onClick = {
-                    store.edit("歌单已删除") { all -> all.filterNot { it.id == list.id } }
-                    deleting = null
-                }) { Text("删除") }
-            },
-        )
+        PlatformConfirm("删除「${list.title}」？", "只移除此歌单，保留音频文件及其他收藏。", "删除",
+            spec, dismiss = { deleting = null }) {
+            store.edit("歌单已删除") { all -> all.filterNot { it.id == list.id } }
+            deleting = null
+        }
     }
 }
 
 @Composable
-private fun PlaylistSquareCover(cover: PlaylistCoverImage?, size: Dp, radius: Dp) {
-    val bmp = remember(cover) { PlaylistCoverCodec.decodeForDisplay(cover) }
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(radius))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (bmp != null) {
-            Image(
-                bitmap = bmp,
-                contentDescription = "歌单封面预览",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            Text("♪", fontSize = (size.value * 0.42f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun PlaylistAction(enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit,
+    label: @Composable () -> Unit) {
+    val spec = LocalGlassSpec.current
+    Box(Modifier.iosTactileClickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .sizeIn(minHeight = 48.dp, minWidth = 48.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+        val ink = if (!enabled) spec.mutedInk else if (danger) spec.platformAccent else spec.foregroundInk
+        CompositionLocalProvider(LocalContentColor provides ink) {
+            ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), label)
         }
+    }
+}
+
+@Composable
+internal fun PlaylistSquareCover(cover: PlaylistCoverImage?, size: Dp, radius: Dp, fallback: String? = null) {
+    val spec = LocalGlassSpec.current
+    val bitmap = when {
+        cover != null -> key(cover) {
+            produceState<ImageBitmap?>(null, cover) {
+                value = withContext(Dispatchers.Default) { PlaylistCoverCodec.decodeForDisplay(cover) }
+            }.value
+        }
+        !fallback.isNullOrBlank() -> rememberCachedArtwork(fallback, fallback, targetDp = size.value.toInt())
+        else -> null
+    }
+    Box(Modifier.size(size).clip(IosSquircleShape(radius)).background(spec.pageCanvas),
+        contentAlignment = Alignment.Center) {
+        if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Box(Modifier.fillMaxSize().drawBehind {
+            val r = this.size.minDimension * .41f
+            drawCircle(if (spec.isLight) Color(0xFF28282D) else Color(0xFF393A40), r)
+            repeat(4) { drawCircle(Color.White.copy(.16f), r * (.53f + it * .11f), style = Stroke(.6.dp.toPx())) }
+            drawCircle(spec.platformAccent, r * .4f)
+            drawCircle(spec.pageCanvas, r * .09f)
+        })
     }
 }
 
@@ -401,6 +409,9 @@ private fun EditorRow(
     subtitle: String,
     index: Int,
     cover: PlaylistCoverImage?,
+    divider: Boolean,
+    showCover: Boolean = false,
+    fallback: String? = null,
     move: (Int) -> Unit,
     click: () -> Unit,
     trailing: @Composable () -> Unit,
@@ -408,10 +419,25 @@ private fun EditorRow(
     var delta by remember { mutableFloatStateOf(0f) }
     val onMove by rememberUpdatedState(move)
     val rowHeight = maxOf(64.dp, with(LocalDensity.current) { 46.sp.toDp() + 16.dp })
-    Row(Modifier.fillMaxWidth().height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "≡",
-            Modifier.width(28.dp).offset(y = with(LocalDensity.current) { delta.toDp() }).pointerInput(index, rowHeight) {
+    val spec = LocalGlassSpec.current
+    Row(Modifier.fillMaxWidth().height(rowHeight).padding(start = 12.dp).drawBehind {
+        if (divider) {
+            val y = size.height - .25.dp.toPx()
+            drawLine(spec.rule, androidx.compose.ui.geometry.Offset(if (showCover) 50.dp.toPx() else 0f, y),
+                androidx.compose.ui.geometry.Offset(size.width - 12.dp.toPx(), y), .5.dp.toPx())
+        }
+    }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).fillMaxHeight().iosTactileClickable(pressedScale = .985f, onClick = click),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (showCover) PlaylistSquareCover(cover, 40.dp, 9.dp, fallback)
+            Column {
+                Text(title, color = spec.foregroundInk, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = spec.indexMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        trailing()
+        Box(Modifier.size(48.dp).offset { androidx.compose.ui.unit.IntOffset(0, delta.roundToInt()) }
+            .pointerInput(index, rowHeight) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { delta = 0f },
                     onDragCancel = { delta = 0f },
@@ -421,19 +447,8 @@ private fun EditorRow(
                         delta = 0f
                     },
                 ) { change, amount -> change.consume(); delta += amount.y }
-            },
-            fontSize = 22.sp,
-        )
-        if (cover != null) {
-            PlaylistSquareCover(cover, 36.dp, 8.dp)
-            Spacer(Modifier.width(6.dp))
+            }, contentAlignment = Alignment.Center) {
+            CodaSfIcon(CodaSfGlyph.DragHandle, spec.indexMuted, 19.dp, "长按拖动排序")
         }
-        TextButton(onClick = click, modifier = Modifier.weight(1f)) {
-            Column(Modifier.fillMaxWidth()) {
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        trailing()
     }
 }

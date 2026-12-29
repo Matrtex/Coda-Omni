@@ -34,6 +34,7 @@ internal class PlaylistStore(context: Context, private val scope: CoroutineScope
         private set
     var corruptBackupName by mutableStateOf<String?>(null)
         private set
+    var creating by mutableStateOf(false)
     var open by mutableStateOf(false)
     var selected by mutableStateOf<String?>(null)
     var adding by mutableStateOf<SongModel?>(null)
