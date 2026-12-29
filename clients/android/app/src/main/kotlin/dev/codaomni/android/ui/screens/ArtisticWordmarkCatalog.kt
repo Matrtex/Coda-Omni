@@ -1,0 +1,294 @@
+// 30 套海报级艺术字模板模块化定义：字形性格 × 排版构图 × 材质光影 × 点缀色联动策略。
+
+package dev.codaomni.android.ui.screens
+
+import androidx.compose.runtime.Immutable
+
+internal enum class WordmarkGlyphStyle {
+    TALL_SERIF,
+    HAIRLINE_SERIF,
+    GEOMETRIC_SANS,
+    ULTRA_THIN_SANS,
+    HEAVY_POSTER,
+    SCRATCH_HAND,
+    MONO_TECH,
+    CALLIGRAPHY_SERIF,
+    BOLD_ITALIC,
+    WIDE_SCULPTED_SERIF,
+}
+
+internal enum class WordmarkLayout {
+    SINGLE_LINE,
+    DUAL_LINE_STACK,
+    STAGGERED_DROP_CAP,
+    CIRCULAR_EMBLEM,
+    ARCH_CREST,
+    VERTICAL_CJK_SEAL,
+    FRAMED_CINEMA,
+    ASYMMETRIC_GRID,
+    CUTOUT_BLOCKS,
+}
+
+internal enum class WordmarkSurface {
+    CLEAN_MATTE,
+    VERTICAL_SHEEN,
+    BEVEL_3D_WARM,
+    LIQUID_CHROME,
+    DISTRESSED_GRUNGE,
+    SCRATCH_DARK,
+    NEON_TUBE_GLOW,
+    CYBER_GLITCH_RGB,
+    CYBER_HUD_SCAN,
+    VINTAGE_HALATION,
+    INK_BRUSH_SLASH,
+    WOODBLOCK_FRAME,
+    GOLD_LEAF_EMBOSS,
+    OBSIDIAN_CARVED,
+}
+
+internal enum class AccentLinkagePolicy {
+    RESTRAINED_NEUTRAL,
+    MONOCHROME_LINK,
+    CYBER_OR_DARK_LINK,
+}
+
+internal enum class ArtisticWordmarkId {
+    CYBER_GLITCH_SPLIT,
+    CYBER_NEON_TUBE,
+    CYBER_HUD_TERMINAL,
+    SYNTHWAVE_CHROME,
+    NIRVANA_TALL_SERIF,
+    VOGUE_HAIRLINE_SERIF,
+    EDITORIAL_DROP_CAP,
+    BAROQUE_GOLD_LEAF,
+    REGAL_WIDE_SERIF,
+    BOWIE_GEOMETRIC_STACK,
+    ULTRA_THIN_MODERN,
+    SWISS_ASYMMETRIC_GRID,
+    KINETIC_SLANT_GROTESK,
+    MINIMAL_MONOLITH_CAPS,
+    KORN_SCRATCH_DARK,
+    GREENDAY_GRUNGE_POSTER,
+    PUNK_CUTOUT_RANSOM,
+    INK_BRUSH_SLASH,
+    ACDC_WARM_BEVEL_3D,
+    CHROME_LIQUID_METAL,
+    OBSIDIAN_CARVED_EMBOSS,
+    RHCP_CIRCULAR_EMBLEM,
+    VINYL_ARC_CREST,
+    VINTAGE_FILM_35MM,
+    RETRO_CASSETTE_LABEL,
+    CJK_VERTICAL_SEAL,
+    CJK_CALLIGRAPHY_SONG,
+    CJK_STAGGERED_POETIC,
+    CJK_NEON_TOKYOPOP,
+    CJK_RETRO_WOODBLOCK,
+}
+
+@Immutable
+internal data class WordmarkTemplateSpec(
+    val id: ArtisticWordmarkId,
+    val displayName: String,
+    val glyph: WordmarkGlyphStyle,
+    val layout: WordmarkLayout,
+    val surface: WordmarkSurface,
+    val linkage: AccentLinkagePolicy,
+    val preferredMoods: Set<CoverVisualMood>,
+    val cjkFocused: Boolean = false,
+    val latinFocused: Boolean = false,
+    val uppercase: Boolean = true,
+    val lowercase: Boolean = false,
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val letterSpacingEm: Float = 0.04f,
+    val skewX: Float = 0f,
+)
+
+/** 30 套精选海报级艺术字模板全集（覆盖 6 张 Apple Music 参考图全部 DNA 与赛博/金属/复古/东方美学）。 */
+internal val ARTISTIC_WORDMARK_CATALOG: List<WordmarkTemplateSpec> = listOf(
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CYBER_GLITCH_SPLIT, "赛博故障切片",
+        WordmarkGlyphStyle.BOLD_ITALIC, WordmarkLayout.SINGLE_LINE, WordmarkSurface.CYBER_GLITCH_RGB,
+        AccentLinkagePolicy.CYBER_OR_DARK_LINK, setOf(CoverVisualMood.NEON_CYBER, CoverVisualMood.DARK_DRAMATIC),
+        scaleX = 1.04f, letterSpacingEm = 0.09f, skewX = -0.14f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CYBER_NEON_TUBE, "赛博霓虹灯管",
+        WordmarkGlyphStyle.GEOMETRIC_SANS, WordmarkLayout.SINGLE_LINE, WordmarkSurface.NEON_TUBE_GLOW,
+        AccentLinkagePolicy.CYBER_OR_DARK_LINK, setOf(CoverVisualMood.NEON_CYBER, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.MONOCHROME_HIGH_CONTRAST),
+        letterSpacingEm = 0.14f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CYBER_HUD_TERMINAL, "机能终端矩阵",
+        WordmarkGlyphStyle.MONO_TECH, WordmarkLayout.FRAMED_CINEMA, WordmarkSurface.CYBER_HUD_SCAN,
+        AccentLinkagePolicy.CYBER_OR_DARK_LINK, setOf(CoverVisualMood.NEON_CYBER, CoverVisualMood.COOL_SERENE, CoverVisualMood.DARK_DRAMATIC),
+        letterSpacingEm = 0.18f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.SYNTHWAVE_CHROME, "合成波霓虹铬",
+        WordmarkGlyphStyle.BOLD_ITALIC, WordmarkLayout.SINGLE_LINE, WordmarkSurface.LIQUID_CHROME,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.NEON_CYBER, CoverVisualMood.VIBRANT_POP),
+        scaleX = 1.05f, letterSpacingEm = 0.04f, skewX = -0.18f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.NIRVANA_TALL_SERIF, "修长古典衬线",
+        WordmarkGlyphStyle.TALL_SERIF, WordmarkLayout.SINGLE_LINE, WordmarkSurface.CLEAN_MATTE,
+        AccentLinkagePolicy.MONOCHROME_LINK, setOf(CoverVisualMood.MONOCHROME_HIGH_CONTRAST, CoverVisualMood.MONOCHROME_SOFT),
+        latinFocused = true, scaleX = 0.72f, scaleY = 1.38f, letterSpacingEm = 0.02f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.VOGUE_HAIRLINE_SERIF, "高定纤细衬线",
+        WordmarkGlyphStyle.HAIRLINE_SERIF, WordmarkLayout.SINGLE_LINE, WordmarkSurface.VERTICAL_SHEEN,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.COOL_SERENE, CoverVisualMood.VIBRANT_POP),
+        scaleX = 0.90f, scaleY = 1.14f, letterSpacingEm = 0.22f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.EDITORIAL_DROP_CAP, "杂志错落大小字",
+        WordmarkGlyphStyle.WIDE_SCULPTED_SERIF, WordmarkLayout.STAGGERED_DROP_CAP, WordmarkSurface.VERTICAL_SHEEN,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.COOL_SERENE, CoverVisualMood.MONOCHROME_SOFT),
+        uppercase = false, letterSpacingEm = 0.06f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.BAROQUE_GOLD_LEAF, "巴洛克金箔浮雕",
+        WordmarkGlyphStyle.WIDE_SCULPTED_SERIF, WordmarkLayout.FRAMED_CINEMA, WordmarkSurface.GOLD_LEAF_EMBOSS,
+        AccentLinkagePolicy.MONOCHROME_LINK, setOf(CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.WARM_RETRO, CoverVisualMood.MONOCHROME_HIGH_CONTRAST),
+        letterSpacingEm = 0.15f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.REGAL_WIDE_SERIF, "宽距雕塑衬线",
+        WordmarkGlyphStyle.WIDE_SCULPTED_SERIF, WordmarkLayout.SINGLE_LINE, WordmarkSurface.VERTICAL_SHEEN,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.COOL_SERENE, CoverVisualMood.MONOCHROME_SOFT),
+        scaleX = 1.06f, scaleY = 0.96f, letterSpacingEm = 0.20f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.BOWIE_GEOMETRIC_STACK, "极简几何双行叠排",
+        WordmarkGlyphStyle.GEOMETRIC_SANS, WordmarkLayout.DUAL_LINE_STACK, WordmarkSurface.CLEAN_MATTE,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.VIBRANT_POP, CoverVisualMood.COOL_SERENE, CoverVisualMood.WARM_RETRO),
+        letterSpacingEm = 0.05f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.ULTRA_THIN_MODERN, "极细摩登建筑体",
+        WordmarkGlyphStyle.ULTRA_THIN_SANS, WordmarkLayout.SINGLE_LINE, WordmarkSurface.CLEAN_MATTE,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.COOL_SERENE, CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.VIBRANT_POP),
+        letterSpacingEm = 0.30f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.SWISS_ASYMMETRIC_GRID, "瑞士国际错落网格",
+        WordmarkGlyphStyle.GEOMETRIC_SANS, WordmarkLayout.ASYMMETRIC_GRID, WordmarkSurface.CLEAN_MATTE,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.VIBRANT_POP, CoverVisualMood.COOL_SERENE, CoverVisualMood.MONOCHROME_SOFT),
+        letterSpacingEm = 0.06f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.KINETIC_SLANT_GROTESK, "动感斜切厚重体",
+        WordmarkGlyphStyle.BOLD_ITALIC, WordmarkLayout.SINGLE_LINE, WordmarkSurface.VERTICAL_SHEEN,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.VIBRANT_POP, CoverVisualMood.NEON_CYBER, CoverVisualMood.COOL_SERENE),
+        latinFocused = true, uppercase = false, lowercase = true, letterSpacingEm = -0.04f, skewX = -0.18f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.MINIMAL_MONOLITH_CAPS, "极简巨石全大写",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.CLEAN_MATTE,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.COOL_SERENE),
+        scaleX = 0.92f, scaleY = 1.12f, letterSpacingEm = 0.10f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.KORN_SCRATCH_DARK, "狂草暗黑手写",
+        WordmarkGlyphStyle.SCRATCH_HAND, WordmarkLayout.SINGLE_LINE, WordmarkSurface.SCRATCH_DARK,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.MONOCHROME_HIGH_CONTRAST, CoverVisualMood.DARK_DRAMATIC),
+        latinFocused = true, uppercase = false, scaleX = 0.80f, scaleY = 1.32f, letterSpacingEm = 0.03f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.GREENDAY_GRUNGE_POSTER, "粗犷做旧海报体",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.DISTRESSED_GRUNGE,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.VIBRANT_POP, CoverVisualMood.DARK_DRAMATIC),
+        scaleX = 1.02f, scaleY = 1.08f, letterSpacingEm = 0.02f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.PUNK_CUTOUT_RANSOM, "朋克拼贴剪报块",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.CUTOUT_BLOCKS, WordmarkSurface.CLEAN_MATTE,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.MONOCHROME_HIGH_CONTRAST, CoverVisualMood.VIBRANT_POP),
+        letterSpacingEm = 0.04f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.INK_BRUSH_SLASH, "豪放干笔刷扫痕",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.INK_BRUSH_SLASH,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.WARM_RETRO, CoverVisualMood.MONOCHROME_HIGH_CONTRAST),
+        letterSpacingEm = 0.06f, skewX = -0.14f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.ACDC_WARM_BEVEL_3D, "立体浮雕暖橙金属",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.BEVEL_3D_WARM,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.VIBRANT_POP, CoverVisualMood.WARM_RETRO, CoverVisualMood.MONOCHROME_SOFT),
+        scaleX = 0.88f, scaleY = 1.24f, letterSpacingEm = 0.05f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CHROME_LIQUID_METAL, "液态银铬立体浮雕",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.LIQUID_CHROME,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.COOL_SERENE, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.NEON_CYBER),
+        scaleX = 0.96f, scaleY = 1.14f, letterSpacingEm = 0.08f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.OBSIDIAN_CARVED_EMBOSS, "黑曜石阴刻浮雕",
+        WordmarkGlyphStyle.WIDE_SCULPTED_SERIF, WordmarkLayout.SINGLE_LINE, WordmarkSurface.OBSIDIAN_CARVED,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.MONOCHROME_HIGH_CONTRAST),
+        letterSpacingEm = 0.16f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.RHCP_CIRCULAR_EMBLEM, "环形徽章文字",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.CIRCULAR_EMBLEM, WordmarkSurface.CLEAN_MATTE,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.NEON_CYBER, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.VIBRANT_POP),
+        letterSpacingEm = 0.08f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.VINYL_ARC_CREST, "黑胶唱片半弧徽章",
+        WordmarkGlyphStyle.WIDE_SCULPTED_SERIF, WordmarkLayout.ARCH_CREST, WordmarkSurface.VERTICAL_SHEEN,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.MONOCHROME_SOFT),
+        letterSpacingEm = 0.12f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.VINTAGE_FILM_35MM, "复古胶片字幕",
+        WordmarkGlyphStyle.TALL_SERIF, WordmarkLayout.FRAMED_CINEMA, WordmarkSurface.VINTAGE_HALATION,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.COOL_SERENE),
+        uppercase = false, letterSpacingEm = 0.10f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.RETRO_CASSETTE_LABEL, "复古磁带双框贴纸",
+        WordmarkGlyphStyle.MONO_TECH, WordmarkLayout.FRAMED_CINEMA, WordmarkSurface.WOODBLOCK_FRAME,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.VIBRANT_POP),
+        letterSpacingEm = 0.12f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CJK_VERTICAL_SEAL, "中文竖排朱砂印章",
+        WordmarkGlyphStyle.CALLIGRAPHY_SERIF, WordmarkLayout.VERTICAL_CJK_SEAL, WordmarkSurface.VERTICAL_SHEEN,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.MONOCHROME_HIGH_CONTRAST, CoverVisualMood.COOL_SERENE, CoverVisualMood.DARK_DRAMATIC),
+        cjkFocused = true, uppercase = false, letterSpacingEm = 0.14f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG, "书法雕版宋体",
+        WordmarkGlyphStyle.CALLIGRAPHY_SERIF, WordmarkLayout.SINGLE_LINE, WordmarkSurface.VERTICAL_SHEEN,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.COOL_SERENE, CoverVisualMood.WARM_RETRO, CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.VIBRANT_POP),
+        cjkFocused = true, uppercase = false, letterSpacingEm = 0.24f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CJK_STAGGERED_POETIC, "中文错落诗意大小字",
+        WordmarkGlyphStyle.CALLIGRAPHY_SERIF, WordmarkLayout.STAGGERED_DROP_CAP, WordmarkSurface.VINTAGE_HALATION,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.COOL_SERENE, CoverVisualMood.MONOCHROME_SOFT, CoverVisualMood.VIBRANT_POP),
+        cjkFocused = true, uppercase = false, letterSpacingEm = 0.16f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CJK_NEON_TOKYOPOP, "都市赛博双语霓虹",
+        WordmarkGlyphStyle.HEAVY_POSTER, WordmarkLayout.SINGLE_LINE, WordmarkSurface.NEON_TUBE_GLOW,
+        AccentLinkagePolicy.CYBER_OR_DARK_LINK, setOf(CoverVisualMood.NEON_CYBER, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.MONOCHROME_HIGH_CONTRAST),
+        cjkFocused = true, uppercase = false, letterSpacingEm = 0.12f,
+    ),
+    WordmarkTemplateSpec(
+        ArtisticWordmarkId.CJK_RETRO_WOODBLOCK, "复古木刻唱片双框",
+        WordmarkGlyphStyle.CALLIGRAPHY_SERIF, WordmarkLayout.FRAMED_CINEMA, WordmarkSurface.WOODBLOCK_FRAME,
+        AccentLinkagePolicy.RESTRAINED_NEUTRAL, setOf(CoverVisualMood.WARM_RETRO, CoverVisualMood.DARK_DRAMATIC, CoverVisualMood.MONOCHROME_HIGH_CONTRAST),
+        cjkFocused = true, uppercase = false, letterSpacingEm = 0.18f,
+    ),
+)
+
+private val TEMPLATE_BY_ID = ARTISTIC_WORDMARK_CATALOG.associateBy { it.id }
+
+internal fun wordmarkSpecOf(id: ArtisticWordmarkId): WordmarkTemplateSpec =
+    TEMPLATE_BY_ID.getValue(id)

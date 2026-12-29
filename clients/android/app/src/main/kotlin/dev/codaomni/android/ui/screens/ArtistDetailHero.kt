@@ -1,4 +1,4 @@
-// Android 歌手详情页 iOS 27 电影级肖像大屏 Hero（主色无缝融底 + 艺术字体歌手名 + 自动反色 + 三正圆钮 + 简介与最新发行磨砂卡）。
+// 详情页统一电影级 Hero、顶部液态玻璃胶囊与三正圆主操区（歌手/专辑/歌单共用）。
 
 package dev.codaomni.android.ui.screens
 
@@ -6,17 +6,11 @@ import android.content.Context
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -68,16 +62,11 @@ import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
-import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
 import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.iosLiquidGlass
-import dev.codaomni.android.ui.components.iosTactileClickable
-import dev.codaomni.android.ui.components.rememberCachedArtwork
-import dev.codaomni.shared.AlbumItemModel
-import dev.codaomni.shared.ArtistDetailModel
 
-internal val ArtistPortraitHeight = 436.dp
+internal val ArtistPortraitHeight = 452.dp
 
 private const val FOLLOW_PREFS_NAME = "coda_omni_followed_artists"
 private const val FOLLOW_PREFS_KEY = "artist_keys"
@@ -103,21 +92,30 @@ internal fun toggleArtistFollowed(context: Context, key: String): Boolean {
     return nowFollowed
 }
 
-/** iOS 27 通顶通边歌手肖像 Hero：底缘丝滑溶入歌手主色全屏画布、支持艺术字体艺名与右上角功能胶囊。 */
+/** 歌手/专辑/歌单统一电影级 Hero：通顶封面主色无缝融底 + 30 套海报艺术字 + 统一液态玻璃三正圆钮与点缀色联动。 */
 @Composable
-internal fun ArtistDetailHeroCard(
-    artistName: String,
-    avatarBmp: ImageBitmap?,
+internal fun CinematicDetailHero(
+    title: String,
+    coverBmp: ImageBitmap?,
+    placeholderGlyph: CodaSfGlyph,
     tone: ArtistTonePalette,
     artisticTitleEnabled: Boolean,
     canPlay: Boolean,
     infoExpanded: Boolean,
-    followed: Boolean,
+    rightOrbGlyph: CodaSfGlyph,
+    rightOrbDescription: String,
+    rightOrbTintOverride: Color? = null,
+    rightOrbEnabled: Boolean = true,
+    infoDescription: String = "查看详情",
+    playDescription: String = "播放全部",
+    subtitleText: String = "",
+    subtitleClickable: (() -> Unit)? = null,
+    metaLine: String = "",
     onBack: () -> Unit,
     onToggleArtisticTitle: () -> Unit,
     onToggleInfo: () -> Unit,
     onPlayAll: () -> Unit,
-    onToggleFollow: () -> Unit,
+    onRightOrbClick: () -> Unit,
 ) {
     val allowBlur = LocalMotion.current
     val heroBgLayer = rememberGraphicsLayer()
@@ -125,19 +123,18 @@ internal fun ArtistDetailHeroCard(
     val topLight = tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
     val canvasLight = tone.contrast.isBrightBackdrop
 
-    LaunchedEffect(avatarBmp, artistName, tone) {
+    LaunchedEffect(coverBmp, title, tone) {
         heroBackdropHost.notifyChanged()
     }
 
-    // 无缝融底至歌手主色画布（与图 3 / 4 / 5 / 6 / 7 / 8 一致，彻底告别黑白硬断层）
     val dissolveBrush = remember(tone) {
         Brush.verticalGradient(
             0.00f to Color.Black.copy(alpha = if (topLight) 0.10f else 0.24f),
             0.18f to Color.Transparent,
-            0.46f to Color.Transparent,
-            0.66f to tone.canvasTop.copy(alpha = 0.62f),
-            0.84f to tone.canvasTop.copy(alpha = 0.94f),
-            0.96f to tone.canvasTop,
+            0.44f to Color.Transparent,
+            0.64f to tone.canvasTop.copy(alpha = 0.62f),
+            0.82f to tone.canvasTop.copy(alpha = 0.94f),
+            0.95f to tone.canvasTop,
             1.00f to tone.canvasTop,
         )
     }
@@ -149,7 +146,7 @@ internal fun ArtistDetailHeroCard(
             .background(tone.canvasTop)
             .clipToBounds(),
     ) {
-        // 1. 全幅人像底景录制层
+        // 1. 全幅封面底景录制层（供悬浮液态玻璃按钮实时取景折射）
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -171,9 +168,9 @@ internal fun ArtistDetailHeroCard(
                     )
                 },
         ) {
-            if (avatarBmp != null) {
+            if (coverBmp != null) {
                 Image(
-                    bitmap = avatarBmp,
+                    bitmap = coverBmp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -189,8 +186,8 @@ internal fun ArtistDetailHeroCard(
                         },
                 )
                 Image(
-                    bitmap = avatarBmp,
-                    contentDescription = artistName,
+                    bitmap = coverBmp,
+                    contentDescription = title,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize(),
@@ -203,7 +200,7 @@ internal fun ArtistDetailHeroCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     CodaSfIcon(
-                        glyph = CodaSfGlyph.Person,
+                        glyph = placeholderGlyph,
                         tint = tone.contrast.inkPrimary.copy(alpha = 0.16f),
                         size = 104.dp,
                         modifier = Modifier.offset(y = (-24).dp),
@@ -212,9 +209,8 @@ internal fun ArtistDetailHeroCard(
             }
         }
 
-        // 2. 悬浮液态玻璃交互层（对齐图 3 / 6 / 7 / 8）
+        // 2. 全局统一播放胶囊同款液态玻璃悬浮交互层
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides heroBackdropHost) {
-            // 左上角液态玻璃返回正圆钮
             LiquidGlassOrbButton(
                 size = 38.dp,
                 isLight = topLight,
@@ -232,7 +228,6 @@ internal fun ArtistDetailHeroCard(
                 )
             }
 
-            // 右上角 iOS 27 磨砂胶囊（切换艺术字体 / 关注状态快捷切换）
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -260,7 +255,11 @@ internal fun ArtistDetailHeroCard(
                 ) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.Sparkles,
-                        tint = if (artisticTitleEnabled) tone.artisticColor else topInk.copy(alpha = 0.85f),
+                        tint = if (artisticTitleEnabled) {
+                            if (tone.accentLinked) tone.accentColor else topInk
+                        } else {
+                            topInk.copy(alpha = 0.52f)
+                        },
                         size = 16.dp,
                     )
                 }
@@ -268,7 +267,7 @@ internal fun ArtistDetailHeroCard(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .semantics { contentDescription = "歌手简介切换" }
+                        .semantics { contentDescription = infoDescription }
                         .clickable(onClick = onToggleInfo),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -280,7 +279,6 @@ internal fun ArtistDetailHeroCard(
                 }
             }
 
-            // 居中底部焦点：艺术字体艺名 + 三正圆钮（i · 主圆播放 · 星标）
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -288,255 +286,182 @@ internal fun ArtistDetailHeroCard(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ArtistHeroTitleText(
-                    artistName = artistName,
+                    artistName = title,
                     tone = tone,
                     artisticEnabled = artisticTitleEnabled,
                 )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    val sideInk = tone.contrast.inkPrimary
-                    // 左：歌手简介正圆钮（参考图 3 / 4 / 5 点击查看歌手个人信息）
-                    if (infoExpanded) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .shadow(10.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.36f))
-                                .clip(CircleShape)
-                                .background(tone.primaryButtonBg)
-                                .clickable(onClick = onToggleInfo),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CodaSfIcon(
-                                glyph = CodaSfGlyph.Info,
-                                tint = tone.primaryButtonFg,
-                                size = 16.dp,
-                                contentDescription = "歌手简介",
+                if (subtitleText.isNotBlank() || metaLine.isNotBlank()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (subtitleText.isNotBlank()) {
+                            val subInk = if (tone.accentLinked) tone.accentColor else tone.contrast.inkPrimary
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .clip(IosSquircleShape(99.dp))
+                                    .then(
+                                        if (subtitleClickable != null) Modifier.clickable(onClick = subtitleClickable)
+                                        else Modifier,
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = subtitleText,
+                                    color = subInk,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (subtitleClickable != null) {
+                                    CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = subInk, size = 11.dp)
+                                }
+                            }
+                        }
+                        if (metaLine.isNotBlank()) {
+                            Text(
+                                text = metaLine,
+                                color = tone.contrast.inkSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    } else {
-                        LiquidGlassOrbButton(
-                            size = 38.dp,
-                            isLight = canvasLight,
-                            onClick = onToggleInfo,
-                        ) {
-                            CodaSfIcon(
-                                glyph = CodaSfGlyph.Info,
-                                tint = sideInk,
-                                size = 16.dp,
-                                contentDescription = "歌手简介",
-                            )
-                        }
-                    }
-
-                    // 中：56dp 数学正圆自适应反色播放大钮
-                    val playInteraction = remember { MutableInteractionSource() }
-                    val playPressed by playInteraction.collectIsPressedAsState()
-                    val playScale by animateFloatAsState(
-                        targetValue = if (playPressed) 0.92f else 1f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                        ),
-                        label = "heroPlayScale",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .graphicsLayer(scaleX = playScale, scaleY = playScale)
-                            .shadow(16.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.42f))
-                            .clip(CircleShape)
-                            .background(tone.primaryButtonBg.copy(alpha = if (canPlay) 0.98f else 0.56f))
-                            .clickable(
-                                interactionSource = playInteraction,
-                                indication = null,
-                                enabled = canPlay,
-                                onClick = onPlayAll,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CodaSfIcon(
-                            glyph = CodaSfGlyph.Play,
-                            tint = tone.primaryButtonFg,
-                            size = 23.dp,
-                            contentDescription = "播放热门单曲",
-                        )
-                    }
-
-                    // 右：关注星标正圆钮
-                    LiquidGlassOrbButton(
-                        size = 38.dp,
-                        isLight = canvasLight,
-                        onClick = onToggleFollow,
-                    ) {
-                        CodaSfIcon(
-                            glyph = if (followed) CodaSfGlyph.StarFill else CodaSfGlyph.StarOutline,
-                            tint = if (followed) Color(0xFFFFD60A) else sideInk,
-                            size = 16.dp,
-                            contentDescription = if (followed) "取消关注" else "关注歌手",
-                        )
                     }
                 }
+
+                HeroActionOrbsRow(
+                    tone = tone,
+                    canvasLight = canvasLight,
+                    canPlay = canPlay,
+                    infoExpanded = infoExpanded,
+                    infoDescription = infoDescription,
+                    playDescription = playDescription,
+                    rightOrbGlyph = rightOrbGlyph,
+                    rightOrbDescription = rightOrbDescription,
+                    rightOrbTintOverride = rightOrbTintOverride,
+                    rightOrbEnabled = rightOrbEnabled,
+                    onToggleInfo = onToggleInfo,
+                    onPlayAll = onPlayAll,
+                    onRightOrbClick = onRightOrbClick,
+                )
             }
         }
     }
 }
 
-/** 点击「i」后在歌手主色调画布上直接铺展的自适应反色歌手简介面板（参考图 4 / 5）。 */
 @Composable
-internal fun ArtistBioCollapsibleCard(
-    visible: Boolean,
-    detail: ArtistDetailModel?,
+private fun HeroActionOrbsRow(
     tone: ArtistTonePalette,
-    modifier: Modifier = Modifier,
+    canvasLight: Boolean,
+    canPlay: Boolean,
+    infoExpanded: Boolean,
+    infoDescription: String,
+    playDescription: String,
+    rightOrbGlyph: CodaSfGlyph,
+    rightOrbDescription: String,
+    rightOrbTintOverride: Color?,
+    rightOrbEnabled: Boolean,
+    onToggleInfo: () -> Unit,
+    onPlayAll: () -> Unit,
+    onRightOrbClick: () -> Unit,
 ) {
-    AnimatedVisibility(
-        visible = visible && detail != null,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
-        modifier = modifier,
+    val sideTint = tone.sideOrbIconTint
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        val d = detail ?: return@AnimatedVisibility
-        val stats = buildString {
-            if (d.musicSize > 0) append("${d.musicSize} 首歌曲")
-            if (d.albumSize > 0) {
-                if (isNotEmpty()) append(" · ")
-                append("${d.albumSize} 张专辑")
+        if (infoExpanded) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .shadow(10.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.36f))
+                    .clip(CircleShape)
+                    .background(tone.primaryButtonBg)
+                    .clickable(onClick = onToggleInfo),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodaSfIcon(glyph = CodaSfGlyph.Info, tint = tone.primaryButtonFg, size = 16.dp, contentDescription = infoDescription)
+            }
+        } else {
+            LiquidGlassOrbButton(size = 38.dp, isLight = canvasLight, onClick = onToggleInfo) {
+                CodaSfIcon(glyph = CodaSfGlyph.Info, tint = sideTint, size = 16.dp, contentDescription = infoDescription)
             }
         }
-        val shape = IosSquircleShape(20.dp)
-        Column(
+
+        val playInteraction = remember { MutableInteractionSource() }
+        val playPressed by playInteraction.collectIsPressedAsState()
+        val playScale by animateFloatAsState(
+            targetValue = if (playPressed) 0.92f else 1f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            label = "heroPlayScale",
+        )
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp)
-                .clip(shape)
-                .background(tone.cardFill)
-                .border(0.75.dp, tone.cardBorder, shape)
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .size(56.dp)
+                .graphicsLayer(scaleX = playScale, scaleY = playScale)
+                .shadow(16.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.42f))
+                .clip(CircleShape)
+                .background(tone.primaryButtonBg.copy(alpha = if (canPlay) 0.98f else 0.56f))
+                .clickable(
+                    interactionSource = playInteraction,
+                    indication = null,
+                    enabled = canPlay,
+                    onClick = onPlayAll,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("简介", color = tone.contrast.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                if (stats.isNotBlank()) {
-                    Text(
-                        text = stats,
-                        color = tone.contrast.inkSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clip(IosSquircleShape(99.dp))
-                            .background(tone.contrast.surface)
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                    )
-                }
-            }
-            Text(
-                text = d.briefDesc.ifBlank { "暂未收录该歌手的详细介绍。" },
-                color = tone.contrast.inkSecondary,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-            )
+            CodaSfIcon(glyph = CodaSfGlyph.Play, tint = tone.primaryButtonFg, size = 23.dp, contentDescription = playDescription)
+        }
+
+        LiquidGlassOrbButton(size = 38.dp, isLight = canvasLight, onClick = { if (rightOrbEnabled) onRightOrbClick() }) {
+            val effectiveTint = (rightOrbTintOverride ?: sideTint).copy(alpha = if (rightOrbEnabled) 1f else 0.44f)
+            CodaSfIcon(glyph = rightOrbGlyph, tint = effectiveTint, size = 16.dp, contentDescription = rightOrbDescription)
         }
     }
 }
 
-/** iOS 27 风格「最新发行」精选专辑磨砂横卡（参考图 3 / 6 / 7 / 8：左方封面 · 中发行日期/专辑名/曲数 · 右侧加号按钮）。 */
+/** 歌手详情页电影级 Hero 包装入口（兼容既有签名并委托至统一 CinematicDetailHero）。 */
 @Composable
-internal fun ArtistLatestReleaseCard(
-    album: AlbumItemModel,
-    isLight: Boolean,
-    spec: LiquidGlassSpec,
-    onOpenAlbum: (AlbumItemModel) -> Unit,
-    modifier: Modifier = Modifier,
-    showLabel: Boolean = true,
-    tone: ArtistTonePalette? = null,
+internal fun ArtistDetailHeroCard(
+    artistName: String,
+    avatarBmp: ImageBitmap?,
+    tone: ArtistTonePalette,
+    artisticTitleEnabled: Boolean,
+    canPlay: Boolean,
+    infoExpanded: Boolean,
+    followed: Boolean,
+    onBack: () -> Unit,
+    onToggleArtisticTitle: () -> Unit,
+    onToggleInfo: () -> Unit,
+    onPlayAll: () -> Unit,
+    onToggleFollow: () -> Unit,
 ) {
-    val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey, 156)
-    val coverShape = IosSquircleShape(14.dp)
-    val cardShape = IosSquircleShape(20.dp)
-    val primaryInk = tone?.contrast?.inkPrimary ?: spec.foregroundInk
-    val secondaryInk = tone?.contrast?.inkSecondary ?: spec.secondaryInk
-    val mutedInk = tone?.contrast?.inkMuted ?: spec.mutedInk
-
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (showLabel) {
-            Text("最新发行", color = primaryInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .iosTactileClickable(pressedScale = 0.97f) { onOpenAlbum(album) }
-                .then(
-                    if (tone != null) {
-                        Modifier
-                            .clip(cardShape)
-                            .background(tone.cardFill)
-                            .border(0.75.dp, tone.cardBorder, cardShape)
-                    } else {
-                        Modifier.iosLiquidGlass(
-                            cornerRadius = 18.dp,
-                            tintAlpha = if (isLight) 0.84f else 0.48f,
-                            elevation = if (isLight) 8.dp else 6.dp,
-                            isLight = isLight,
-                        )
-                    },
-                )
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(84.dp)
-                    .clip(coverShape)
-                    .background(tone?.contrast?.surface ?: spec.inputBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (thumb != null) {
-                    Image(
-                        bitmap = thumb!!,
-                        contentDescription = album.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = mutedInk, size = 28.dp)
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (album.publishDate.isNotBlank()) {
-                    Text(album.publishDate, color = mutedInk, fontSize = 11.5.sp, maxLines = 1)
-                }
-                Text(
-                    text = album.name,
-                    color = primaryInk,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (album.trackCount > 0) {
-                    Text("${album.trackCount} 首歌曲", color = secondaryInk, fontSize = 12.sp)
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(tone?.contrast?.surface ?: spec.activePillBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                CodaSfIcon(glyph = CodaSfGlyph.Plus, tint = primaryInk, size = 14.dp)
-            }
-        }
-    }
+    CinematicDetailHero(
+        title = artistName,
+        coverBmp = avatarBmp,
+        placeholderGlyph = CodaSfGlyph.Person,
+        tone = tone,
+        artisticTitleEnabled = artisticTitleEnabled,
+        canPlay = canPlay,
+        infoExpanded = infoExpanded,
+        rightOrbGlyph = if (followed) CodaSfGlyph.StarFill else CodaSfGlyph.StarOutline,
+        rightOrbDescription = if (followed) "取消关注" else "关注歌手",
+        rightOrbTintOverride = if (followed) Color(0xFFFFD60A) else null,
+        infoDescription = "歌手简介",
+        playDescription = "播放热门单曲",
+        onBack = onBack,
+        onToggleArtisticTitle = onToggleArtisticTitle,
+        onToggleInfo = onToggleInfo,
+        onPlayAll = onPlayAll,
+        onRightOrbClick = onToggleFollow,
+    )
 }

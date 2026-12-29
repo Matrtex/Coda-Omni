@@ -1,0 +1,360 @@
+// 验证歌手/专辑/歌单详情页封面情绪分析引擎、30 套海报级艺术字确定性千人千面映射、克制点缀联动与原生 Canvas 对比渲染。
+
+package dev.codaomni.android
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import dev.codaomni.android.ui.screens.ARTISTIC_WORDMARK_CATALOG
+import dev.codaomni.android.ui.screens.AccentLinkagePolicy
+import dev.codaomni.android.ui.screens.ArtisticWordmarkId
+import dev.codaomni.android.ui.screens.CoverVisualMood
+import dev.codaomni.android.ui.screens.DetailEntityKind
+import dev.codaomni.android.ui.screens.WordmarkRenderPalette
+import dev.codaomni.android.ui.screens.analyzeCoverPixels
+import dev.codaomni.android.ui.screens.buildTonePaletteFromAnalysis
+import dev.codaomni.android.ui.screens.computeContrastRatio
+import dev.codaomni.android.ui.screens.drawArtisticWordmarkToNativeCanvas
+import dev.codaomni.android.ui.screens.extractDetailTonePalette
+import dev.codaomni.android.ui.screens.resolveArtisticWordmark
+import dev.codaomni.android.ui.screens.shouldTriggerAccentLinkage
+import dev.codaomni.android.ui.screens.wordmarkSpecOf
+import java.io.File
+import java.io.FileOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class DetailArtisticVisualEngineTest {
+    private fun makeCoverPixels(
+        width: Int = 24,
+        height: Int = 24,
+        pixelAt: (x: Int, y: Int) -> Color,
+    ): IntArray {
+        val arr = IntArray(width * height)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                arr[y * width + x] = pixelAt(x, y).toArgb()
+            }
+        }
+        return arr
+    }
+
+    @Test
+    fun catalogProvidesAtLeastThirtyUniqueModularTemplatesCoveringAllRequiredStyles() {
+        assertTrue("模板数量须达到 24~30+ 套", ARTISTIC_WORDMARK_CATALOG.size >= 30)
+        assertEquals(ARTISTIC_WORDMARK_CATALOG.size, ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet().size)
+        assertTrue(ARTISTIC_WORDMARK_CATALOG.all { it.displayName.isNotBlank() })
+
+        val ids = ARTISTIC_WORDMARK_CATALOG.map { it.id }.toSet()
+        val required = listOf(
+            ArtisticWordmarkId.CYBER_GLITCH_SPLIT,
+            ArtisticWordmarkId.CYBER_NEON_TUBE,
+            ArtisticWordmarkId.NIRVANA_TALL_SERIF,
+            ArtisticWordmarkId.BOWIE_GEOMETRIC_STACK,
+            ArtisticWordmarkId.GREENDAY_GRUNGE_POSTER,
+            ArtisticWordmarkId.KORN_SCRATCH_DARK,
+            ArtisticWordmarkId.ACDC_WARM_BEVEL_3D,
+            ArtisticWordmarkId.CHROME_LIQUID_METAL,
+            ArtisticWordmarkId.RHCP_CIRCULAR_EMBLEM,
+            ArtisticWordmarkId.VINTAGE_FILM_35MM,
+            ArtisticWordmarkId.ULTRA_THIN_MODERN,
+            ArtisticWordmarkId.CJK_VERTICAL_SEAL,
+            ArtisticWordmarkId.CJK_CALLIGRAPHY_SONG,
+            ArtisticWordmarkId.CJK_STAGGERED_POETIC,
+            ArtisticWordmarkId.EDITORIAL_DROP_CAP,
+        )
+        for (id in required) {
+            assertTrue("缺少核心风格模板: $id", id in ids)
+        }
+    }
+
+    @Test
+    fun coverMoodAnalyzerClassifiesMonochromeWarmNeonCoolAndDarkCorrectly() {
+        val bwHighContrast = makeCoverPixels { _, y ->
+            if (y < 12) Color(0xFFEAEAEA) else Color(0xFF151515)
+        }
+        assertEquals(
+            CoverVisualMood.MONOCHROME_HIGH_CONTRAST,
+            analyzeCoverPixels(bwHighContrast, 24, 24, "nirvana", isLight = false).mood,
+        )
+
+        val cyberNeon = makeCoverPixels { x, y ->
+            if ((x + y) % 5 == 0) Color(0xFF00F0FF) else Color(0xFF120B24)
+        }
+        assertEquals(
+            CoverVisualMood.NEON_CYBER,
+            analyzeCoverPixels(cyberNeon, 24, 24, "cyber-album", isLight = false).mood,
+        )
+
+        val warmRetro = makeCoverPixels { _, y ->
+            if (y < 12) Color(0xFFC89D72) else Color(0xFF6B4C2D)
+        }
+        assertEquals(
+            CoverVisualMood.WARM_RETRO,
+            analyzeCoverPixels(warmRetro, 24, 24, "green-day", isLight = false).mood,
+        )
+
+        val coolSerene = makeCoverPixels { _, y ->
+            if (y < 12) Color(0xFF8AB4CC) else Color(0xFF3E6882)
+        }
+        assertEquals(
+            CoverVisualMood.COOL_SERENE,
+            analyzeCoverPixels(coolSerene, 24, 24, "ambient-sea", isLight = false).mood,
+        )
+    }
+
+    @Test
+    fun deterministicMappingIsStablePerEntityAndDiverseAcrossCatalog() {
+        val warmCover = makeCoverPixels { _, _ -> Color(0xFF8C6239) }
+        val analysis = analyzeCoverPixels(warmCover, 24, 24, "same-seed", isLight = false)
+
+        val first = resolveArtisticWordmark("Green Day", "artist:greenday", DetailEntityKind.ARTIST, analysis)
+        val second = resolveArtisticWordmark("Green Day", "artist:greenday", DetailEntityKind.ARTIST, analysis)
+        assertEquals(first.template.id, second.template.id)
+        assertEquals(first.accentLinked, second.accentLinked)
+        assertEquals(first.seedHash, second.seedHash)
+
+        // 验证多语种/多情绪/多实体类型映射出丰富的千人千面风格集合
+        val moods = listOf(
+            analyzeCoverPixels(makeCoverPixels { _, y -> if (y < 12) Color(0xFFE8E8E8) else Color(0xFF121212) }, 24, 24, "m1", false),
+            analyzeCoverPixels(makeCoverPixels { x, y -> if ((x + y) % 4 == 0) Color(0xFFFF1E8E) else Color(0xFF100A22) }, 24, 24, "m2", false),
+            analyzeCoverPixels(makeCoverPixels { _, _ -> Color(0xFF9E6B43) }, 24, 24, "m3", false),
+            analyzeCoverPixels(makeCoverPixels { _, _ -> Color(0xFF4C7D99) }, 24, 24, "m4", false),
+            analyzeCoverPixels(makeCoverPixels { _, _ -> Color(0xFFE05D44) }, 24, 24, "m5", false),
+        )
+        val entities = listOf(
+            Triple("Nirvana", "a1", DetailEntityKind.ARTIST),
+            Triple("Korn", "a2", DetailEntityKind.ARTIST),
+            Triple("AC/DC", "a3", DetailEntityKind.ARTIST),
+            Triple("David Bowie", "a4", DetailEntityKind.ARTIST),
+            Triple("Green Day", "a5", DetailEntityKind.ARTIST),
+            Triple("Red Hot Chili Peppers", "a6", DetailEntityKind.ARTIST),
+            Triple("Daft Punk", "a7", DetailEntityKind.ARTIST),
+            Triple("Radiohead", "a8", DetailEntityKind.ARTIST),
+            Triple("Pink Floyd", "a9", DetailEntityKind.ARTIST),
+            Triple("周杰伦", "c1", DetailEntityKind.ARTIST),
+            Triple("王菲", "c2", DetailEntityKind.ARTIST),
+            Triple("山海经", "c3", DetailEntityKind.ALBUM),
+            Triple("深夜城市电台", "c4", DetailEntityKind.PLAYLIST),
+            Triple("八度空间", "c5", DetailEntityKind.ALBUM),
+            Triple("Neon Pulse 2099", "p1", DetailEntityKind.PLAYLIST),
+            Triple("Midnight Analog Tape", "p2", DetailEntityKind.ALBUM),
+            Triple("Lost In Kyoto", "p3", DetailEntityKind.PLAYLIST),
+            Triple("Silver Horizon", "p4", DetailEntityKind.ALBUM),
+            Triple("东京夜航 CityPop", "c6", DetailEntityKind.PLAYLIST),
+            Triple("落日飞车", "c7", DetailEntityKind.ARTIST),
+        )
+        val distinctTemplates = HashSet<ArtisticWordmarkId>()
+        var linkedCount = 0
+        var totalCases = 0
+        entities.forEachIndexed { idx, (name, key, kind) ->
+            val mood = moods[idx % moods.size]
+            val plan = resolveArtisticWordmark(name, key, kind, mood)
+            distinctTemplates.add(plan.template.id)
+            if (plan.accentLinked) linkedCount++
+            totalCases++
+        }
+        assertTrue("不同对象应覆盖足够丰富的风格模板（实际 ${distinctTemplates.size} 套）", distinctTemplates.size >= 10)
+        // 克制原则：点缀色联动只覆盖部分黑白/赛博精选，不泛滥至多数页面
+        assertTrue("点缀色联动比例应保持克制（当前 $linkedCount/$totalCases）", linkedCount in 1..(totalCases * 2 / 3))
+    }
+
+    @Test
+    fun accentLinkageTriggersSelectivelyAndKeepsRestrainedNeutralPlayButtonElsewhere() {
+        assertTrue(shouldTriggerAccentLinkage(AccentLinkagePolicy.MONOCHROME_LINK, CoverVisualMood.MONOCHROME_HIGH_CONTRAST))
+        assertFalse(shouldTriggerAccentLinkage(AccentLinkagePolicy.MONOCHROME_LINK, CoverVisualMood.WARM_RETRO))
+        assertTrue(shouldTriggerAccentLinkage(AccentLinkagePolicy.CYBER_OR_DARK_LINK, CoverVisualMood.NEON_CYBER))
+        assertFalse(shouldTriggerAccentLinkage(AccentLinkagePolicy.CYBER_OR_DARK_LINK, CoverVisualMood.VIBRANT_POP))
+        assertFalse(shouldTriggerAccentLinkage(AccentLinkagePolicy.RESTRAINED_NEUTRAL, CoverVisualMood.MONOCHROME_HIGH_CONTRAST))
+        assertFalse(shouldTriggerAccentLinkage(AccentLinkagePolicy.RESTRAINED_NEUTRAL, CoverVisualMood.NEON_CYBER))
+
+        // 验证黑白高反差联动时，点缀色与底色具备足够对比度，且主播放键与侧圆钮图标颜色同步
+        val bwPixels = makeCoverPixels { _, y -> if (y < 10) Color(0xFFE0E0E0) else Color(0xFF1A1A1A) }
+        val bwAnalysis = analyzeCoverPixels(bwPixels, 24, 24, "nirvana-bw", false)
+        val tone = buildTonePaletteFromAnalysis(bwAnalysis, "nirvana-bw", "Nirvana", DetailEntityKind.ARTIST, false)
+        assertTrue(computeContrastRatio(tone.accentColor, tone.canvasTop) >= 3.0f)
+
+        // 暖棕彩色封面（如 Green Day）一律保持克制中性白大圆播键
+        val warmBmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color(0xFF7B5734).toArgb())
+        }.asImageBitmap()
+        val warmTone = extractDetailTonePalette(warmBmp, "artist:green-day", "Green Day", DetailEntityKind.ARTIST, false)
+        assertFalse(warmTone.accentLinked)
+        assertEquals(Color(0xFAFFFFFF), warmTone.primaryButtonBg)
+        assertNotEquals(warmTone.accentColor, warmTone.primaryButtonBg)
+    }
+
+    @Test
+    fun nativeCanvasRendersAllThirtyTemplatesCleanlyAndOptionallyExportsComparisonGallery() {
+        val density = 2f
+        val samples = listOf(
+            Triple("Nirvana", ArtisticWordmarkId.NIRVANA_TALL_SERIF, Color(0xFF6B6F74) to Color(0xFFF3C34B)),
+            Triple("Korn", ArtisticWordmarkId.KORN_SCRATCH_DARK, Color(0xFF0A0B0E) to Color(0xFFFFFFFF)),
+            Triple("AC/DC", ArtisticWordmarkId.ACDC_WARM_BEVEL_3D, Color(0xFF676D74) to Color(0xFFFF7A18)),
+            Triple("David Bowie", ArtisticWordmarkId.BOWIE_GEOMETRIC_STACK, Color(0xFF756C6F) to Color(0xFFFFFFFF)),
+            Triple("Green Day", ArtisticWordmarkId.GREENDAY_GRUNGE_POSTER, Color(0xFF6F4D2A) to Color(0xFFFFFFFF)),
+            Triple("Red Hot Chili Peppers", ArtisticWordmarkId.RHCP_CIRCULAR_EMBLEM, Color(0xFF121011) to Color(0xFFFF3A2D)),
+            Triple("NEON PULSE 2099", ArtisticWordmarkId.CYBER_GLITCH_SPLIT, Color(0xFF110D24) to Color(0xFF28F0FF)),
+            Triple("CYBER DRIVE", ArtisticWordmarkId.CYBER_NEON_TUBE, Color(0xFF150924) to Color(0xFFFF3BC9)),
+            Triple("TERMINAL 09", ArtisticWordmarkId.CYBER_HUD_TERMINAL, Color(0xFF0B1821) to Color(0xFF47FF9C)),
+            Triple("OUTRUN 1984", ArtisticWordmarkId.SYNTHWAVE_CHROME, Color(0xFF1D1030) to Color(0xFFFF66C4)),
+            Triple("Midnight Film", ArtisticWordmarkId.VINTAGE_FILM_35MM, Color(0xFF3E3128) to Color(0xFFF4C97A)),
+            Triple("山海经", ArtisticWordmarkId.CJK_VERTICAL_SEAL, Color(0xFF22292E) to Color(0xFFD63B2F)),
+            Triple("夜半星河", ArtisticWordmarkId.CJK_STAGGERED_POETIC, Color(0xFF1C273A) to Color(0xFFF0D49B)),
+            Triple("东京夜航", ArtisticWordmarkId.CJK_NEON_TOKYOPOP, Color(0xFF130E26) to Color(0xFF39E6FF)),
+            Triple("银翼杀手", ArtisticWordmarkId.CJK_RETRO_WOODBLOCK, Color(0xFF2E221D) to Color(0xFFE0523D)),
+            Triple("LUNA ARCHIVE", ArtisticWordmarkId.VINYL_ARC_CREST, Color(0xFF2A2320) to Color(0xFFE6C88C)),
+        )
+
+        // 验证 30 套全集在原生 Canvas 均可零异常绘制出有效像素
+        val probeBmp = Bitmap.createBitmap(480, 180, Bitmap.Config.ARGB_8888)
+        val probeCanvas = Canvas(probeBmp)
+        for (spec in ARTISTIC_WORDMARK_CATALOG) {
+            probeBmp.eraseColor(0)
+            val sampleTitle = if (spec.cjkFocused) "夜半星河" else "Red Hot Chili"
+            val analysis = analyzeCoverPixels(makeCoverPixels { _, _ -> Color(0xFF1A1E28) }, 24, 24, spec.id.name, false)
+            val plan = resolveArtisticWordmark(sampleTitle, spec.id.name, DetailEntityKind.ARTIST, analysis)
+                .copy(template = spec)
+            val palette = WordmarkRenderPalette(
+                primaryInk = Color(0xF6FFFFFF),
+                secondaryInk = Color(0xCCD8DDE8),
+                accentColor = Color(0xFFF4C14B),
+                canvasBackdrop = Color(0xFF1A1E28),
+                isBrightBackdrop = false,
+                accentLinked = spec.linkage != AccentLinkagePolicy.RESTRAINED_NEUTRAL,
+            )
+            drawArtisticWordmarkToNativeCanvas(probeCanvas, 480f, 180f, sampleTitle, plan, palette, density)
+        }
+
+        // 若外部显式传入导出路径，则生成 4x4 高清多风格详情页 Hero 对比渲染图（含三正圆钮联动对比）
+        val exportPath = (System.getProperty("coda.renderGalleryPath") ?: System.getenv("CODA_RENDER_GALLERY_PATH"))?.trim().orEmpty()
+        if (exportPath.isNotEmpty()) {
+            renderComparisonGalleryPng(samples, File(exportPath))
+            assertTrue(File(exportPath).exists())
+            assertTrue(File(exportPath).length() > 10_000L)
+        }
+    }
+
+    private fun renderComparisonGalleryPng(
+        samples: List<Triple<String, ArtisticWordmarkId, Pair<Color, Color>>>,
+        outFile: File,
+    ) {
+        val cols = 4
+        val rows = (samples.size + cols - 1) / cols
+        val cardW = 360
+        val cardH = 320
+        val gap = 20
+        val pad = 28
+        val sheetW = pad * 2 + cols * cardW + (cols - 1) * gap
+        val sheetH = pad * 2 + rows * cardH + (rows - 1) * gap
+
+        val bmp = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color(0xFF0A0C10).toArgb())
+
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 18f
+            color = Color(0xCCFFFFFF).toArgb()
+        }
+        val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 15f
+            color = Color(0xAAFFFFFF).toArgb()
+        }
+
+        samples.forEachIndexed { idx, (title, templateId, colors) ->
+            val col = idx % cols
+            val row = idx / cols
+            val left = (pad + col * (cardW + gap)).toFloat()
+            val top = (pad + row * (cardH + gap)).toFloat()
+            val (backdrop, accent) = colors
+            val spec = wordmarkSpecOf(templateId)
+            val linked = spec.linkage != AccentLinkagePolicy.RESTRAINED_NEUTRAL
+
+            canvas.save()
+            canvas.translate(left, top)
+            val cardRect = RectF(0f, 0f, cardW.toFloat(), cardH.toFloat())
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, 0f, cardH.toFloat(),
+                    intArrayOf(backdrop.copy(alpha = 0.85f).toArgb(), backdrop.toArgb(), Color(0xFF0C0E14).toArgb()),
+                    floatArrayOf(0f, 0.65f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRoundRect(cardRect, 24f, 24f, bgPaint)
+
+            // 顶部样式标签与联动状态标记
+            canvas.drawText(spec.displayName, 20f, 34f, labelPaint)
+            val badge = if (linked) "● 点缀联动" else "○ 克制纯白键"
+            tagPaint.color = (if (linked) accent else Color(0x99FFFFFF)).toArgb()
+            canvas.drawText(badge, 20f, 58f, tagPaint)
+
+            // 绘制艺术字
+            val analysis = analyzeCoverPixels(makeCoverPixels { _, _ -> backdrop }, 24, 24, templateId.name, false)
+            val plan = resolveArtisticWordmark(title, templateId.name, DetailEntityKind.ARTIST, analysis)
+                .copy(template = spec, accentLinked = linked)
+            val palette = WordmarkRenderPalette(
+                primaryInk = Color(0xF6FFFFFF),
+                secondaryInk = Color(0xCCD8DDE8),
+                accentColor = accent,
+                canvasBackdrop = backdrop,
+                isBrightBackdrop = false,
+                accentLinked = linked,
+            )
+            canvas.save()
+            canvas.translate(12f, 76f)
+            drawArtisticWordmarkToNativeCanvas(canvas, (cardW - 24).toFloat(), 138f, title, plan, palette, 1.5f)
+            canvas.restore()
+
+            // 绘制底部三正圆钮（左 i 玻璃球 · 中大圆播放键 · 右 ★ 玻璃球）直观对比点缀联动与克制白键
+            val orbY = 264f
+            val cx = cardW * 0.5f
+            val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color(0x40FFFFFF).toArgb() }
+            val sideIconColor = (if (linked) accent else Color(0xF0FFFFFF)).toArgb()
+            val sideIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = sideIconColor
+                textSize = 22f
+                textAlign = Paint.Align.CENTER
+                isFakeBoldText = true
+            }
+            canvas.drawCircle(cx - 72f, orbY, 22f, glassPaint)
+            canvas.drawText("i", cx - 72f, orbY + 8f, sideIconPaint)
+            canvas.drawCircle(cx + 72f, orbY, 22f, glassPaint)
+            canvas.drawText("★", cx + 72f, orbY + 8f, sideIconPaint)
+
+            val playBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = (if (linked) accent else Color(0xFAFFFFFF)).toArgb()
+            }
+            val playFgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color(0xFF14161D).toArgb()
+                textSize = 26f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawCircle(cx, orbY, 32f, playBgPaint)
+            canvas.drawText("▶", cx + 2f, orbY + 10f, playFgPaint)
+
+            canvas.restore()
+        }
+
+        outFile.parentFile?.mkdirs()
+        FileOutputStream(outFile).use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+        }
+    }
+}

@@ -65,8 +65,8 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean) {
             }
         }
         LaunchedEffect(albums) { if (albums?.next == 0 && !albums.error) albums.load(0) }
-        val artistHome = albums != null
-        Box(Modifier.fillMaxSize().pageBackground(spec).padding(horizontal = if (artistHome) 0.dp else 18.dp)) {
+        val fullBleedDetail = !entry.expanded
+        Box(Modifier.fillMaxSize().pageBackground(spec).padding(horizontal = if (fullBleedDetail) 0.dp else 18.dp)) {
             when {
                 entry.expanded -> {
                     val state = rememberPersistentLazyListState("all:${t.kind}:${t.key}")
