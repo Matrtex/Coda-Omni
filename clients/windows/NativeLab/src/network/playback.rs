@@ -56,6 +56,7 @@ impl Model {
             return;
         };
         if let Some(requested) = quality {
+            self.online.pending_quality_label = Some((requested.clone(), p.quality_label));
             self.online.status.clear();
             self.media
                 .switch_quality_with_actual(&p.url, requested, p.actual_quality, p.is_preview, p.lx);

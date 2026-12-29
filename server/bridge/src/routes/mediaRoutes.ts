@@ -15,7 +15,7 @@ import type { PluginHostManager } from '../runtime/pluginHost.js';
 import { readJson, sendJson } from '../http/requestUtils.js';
 import type { NodeAuthSessionStore } from './authRoutes.js';
 import { tryCommentRoutes } from './commentRoutes.js';
-import { normalizeQualities, trackQualityCatalog } from './mediaQuality.js';
+import { alignAudioQuality, normalizeQualities, trackQualityCatalog } from './mediaQuality.js';
 
 function classifyUnavailableError(
   raw: unknown,
@@ -334,7 +334,7 @@ export async function tryHandleMediaRoutes(
               status,
               reason: audio.isTrial ? 'trial_only' : undefined,
               message: audio.isTrial ? `${sourceName} 当前仅返回试听片段（受平台版权或会员限制）` : undefined,
-              audio: { ...audio, quality: (audio.quality ?? tier) as Quality, resolvedBy: primaryRt.name },
+              audio: { ...alignAudioQuality(audio, tier, availableQualities), resolvedBy: primaryRt.name },
               sourceId: song.sourceId,
               sourceName,
               availableQualities,
@@ -389,7 +389,14 @@ export async function tryHandleMediaRoutes(
           requestedQuality,
         ])) as AudioSource;
         if (audio?.url) {
-          sendJson(res, 200, { status: 'playable', audio: { ...audio, resolvedBy: src.name }, sourceId: song.sourceId, sourceName });
+          const rows = normalizeQualities(rt?.profile?.qualities);
+          sendJson(res, 200, {
+            status: 'playable',
+            audio: { ...alignAudioQuality(audio, requestedQuality, rows), resolvedBy: src.name },
+            sourceId: song.sourceId,
+            sourceName,
+            availableQualities: rows,
+          });
           return true;
         }
       } catch {

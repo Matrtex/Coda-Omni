@@ -1,5 +1,6 @@
 // 归一化单曲与平台音质目录，保留插件的自定义档位、顺序、权限及说明。
 
+import { findDeclaredQuality, qualityLabelHint, type AudioSource } from '@coda-omni/core';
 import type { Song, TrackQualitiesResult, TrackQualityOption } from '@coda-omni/core';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 
@@ -7,7 +8,8 @@ export function normalizeQualities(raw: unknown): TrackQualityOption[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const options: TrackQualityOption[] = [];
-  for (const item of raw) {
+  for (const value of raw) {
+    const item = typeof value === 'string' ? { id: value } : value;
     if (!item || typeof item !== 'object') continue;
     const key = item.id ?? item.quality;
     const id = typeof key === 'string' ? key.trim() : '';
@@ -21,13 +23,22 @@ export function normalizeQualities(raw: unknown): TrackQualityOption[] {
     options.push({
       ...item,
       id,
-      label: typeof label === 'string' && label.trim() ? label : id,
+      label: typeof label === 'string' && label.trim() ? label.trim() : id,
       available,
       selectable,
       ...(reason ? { reason } : {}),
     });
   }
   return options;
+}
+
+/** 播放回执只补充展示信息，绝不把未声明档位写入可请求的能力表。 */
+export function alignAudioQuality(audio: AudioSource, tier: string, rows: TrackQualityOption[]): AudioSource {
+  const id = (typeof audio.quality === 'string' && audio.quality.trim()) || tier;
+  const match = findDeclaredQuality(rows, id);
+  const quality = match?.id ?? id;
+  const label = qualityLabelHint(quality, match?.label);
+  return { ...audio, quality, ...(label ? { qualityLabel: label } : {}) };
 }
 
 export async function trackQualityCatalog(manager: PluginHostManager, song: Song): Promise<TrackQualitiesResult> {
@@ -47,6 +58,10 @@ export async function trackQualityCatalog(manager: PluginHostManager, song: Song
   const profileQualities = normalizeQualities(profile?.qualities);
   const qualities = dynamic.length ? [...dynamic] : profileQualities;
   if (dynamic.length) {
+    for (const q of dynamic) {
+      const source = findDeclaredQuality(profileQualities, q.id);
+      if (source && q.label.toLowerCase() === q.id.toLowerCase()) q.label = source.label;
+    }
     const head: TrackQualityOption[] = [];
     const tail: TrackQualityOption[] = [];
     for (let idx = 0; idx < profileQualities.length; idx++) {

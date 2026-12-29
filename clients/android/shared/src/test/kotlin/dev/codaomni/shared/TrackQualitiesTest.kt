@@ -12,6 +12,30 @@ import org.junit.Test
 
 class TrackQualitiesTest {
     @Test
+    fun declaredNamesAndReadOnlyExtensionsFollowThePlayingRow() {
+        val info = parseTrackQualitiesJson(JSONObject("""{"qualities":[
+            {"id":"hires","label":"录音室原版"},{"id":"Mix","label":"现场混音"}
+        ]}"""), "demo")
+        fun check(id: String, actual: String, expected: String, selected: String, selectable: Boolean) {
+            val root = JSONObject().put("url", "mock:ok").put("quality", id)
+                .put("qualityLabel", "扩展回执").put("actualQuality", actual)
+            val audio = parseAudioResponse(root, "demo", "来源", "", false, catalog = info)
+            val current = info.playingQuality(audio.qualityId, audio.qualityLabel, audio.actualQualityId)
+            assertEquals(expected, current.label)
+            assertEquals(selected, current.id)
+            val row = current.menu.single { it.id == current.id }
+            assertEquals(current.label, row.label)
+            assertEquals(selectable, row.selectable)
+            assertEquals(listOf("hires", "Mix"), current.menu.filter { it.selectable }.map { it.id })
+        }
+        check(" HIRES ", "", "录音室原版", "hires", true)
+        check("hires", "MIX", "现场混音", "Mix", true)
+        check("custom", "", "扩展回执", "custom", false)
+        val fixed = info.copy(supportsQualitySwitch = false)
+        assertTrue(fixed.playingQuality("custom", "扩展回执").menu.isEmpty())
+    }
+
+    @Test
     fun manualSwitchRejectsTrialAndMismatchedQualityButAllowsLegacyResponses() {
         val target = QualityTierOption("HQ-Plus", "录音室", "")
         val legacy = ResolvedAudioModel("mock", "录音室")
@@ -51,7 +75,7 @@ class TrackQualitiesTest {
         assertFalse(result.menuQualities.first().available)
         assertEquals("需要会员", result.menuQualities.first().reason)
         assertEquals("high", result.defaultQuality)
-        assertEquals("极高 · 320 kbps", result.currentLabel("high", "极高 · 320 kbps"))
+        assertEquals("高清 · 320 kbps", result.currentLabel("high", "极高 · 320 kbps"))
         assertEquals("录音室 · 320 kbps", result.currentLabel("HQ-Plus", "未知音质 · 320 kbps"))
         assertEquals("试听片段 · 30s", result.currentLabel("high", "试听片段 · 30s"))
     }
@@ -76,7 +100,7 @@ class TrackQualitiesTest {
             "标准" to "standard 128k low", "较高" to "higher 192k medium", "高质量" to "aac-256 aac256 aac_256",
             "极高" to "exhigh high 320k hq", "无损" to "alac lossless sq flac", "试听" to "trial preview",
             "Hi-Res" to "hires hr hi-res hi_res flac24bit",
-            "高清臻音" to "jyeffect effect surround", "全景声" to "sky atmos dolby spatial immersive",
+            "音效" to "jyeffect effect surround", "全景声" to "sky atmos dolby spatial immersive",
             "母带" to "jymaster master",
         )
         for ((expected, aliases) in groups) {

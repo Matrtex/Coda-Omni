@@ -41,7 +41,7 @@ test('音质与时长格式化符合规范', () => {
     formatQualityLabel('lossless', { sizeBytes: 28_131_000, durationMs: 240_000 }),
     '无损 · 约937.7 kbps'
   );
-  assert.equal(formatQualityLabel('jymaster', { brandName: '母带全景' }), '母带');
+  assert.equal(formatQualityLabel('jymaster', { brandName: '母带全景' }), '母带全景');
   assert.equal(formatQualityLabel('custom-studio', { brandName: '母带全景' }), '母带全景');
   assert.equal(formatQualityLabel('higher', { brandName: '官方试听预览' }), '较高');
   assert.equal(formatQualityLabel('higher', { brandName: 'higher' }), '较高');
@@ -51,6 +51,8 @@ test('音质与时长格式化符合规范', () => {
   assert.equal(getQualityDisplayName('AAC-256'), '高质量');
   assert.equal(getQualityDisplayName('alac'), '无损');
   assert.equal(getQualityDisplayName('trial'), '试听');
+  assert.equal(getQualityDisplayName('FLAC24bit'), 'Hi-Res');
+  assert.equal(getQualityDisplayName('constructor'), 'constructor');
   assert.equal(getQualityDisplayName('higher'), '较高');
   assert.equal(formatQualityLabel('aac-256', { bitrate: 256_000 }), '高质量 · 256 kbps');
   assert.equal(
@@ -60,6 +62,11 @@ test('音质与时长格式化符合规范', () => {
   assert.equal(formatQualityLabel('alac', { actualQuality: 'alac', isTrial: true }), '试听');
   assert.equal(formatQualityLabel('higher', { isTrial: true }), '试听');
   assert.equal(formatQualityLabel('higher'), '较高');
+  const qualities = [{ id: 'hires', label: '录音室版' }, { id: 'Mix', label: '现场版' }];
+  assert.equal(formatQualityLabel(' HIRES ', { qualities, qualityLabel: '旧名' }), '录音室版');
+  assert.equal(formatQualityLabel('mix', { qualities }), '现场版');
+  assert.equal(formatQualityLabel('extra', { qualities, qualityLabel: '加长版' }), '加长版');
+  assert.equal(formatQualityLabel('Mix', { qualities, actualQuality: 'hires' }), '录音室版');
 });
 
 test('plugin.json 清单校验准确拦截非法字段', () => {

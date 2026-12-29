@@ -556,7 +556,9 @@ test('5. 平台能力声明 profile、单曲音质查询 /api/playback/qualities
         song: { sourceId: 'src-alpha', id: 'custom' }, quality: 'StudioMix', allowQualityDowngrade: false,
       }),
     });
-    assert.equal(((await exact.json()) as { audio: { quality: string } }).audio.quality, 'StudioMix');
+    const played = (await exact.json()) as { audio: { quality: string; qualityLabel: string } };
+    assert.equal(played.audio.quality, 'StudioMix');
+    assert.equal(played.audio.qualityLabel, '录音室');
 
     // 3) 默认严格单源：绝不自动切换到 src-beta，而是返回结构化 404 unavailable
     const strictRes = await fetch(`${baseUrl}/api/playback/resolve`, {

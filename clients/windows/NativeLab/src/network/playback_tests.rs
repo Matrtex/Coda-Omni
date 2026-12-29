@@ -104,6 +104,7 @@ fn response(m: &Model, i: usize) -> Playback {
         url: "http://127.0.0.1:1/api/proxy/audio?ticket=000102030405060708090a0b0c0d0e0f".into(),
         lrc: String::new(),
         quality: String::new(),
+        quality_label: String::new(),
         actual_quality: String::new(),
         is_preview: false,
         lx: false,

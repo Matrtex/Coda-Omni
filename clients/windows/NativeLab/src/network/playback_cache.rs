@@ -119,6 +119,10 @@ impl Model {
         url: String,
         lx: bool,
     ) {
+        self.online.current_quality_label = self.online.pending_quality_label.take()
+            .filter(|(id, _)| id == &quality)
+            .map(|(_, label)| label)
+            .unwrap_or_default();
         self.online.current_quality_id = quality.clone();
         self.online.current_actual_quality_id = actual_quality.clone();
         self.online.current_preview = is_preview;

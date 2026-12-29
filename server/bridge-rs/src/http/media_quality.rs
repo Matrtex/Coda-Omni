@@ -123,17 +123,17 @@ fn normalize_qualities(raw: &Value) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     arr.iter()
         .filter_map(|item| {
-            let obj = item.as_object()?;
+            let entry = item.as_str().map(|id| json!({"id": id}));
+            let obj = entry.as_ref().unwrap_or(item).as_object()?;
             let id = obj.get("id").or_else(|| obj.get("quality")).and_then(Value::as_str)?.trim();
-            if id.is_empty() || !seen.insert(id) {
+            if id.is_empty() || !seen.insert(id.to_owned()) {
                 return None;
             }
             let label = obj
                 .get("label")
                 .or_else(|| obj.get("title"))
                 .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(id);
+                .map(str::trim).filter(|s| !s.is_empty()).unwrap_or(id);
             let mut next = obj.clone();
             next.insert("id".to_string(), Value::String(id.to_string()));
             next.insert("label".to_string(), Value::String(label.to_string()));
@@ -433,6 +433,7 @@ pub(crate) async fn resolve_track_qualities_payload(
     let has_dynamic = !qualities.is_empty();
     let profile = rt.profile.as_ref();
     let profile_qualities = qualities_from_profile(profile);
+    super::quality_labels::fill_labels(&mut qualities, &profile_qualities);
     let explicit_no_switch = dynamic
         .get("supportsQualitySwitch")
         .and_then(Value::as_bool)

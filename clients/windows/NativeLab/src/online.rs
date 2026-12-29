@@ -382,6 +382,11 @@ impl Online {
         self.sign_in.as_ref().map(|v| (v.method, v.site_opened, &v.error, v.busy)).hash(h);
         self.current_preview.hash(h);
         self.current_actual_quality_id.hash(h);
+        self.current_quality_label.hash(h);
+        for option in &self.quality_options {
+            option.id.hash(h);
+            option.label.hash(h);
+        }
         self.loading_playback().hash(h);
         self.lx_status.hash(h);
         self.hub.hash(h);
@@ -437,6 +442,7 @@ pub struct Playback {
     pub lrc: String,
     pub quality: String,
     pub actual_quality: String,
+    pub quality_label: String,
     pub is_preview: bool,
     pub lx: bool,
     pub(crate) switching: bool,
@@ -496,6 +502,8 @@ pub struct Online {
     pub supports_quality_switch: bool,
     pub current_quality_id: String,
     pub current_actual_quality_id: String,
+    pub current_quality_label: String,
+    pub pending_quality_label: Option<(String, String)>,
     pub current_preview: bool,
     pub page_total: Option<usize>,
     quality_state: quality::QualityState,
@@ -548,6 +556,15 @@ pub(super) fn normalize_image_url(raw: &str) -> String {
         upgraded = upgraded.replace("{w}", "600").replace("{h}", "600");
     }
     upgraded
+}
+
+/// 保留原始档位键，大小写不一致时只接受唯一匹配。
+pub(crate) fn declared_quality<'a>(rows: &'a [QualityOption], id: &str) -> Option<&'a QualityOption> {
+    rows.iter().find(|row| row.id == id).or_else(|| {
+        let mut matches = rows.iter().filter(|row| row.id.eq_ignore_ascii_case(id));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    })
 }
 
 fn valid_id(id: &str) -> bool {

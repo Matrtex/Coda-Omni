@@ -266,7 +266,7 @@ fn quality_rows_localize_raw_api_keys_even_without_plugin_labels() {
     ];
     let rows = build_quality_rows(&m);
     let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["标准", "高质量", "极高", "高清臻音", "母带"]);
+    assert_eq!(labels, ["标准", "高质量", "极高", "音效", "母带"]);
     assert!(rows[3].selected);
 }
 

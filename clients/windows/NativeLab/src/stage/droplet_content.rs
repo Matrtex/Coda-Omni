@@ -71,7 +71,7 @@ pub(super) fn render_quality_droplet(
         let row = rect(x, t, w, 29.);
         if row.bottom > clip.top && row.top < clip.bottom {
             let can_click = item.cmd_index.is_some();
-            let opacity = if can_click { 1. } else { 0.45 };
+            let opacity = if can_click || item.selected { 1. } else { 0.45 };
             let (face, hover, press) = if interactive {
                 if let Some(cmd_idx) = item.cmd_index {
                     let (_, h, pr) = m.effect(Kind::Row, Action::Do(Cmd::Quality(cmd_idx)), row);

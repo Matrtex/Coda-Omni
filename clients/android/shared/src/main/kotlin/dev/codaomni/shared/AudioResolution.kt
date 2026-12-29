@@ -76,21 +76,20 @@ internal fun parseAudioResponse(
     val ms = sequenceOf(audio, root).flatMap {
         sequenceOf(it.optLong("trialDurationMs"), it.optLong("previewDurationMs"), it.optLong("trialSeconds") * 1000)
     }.firstOrNull { it >= 1000 } ?: audio.optLong("durationMs").takeIf { trial && it in 1000..90_000 }
-    val quality = audio.resolvedQualityId(requested)
+    val returned = audio.resolvedQualityId(requested)
     val actualQuality = audio.optCleanString("actualQuality").ifBlank { audio.optCleanString("actual_quality") }
     val bitrate = audio.optDouble("bitrate", audio.optDouble("bitrateKbps", 0.0))
     val tiers = if (root.has("availableQualities") || root.has("qualities") || root.has("profile")) {
         parseTrackQualitiesJson(root, sourceId, sourceName)
     } else catalog
-    val formatted = MusicFormatters.formatQualityLabel(quality, bitrate)
+    val quality = tiers?.qualities?.declaredQuality(returned)?.id ?: returned
+    val hint = (audio.optCleanString("qualityLabel").displayHint(quality)
+        ?: root.optCleanString("qualityLabel").displayHint(quality))?.fullTrackLabel()
+    val formatted = MusicFormatters.formatQualityLabel(quality, bitrate, hint)
     val label = when {
         trial && ms != null -> "试听 · ${ms / 1000}s"
         trial -> "试听"
-        actualQuality.isNotBlank() && MusicFormatters.knownQualityName(actualQuality) != null ->
-            MusicFormatters.formatQualityLabel(actualQuality, bitrate)
-        actualQuality.isNotBlank() ->
-            tiers?.currentLabel(quality, formatted, actualQuality) ?: formatted
-        else -> tiers?.currentLabel(quality, formatted) ?: formatted
+        else -> (tiers ?: TrackQualitiesModel(sourceId)).currentLabel(quality, formatted, actualQuality)
     }
     return ResolvedAudioModel(url, label, headers, trial, quality, sourceName = sourceName,
         mimeType = audio.optCleanStringOrNull("mimeType"), catalog = tiers,

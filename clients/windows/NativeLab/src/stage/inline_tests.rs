@@ -414,7 +414,7 @@ fn stage_cover_has_no_click_to_pause_and_quality_label_never_flashes_auto() {
     // 解析完成后平滑切到真实音质展示。
     m.online.current_quality_id = "jyeffect".into();
     let (resolved, _, _, _) = quality_trigger_width(&m, id, true, true);
-    assert_eq!(resolved, "云音乐 · 高清臻音");
+    assert_eq!(resolved, "云音乐 · 音效");
 
     // 切歌时静默解析，不写入「正在解析播放地址…」弹窗状态。
     m.online.resolve_song(song, "", false);

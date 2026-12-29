@@ -311,7 +311,7 @@ impl Model {
                             .map(|song| (active_id, song))
                     });
                 if let Some((id, song)) = current_song {
-                    if self.online.current_quality_id.eq_ignore_ascii_case(&requested) {
+                    if crate::stage::playing_quality(self).0 == requested {
                         self.shell.notice("已是当前音质");
                     } else {
                         self.media.cancel_quality();

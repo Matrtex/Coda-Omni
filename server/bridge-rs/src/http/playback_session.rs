@@ -12,6 +12,7 @@ pub(super) struct PlaybackSession<'a> {
     source: &'a str,
     name: &'a str,
     qualities: &'a [Value],
+    song: Option<&'a Value>,
     pub primary: Scope,
     alternates: HashMap<String, Scope>,
 }
@@ -52,6 +53,7 @@ impl<'a> PlaybackSession<'a> {
         source: &'a str,
         name: &'a str,
         qualities: &'a [Value],
+        song: Option<&'a Value>,
         cross: bool,
     ) -> Self {
         let primary = st.auth_store.scope(source);
@@ -66,6 +68,7 @@ impl<'a> PlaybackSession<'a> {
             source,
             name,
             qualities,
+            song,
             primary,
             alternates,
         }
@@ -82,7 +85,7 @@ impl<'a> PlaybackSession<'a> {
                 let mut scope = self.primary.clone();
                 scope.include(&provider);
                 let mut session =
-                    PlaybackSession::new(self.st, self.source, self.name, &options, false);
+                    PlaybackSession::new(self.st, self.source, self.name, &options, None, false);
                 session.primary = self.primary.clone();
                 Some(session.respond(audio, scope, None))
             }
@@ -128,10 +131,20 @@ impl<'a> PlaybackSession<'a> {
             .get("matchedSourceId")
             .and_then(Value::as_str)
             .unwrap_or(self.source);
-        let (plugin_id, overseas, allow_loopback_host) = self
-            .st
-            .plugin_manager
-            .get_source_runtime(provider_id)
+        let runtime = self.st.plugin_manager.get_source_runtime(provider_id);
+        // 复用已探测的单曲目录，避免起播额外等待，也不能把原来源的标签套到换源结果上。
+        let profile = runtime.as_ref().and_then(|rt| rt.profile.as_ref());
+        let resolved_rows = if provider_id != self.source {
+            Some(super::media_quality::qualities_from_profile(profile))
+        } else {
+            self.song.and_then(|song| {
+                let cached = super::media_quality::cached_effective_profile(self.st, provider_id, song, profile)?;
+                Some(super::media_quality::qualities_from_profile(Some(&cached)))
+            })
+        };
+        let rows = resolved_rows.as_deref().unwrap_or(self.qualities);
+        super::quality_labels::align_audio(&mut audio, rows);
+        let (plugin_id, overseas, allow_loopback_host) = runtime
             .map(|rt| (rt.plugin_id, rt.overseas, rt.allow_loopback_stream))
             .unwrap_or_else(|| (String::new(), false, false));
         attach_proxy_ticket(
@@ -147,7 +160,7 @@ impl<'a> PlaybackSession<'a> {
             "audio":audio,
             "sourceId":self.source,
             "sourceName":self.name,
-            "availableQualities":self.qualities,
+            "availableQualities":rows,
         });
         if trial {
             payload["reason"] = json!("trial_only");

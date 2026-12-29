@@ -519,7 +519,7 @@ internal fun QualityPickerDropdown(
                 qualities.forEach { tier ->
                     val canSelect = tier.available && tier.selectable
                     val selected = preferredQuality == tier.id
-                    val rowAlpha = if (canSelect) 1f else 0.44f
+                    val rowAlpha = if (canSelect || selected) 1f else 0.44f
                     val disabledHint = tier.reason?.takeIf { it.isNotBlank() } ?: "暂不可用"
                     Row(
                         modifier = Modifier

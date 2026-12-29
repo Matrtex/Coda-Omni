@@ -133,11 +133,7 @@ impl Scene {
                 )
             }
             Some(Panel::Quality) => {
-                let count = if !m.online.quality_options.is_empty() {
-                    m.online.quality_options.len()
-                } else {
-                    m.online.qualities.len() + 1
-                };
+                let count = crate::panel::build_quality_rows(m).len().max(1);
                 let q = StageLayout::quality_popover(self.w, self.h, count);
                 rect(
                     (q.left - 12.).max(0.),
@@ -282,16 +278,12 @@ impl Scene {
         let height = self.h;
         let centered = |w, h| centered_popover_rect(right, height, w, h, slide);
         let enabled_sources = m.online.plugins.iter().filter(|p| p.enabled).count();
-        let quality_count = if !m.online.quality_options.is_empty() {
-            m.online.quality_options.len()
-        } else {
-            m.online.qualities.len() + 1
-        };
         let r = match panel {
             Queue | Comments => rect(right - 390., 48., 376., height - 136.),
             Volume => volume_pill_rect(m.shell.bar, right, height, slide),
             Sources => sources_popover_rect(enabled_sources, height, slide),
             Quality => {
+                let quality_count = build_quality_rows(m).len().max(1);
                 let base = StageLayout::quality_popover(right, height, quality_count);
                 scaled(base, 0.88 + 0.12 * slide, -10. * (1. - slide))
             }
