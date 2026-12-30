@@ -90,6 +90,7 @@ test('1. .codaplugin ZIP 安装、沙盒能力、推荐/搜索/音质降级/歌�
             },
             'playback.audio@1': {
               qualities: ['high', 'exhigh'],
+              prefetchTrack: req => req.quality === 'high',
               async getAudioSource(song, quality) {
                 if (quality === 'lossless') throw new Error('无损暂不可用');
                 return { url: 'https://example.invalid/' + song.id + '-' + quality + '.mp3', quality, bitrate: 320000 };
@@ -118,7 +119,6 @@ test('1. .codaplugin ZIP 安装、沙盒能力、推荐/搜索/音质降级/歌�
       { name: 'plugin.json', data: JSON.stringify(mockManifest) },
       { name: 'index.js', data: mockIndexJs },
     ]);
-
     // 安装插件
     const installRes = await fetch(`${baseUrl}/api/plugins/install-zip`, {
       method: 'POST',
@@ -143,7 +143,6 @@ test('1. .codaplugin ZIP 安装、沙盒能力、推荐/搜索/音质降级/歌�
     assert.equal(library.likedSongs.length, 506);
     assert.equal(library.likedSongs[505]?.id, '506');
     assert.equal(library.likedSongs[505]?.sourceId, 'mock-source');
-
     // 推荐聚合验证
     const recRes = await fetch(`${baseUrl}/api/recommend`);
     assert.equal(recRes.status, 200);
@@ -151,7 +150,6 @@ test('1. .codaplugin ZIP 安装、沙盒能力、推荐/搜索/音质降级/歌�
     assert.equal(recJson.tracks.length, 1);
     assert.equal(recJson.tracks[0]!.id, 'rec-1');
     assert.equal(recJson.playlists.length, 1);
-
     // 聚合搜索验证
     const searchRes = await fetch(`${baseUrl}/api/aggregate/search`, {
       method: 'POST',
@@ -167,6 +165,10 @@ test('1. .codaplugin ZIP 安装、沙盒能力、推荐/搜索/音质降级/歌�
 
     // 请求 lossless 自动平滑降级到 exhigh
     const song = searchJson.results[0]!.items[0]!;
+    const warm = (sourceId: string) => fetch(`${baseUrl}/api/playback/prefetch`, { method: 'POST',
+      body: JSON.stringify({ song: { ...song, sourceId }, quality: 'high' }) }).then(r => r.json());
+    assert.deepEqual(await warm('mock-source'), { prefetched: true });
+    assert.deepEqual(await warm('missing'), { prefetched: false });
     const playRes = await fetch(`${baseUrl}/api/playback/resolve`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

@@ -1,0 +1,51 @@
+// 路径逐级验证，拒绝伪造的分片名、相邻目录、符号链接及非连续清单。
+use super::*;
+
+#[test]
+fn reject_escape_or_replaced_parts() {
+    let temp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let folder = temp.join("demo");
+    fs::create_dir_all(&folder).unwrap();
+    let root = temp.canonicalize().unwrap();
+    let seg = folder.join("seg_0.m4s");
+    fs::write(folder.join("init.mp4"), b"head").unwrap();
+    fs::write(&seg, b"audio").unwrap();
+    let mut d = json!({"ok":true,"streamId":"demo","format":"fmp4-hls","mimeType":"audio/mp4",
+    "totalDurationSec":12.5,"initPath":"demo/init.mp4","segments":[
+        {"index":0,"durationSec":12.5,"ready":true,"path":"demo/seg_0.m4s"}
+    ]});
+    assert!(playlist(&d, &root, "demo").is_ok());
+    d["segments"][0]["index"] = json!(1);
+    assert!(playlist(&d, &root, "demo").is_err());
+    for path in [
+        "../demo/seg_0.m4s",
+        "other/seg_0.m4s",
+        "demo\\seg_0.m4s",
+        "demo/seg_0.m4s:ads",
+    ] {
+        assert!(checked(&root, "demo", Some(0), Some(&json!(path))).is_err());
+    }
+    assert!(directory(&root, "..").is_err());
+    fs::remove_file(&seg).unwrap();
+    let source = folder.join("init.mp4");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&source, &seg).unwrap();
+    #[cfg(windows)]
+    if let Err(e) = std::os::windows::fs::symlink_file(&source, &seg) {
+        // 普通 Windows 账户通常没有文件符号链接权限，改用无需提权的真实目录重解析点。
+        assert_eq!(e.raw_os_error(), Some(1314));
+        let link = temp.join("alias");
+        fs::write(&seg, b"audio").unwrap();
+        let status = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:TEST_LINK -Target $env:TEST_TARGET -ErrorAction Stop | Out-Null"])
+            .env("TEST_LINK", &link).env("TEST_TARGET", &folder).status().unwrap();
+        assert!(status.success());
+        assert!(checked(&root, "alias", Some(0), None).is_err());
+        fs::remove_dir(link).unwrap();
+        fs::remove_dir_all(temp).unwrap();
+        return;
+    }
+    assert!(checked(&root, "demo", Some(0), None).is_err());
+    fs::remove_dir_all(temp).unwrap();
+}

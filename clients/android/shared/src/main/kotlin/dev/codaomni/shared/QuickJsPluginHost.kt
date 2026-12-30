@@ -52,6 +52,7 @@ internal class QuickJsPluginHost(
     fun invalidate() {
         invalidated = true
         mediaRequest?.cancel()
+        mediaStore.closeStreams()
     }
 
     fun checkCurrent() = check(!invalidated) { "音源已停用或会话已变更" }
@@ -162,8 +163,7 @@ internal class QuickJsPluginHost(
         "search@1" -> true
         "recommendations@1", "recommend@1", "explore@1" -> method in setOf("getRecommendations", "getHome", "getRecommend", "getHotKeywords")
         "lyrics@1" -> method == "getLyrics"
-        "search@1" -> method == "searchSongs" || method == "search"
-        "playback.audio@1" -> method == "getTrackQualities" || method == "getAudioSource" || method == "resolve"
+        "playback.audio@1" -> method in setOf("getTrackQualities", "getAudioSource", "resolve", "prefetchTrack", "stream_fetch_segment")
         "coda.comments@1", "comments@1" -> method == "getComments" || method == "getSongComments"
         else -> false
     }
@@ -327,6 +327,7 @@ internal class QuickJsPluginHost(
                     signal?.ensureActive()
                     true
                 }
+                "media_stream_publish" -> mediaStore.publish(this@QuickJsPluginHost, p)
                 "coda_fetch" -> performPluginFetch(p, signal)
                 else -> PluginNativeBridge.handleAsyncOp(plugin, op, p)
                     ?: throw IllegalArgumentException("未知宿主异步操作: $op")

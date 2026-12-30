@@ -81,7 +81,15 @@ async fn dispatch_async(
         "lx_http" => run_lx_http(state, args).await,
         "native_is_available" => crate::runtime::native_addon::handle_native_is_available(state).await,
         "native_info" => crate::runtime::native_addon::handle_native_info(state, cancel).await,
-        "native_call" => crate::runtime::native_addon::handle_native_call(state, args, cancel).await,
+        "media_stream_publish" => super::segments::publish(state, args).await,
+        "native_call" => {
+            if args["method"] == "stream_open" {
+                if let Some(store) = &state.media_blobs {
+                    store.streams.stop_plugin(&state.plugin_id);
+                }
+            }
+            super::native_addon::handle_native_call(state, args, cancel).await
+        }
         "native_invoke" => {
             crate::runtime::native_addon::handle_native_invoke(state, args, false, cancel).await
         }

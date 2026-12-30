@@ -167,6 +167,7 @@ pub enum Group {
     Library,
     Search,
     Playback,
+    Prefetch,
     Lyrics,
     Comments,
     PostComment,
@@ -491,7 +492,6 @@ impl Online {
         }
         changed
     }
-
     pub(super) fn cancel(&mut self, group: Group) {
         if let Some(engine) = self.runtime.0.as_mut() {
             let next = engine.group_gen.entry(group).or_default();
@@ -502,7 +502,6 @@ impl Online {
             }
         }
     }
-
     pub(crate) fn submit(
         &mut self,
         group: Group,
@@ -516,16 +515,17 @@ impl Online {
         let client = client.or(engine.mock_client.as_ref());
         let Some(client) = client else { return false; };
         let generation = engine.group_gen.get(&group).copied().unwrap_or(0);
-        let ticket = engine
-            .tickets
-            .entry(group)
-            .or_insert_with(|| Arc::new(CancelToken::new()))
-            .clone();
+        let ticket = engine.tickets.entry(group).or_default().clone();
         let task = Task {
             http: client.with_cancel(ticket.clone()),
             ticket,
             tx: engine.tx.clone(),
         };
+        if group == Group::Prefetch {
+            return engine.pools[0].try_send(Box::new(move || {
+                if task.active() { let _ = work(&task); }
+            })).is_ok();
+        }
         let job = Box::new(move || {
             if task.active() {
                 if let Err(e) = work(&task) {

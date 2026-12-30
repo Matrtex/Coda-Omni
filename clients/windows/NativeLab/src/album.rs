@@ -62,13 +62,6 @@ impl Paint {
         self.custom_cover_entry(cover).map(|(bm, _)| bm)
     }
 
-    pub fn custom_cover_grid(
-        &self,
-        cover: &crate::media::playlist_cover::PlaylistCoverImage,
-    ) -> Option<std::sync::Arc<crate::poster::CoverGrid>> {
-        self.custom_cover_entry(cover).and_then(|(_, grid)| grid)
-    }
-
     fn custom_cover_entry(
         &self,
         cover: &crate::media::playlist_cover::PlaylistCoverImage,

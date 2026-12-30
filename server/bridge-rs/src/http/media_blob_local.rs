@@ -118,6 +118,7 @@ impl MediaBlobStore {
 
     /// 获取或创建当前插件专属的原生扩展隔离工作目录，并顺带清理超龄未发布临时文件。
     pub fn native_work_dir(&self, plugin_id: &str) -> Result<PathBuf, String> {
+        ensure_private_dir(&self.root_dir.join("native-work"))?;
         let dir = plugin_work_dir_path(&self.root_dir, plugin_id);
         ensure_private_dir(&dir)?;
         sweep_stale_work_files(&dir, self.staging_ttl);

@@ -143,7 +143,7 @@ pub(super) async fn standalone_guard(
     }
 
     if let Some(ref token) = state.standalone_token {
-        let authorized = token.matches_headers(req.headers()) || {
+        let authorized = token.matches_headers(req.headers()) || state.media_blobs.streams.authorized(&req) || {
             let is_audio_read = matches!(*req.method(), Method::GET | Method::HEAD)
                 && req.uri().path() == "/api/proxy/audio";
             is_audio_read
@@ -327,6 +327,7 @@ pub(super) async fn guard(
 
     let is_audio_read = matches!(*req.method(), Method::GET | Method::HEAD)
         && req.uri().path() == "/api/proxy/audio";
+    if state.media_blobs.streams.authorized(&req) { return next.run(req).await; }
     if is_audio_read {
         if let Some(ticket) = extract_audio_ticket_query(req.uri().query()) {
             if state.proxy_tickets.resolve(ticket).is_some() {

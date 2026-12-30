@@ -48,6 +48,7 @@ impl Drop for WorkerGuard {
 
 pub(crate) struct Controls {
     pub(crate) stopped: Arc<AtomicBool>,
+    pub(crate) stream_url: Option<String>,
     paused: AtomicBool,
     gain: AtomicU32,
     seek_ms: AtomicU64,
@@ -67,6 +68,7 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             stopped: Arc::default(),
+            stream_url: None,
             paused: AtomicBool::new(false),
             gain: AtomicU32::new(0),
             seek_ms: AtomicU64::new(NO_SEEK),
@@ -208,6 +210,18 @@ pub struct Snapshot {
 }
 
 impl Player {
+    /// 首次在线解析期间并行初始化系统音频接口，不启动回调，不持有闲置声卡。
+    pub fn prime_output() {
+        static START: std::sync::Once = std::sync::Once::new();
+        START.call_once(|| {
+            let _ = thread::Builder::new().name("coda-output-probe".into()).spawn(|| {
+                use crate::backend::OutputBackend;
+                crate::rt::prefetch_rt_api();
+                let _ = CpalBackend::new().probe_format();
+            });
+        });
+    }
+
     pub fn open(source: &str, volume: f32) -> Option<Self> {
         let mut player = Self::prepare(source, volume)?;
         player.try_start().then_some(player)
@@ -215,12 +229,15 @@ impl Player {
 
     /// 只校验音源并建立独立控制状态，允许宿主在等待线程名额时暂停、定位或取消。
     pub fn prepare(source: &str, volume: f32) -> Option<Self> {
-        if !input::local_file(Path::new(source)) && !input::valid_ticket(source) {
+        if !input::local_file(Path::new(source)) && !input::valid_ticket(source) && crate::segments::base(source).is_none() {
             return None;
         }
         let player = Self {
             pending: Some(Arc::from(source)),
-            shared: Arc::new(Controls::default()),
+            shared: Arc::new(Controls {
+                stream_url: crate::segments::base(source).map(|_| source.to_owned()),
+                ..Controls::default()
+            }),
         };
         player.set_volume(volume);
         Some(player)
@@ -296,6 +313,7 @@ impl Drop for Player {
     fn drop(&mut self) {
         // 不等网络或音频线程退出，已在读取的分段由超时收尾，设备回调立即静音。
         self.shared.stopped.store(true, Release);
+        if let Some(url) = &self.shared.stream_url { crate::segments::release(url); }
     }
 }
 
@@ -416,6 +434,11 @@ impl<S: Source> Source for SharedDecoder<S> {
 fn play(source: &str, state: &Arc<Controls>) -> Result<(), ()> {
     let mut backend = CpalBackend::new();
     let failed = Arc::new(AtomicBool::default());
+    if state.stream_url.is_some() {
+        return play_with_backend(&mut backend, state, failed.clone(), RecoveryConfig::default(), || {
+            crate::segments::Segmented::open(source, failed, state.stopped.clone())
+        });
+    }
     play_with_backend(
         &mut backend,
         state,

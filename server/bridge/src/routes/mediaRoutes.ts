@@ -252,6 +252,22 @@ export async function tryHandleMediaRoutes(
     return true;
   }
 
+  if (method === 'POST' && pathname === '/api/playback/prefetch') {
+    const body = await readJson<{ song: Song; quality?: string }>(req);
+    const source = body.song?.sourceId;
+    const cap = source && pluginManager.getSourceRuntime(source)?.capabilities['playback.audio@1'];
+    let prefetched = false;
+    if (cap && typeof cap.prefetchTrack === 'function' && !warming.has(pluginManager)) {
+      warming.add(pluginManager);
+      prefetched = await pluginManager
+        .invokeCapability(source, 'playback.audio@1', 'prefetchTrack', [body], 1500)
+        .then(value => value !== false, () => false)
+        .finally(() => warming.delete(pluginManager));
+    }
+    sendJson(res, 200, { prefetched });
+    return true;
+  }
+
   if (method === 'POST' && pathname === '/api/playback/qualities') {
     const body = await readJson<{ song: Song }>(req);
     const song = body.song;
@@ -484,3 +500,5 @@ export async function tryHandleMediaRoutes(
 
   return false;
 }
+
+const warming = new WeakSet<object>();

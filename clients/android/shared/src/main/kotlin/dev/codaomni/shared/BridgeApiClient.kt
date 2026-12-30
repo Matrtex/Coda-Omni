@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
@@ -228,6 +229,40 @@ class BridgeApiClient(
         if (cached == null) pluginEngine.playbackCache.saveCatalog(version, song, info)
         pluginEngine.playbackCache.check(version)
         info.takeIf { it.sourceId.equals(song.sourceId, true) } ?: TrackQualitiesModel(song.sourceId)
+    }
+
+    private val warming = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun prefetchTrack(song: SongModel, quality: String = "") = withContext(Dispatchers.IO) {
+        if (!song.localUri.isNullOrBlank() || !warming.tryLock()) return@withContext
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                val req = JSONObject().put("song", songToJson(song)).put("quality", quality)
+                if (remoteBridgeOnline) {
+                    requestMedia("/api/playback/prefetch", req)
+                } else {
+                    val host = pluginEngine.findHostForSource(song.sourceId)?.second ?: return@withTimeoutOrNull
+                    if (host.supports(song.sourceId, "playback.audio@1", "prefetchTrack")) {
+                        host.invoke(song.sourceId, "playback.audio@1", "prefetchTrack", JSONArray().put(req))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+        } finally {
+            warming.unlock()
+        }
+        Unit
+    }
+
+    fun releaseStream(url: String?) {
+        if (url == null || !url.endsWith("/index.m3u8") || releaseLocalStream(url)) return
+        val endpoint = normalizedBase
+        val path = url.removePrefix(endpoint)
+        if (endpoint.isBlank() || !streamTicket.matches(path)) return
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            runCatching { requestRaw("DELETE", path, connectTimeoutMs = 2000, readTimeoutMs = 2000, expectedBaseUrl = endpoint) }
+        }
     }
 
     fun discardAudio(song: SongModel) = pluginEngine.playbackCache.discard(song)

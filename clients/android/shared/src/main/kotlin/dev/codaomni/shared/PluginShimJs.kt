@@ -1,4 +1,4 @@
-// Android 端本地 QuickJS 插件沙盒宿主 API 垫片（与 server/bridge-rs 及 Apple JSC 严格对齐同一 .codaplugin 协议）。
+// Android 端本地 QuickJS 插件沙盒宿主 API 垫片（与 server/bridge-rs 及其他宿主 严格对齐同一 .codaplugin 协议）。
 
 package dev.codaomni.shared
 
@@ -382,6 +382,7 @@ internal object PluginShimJs {
         uuid: function () { return rpc.syncCall('crypto_uuid', {}); }
       },
       media: {
+        publishSegmentedStream: function (d, m) { return rpc.asyncCall('media_stream_publish', { descriptor: d, moduleId: m }); },
         createAudioBlob: function (o) { var opts = o || {}; return rpc.syncCall('media_blob_create', { mimeType: opts.mimeType || null, ext: opts.ext || null }); },
         appendAudioChunk: function (handle, chunk) { return rpc.syncCall('media_blob_append', { handle: String(handle), data: rpc.toHostBytes(chunk) }); },
         finishAudioBlob: function (handle) { return rpc.syncCall('media_blob_finish', { handle: String(handle) }); },

@@ -353,6 +353,7 @@ pub const CODA_SHIM_JS: &str = r#"
         uuid: function () { return rpc.syncCall('crypto_uuid', {}); }
       },
       media: {
+        publishSegmentedStream: function (d, m) { return rpc.asyncCall('media_stream_publish', { descriptor: d, moduleId: m }); },
         createAudioBlob: function (o) { var opts = o || {}; return rpc.syncCall('media_blob_create', { mimeType: opts.mimeType || null, ext: opts.ext || null }); },
         appendAudioChunk: function (handle, chunk) { return rpc.syncCall('media_blob_append', { handle: String(handle), data: rpc.toHostBytes(chunk) }); },
         finishAudioBlob: function (handle) { return rpc.syncCall('media_blob_finish', { handle: String(handle) }); },

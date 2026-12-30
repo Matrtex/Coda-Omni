@@ -52,6 +52,7 @@ impl Media {
             || !self.queue.contains(&self.current)
             || self.streams.get(&self.current).is_none_or(|s| s.suspended)
         {
+            coda_native::segments::release(url);
             return;
         }
         let Some(player) = valid_ticket(url).then(|| Output::open(url)).flatten() else {

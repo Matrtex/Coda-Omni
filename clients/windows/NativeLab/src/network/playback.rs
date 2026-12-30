@@ -53,6 +53,7 @@ impl Model {
 
     pub(crate) fn accept_resolution(&mut self, mut p: Playback) {
         let Some((i, quality)) = self.matching_resolution(&p) else {
+            coda_native::segments::release(&p.url);
             return;
         };
         if let Some(requested) = quality {

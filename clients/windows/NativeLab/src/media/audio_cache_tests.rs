@@ -53,14 +53,14 @@ fn skips_preview_tracks_and_commits_full_stream_atomically() {
     let cache = AudioCache::start(dir.clone(), true, 256);
 
     // 试听/预览片段绝不进入磁盘缓存，也不得提前写入 last_quality 或 actual_quality。
-    cache.schedule_download("apple", "preview-1", "standard", "aac-256", true, &ticket);
+    cache.schedule_download("sample", "preview-1", "standard", "aac-256", true, &ticket);
     thread::sleep(Duration::from_millis(60));
-    assert!(cache.lookup("apple", "preview-1", "standard").is_none());
-    assert!(cache.lookup("apple", "preview-1", "").is_none());
-    assert!(cache.lookup_actual_quality(&cache_key("apple", "preview-1", "standard")).is_empty());
+    assert!(cache.lookup("sample", "preview-1", "standard").is_none());
+    assert!(cache.lookup("sample", "preview-1", "").is_none());
+    assert!(cache.lookup_actual_quality(&cache_key("sample", "preview-1", "standard")).is_empty());
 
     // 完整音轨后台原子下载并重命名入库，重播立即命中本地路径。
-    cache.schedule_download("alpha", "track-9", "lossless", "alac", false, &ticket);
+    cache.schedule_download("alpha", "track-9", "lossless", "pcm", false, &ticket);
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     let mut hit = None;
     while std::time::Instant::now() < deadline {
@@ -107,6 +107,7 @@ fn first_run_missing_dir_commits_atomically_and_scan_existing_restores_last_and_
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let (sent, failed) = std::sync::mpsc::channel();
     let payload = vec![0x33u8; 2048];
     let body = payload.clone();
     let srv = thread::spawn(move || {
@@ -117,6 +118,7 @@ fn first_run_missing_dir_commits_atomically_and_scan_existing_restores_last_and_
                 let _ = sock.read(&mut req);
                 if attempt == 0 {
                     let _ = sock.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    sent.send(()).unwrap();
                 } else {
                     let head = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -131,11 +133,11 @@ fn first_run_missing_dir_commits_atomically_and_scan_existing_restores_last_and_
     let ticket = format!(
         "http://127.0.0.1:{port}/api/proxy/audio?ticket=fedcba9876543210fedcba9876543210"
     );
-    let key = cache_key("itunes", "song-42", "alac");
+    let key = cache_key("demo", "song-42", "pcm");
 
     // 1. 禁用状态下调度不写元数据也不创建目录。
     let disabled = AudioCache::start(dir.clone(), false, 256);
-    disabled.schedule_download("itunes", "song-42", "alac", "aac-256", false, &ticket);
+    disabled.schedule_download("demo", "song-42", "pcm", "aac-256", false, &ticket);
     thread::sleep(Duration::from_millis(50));
     assert!(disabled.lookup_actual_quality(&key).is_empty());
     assert!(!dir.join("cache_meta.json").exists());
@@ -143,22 +145,22 @@ fn first_run_missing_dir_commits_atomically_and_scan_existing_restores_last_and_
 
     // 2. 开启后下载失败不写 last_quality / actual_quality。
     let cache = AudioCache::start(dir.clone(), true, 256);
-    cache.schedule_download("itunes", "song-42", "alac", "aac-256", false, &ticket);
-    thread::sleep(Duration::from_millis(120));
-    assert!(cache.lookup("itunes", "song-42", "").is_none());
+    cache.schedule_download("demo", "song-42", "pcm", "aac-256", false, &ticket);
+    failed.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(cache.lookup("demo", "song-42", "").is_none());
     assert!(cache.lookup_actual_quality(&key).is_empty());
     assert!(!dir.join("cache_meta.json").exists());
 
     // 3. 首次无目录完整下载成功：自动建目录并原子提交音频与 cache_meta.json。
-    cache.schedule_download("itunes", "song-42", "alac", "aac-256", false, &ticket);
+    cache.schedule_download("demo", "song-42", "pcm", "aac-256", false, &ticket);
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while std::time::Instant::now() < deadline && !dir.join("cache_meta.json").exists() {
         thread::sleep(Duration::from_millis(15));
     }
-    let _ = srv.join();
     assert!(dir.join("cache_meta.json").exists());
+    srv.join().unwrap();
     assert_eq!(cache.lookup_actual_quality(&key), "aac-256");
-    assert!(cache.lookup("itunes", "song-42", "").is_some());
+    assert!(cache.lookup("demo", "song-42", "").is_some());
     drop(cache);
 
     // 4. 模拟重开应用：scan_existing 完整恢复 last_quality（无偏好可命中）与 actual_quality（aac-256，绝不误标无损）。
@@ -166,7 +168,7 @@ fn first_run_missing_dir_commits_atomically_and_scan_existing_restores_last_and_
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     let mut hit = None;
     while std::time::Instant::now() < deadline {
-        if let Some(found) = reopened.lookup("itunes", "song-42", "") {
+        if let Some(found) = reopened.lookup("demo", "song-42", "") {
             hit = Some(found);
             break;
         }
@@ -174,7 +176,7 @@ fn first_run_missing_dir_commits_atomically_and_scan_existing_restores_last_and_
     }
     let (hit_key, logical_q, path) = hit.expect("重启后无偏好应通过恢复的 last_quality 命中缓存");
     assert_eq!(hit_key, key);
-    assert_eq!(logical_q, "alac");
+    assert_eq!(logical_q, "pcm");
     assert_eq!(fs::read(&path).unwrap(), payload);
     assert_eq!(reopened.lookup_actual_quality(&hit_key), "aac-256");
     drop(reopened);
@@ -189,7 +191,7 @@ fn orphan_audio_without_cache_meta_is_ignored_and_replaced_on_redownload() {
     fs::create_dir_all(&dir).unwrap();
 
     // 1. 磁盘预置缺少 cache_meta.json 索引条目的旧版孤儿音频文件。
-    let key = cache_key("itunes", "orphan-1", "alac");
+    let key = cache_key("demo", "orphan-1", "pcm");
     let legacy_file = dir.join(format!("{key}.m4a"));
     fs::write(&legacy_file, vec![0x99u8; 512]).unwrap();
     assert!(!dir.join("cache_meta.json").exists());
@@ -202,8 +204,8 @@ fn orphan_audio_without_cache_meta_is_ignored_and_replaced_on_redownload() {
     }
     assert!(!legacy_file.exists(), "缺少可信 cache_meta.json 的孤儿音频应被清理");
     assert_eq!(cache.stats(), (0, 0));
-    assert!(cache.lookup("itunes", "orphan-1", "alac").is_none());
-    assert!(cache.lookup("itunes", "orphan-1", "").is_none());
+    assert!(cache.lookup("demo", "orphan-1", "pcm").is_none());
+    assert!(cache.lookup("demo", "orphan-1", "").is_none());
     assert!(cache.lookup_actual_quality(&key).is_empty());
 
     // 2. 重播触发完整重下替换后，原子写入新音频与 cache_meta.json 并恢复命中与实际档。
@@ -226,17 +228,17 @@ fn orphan_audio_without_cache_meta_is_ignored_and_replaced_on_redownload() {
     let ticket = format!(
         "http://127.0.0.1:{port}/api/proxy/audio?ticket=00112233445566778899aabbccddeeff"
     );
-    cache.schedule_download("itunes", "orphan-1", "alac", "aac-256", false, &ticket);
+    cache.schedule_download("demo", "orphan-1", "pcm", "aac-256", false, &ticket);
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while std::time::Instant::now() < deadline && !dir.join("cache_meta.json").exists() {
         thread::sleep(Duration::from_millis(15));
     }
     let _ = srv.join();
     let (hit_key, logical_q, path) = cache
-        .lookup("itunes", "orphan-1", "alac")
+        .lookup("demo", "orphan-1", "pcm")
         .expect("重下替换后应补齐索引并恢复命中");
     assert_eq!(hit_key, key);
-    assert_eq!(logical_q, "alac");
+    assert_eq!(logical_q, "pcm");
     assert_eq!(fs::read(&path).unwrap(), fresh_payload);
     assert_eq!(cache.lookup_actual_quality(&hit_key), "aac-256");
     drop(cache);
@@ -246,7 +248,7 @@ fn orphan_audio_without_cache_meta_is_ignored_and_replaced_on_redownload() {
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     let mut hit = None;
     while std::time::Instant::now() < deadline {
-        if let Some(found) = reopened.lookup("itunes", "orphan-1", "") {
+        if let Some(found) = reopened.lookup("demo", "orphan-1", "") {
             hit = Some(found);
             break;
         }
@@ -254,10 +256,36 @@ fn orphan_audio_without_cache_meta_is_ignored_and_replaced_on_redownload() {
     }
     let (re_key, re_q, re_path) = hit.expect("重启后应凭新 cache_meta.json 恢复无偏好命中");
     assert_eq!(re_key, key);
-    assert_eq!(re_q, "alac");
+    assert_eq!(re_q, "pcm");
     assert_eq!(fs::read(&re_path).unwrap(), fresh_payload);
     assert_eq!(reopened.lookup_actual_quality(&re_key), "aac-256");
     drop(reopened);
     thread::sleep(Duration::from_millis(20));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn segmented_cache_only_commits_completed_audio_and_never_the_playlist() {
+    const AUDIO: &[u8] = include_bytes!("../../../../../core/test/fixtures/segments.mp4");
+    let dir = std::env::temp_dir().join(format!("coda-archive-{}", std::process::id()));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/api/proxy/stream/0123456789abcdef0123456789abcdef/index.m3u8", listener.local_addr().unwrap());
+    let peer = thread::spawn(move || {
+        for size in [1200, AUDIO.len()] {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0; 512];
+            let n = socket.read(&mut request).unwrap();
+            assert!(String::from_utf8_lossy(&request[..n]).contains("/archive.mp4 HTTP/1.1"));
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", AUDIO.len()).unwrap();
+            socket.write_all(&AUDIO[..size]).unwrap();
+        }
+    });
+    let cancel = AtomicBool::new(false);
+    assert!(io_util::download_ticket_atomic(&dir, "song", &url, &cancel).is_none());
+    assert!(!dir.join("song.part").exists() && !dir.join("song.m4a").exists());
+    let (name, size) = io_util::download_ticket_atomic(&dir, "song", &url, &cancel).unwrap();
+    assert_eq!(size as usize, AUDIO.len());
+    assert_eq!(fs::read(dir.join(name)).unwrap(), AUDIO);
+    peer.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
 }

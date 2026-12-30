@@ -1,0 +1,132 @@
+// 真实隔离扩展、脚本注册、抢占和归档的端到端测试，使用同一组五段合成信号。
+use serde_json::{json, Value};
+use std::{path::Path, time::Duration};
+pub const AUDIO: &[u8] = include_bytes!("../../../../core/test/fixtures/segments.mp4");
+
+pub const STUB: &str = r##"
+fn stream(op:&str,req:&str,root:&Path)->String {
+    let dir=root.join("test_stream");
+    let bytes=include_bytes!("segments.mp4");
+    let cuts=[0,729,6932,13242,19565,25970,26257];
+    match op {
+        "stream_open"=>{
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("init.mp4"),&bytes[..cuts[1]]).unwrap();
+            fs::write(dir.join("seg_0.m4s"),&bytes[cuts[1]..cuts[2]]).unwrap();
+            r#"{"ok":true,"streamId":"test_stream","format":"fmp4-hls","mimeType":"audio/mp4","sampleRateHz":48000,"actualQuality":"test","totalDurationSec":4.021333335,"initPath":"test_stream/init.mp4","segments":[{"index":0,"durationSec":1.002666667,"ready":true,"path":"test_stream/seg_0.m4s"},{"index":1,"durationSec":1.002666667,"ready":false},{"index":2,"durationSec":1.002666667,"ready":false},{"index":3,"durationSec":1.002666667,"ready":false},{"index":4,"durationSec":0.010666667,"ready":false}]}"#.into()
+        }
+        "stream_fetch_segment"=>{
+            let i=(1..5).find(|i|req.contains(&format!("\"index\":{i}"))).unwrap();
+            let mut order=fs::read_to_string(dir.join("order")).unwrap_or_default();
+            order.push_str(&i.to_string());
+            fs::write(dir.join("order"),order).unwrap();
+            if i==1 {std::thread::sleep(Duration::from_millis(650));}
+            fs::write(dir.join(format!("seg_{i}.m4s")),&bytes[cuts[i+1]..cuts[i+2]]).unwrap();
+            format!(r#"{{"ok":true,"path":"test_stream/seg_{i}.m4s","bytes":{}}}"#,cuts[i+2]-cuts[i+1])
+        }
+        _=>{
+            fs::write(root.join("closed"),b"yes").unwrap();
+            r#"{"ok":true}"#.into()
+        }
+    }
+}
+"##;
+
+pub async fn exercise(client: &reqwest::Client, base: &str, data: &Path) {
+    let req = json!({"song":{"id":"segmented","sourceId":"resident-demo","title":"分段"},"quality":"aac-256","allowQualityDowngrade":false});
+    let warm = client
+        .post(format!("{base}/api/playback/prefetch"))
+        .json(&req)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(warm.status(), 200);
+    assert_eq!(warm.json::<Value>().await.unwrap()["prefetched"], false);
+    let root = data
+        .join("media-blobs/native-work")
+        .join(coda_bridge::runtime::zip_util::sha256_hex(b"resident-demo"));
+    let dir = root.join("test_stream");
+    for cancel in [false, true] {
+        let response = client
+            .post(format!("{base}/api/playback/resolve"))
+            .json(&req)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(response["status"], "playable", "{response}");
+        let audio = &response["audio"];
+        assert_eq!(audio["sampleRateHz"], 48000);
+        assert!(audio.get("initPath").is_none());
+        let url = format!("{base}{}", audio["proxiedUrl"].as_str().unwrap());
+        let prefix = url.strip_suffix("index.m3u8").unwrap();
+        let manifest = client.get(&url).send().await.unwrap().text().await.unwrap();
+        assert!(manifest.contains("#EXT-X-MAP:URI=\"init.mp4\""));
+        assert_eq!(manifest.matches("#EXTINF:").count(), 5);
+        let get = |path: &str| client.get(format!("{prefix}{path}")).send();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !dir.join("order").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        if !cancel {
+            assert_eq!(
+                get("init.mp4")
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                &AUDIO[..729]
+            );
+            assert_eq!(
+                get("seg/0.m4s")
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                &AUDIO[729..6932]
+            );
+            assert!(!dir.join("seg_1.m4s").exists());
+            assert_eq!(
+                get("seg/3.m4s")
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                &AUDIO[19565..25970]
+            );
+            assert_eq!(
+                get("archive.mp4")
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                AUDIO
+            );
+            assert_eq!(std::fs::read_to_string(dir.join("order")).unwrap(), "1324");
+        }
+        assert_eq!(client.delete(&url).send().await.unwrap().status(), 204);
+        assert_eq!(get("seg/0.m4s").await.unwrap().status(), 404);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while dir.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(root.join("closed").is_file());
+        std::fs::remove_file(root.join("closed")).unwrap();
+    }
+}

@@ -62,6 +62,18 @@ impl Model {
 
     /// 轮询缓存自愈回退、起播就绪后台写入缓存、诊断日志导出提示。
     pub(super) fn poll_cache_and_ops(&mut self) -> bool {
+        let current = self.media.current;
+        let stamp = (self.media.is_playback_started() && self.media.position >= 0.75)
+            .then_some((current, self.media.list_revision, self.media.mode));
+        if self.online.warm_queue != stamp {
+            self.online.warm_queue = stamp;
+            let next = stamp.and_then(|_| self.media.prefetch_target()).and_then(|i| {
+                let song = self.shell.streams.get(&i)?;
+                let quality = self.shell.prefs.platform_qualities.get(&song.source);
+                Some(((current, i), song, quality.map_or("", String::as_str)))
+            });
+            self.online.prefetch(next);
+        }
         let mut dirty = false;
         if let Some((idx, cache_key)) = self.media.take_cached_fallback() {
             if let Some(cache) = &self.shell.audio_cache {

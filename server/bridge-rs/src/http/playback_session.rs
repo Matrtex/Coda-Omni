@@ -119,7 +119,7 @@ impl<'a> PlaybackSession<'a> {
             return expired();
         }
         let trial = super::media_playback::is_trial_audio(&audio);
-        if let Some(key) = key.filter(|_| !trial) {
+        if let Some(key) = key.filter(|_| !trial && !audio["url"].as_str().is_some_and(|s| s.starts_with("/api/proxy/stream/"))) {
             self.st.media_cache.insert_scoped(
                 key,
                 audio.clone(),
@@ -194,6 +194,13 @@ fn attach_proxy_ticket(
     else {
         return;
     };
+    obj.remove("proxiedUrl");
+    if url.starts_with("/api/proxy/stream/") {
+        if st.media_blobs.streams.bind(plugin_id, &url, scope) {
+            obj.insert("proxiedUrl".into(), Value::String(url));
+        }
+        return;
+    }
     if url.starts_with(super::media_blob::CODA_BLOB_SCHEME) {
         if let Some((path, mime)) = st.media_blobs.resolve_for_plugin(plugin_id, &url) {
             let ticket = st

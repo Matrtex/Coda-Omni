@@ -57,6 +57,17 @@ class PlaybackCoordinator(
     private var artworkBytes: ByteArray? = null
     private val timing = PlaybackTiming(scope, localStore, ::showToast) { mediaController?.pause() }
     private var currentAudioUrl: String? = null
+        set(value) {
+            if (field != value) bridge.releaseStream(field)
+            field = value
+        }
+
+    internal suspend fun prefetchNext() {
+        delay(750L)
+        if (!isPlaying || isResolvingTrack) return
+        val next = queue.peekNext() ?: return
+        bridge.prefetchTrack(next, localStore?.loadPreferredQuality(next.sourceId).orEmpty())
+    }
 
     var mediaController by mutableStateOf<MediaController?>(null)
         internal set
@@ -367,6 +378,7 @@ class PlaybackCoordinator(
                 val switched = runCatching { OemPlaybackBridge.switchStream?.invoke(item, audio.headers, ::current) }.getOrNull()
                 if (!current()) return@launch
                 if (switched != true) {
+                    if (audio.url != currentAudioUrl) bridge.releaseStream(audio.url)
                     bridge.discardAudio(song)
                     showToast("切换失败，保持原音质")
                     return@launch

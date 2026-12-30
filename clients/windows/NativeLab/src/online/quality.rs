@@ -201,6 +201,8 @@ pub(super) fn ticket(root: &Value, port: u16, source: &str, quality: &str) -> Re
         return Err("当前曲目暂不支持所选音质");
     }
     let path = audio["proxiedUrl"].as_str().unwrap_or_default();
+    let candidate = format!("http://127.0.0.1:{port}{path}");
+    if coda_native::segments::base(&candidate).is_some() { return Ok(candidate); }
     let code = path
         .strip_prefix("/api/proxy/audio?ticket=")
         .unwrap_or_default();
@@ -288,6 +290,7 @@ impl Online {
         let lyrics_request = payload.clone();
         self.status = if switching { "正在切换音质…" } else { "" }.into();
         let submitted = self.submit(Group::Playback, move |task| {
+            coda_native::audio::Player::prime_output();
             let automatic = requested.is_empty();
             let root = match task.http.post_with_error_body(
                 "/api/playback/resolve",
@@ -552,6 +555,8 @@ impl Online {
     }
 
     pub fn cancel_playback(&mut self) {
+        self.prefetch(None);
+        self.warm_queue = None;
         self.cancel(Group::Playback);
         self.cancel(Group::Lyrics);
         self.cancel(Group::Comments);

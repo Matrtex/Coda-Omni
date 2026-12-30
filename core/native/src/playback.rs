@@ -508,7 +508,7 @@ where
     let (mut init_tx, init_rx) = RingBuffer::<f32>::new(init_capacity);
     let block_len = initial_format.channels * 1024;
     let mut block = Vec::with_capacity(block_len);
-    let prefill_target = ((initial_format.sample_rate as usize / 5) * initial_format.channels).min(init_capacity);
+    let prefill_target = ((initial_format.sample_rate as usize / if state.stream_url.is_some() { 50 } else { 5 }) * initial_format.channels).min(init_capacity);
     let mut exhausted = false;
     while !exhausted && state.running() && (init_capacity - init_tx.slots()) < prefill_target {
         let take = block_len.min(init_tx.slots());

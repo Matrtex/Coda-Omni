@@ -172,7 +172,7 @@ export interface AudioSource {
   quality?: Quality | string;
   /** 目录未提供名称时使用的回执标签 */
   qualityLabel?: string;
-  /** 实际下发的音频档位（如请求 alac 但实际降档返回 aac-256） */
+  /** 实际下发的音频档位，可能低于请求档位 */
   actualQuality?: Quality | string;
   /** 是否为试听片段 */
   isTrial?: boolean;
@@ -181,6 +181,12 @@ export interface AudioSource {
   trialDurationMs?: number;
   title?: string;
   format?: string;
+  mimeType?: string;
+  totalDurationSec?: number;
+  bitrateKbps?: number;
+  sampleRateHz?: number;
+  bitDepth?: number;
+  codec?: string;
   /** 码率（单位可为 bps 或 kbps） */
   bitrate?: number;
   /** 文件大小（字节） */

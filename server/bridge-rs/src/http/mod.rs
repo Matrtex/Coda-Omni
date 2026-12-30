@@ -297,6 +297,8 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/playback/resolve", post(media_playback::resolve_playback))
         .route("/api/playback/qualities", post(media_quality::resolve_track_qualities))
         .route("/api/lyrics/resolve", post(media_lyrics::resolve_lyrics))
+        .route("/api/playback/prefetch", post(crate::runtime::segments::prefetch))
+        .route("/api/proxy/stream/{ticket}/{*part}", get(crate::runtime::segments::serve).delete(crate::runtime::segments::close))
         .route("/api/proxy/audio", get(proxy::proxy_audio))
         .route("/api/proxy/image", get(proxy::proxy_image))
         .route("/api/sync", get(sync::pull_sync).put(sync::push_sync))

@@ -270,3 +270,94 @@ return { url: out.url, mimeType: out.mimeType, quality: 'aac-256' };
 2. **独立子进程隔离（桌面端）**：桌面端 `bridge-rs` 通过自身 `--native-addon-worker` 模式启动无特权子进程（清空环境变量，仅保留必要系统目录变量，不透传任何 `CODA_*` 令牌或代理凭据），以带协议前缀的 stdin/stdout 帧通信并限制 stdout/stderr 内存上限；子进程崩溃、异常退出或超时强制 `kill` 均不影响宿主主进程稳定性。
 3. **宿主独占路径控制权**：调用前宿主强制剥离插件 JS 自行传入的 `inputPath` / `outputPath` 字段，仅由宿主根据当前插件拥有的 `coda.media` Blob 与临时暂存区注入受控路径，杜绝任意文件读写。
 4. **严格零内置**：主端仓库仅保留通用加载器与纯桩测试，不打包、不分发、不硬编码任何第三方或商业平台的动态库。
+
+
+## 6. 通用分段点播与队列预取（v1）
+
+本节冻结 `playback.audio@1` 的可选扩展。插件只提交有权播放的明文音频。旧插件继续返回普通 URL 或通过 `invokeToBlob` 提交完整文件。宿主不解析插件私有控制面，不接收媒体密钥。所有时长均以秒为单位，路径以插件私有工作目录为基准。
+
+### 6.1 能力检测与调用顺序
+
+原生模块使用现有 `coda_plugin_abi_version() == 1`、`coda_plugin_call(op_utf8, req_json_utf8, work_dir_utf8, out)`、`coda_plugin_buffer_free(out)`。不增加符号。请求是 UTF-8 JSON 对象，`out` 是 `{uint8_t *data, size_t len, size_t capacity}`，内容直接是下表的 JSON 对象，不再嵌套一层 `ok`。成功返回码为 0。失败返回非零码及 `{ok:false,code:string,message:string}`，例如 `unsupported_op`、`invalid_stream`、`invalid_index`、`fetch_failed`、`cancelled`。错误信息不得含账户凭据、绝对路径或上游地址。
+
+插件用 `info.methods` 声明支持的操作名，或由同包 JS 已知模块能力。宿主按插件和架构绑定唯一已校验的模块，`nativeAddonRef` 是与 `coda.native.call` 一致的非空模块标识字符串（1–128 字节），不能传文件路径或函数。示例为插件的 `getAudioSource(song, quality)` 方法体。
+
+```js
+const ref = 'core';
+if (typeof coda.media?.publishSegmentedStream === 'function' &&
+    typeof coda.native?.call === 'function' && await coda.native.isAvailable(ref)) {
+  const d = await coda.native.call(ref, 'stream_open', { song, quality });
+  if (d.ok) {
+    try {
+      return await coda.media.publishSegmentedStream({ ...d, quality }, ref);
+    } catch (error) {
+      await coda.native.call(ref, 'stream_close', { streamId: d.streamId });
+      throw error;
+    }
+  }
+  if (d.code !== 'unsupported_op') throw new Error(d.message);
+}
+return resolveExistingAudio(song, quality);
+```
+
+### 6.2 `stream_open(req)`
+
+| 字段 | 类型与约束 |
+| --- | --- |
+| 请求 `song` | 必填，沿用 `getAudioSource` 的曲目对象，包含 `sourceId`、`id` 和原有插件数据 |
+| 请求 `quality` | 必填，插件音质 ID 字符串，空串表示自动 |
+| 回执 `ok` | 成功固定为 `true` |
+| `streamId` | 每次打开生成唯一、不可复用的标识，匹配 `^[A-Za-z0-9_-]{1,96}$`，建议随机 32 位十六进制 |
+| `format` | 固定为 `"fmp4-hls"`，单音轨、时间连续、可独立从每片开始解码 |
+| `mimeType` | 固定为 `"audio/mp4"`，指初始化段与媒体内容 |
+| `totalDurationSec` | 有限正数，全部 `durationSec` 之和与其相差最多 0.001 秒 |
+| `initPath` | 固定为 `<streamId>/init.mp4`，包含初始化信息，必须已关闭文件并完成写入 |
+| `segments` | 1–4096 项，按播放顺序列出所有片的时间信息，首片必须就绪 |
+| `segments[].index` | 从 0 连续递增的整数，与数组下标一致 |
+| `segments[].durationSec` | 有限正数，最大 600 秒，按实际采样帧数计算，保留足够精度 |
+| `segments[].ready` | 布尔值。只需首片为 `true`，不要等待后续片 |
+| `segments[].path` | 就绪时必填 `<streamId>/seg_<index>.m4s`，未就绪时省略 |
+| `quality` | 可选，请求档位 ID 字符串。建议由 JS 补入 |
+| `actualQuality` | 可选，实际输出档位 ID 字符串 |
+| `bitrateKbps` | 可选，正数，单位 kbit/s |
+| `sampleRateHz` | 可选，正整数，单位 Hz |
+| `bitDepth` | 可选，正整数，每样本位数 |
+| `codec` | 可选，通用编码标识字符串 |
+| `isTrial` | 可选布尔值，试听必须标记为 `true`，禁止作为完整音轨缓存 |
+
+原生模块在宿主传入的 `work_dir` 下创建独立目录并只写本流文件。使用正斜杠分隔的相对路径，禁止链接、重解析点、绝对路径、父目录、替代数据流和文件覆盖。初始化段建议不超过 4 MiB，每个文件上限 64 MiB，全流上限 512 MiB。每片使用相对本片的寻址，连续的解码时间戳与统一采样参数，不重复写入初始化段，不逐片重置编码器。宿主直接串联初始化段和全部片用于归档。
+
+### 6.3 `stream_fetch_segment(req)` 与 `stream_close(req)`
+
+| 操作 | 请求字段 | 成功回执字段 |
+| --- | --- | --- |
+| `stream_fetch_segment` | `streamId:string`、`index:integer`，范围 0 至 N−1，可乱序或重试 | `ok:true`、`path:string`，固定为 `<streamId>/seg_<index>.m4s`，可选 `bytes:integer` 为实际文件字节数 |
+| `stream_close` | `streamId:string`，必须支持幂等关闭 | `ok:true`，已经关闭或进程重启后找不到该流也视作成功 |
+
+拉片时先写私有临时文件，完整提交后再返回。插件只为指定下标拉取数据，重试与超时要有上限。宿主使用单个常驻原生调用槽位，当前调用结束后优先处理新定位，同片请求共享结果。单次拉片超时 15 秒，关闭超时 2 秒。切换、停止或 300 秒未访问后撤销票据。原生模块收到关闭请求后立即终止任务、释放文件句柄、清零敏感状态并移除流。取消阻塞调用可能强制回收隔离进程，宿主仍会尝试幂等关闭并清理工作子目录。
+
+### 6.4 `await coda.media.publishSegmentedStream(descriptor, nativeAddonRef)`
+
+第一个参数是 6.2 完整成功回执，第二个参数见 6.1。返回值可直接作为 `getAudioSource` 结果。成功发布后由宿主负责拉取、关闭与回收，禁止插件继续改写已提交的分片。校验失败时 Promise 拒绝，未成功发布的资源由插件回收。
+
+| 回执字段 | 含义 |
+| --- | --- |
+| `url:string` | Rust Bridge 返回同源相对路径 `/api/proxy/stream/<ticket>/index.m3u8`，Android 本地返回带回环地址和随机端口的完整 URL |
+| `format:string`、`mimeType:string`、`totalDurationSec:number` | 与描述符相同，清单的 HTTP 类型为 `application/x-mpegURL` |
+| `quality`、`actualQuality`、`bitrateKbps`、`sampleRateHz`、`bitDepth`、`codec`、`isTrial` | 存在时沿用 6.2 类型和语义 |
+| `audio.proxiedUrl:string` | 仅 Bridge 的 `/api/playback/resolve` 响应添加，校验插件归属并绑定登录会话后签发。客户端只拼接当前受信 Bridge 地址 |
+
+`ticket` 是随机 32 位小写十六进制值，禁止写入持久队列或日志。相同路径前缀下的 `GET index.m3u8` 返回 VOD 清单，使用 `#EXT-X-MAP`、`#EXTINF` 和 `#EXT-X-ENDLIST`。相对资源为 `init.mp4` 和 `seg/<index>.m4s`。Rust Bridge 支持 HEAD 和分片 Range，`GET archive.mp4` 等待全片完成后按序输出可归档的字节流。客户端通过 `DELETE index.m3u8` 关闭 Bridge 票据。原生客户端不跟随其他地址或重定向。普通 URL 和旧 Blob 仍使用原来的代理与缓存。
+
+Android 本机 QuickJS 未加载插件动态库。插件可在 JS 实现同名操作，调用自身的 `stream_open` 后提交同一描述符与模块标识。额外在 `initBlob`、已就绪的 `segments[].blob` 和拉片成功回执的 `blob` 提供本沙盒 `coda.media.publishAudio` 或 `finishAudioBlob` 生成的回执对象。路径仍使用表中逻辑名，宿主按回执归属接管文件，不按脚本传入的路径打开磁盘文件。宿主回调 `playback.audio@1.stream_fetch_segment` 和 `stream_close`，请求增加 `moduleId:string`，即发布时的模块标识。Media3 使用本机 HLS 清单。连接远程 Bridge 时使用其原生插件实现。Node Bridge 无原生扩展入口，不声明分段发布能力。
+
+### 6.5 `playback.audio@1.prefetchTrack(req)`
+
+| 字段 | 类型与语义 |
+| --- | --- |
+| `song` | 必填，队列下一首的完整曲目对象，按 `song.sourceId` 选择已启用来源 |
+| `quality` | 可选，下一曲的首选音质 ID 字符串，空串或缺省为自动 |
+| 钩子返回值 | 可以返回 Promise，成功返回 `true` 或无返回值，跳过返回 `false`。失败不影响播放 |
+| HTTP | `POST /api/playback/prefetch`，JSON 请求体同上，HTTP 200 返回 `{prefetched:boolean}`，未实现、忙、超时或失败时为 `false` |
+
+仅允许预热元数据、连接或短期控制面缓存，禁止调用播放解析、打开流、下载音频、刷新界面或改变队列。预热缓存按账户、来源、曲目和档位隔离，账号变更即失效。客户端在当前曲目稳定播放约 750 毫秒后择一触发，队列无确定下一首时跳过。宿主将预热限制为单路，预算 1500 毫秒。插件要容忍任务取消、重复请求与预热缺失。

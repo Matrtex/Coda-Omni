@@ -35,6 +35,10 @@ impl Output {
         let Self::Native(_, ticket, _) = self else {
             return None;
         };
+        if ticket.as_deref().and_then(coda_native::segments::base).is_some() {
+            // 原生句柄析构会撤销分段票据，不把失效地址交给第二个播放器。
+            return None;
+        }
         Self::system(path, ticket.as_deref())
     }
 
@@ -369,6 +373,10 @@ fn run_system_worker(shared: &Arc<SystemShared>, path: &Path, ticket: Option<&st
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "segment_output_tests.rs"]
+mod segment_output_tests;
 
 #[cfg(test)]
 mod tests {

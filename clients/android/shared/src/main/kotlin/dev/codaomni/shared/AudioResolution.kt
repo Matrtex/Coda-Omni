@@ -92,8 +92,9 @@ internal fun parseAudioResponse(
         else -> (tiers ?: TrackQualitiesModel(sourceId)).currentLabel(quality, formatted, actualQuality)
     }
     return ResolvedAudioModel(url, label, headers, trial, quality, sourceName = sourceName,
-        mimeType = audio.optCleanStringOrNull("mimeType"), catalog = tiers,
-        cacheAllowed = audio.permitsAudioCache() && !trial &&
+        mimeType = if (audio.optString("format") == "fmp4-hls") "application/x-mpegURL"
+            else audio.optCleanStringOrNull("mimeType"), catalog = tiers,
+        cacheAllowed = audio.optString("format") != "fmp4-hls" && audio.permitsAudioCache() && !trial &&
             listOf("cacheAllowed", "allowCache", "cacheable").none { root.opt(it) == false },
         cacheAccountScope = audio.optCleanString("cacheAccountScope").ifBlank { root.optCleanString("cacheAccountScope") },
         actualQualityId = actualQuality,

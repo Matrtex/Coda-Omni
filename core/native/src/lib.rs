@@ -7,6 +7,8 @@ mod backend;
 pub mod ffi;
 #[cfg(feature = "playback")]
 mod input;
+#[cfg(feature = "playback")]
+pub mod segments;
 pub mod lyrics;
 #[cfg(feature = "playback")]
 mod playback;

@@ -67,6 +67,16 @@ fn kill_and_record(
 struct WorkerSlot {
     plugin_id: String,
     process: Mutex<Option<ResidentProcess>>,
+    foreground: AtomicU64,
+}
+
+// 不在持有进程锁时等另一条请求。每片交还槽位后，已排队的前台操作先取锁。
+struct Foreground<'a>(&'a AtomicU64);
+
+impl Drop for Foreground<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 #[derive(Default)]
@@ -381,6 +391,7 @@ fn get_or_create_slot(plugin_id: &str, addon_path: &Path) -> Arc<WorkerSlot> {
             Arc::new(WorkerSlot {
                 plugin_id: plugin_id.to_string(),
                 process: Mutex::new(None),
+                foreground: AtomicU64::new(0),
             })
         })
         .clone()
@@ -455,6 +466,10 @@ pub(super) fn call_resident_worker(
     if cancel.is_some_and(CallCancel::is_cancelled) { return Err(("cancelled", "当前曲目请求已取消".to_string())); }
     if !is_approved() { return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string())); }
     let slot = get_or_create_slot(plugin_id, addon_path);
+    let foreground = (method != Some("stream_fetch_segment")).then(|| {
+        slot.foreground.fetch_add(1, Ordering::AcqRel);
+        Foreground(&slot.foreground)
+    });
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let req_id = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
     let resp_path = ipc_dir.join(format!("resp-{}.json", uuid::Uuid::new_v4().simple()));
@@ -466,6 +481,10 @@ pub(super) fn call_resident_worker(
         if !is_approved() { return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string())); }
         if Instant::now() >= deadline {
             return Err(("native-timeout", format!("原生扩展隔离执行超时（>{timeout_ms}ms），等待槽位超时")));
+        }
+        if foreground.is_none() && slot.foreground.load(Ordering::Acquire) > 0 {
+            std::thread::sleep(POLL_STEP);
+            continue;
         }
         match slot.process.try_lock() {
             Ok(g) => break g,

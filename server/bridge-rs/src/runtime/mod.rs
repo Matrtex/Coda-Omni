@@ -14,5 +14,6 @@ pub mod native_addon;
 pub mod native_addon_pool;
 pub mod native_addon_worker;
 pub mod plugin_manager;
+pub(crate) mod segments;
 pub mod shims;
 pub mod zip_util;

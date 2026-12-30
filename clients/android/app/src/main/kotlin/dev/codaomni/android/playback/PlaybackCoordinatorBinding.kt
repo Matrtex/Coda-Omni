@@ -41,6 +41,10 @@ fun rememberPlaybackCoordinator(
         bridge.playbackGeneration.collect(coordinator::onContextChanged)
     }
 
+    LaunchedEffect(coordinator.currentSong, coordinator.isPlaying, coordinator.allQueueTracks, coordinator.loopMode) {
+        if (coordinator.isPlaying) coordinator.prefetchNext()
+    }
+
     DisposableEffect(coordinator.mediaController) {
         val ctrl = coordinator.mediaController
         val listener = object : Player.Listener {

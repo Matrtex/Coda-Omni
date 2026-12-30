@@ -54,7 +54,8 @@ fn is_concurrent_coda_read(kind: SandboxKind, capability: &str, method: &str) ->
     }
     matches!(
         (capability, method),
-        ("recommendations@1", _)
+        ("playback.audio@1", "prefetchTrack")
+            | ("recommendations@1", _)
             | ("explore@1", _)
             | (
                 "library@1",
@@ -77,7 +78,7 @@ pub(super) struct CallCancel {
 }
 
 impl CallCancel {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             cancelled: AtomicBool::new(false),
             notify: Notify::new(),

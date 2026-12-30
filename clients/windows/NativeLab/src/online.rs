@@ -18,6 +18,7 @@ mod local_auth;
 mod ops;
 mod pages;
 mod plugin_web_auth_window;
+mod prefetch;
 mod priority;
 mod process;
 mod proxy;
@@ -445,6 +446,8 @@ pub struct Playback {
 
 #[derive(Default)]
 pub struct Online {
+    warm: Option<(usize, usize)>,
+    pub(crate) warm_queue: Option<(usize, u64, crate::media::PlayMode)>,
     direct: Option<card_queue::Request>,
     playing_card: Option<Shelf>,
     pub ready: bool,

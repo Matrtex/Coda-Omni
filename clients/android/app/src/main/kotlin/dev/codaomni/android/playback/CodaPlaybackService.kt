@@ -416,6 +416,9 @@ class CodaPlaybackService : MediaLibraryService() {
         OemPlaybackBridge.switchStream = null
         OemPlaybackBridge.onUpdateArtwork = null
         mediaSession?.run {
+            player.currentMediaItem?.localConfiguration?.uri?.toString()?.let {
+                dev.codaomni.shared.releaseLocalStream(it)
+            }
             player.release()
             release()
         }

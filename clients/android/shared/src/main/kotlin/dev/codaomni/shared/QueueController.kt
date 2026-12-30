@@ -175,6 +175,15 @@ class QueueController(private val waitForPlayback: Boolean = false) {
         cursor = -1
     }
 
+    fun peekNext(): SongModel? {
+        if (!canAutoSkip) return null
+        if (loopMode == LoopMode.SHUFFLE) {
+            val key = pending.firstOrNull() ?: history.getOrNull(historyIndex + 1) ?: return null
+            return tracks.firstOrNull { it.songKey == key }
+        }
+        return tracks.getOrNull(cursor + 1) ?: tracks.firstOrNull()
+    }
+
     fun moveNext(manual: Boolean = true): SongModel? {
         if (tracks.isEmpty()) return null
         if (loopMode == LoopMode.REPEAT_ONE && !manual) return currentSong

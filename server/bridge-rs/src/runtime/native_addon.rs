@@ -199,7 +199,7 @@ fn resolve_private_staged_dir(state: &SandboxState) -> Result<PathBuf, (&'static
 }
 
 /// 严格校验权限声明、目录边界、禁止符号链接逃逸、实时/缓存 SHA-256 摘要及三元组授权绑定。
-fn resolve_and_verify_addon(
+pub(super) fn resolve_and_verify_addon(
     state: &SandboxState,
     allow_cache: bool,
 ) -> Result<(String, PathBuf, String), (&'static str, String)> {

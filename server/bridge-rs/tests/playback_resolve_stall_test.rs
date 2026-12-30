@@ -12,6 +12,9 @@ use tokio::net::TcpListener;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+#[path = "support/segments.rs"]
+mod segments;
+
 const RESIDENT_STUB_RS: &str = r##"
 use std::ffi::{c_char, CStr, CString};
 use std::fs;
@@ -123,6 +126,7 @@ pub unsafe extern "C" fn coda_plugin_call(
     let pid = std::process::id();
     let seq = CALL_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
     let body = match op.as_ref() {
+        "stream_open" | "stream_fetch_segment" | "stream_close" => stream(&op, &req, Path::new(&work_dir)),
         "resolve_local" => {
             let name = format!("track-{seq}.m4a");
             let dest = Path::new(&work_dir).join(&name);
@@ -171,7 +175,8 @@ pub unsafe extern "C" fn coda_plugin_buffer_free(buf: *mut CodaBuffer) {
 
 fn compile_stub(dir: &Path) -> PathBuf {
     let src = dir.join("resident_stub.rs");
-    std::fs::write(&src, RESIDENT_STUB_RS).expect("write resident_stub.rs");
+    std::fs::write(dir.join("segments.mp4"), segments::AUDIO).unwrap();
+    std::fs::write(&src, format!("{}\n{}", RESIDENT_STUB_RS, segments::STUB)).expect("write resident_stub.rs");
     let ext = if cfg!(windows) { "dll" } else if cfg!(target_os = "macos") { "dylib" } else { "so" };
     let out = dir.join(format!("resident_stub.{ext}"));
     let status = Command::new("rustc")
@@ -342,6 +347,10 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
           capabilities: {
             'playback.audio@1': {
               async getAudioSource(song, q) {
+                if (song.id === 'segmented') {
+                  const d = await coda.native.call('core', 'stream_open', {song, quality: q});
+                  return await coda.media.publishSegmentedStream(d, 'core');
+                }
                 if (song.id === 'reuse') {
                   const avail = await coda.native.isAvailable('core');
                   const i1 = await coda.native.info();
@@ -533,6 +542,8 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
     // 等待原 3s 休眠窗口过完，确认被强杀的孤儿进程没有写出废文件。
     tokio::time::sleep(Duration::from_millis(3200)).await;
     assert!(!waste_marker.exists(), "被取消的孤儿 worker 不得继续写盘");
+
+    segments::exercise(&client, &base, &data_dir).await;
 
     // 6. 卸载插件后清理常驻进程，确保目录可干净删除。
     let _ = client

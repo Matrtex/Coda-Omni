@@ -85,6 +85,10 @@ fn proxy_and_quality_must_match_request() {
     row["audio"]["isPreview"] = json!(false);
     row["isPreview"] = json!(true);
     assert!(ticket(&row, 56000, "test", "lossless").is_err());
+    row["audio"]["proxiedUrl"] = json!("/api/proxy/stream/0123456789abcdef0123456789abcdef/index.m3u8");
+    assert!(ticket(&row, 56000, "test", "").is_ok());
+    row["audio"]["proxiedUrl"] = json!("/api/proxy/stream/0123456789abcdef0123456789abcdef/../index.m3u8");
+    assert!(ticket(&row, 56000, "test", "").is_err());
     row["audio"]["proxiedUrl"] = json!("http://example.invalid/audio");
     assert!(ticket(&row, 56000, "test", "").is_err());
 }

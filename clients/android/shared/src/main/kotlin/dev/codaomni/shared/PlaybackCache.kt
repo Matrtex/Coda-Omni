@@ -41,7 +41,7 @@ internal class PlaybackCache(private val now: () -> Long = { TimeUnit.NANOSECOND
     @Synchronized
     fun saveStream(version: Long, song: SongModel, preferred: String, automatic: Boolean, audio: ResolvedAudioModel) {
         check(version)
-        if (audio.isTrial || audio.unavailable || audio.url.isBlank()) return
+        if (audio.isTrial || audio.unavailable || audio.url.isBlank() || audio.url.endsWith("/index.m3u8")) return
         streams[AudioKey(song.songKey, preferred, automatic)] = Entry(audio, now() + 180_000)
         if (streams.size > 64) streams.remove(streams.keys.first())
     }
