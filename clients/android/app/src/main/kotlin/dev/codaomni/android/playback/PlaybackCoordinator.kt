@@ -29,6 +29,7 @@ import dev.codaomni.shared.QueueController
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.postComment
 import dev.codaomni.shared.TrackQualitiesModel
+import dev.codaomni.shared.isStreamRoute
 import dev.codaomni.shared.playingQuality
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +56,7 @@ class PlaybackCoordinator(
     private val requests = TrackRequests(scope)
     private var qualityJob: Job? = null
     private var artworkBytes: ByteArray? = null
-    private val timing = PlaybackTiming(scope, localStore, ::showToast) { mediaController?.pause() }
+    private val timing = PlaybackTiming(scope, localStore, ::showToast) { activePlayer?.pause() }
     private var currentAudioUrl: String? = null
         set(value) {
             if (field != value) bridge.releaseStream(field)
@@ -71,6 +72,9 @@ class PlaybackCoordinator(
 
     var mediaController by mutableStateOf<MediaController?>(null)
         internal set
+    internal var boundPlayer by mutableStateOf<Player?>(null)
+    private val activePlayer: Player?
+        get() = boundPlayer ?: mediaController
     internal var controllerProvider: (suspend () -> MediaController?)? = null
     var currentSong by mutableStateOf<SongModel?>(null)
         private set
@@ -180,7 +184,7 @@ class PlaybackCoordinator(
         commentFeed.reset(song)
         timing.sessionStartedMs = 0L
         OemPlaybackBridge.isTransitioningTrack = true
-        mediaController?.stop()
+        activePlayer?.stop()
         isPlaying = false
         OemPlaybackBridge.lastPlayedItem = null
         OemPlaybackBridge.currentAudioHeaders = emptyMap()
@@ -261,7 +265,7 @@ class PlaybackCoordinator(
                 LocalDiagnostics.record(if (result.isTrial) DiagnosticEvent.TRIAL else DiagnosticEvent.RESOLVE, remote, started)
                 result
             } else null
-            val ctrl = ensureMediaController()
+            val ctrl = ensurePlayer()
             currentCoroutineContext().ensureActive()
             if (local == null && version != bridge.playbackGeneration.value) return false
             if (ctrl == null) {
@@ -296,6 +300,9 @@ class PlaybackCoordinator(
         return PlayedAudioCache.register(key, audio.url)
     }
 
+    private inline fun <T> tryOrNull(block: () -> T): T? =
+        try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
     private suspend fun loadArtwork(song: SongModel) {
         val owner = currentCoroutineContext()
         val preview: ((android.graphics.Bitmap) -> Unit)? = if (currentArtwork != null) null else { thumb ->
@@ -303,11 +310,11 @@ class PlaybackCoordinator(
                 if (owner.isActive && currentSong == song && currentArtwork == null) currentArtwork = thumb.asImageBitmap()
             }
         }
-        val (bmp, colors) = runCatching {
+        val (bmp, colors) = tryOrNull {
             ArtworkCache.loadBitmapAndPalette(
                 song.coverUrl, song.songKey, song.coverReferer, 1024, playback = true, onPreview = preview,
             )
-        }.getOrNull() ?: return
+        } ?: return
         currentCoroutineContext().ensureActive()
         currentArtwork = bmp ?: currentArtwork
         fluidColors = colors
@@ -323,7 +330,7 @@ class PlaybackCoordinator(
         val song = currentSong ?: return
         if (!song.localUri.isNullOrBlank() || currentAudioUrl == null) return
         val version = bridge.playbackGeneration.value
-        val info = runCatching { bridge.fetchTrackQualities(song) }.getOrNull() ?: return
+        val info = tryOrNull { bridge.fetchTrackQualities(song) } ?: return
         currentCoroutineContext().ensureActive()
         if (version != bridge.playbackGeneration.value || currentSong?.songKey != song.songKey) return
         qualityInfo = info
@@ -379,12 +386,14 @@ class PlaybackCoordinator(
                 }
                 audio.qualitySwitchIssue(matched)?.let { showToast(it); return@launch }
                 val same = currentAudioUrl == audio.url && OemPlaybackBridge.currentAudioHeaders == audio.headers &&
-                    mediaController?.playbackState == Player.STATE_READY
+                    activePlayer?.playbackState == Player.STATE_READY
                 if (!same) {
                     val token = cacheToken(remote, epoch, song, audio)
                     val item = buildMediaItem(song, Uri.parse(audio.url), artworkBytes, audio.mimeType, token)
-                    val switched = runCatching { OemPlaybackBridge.switchStream?.invoke(item, audio.headers, ::current) }.getOrNull()
-                    if (switched != true) {
+                    val switched = tryOrNull { OemPlaybackBridge.switchStream?.invoke(item, audio.headers, ::current) } == true
+                    currentCoroutineContext().ensureActive()
+                    if (!current()) return@launch
+                    if (!switched) {
                         bridge.discardAudio(song)
                         showToast("切换失败，保持原音质")
                         return@launch
@@ -443,9 +452,7 @@ class PlaybackCoordinator(
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        if (queue.moveItem(fromIndex, toIndex)) {
-            syncQueueSnapshot()
-        }
+        if (queue.moveItem(fromIndex, toIndex)) syncQueueSnapshot()
     }
 
     fun clearQueue() {
@@ -459,17 +466,17 @@ class PlaybackCoordinator(
     }
 
     fun togglePlayPause() {
-        if (currentSong == null) {
-            showToast("当前播放列表为空，请先选择曲目")
-            return
-        }
+        if (currentSong == null) return showToast("当前播放列表为空，请先选择曲目")
         if (isResolvingTrack || currentAudioUrl == null) return
-        mediaController?.let { if (it.playWhenReady) it.pause() else it.play() }
+        activePlayer?.let { if (it.playWhenReady) it.pause() else it.play() }
     }
 
     fun seekTo(ms: Long) {
-        positionMs = ms.coerceIn(0L, durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
-        mediaController?.seekTo(positionMs)
+        val target = ms.coerceAtLeast(0L)
+        val segmented = currentAudioUrl?.let(::isStreamRoute) == true
+        val effective = if (segmented) target else target.coerceIn(0L, durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        positionMs = effective
+        activePlayer?.seekTo(effective)
     }
 
     fun playNext(manual: Boolean = true) {
@@ -483,18 +490,12 @@ class PlaybackCoordinator(
             flushListeningRecord()
             syncQueueSnapshot()
             startTrackInternal(next, manual)
-        } else if (!manual) {
-            isPlaying = false
-        } else {
-            showToast("已是队列最后一首")
-        }
+        } else if (!manual) isPlaying = false
+        else showToast("已是队列最后一首")
     }
 
     fun playPrevious() {
-        if (currentSong == null) {
-            showToast("当前播放列表为空，请先选择曲目")
-            return
-        }
+        if (currentSong == null) return showToast("当前播放列表为空，请先选择曲目")
         cancelSkip()
         val prev = queue.movePrevious() ?: queue.currentSong ?: return
         flushListeningRecord()
@@ -508,9 +509,7 @@ class PlaybackCoordinator(
         queue.selectIndex(index)?.let { startTrackInternal(it) }
     }
 
-    fun adjustLyricOffset(deltaMs: Long) {
-        lyricOffsetMs += deltaMs
-    }
+    fun adjustLyricOffset(deltaMs: Long) { lyricOffsetMs += deltaMs }
 
     fun cycleLoopMode() {
         val all = LoopMode.entries
@@ -533,7 +532,8 @@ class PlaybackCoordinator(
         if (!queue.canAutoSkip && autoSkip.message != null) cancelSkip(reset = false)
     }
 
-    private suspend fun ensureMediaController(): MediaController? {
+    private suspend fun ensurePlayer(): Player? {
+        boundPlayer?.let { return it }
         val current = mediaController
         if (current != null && current.isConnected) return current
         return controllerProvider?.invoke()?.also { mediaController = it }
@@ -564,8 +564,8 @@ class PlaybackCoordinator(
         autoSkip.fail(reason)
     }
 
-    internal fun ownsOutput(controller: MediaController): Boolean =
-        !isResolvingTrack && currentAudioUrl != null && controller === mediaController &&
+    internal fun ownsOutput(controller: Player): Boolean =
+        !isResolvingTrack && currentAudioUrl != null && controller === activePlayer &&
             controller.currentMediaItem?.mediaId == currentSong?.songKey
 
     private fun stopAndResetState() {
@@ -582,10 +582,7 @@ class PlaybackCoordinator(
         OemPlaybackBridge.currentTrackMeta = null
         OemPlaybackBridge.lastPlayedItem = null
         OemPlaybackBridge.currentAudioHeaders = emptyMap()
-        mediaController?.apply {
-            stop()
-            clearMediaItems()
-        }
+        activePlayer?.apply { stop(); clearMediaItems() }
         currentSong = null
         currentArtwork = null
         isPlaying = false

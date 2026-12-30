@@ -36,7 +36,10 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.codaomni.android.MainActivity
 import dev.codaomni.android.R
-import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 @OptIn(UnstableApi::class)
 class CodaPlaybackService : MediaLibraryService() {
@@ -51,6 +54,8 @@ class CodaPlaybackService : MediaLibraryService() {
 
     private var mediaSession: MediaLibrarySession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val segmentedSessions = SegmentedSessionRegistry()
     private var lastTitle: String = ""
     @Volatile
     private var liveArtworkMediaId: String = ""
@@ -130,61 +135,36 @@ class CodaPlaybackService : MediaLibraryService() {
                 }
                 PlayedAudioSource(ds)
             }
-            return StreamSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
+            return StreamSourceFactory(
+                DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)),
+                sessions = segmentedSessions,
+            )
         }
 
-        fun createPlayer() = ExoPlayer.Builder(this, timingRenderers(this))
-            .setMediaSourceFactory(sourceFactory())
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build().also { SegmentTiming.observe(it) }
+        fun createPlayer(): Pair<ExoPlayer, ActiveManifestHolder> {
+            val holder = ActiveManifestHolder()
+            val player = ExoPlayer.Builder(this, segmentedRenderers(this, holder, segmentedSessions))
+                .setMediaSourceFactory(sourceFactory())
+                .setAudioAttributes(audioAttributes, true)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build().also { SegmentTiming.observe(it) }
+            return player to holder
+        }
 
-        val sessionListeners = CopyOnWriteArrayList<Player.Listener>()
-
-        fun bindPlayer(exoPlayer: ExoPlayer): Player {
-            exoPlayer.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (isPlaying) PlayedAudioCache.played(exoPlayer.currentMediaItem?.localConfiguration?.customCacheKey)
-                    emitStateBroadcast(exoPlayer, metaChanged = false)
-                    mediaSession?.let { s ->
-                        runCatching { onUpdateNotification(s, isPlaying || exoPlayer.playWhenReady) }
-                    }
-                }
-
-                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-                    val title = mediaMetadata.title?.toString().orEmpty()
-                    val changed = title.isNotBlank() && title != lastTitle
-                    if (changed) lastTitle = title
-                    emitStateBroadcast(exoPlayer, metaChanged = changed)
-                }
-
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED && OemPlaybackBridge.hasQueue) {
-                        OemPlaybackBridge.isTransitioningTrack = true
-                    }
-                    if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
-                        emitStateBroadcast(exoPlayer, metaChanged = false)
-                    }
-                    if (playbackState == Player.STATE_READY && exoPlayer.playWhenReady) {
-                        OemPlaybackBridge.isTransitioningTrack = false
-                        mediaSession?.let { s -> runCatching { onUpdateNotification(s, true) } }
-                    }
-                }
-            })
-
-            // 通过 ForwardingPlayer 守护规范元数据（防 ID3 覆盖）、显式暴露切歌能力并零中断热更新封面至系统锁屏与灵动岛
-            return object : ForwardingPlayer(exoPlayer) {
-                override fun addListener(listener: Player.Listener) {
-                    sessionListeners.addIfAbsent(listener)
-                    super.addListener(listener)
-                }
-
-                override fun removeListener(listener: Player.Listener) {
-                    sessionListeners.remove(listener)
-                    super.removeListener(listener)
-                }
-
+        fun bindPlayer(
+            exoPlayer: ExoPlayer,
+            holder: ActiveManifestHolder,
+            headers: Map<String, String>? = null,
+        ): SegmentedForwardingPlayer {
+            // 通过 SegmentedForwardingPlayer 统一承载分段清单刷新重选、终态帧校验、规范元数据与切歌能力
+            val forwarding = object : SegmentedForwardingPlayer(
+                exoPlayer = exoPlayer,
+                activeManifest = holder,
+                sessions = segmentedSessions,
+                createMediaSource = { item -> sourceFactory(headers).createMediaSource(item) },
+                mainScope = serviceScope,
+            ) {
                 override fun getMediaMetadata(): MediaMetadata {
                     val base = super.getMediaMetadata()
                     val curId = currentMediaItem?.mediaId.orEmpty()
@@ -248,34 +228,6 @@ class CodaPlaybackService : MediaLibraryService() {
 
                 override fun hasPreviousMediaItem(): Boolean = OemPlaybackBridge.hasQueue || super.hasPreviousMediaItem()
 
-                // Media3 会缓存 VOD 清单。已校正的本机票据和远端票据在定位时重新取清单。
-                private var revision = 0
-                private var revisionUrl: String? = null
-
-                private fun refreshTimeline(positionMs: Long): Boolean {
-                    val item = exoPlayer.currentMediaItem ?: return false
-                    val url = item.localConfiguration?.uri?.toString() ?: return false
-                    if (positionMs < 0 || !dev.codaomni.shared.isStreamRoute(url) ||
-                        !dev.codaomni.shared.streamResourceAllowed(url, url)) return false
-                    val current = dev.codaomni.shared.localStreamRevision(url)
-                    if (current != null && current == (if (revisionUrl == url) revision else 0)) return false
-                    revisionUrl = url
-                    revision = current ?: 0
-                    exoPlayer.setMediaSource(sourceFactory().createMediaSource(item), positionMs)
-                    exoPlayer.prepare()
-                    return true
-                }
-
-                override fun seekTo(positionMs: Long) {
-                    if (!refreshTimeline(positionMs)) super.seekTo(positionMs)
-                }
-
-                override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
-                    if (mediaItemIndex != currentMediaItemIndex || !refreshTimeline(positionMs)) {
-                        super.seekTo(mediaItemIndex, positionMs)
-                    }
-                }
-
                 override fun seekToNext() {
                     val handler = OemPlaybackBridge.onSkipNext
                     if (handler != null) mainHandler.post(handler) else super.seekToNext()
@@ -296,31 +248,101 @@ class CodaPlaybackService : MediaLibraryService() {
                     if (handler != null) mainHandler.post(handler) else super.seekToPreviousMediaItem()
                 }
             }
+            forwarding.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (isPlaying) PlayedAudioCache.played(exoPlayer.currentMediaItem?.localConfiguration?.customCacheKey)
+                    emitStateBroadcast(forwarding, metaChanged = false)
+                    mediaSession?.let { s ->
+                        runCatching { onUpdateNotification(s, isPlaying || exoPlayer.playWhenReady) }
+                    }
+                }
+
+                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                    val title = mediaMetadata.title?.toString().orEmpty()
+                    val changed = title.isNotBlank() && title != lastTitle
+                    if (changed) lastTitle = title
+                    emitStateBroadcast(forwarding, metaChanged = changed)
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED && OemPlaybackBridge.hasQueue) {
+                        OemPlaybackBridge.isTransitioningTrack = true
+                    }
+                    if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+                        emitStateBroadcast(forwarding, metaChanged = false)
+                    }
+                    if (playbackState == Player.STATE_READY && exoPlayer.playWhenReady) {
+                        OemPlaybackBridge.isTransitioningTrack = false
+                        mediaSession?.let { s -> runCatching { onUpdateNotification(s, true) } }
+                    }
+                }
+            })
+            return forwarding
         }
 
-        var exoPlayer = createPlayer()
-        var compatPlayer = bindPlayer(exoPlayer)
+        var (exoPlayer, activeHolder) = createPlayer()
+        var compatPlayer = bindPlayer(exoPlayer, activeHolder)
         OemPlaybackBridge.switchStream = switch@{ item, headers, current ->
             val session = mediaSession ?: return@switch false
             val original = exoPlayer
-            val candidate = createPlayer()
+            val originalCompat = compatPlayer
+            val originalUrl = original.currentMediaItem?.localConfiguration?.uri?.toString()
+            val (candidate, candidateHolder) = createPlayer()
+            val candidateUrl = item.localConfiguration?.uri?.toString()
+            candidateHolder.url = candidateUrl
+            val candidateSession = candidateUrl?.takeIf { dev.codaomni.shared.isStreamRoute(it) }?.let {
+                segmentedSessions.getOrCreate(it).also { s -> s.beginInitialRun() }
+            }
+            var committed = false
             // 候选流使用独立请求头，原播放器仍由通知、锁屏和前台共同控制。
-            prepareReplacement(
-                original, candidate,
-                current = { current() && session === mediaSession && exoPlayer === original &&
-                    original.currentMediaItem?.mediaId == item.mediaId },
-                prepareSource = { position ->
-                    candidate.setMediaSource(sourceFactory(headers).createMediaSource(item), position)
-                },
-                activate = { resume ->
-                    val next = bindPlayer(candidate)
-                    session.setPlayer(next)
-                    exoPlayer = candidate
-                    compatPlayer = next
-                    runCatching { original.release() }
-                    runCatching { candidate.playWhenReady = resume }
-                },
-            )
+            try {
+                committed = prepareReplacement(
+                    original = originalCompat,
+                    candidate = candidate,
+                    current = { current() && session === mediaSession && exoPlayer === original &&
+                        original.currentMediaItem?.mediaId == item.mediaId },
+                    prepareCandidate = { position, first ->
+                        if (candidateSession != null) {
+                            prepareSegmentedCandidate(
+                                candidate = candidate,
+                                item = item,
+                                positionMs = position,
+                                session = candidateSession,
+                                createMediaSource = { sourceFactory(headers).createMediaSource(it) },
+                            )
+                        } else {
+                            if (first) {
+                                candidate.setMediaSource(sourceFactory(headers).createMediaSource(item), position)
+                                candidate.prepare()
+                            } else {
+                                candidate.seekTo(position)
+                            }
+                            candidate.awaitReady()
+                        }
+                    },
+                    activate = { resume ->
+                        originalCompat.cancelPendingOperations()
+                        val next = bindPlayer(candidate, candidateHolder, headers)
+                        if (candidateSession != null && candidateUrl != null) {
+                            next.adoptCommittedSession(candidateUrl, candidateSession)
+                        }
+                        session.setPlayer(next)
+                        exoPlayer = candidate
+                        activeHolder = candidateHolder
+                        compatPlayer = next
+                        if (originalUrl != null && originalUrl != candidateUrl) {
+                            segmentedSessions.remove(originalUrl)
+                        }
+                        runCatching { original.release() }
+                        runCatching { candidate.playWhenReady = resume }
+                    },
+                )
+                committed
+            } finally {
+                if (!committed && candidateUrl != null && candidateUrl != originalUrl) {
+                    segmentedSessions.remove(candidateUrl)
+                }
+            }
         }
 
         // 封面异步下载完成后，零中断原位更新当前 MediaItem 元数据并推送高清封面至系统 MediaSession / 锁屏 / 通知栏
@@ -336,7 +358,7 @@ class CodaPlaybackService : MediaLibraryService() {
                     runCatching { exoPlayer.replaceMediaItem(idx, refreshedItem) }
                 }
                 val updated = compatPlayer.mediaMetadata
-                sessionListeners.forEach { l -> runCatching { l.onMediaMetadataChanged(updated) } }
+                compatPlayer.notifyMetadataChanged(updated)
                 mediaSession?.let { s ->
                     runCatching { onUpdateNotification(s, s.player.playWhenReady || OemPlaybackBridge.isTransitioningTrack) }
                 }
@@ -443,6 +465,8 @@ class CodaPlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         OemPlaybackBridge.switchStream = null
         OemPlaybackBridge.onUpdateArtwork = null
+        serviceScope.cancel()
+        segmentedSessions.clear()
         mediaSession?.run {
             player.currentMediaItem?.localConfiguration?.uri?.toString()?.let {
                 dev.codaomni.shared.releaseLocalStream(it)

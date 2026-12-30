@@ -11,8 +11,6 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.ForwardingAudioSink
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(UnstableApi::class)
@@ -49,23 +47,19 @@ internal object SegmentTiming {
 }
 
 @OptIn(UnstableApi::class)
-internal fun timingRenderers(context: Context): DefaultRenderersFactory {
-    if (!SegmentTiming.enabled) return DefaultRenderersFactory(context)
+internal fun segmentedRenderers(
+    context: Context,
+    activeManifest: ActiveManifestHolder,
+    sessions: SegmentedSessionRegistry,
+): DefaultRenderersFactory {
     return object : DefaultRenderersFactory(context) {
-        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioTrackPlaybackParams: Boolean,
+        ): AudioSink? {
             val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams) ?: return null
-            return object : ForwardingAudioSink(sink) {
-                private var pcm = false
-                override fun configure(inputFormat: androidx.media3.common.Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
-                    super.configure(inputFormat, specifiedBufferSize, outputChannels)
-                    pcm = inputFormat.sampleMimeType == androidx.media3.common.MimeTypes.AUDIO_RAW
-                }
-
-                override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-                    if (pcm && buffer.hasRemaining()) SegmentTiming.decoded()
-                    return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
-                }
-            }
+            return SegmentedAudioSink(sink, activeManifest, sessions)
         }
     }
 }

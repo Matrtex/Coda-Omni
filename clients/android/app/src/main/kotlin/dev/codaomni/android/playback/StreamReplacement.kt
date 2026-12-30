@@ -31,7 +31,7 @@ internal suspend fun replaceWhenReady(
     return false
 }
 
-private suspend fun ExoPlayer.awaitReady(): Boolean {
+internal suspend fun ExoPlayer.awaitReady(): Boolean {
     val result = CompletableDeferred<Boolean>()
     val listener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) { result.complete(false) }
@@ -53,10 +53,10 @@ private suspend fun ExoPlayer.awaitReady(): Boolean {
 }
 
 internal suspend fun prepareReplacement(
-    original: ExoPlayer,
+    original: Player,
     candidate: ExoPlayer,
     current: () -> Boolean,
-    prepareSource: (Long) -> Unit,
+    prepareCandidate: suspend (position: Long, first: Boolean) -> Boolean,
     activate: (Boolean) -> Unit,
 ): Boolean {
     var committed = false
@@ -68,12 +68,9 @@ internal suspend fun prepareReplacement(
                 position = { original.currentPosition.coerceAtLeast(0) },
                 playing = { original.playWhenReady },
                 prepare = { position ->
-                    if (first) {
-                        first = false
-                        prepareSource(position)
-                        candidate.prepare()
-                    } else candidate.seekTo(position)
-                    candidate.awaitReady()
+                    val isFirst = first
+                    first = false
+                    prepareCandidate(position, isFirst)
                 },
                 activate = { resume ->
                     activate(resume)
