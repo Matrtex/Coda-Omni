@@ -60,6 +60,7 @@ internal fun PluginHubCatalogCard(
     }
     val initialStore = LocalHomeMenu.current.store
     var store by rememberSaveable { mutableStateOf(initialStore || installed.isEmpty()) }
+    var deckExpanded by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable(catalog.repoUrl) { mutableStateOf("") }
     var editSource by rememberSaveable { mutableStateOf(false) }
     var pending by remember(catalog.repoUrl, catalog.items) { mutableStateOf<(() -> Unit)?>(null) }
@@ -104,7 +105,13 @@ internal fun PluginHubCatalogCard(
     ) {
         if (!store) {
             if (installed.isNotEmpty()) item("sources-title") {
-                IndexHeading("已安装", spec, "${installed.size} SOURCES")
+                SourceDeckHeading(
+                    title = "已安装",
+                    sourceCount = installed.size,
+                    expanded = deckExpanded,
+                    spec = spec,
+                    onToggle = { deckExpanded = !deckExpanded },
+                )
             }
             item("installed") {
                 if (installed.isEmpty()) {
@@ -118,20 +125,34 @@ internal fun PluginHubCatalogCard(
                         PlatformPill("浏览插件商店", spec) { store = true }
                     }
                 } else {
-                    val primary = installed.indexOfFirst { it.account?.enabled == true }
-                    SourceList(installed, myList, spec, idle, onMove) { index, source ->
-                        InstalledSourceRow(
-                            source, index, index == primary, preferences, spec,
-                            messages[source.account?.sourceId], progress, busyPluginId,
-                            onMove, onToggle, download, loginContent, onSyncLikedAccount,
-                            onLogoutAccount, onUninstallById,
-                        )
-                    }
+                    SourceAccountDeck(
+                        sources = installed,
+                        expanded = deckExpanded,
+                        onExpandedChange = { deckExpanded = it },
+                        list = myList,
+                        preferences = preferences,
+                        spec = spec,
+                        messages = messages,
+                        progress = progress,
+                        busyId = busyPluginId,
+                        onMove = onMove,
+                        onToggle = onToggle,
+                        onDownload = download,
+                        loginContent = loginContent,
+                        onSync = onSyncLikedAccount,
+                        onLogout = onLogoutAccount,
+                        onUninstall = onUninstallById,
+                    )
                 }
             }
             if (installedAccounts.size > 1) item("hint") {
-                Text("拖动右侧把手调整优先级，首个启用的平台为主音源。", Modifier.padding(horizontal = 12.dp),
-                    color = spec.indexMuted, fontSize = 12.sp)
+                Text(
+                    if (deckExpanded) "拖动右侧把手调整优先级，首个启用的平台为主音源。"
+                    else "点按前卡或露边展开全部账号，首个启用的平台为主音源。",
+                    Modifier.padding(horizontal = 12.dp),
+                    color = spec.indexMuted,
+                    fontSize = 12.sp,
+                )
             }
             item("advanced") { advanced() }
         } else {

@@ -50,7 +50,7 @@ internal fun installedSources(
     }
 }
 
-private fun accountStatus(account: PlatformAccountModel?): String = when {
+internal fun accountStatus(account: PlatformAccountModel?): String = when {
     account == null -> "已安装"
     !account.enabled -> "已停用"
     !account.sessionError.isNullOrBlank() -> "登录异常"
@@ -59,6 +59,10 @@ private fun accountStatus(account: PlatformAccountModel?): String = when {
     account.supported -> "未登录"
     else -> "无需登录"
 }
+
+internal fun canLoginAccount(account: PlatformAccountModel?): Boolean =
+    account != null && account.enabled && account.supported && !account.loggedIn &&
+        (account.supportsQr || account.supportsSms || account.supportsPassword || account.supportsWebLogin || account.supportsCookie)
 
 @Composable
 internal fun InstalledSourceRow(
@@ -93,8 +97,7 @@ internal fun InstalledSourceRow(
     val qualityLabel = if (tiers.isNotEmpty() || quality.isNotBlank()) {
         tiers.find { it.id == quality }?.label ?: "自动最高"
     } else null
-    val canLogin = account != null && account.enabled && account.supported && !account.loggedIn &&
-        (account.supportsQr || account.supportsSms || account.supportsPassword || account.supportsWebLogin || account.supportsCookie)
+    val canLogin = canLoginAccount(account)
     val idle = busyId == null
     val status = accountStatus(account)
     fun manageSource() { choosing = false; manage = true }
@@ -125,14 +128,88 @@ internal fun InstalledSourceRow(
             Text("•••", color = spec.indexMuted, fontSize = 12.sp)
         }
     }
+    InstalledSourceManageSheets(
+        source = source,
+        index = index,
+        primary = primary,
+        preferences = preferences,
+        spec = spec,
+        message = message,
+        progress = progress,
+        busyId = busyId,
+        manage = manage,
+        signingIn = signingIn,
+        choosing = choosing,
+        confirmLogout = confirmLogout,
+        confirmRemoval = confirmRemoval,
+        onManageChange = { manage = it },
+        onSigningInChange = { signingIn = it },
+        onChoosingChange = { choosing = it },
+        onConfirmLogoutChange = { confirmLogout = it },
+        onConfirmRemovalChange = { confirmRemoval = it },
+        move = move,
+        toggle = toggle,
+        download = download,
+        loginContent = loginContent,
+        sync = sync,
+        logout = logout,
+        uninstall = uninstall,
+    )
+}
+
+@Composable
+internal fun InstalledSourceManageSheets(
+    source: InstalledSource,
+    index: Int,
+    primary: Boolean,
+    preferences: PlatformPreferences,
+    spec: LiquidGlassSpec,
+    message: String?,
+    progress: PackageProgress?,
+    busyId: String?,
+    manage: Boolean,
+    signingIn: Boolean,
+    choosing: Boolean,
+    confirmLogout: Boolean,
+    confirmRemoval: Boolean,
+    onManageChange: (Boolean) -> Unit,
+    onSigningInChange: (Boolean) -> Unit,
+    onChoosingChange: (Boolean) -> Unit,
+    onConfirmLogoutChange: (Boolean) -> Unit,
+    onConfirmRemovalChange: (Boolean) -> Unit,
+    move: (String, Int) -> Unit,
+    toggle: (PlatformAccountModel) -> Unit,
+    download: (PluginRepoEntryModel) -> Unit,
+    loginContent: @Composable (PlatformAccountModel, () -> Unit) -> Unit,
+    sync: (PlatformAccountModel) -> Unit,
+    logout: (PlatformAccountModel) -> Unit,
+    uninstall: (String, String) -> Unit,
+) {
+    val account = source.account
+    val entry = source.entry
+    val update = entry?.takeIf { it.updateAvailable }
+    val tiers = account?.let { it.qualityCatalog?.menuQualities ?: it.qualities }.orEmpty()
+    var quality by remember(preferences, account?.sourceId) {
+        mutableStateOf(account?.let { preferences.quality(it.sourceId) }.orEmpty())
+    }
+    val qualityLabel = if (tiers.isNotEmpty() || quality.isNotBlank()) {
+        tiers.find { it.id == quality }?.label ?: "自动最高"
+    } else null
+    val canLogin = canLoginAccount(account)
+    val idle = busyId == null
+    val status = accountStatus(account)
     val heading = when {
         signingIn -> "LOGIN"
         choosing -> "QUALITY"
         else -> "INDEX"
     }
-    fun close() { manage = false; choosing = false; signingIn = false }
+    fun close() {
+        onManageChange(false)
+        onChoosingChange(false)
+        onSigningInChange(false)
+    }
     if (manage || signingIn) IndexSheet(heading, spec, ::close,
-        back = if (manage && (choosing || signingIn)) ({ choosing = false; signingIn = false }) else null) {
+        back = if (manage && (choosing || signingIn)) ({ onChoosingChange(false); onSigningInChange(false) }) else null) {
         if (signingIn && account != null) {
             loginContent(account, ::close)
             return@IndexSheet
@@ -151,7 +228,7 @@ internal fun InstalledSourceRow(
             SourceOptions(tiers, quality, spec, idle) {
                 preferences.choose(account.sourceId, it)
                 quality = it
-                choosing = false
+                onChoosingChange(false)
             }
             return@IndexSheet
         }
@@ -165,7 +242,7 @@ internal fun InstalledSourceRow(
                 if (qualityLabel != null) {
                     Spacer(Modifier.fillMaxWidth().height(.5.dp).background(spec.rule))
                     dev.codaomni.android.ui.screens.SettingsActionRow("优先音质", qualityLabel, spec,
-                        onClick = if (idle) ({ choosing = true }) else null)
+                        onClick = if (idle) ({ onChoosingChange(true) }) else null)
                 }
                 if (index > 0 && !primary) {
                     Spacer(Modifier.fillMaxWidth().height(.5.dp).background(spec.rule))
@@ -179,7 +256,7 @@ internal fun InstalledSourceRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("可更新至 v${update.version}", Modifier.weight(1f), color = spec.indexMuted, fontSize = 14.sp)
-                    PackageAction(update, true, spec, progress, busyId) { manage = false; download(it) }
+                    PackageAction(update, true, spec, progress, busyId) { onManageChange(false); download(it) }
                 }
             }
             if (canLogin) {
@@ -190,7 +267,7 @@ internal fun InstalledSourceRow(
                     Modifier.fillMaxWidth().clip(cardShape).background(primaryFill)
                         .border(0.75.dp, primaryBorder, cardShape)
                         .heightIn(min = 52.dp)
-                        .iosTactileClickable(enabled = idle, onClick = { signingIn = true })
+                        .iosTactileClickable(enabled = idle, onClick = { onSigningInChange(true) })
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -211,7 +288,7 @@ internal fun InstalledSourceRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("同步资料库", Modifier.weight(1f), color = spec.foregroundInk, fontSize = 15.sp)
-                    SourceAction("立即同步", spec, idle, emphasized = true) { manage = false; sync(account) }
+                    SourceAction("立即同步", spec, idle, emphasized = true) { onManageChange(false); sync(account) }
                 }
             }
             if (!message.isNullOrBlank()) {
@@ -221,29 +298,29 @@ internal fun InstalledSourceRow(
         Column(Modifier.fillMaxWidth().clip(cardShape).background(spec.groupPaper).padding(horizontal = 16.dp)) {
             if (account?.loggedIn == true) {
                 SourceAction("退出登录", spec, idle, Modifier.fillMaxWidth()) {
-                    manage = false
-                    confirmLogout = true
+                    onManageChange(false)
+                    onConfirmLogoutChange(true)
                 }
                 Spacer(Modifier.fillMaxWidth().height(.5.dp).background(spec.rule))
             }
             SourceAction("卸载整包", spec, idle, Modifier.fillMaxWidth(), danger = true) {
-                manage = false
-                confirmRemoval = true
+                onManageChange(false)
+                onConfirmRemovalChange(true)
             }
         }
         Text("同时移除此插件提供的所有音源。", Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = spec.indexMuted)
     }
     if (confirmLogout && account != null) PlatformConfirm("退出「${source.name}」登录？",
         "将结束当前账号会话，再次同步资料库需重新登录。", "退出", spec,
-        { confirmLogout = false; manage = true }) {
-        confirmLogout = false
+        { onConfirmLogoutChange(false); onManageChange(true) }) {
+        onConfirmLogoutChange(false)
         logout(account)
     }
     if (confirmRemoval) PlatformConfirm(
         "卸载「${source.name}」？", "此插件提供的所有音源都会从设备移除。", "卸载", spec,
-        { confirmRemoval = false; manage = true },
+        { onConfirmRemovalChange(false); onManageChange(true) },
     ) {
-        confirmRemoval = false
+        onConfirmRemovalChange(false)
         uninstall(source.id, source.name)
     }
 }
@@ -312,7 +389,7 @@ private fun PlatformRow(
 }
 
 @Composable
-private fun PackageAction(
+internal fun PackageAction(
     entry: PluginRepoEntryModel,
     installed: Boolean,
     spec: LiquidGlassSpec,
