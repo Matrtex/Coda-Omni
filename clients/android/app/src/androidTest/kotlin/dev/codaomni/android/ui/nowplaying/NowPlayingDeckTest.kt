@@ -1,6 +1,15 @@
 // 在大字号窄屏下验证菜单可达、手势松开只提交一次和取消不提交。
 package dev.codaomni.android.ui.nowplaying
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.codaomni.android.ui.components.FluidColors
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
@@ -29,6 +38,42 @@ import org.junit.Test
 
 class NowPlayingDeckTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun deckUsesMonochromeIconsAndRetainsSelectionAndActions() {
+        var light by mutableStateOf(false)
+        var selected by mutableStateOf(false)
+        var clicks = 0
+        val action = { clicks += 1 }
+        rule.setContent {
+            val colors = FluidColors.seeded("fixture").copy(luminance = if (light) 0.9f else 0.1f)
+            val palette = deriveNowPlayingPalette(colors)
+            assertEquals(if (light) Color.Black else Color.White, palette.deckInk)
+            Box(Modifier.width(300.dp).background(if (light) Color(0xffe4edf0) else Color(0xff1d3042))) {
+                NowPlayingDeck(
+                    0.25f, 30000, 90000, "样本音质", light, false, action, {}, {}, {}, action, action, action, action,
+                    palette, { selected = !selected }, selected, action, action, "23",
+                )
+            }
+        }
+        for (bright in listOf(false, true)) {
+            rule.runOnIdle { light = bright; selected = !bright }
+            val quality = rule.onNodeWithContentDescription("音质切换")
+            quality.performClick()
+            if (bright) quality.assertIsSelected()
+            rule.onNodeWithText("样本音质").performClick()
+            for (label in listOf("上一首", if (bright) "暂停" else "播放", "下一首", "评论", "播放队列", "更多")) {
+                rule.onNodeWithContentDescription(label).assertIsDisplayed().performClick()
+            }
+            if (InstrumentationRegistry.getArguments().getString("capture") == "true") {
+                val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+                dir.resolve("deck-$bright.png").outputStream().use {
+                    rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 95, it)
+                }
+            }
+        }
+        rule.runOnIdle { assertEquals(14, clicks) }
+    }
 
     @Test
     fun toolsAreReachableAndShowActualValues() {
