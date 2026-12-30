@@ -38,6 +38,7 @@ internal class SegmentedPlayback(
     private val id = descriptor.getString("streamId")
     private val segments = descriptor.getJSONArray("segments")
     private val files = mutableSetOf<File>()
+    private var native: PluginNativeBridge.Stream? = null
     private var bytes = 0L
     private val closed = AtomicBoolean()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -57,14 +58,16 @@ internal class SegmentedPlayback(
         val key = if (index == null) "initPath" else "path"
         val name = if (index == null) "init.mp4" else "seg_$index.m4s"
         require(row.getString(key) == "$id/$name")
-        val blob = row.getJSONObject(if (index == null) "initBlob" else "blob")
-        val file = store.takePart(blob.getString("url"))
+        val file = native?.let {
+            require(!row.has("blob") && !row.has("initBlob"))
+            it.owner.part(id, index, row)
+        } ?: store.takePart(row.getJSONObject(if (index == null) "initBlob" else "blob").getString("url"))
         synchronized(files) {
             if (closed.get() || bytes + file.length() > 512L * 1024 * 1024) {
-                file.delete()
+                if (native == null) file.delete()
                 error("分段流已关闭或超出配额")
             }
-            files.add(file)
+            if (native == null) files.add(file)
             bytes += file.length()
         }
         return file
@@ -75,6 +78,7 @@ internal class SegmentedPlayback(
             require(module.length in 1..128 && id.matches(Regex("[A-Za-z0-9_-]{1,96}")))
             require(descriptor.getBoolean("ok") && descriptor.getString("format") == "fmp4-hls")
             require(descriptor.getString("mimeType") == "audio/mp4" && segments.length() in 1..4096)
+            if (!descriptor.has("initBlob")) native = host.native.claim(module, id)
             init = take(descriptor, null)
             var sum = 0.0
             var longest = 0.0
@@ -126,6 +130,11 @@ internal class SegmentedPlayback(
     }
 
     private suspend fun call(method: String, index: Int? = null): JSONObject {
+        native?.let {
+            if (index != null) return it.fetch(index)
+            it.close()
+            return JSONObject().put("ok", true)
+        }
         val req = JSONObject().put("streamId", id).put("index", index).put("moduleId", module)
         return host.invoke(source, "playback.audio@1", method, JSONArray().put(req)) as JSONObject
     }
@@ -213,12 +222,18 @@ internal class SegmentedPlayback(
         }
         accessed = System.nanoTime()
         val type = if (file == null) "application/x-mpegURL" else "audio/mp4"
-        if (file != null) require(file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath()))
+        if (file != null) {
+            native?.owner?.stream(id)?.checkedNode(true)
+            require(file.checkedNode().length() in 1..64L * 1024 * 1024)
+        }
         val size = file?.length() ?: manifest.size.toLong()
         output.write(("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $size\r\n" +
             "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
         if (request[0] == "GET") {
-            if (file == null) output.write(manifest) else file.inputStream().use { it.copyTo(output) }
+            if (file == null) output.write(manifest) else {
+                java.nio.file.Files.newInputStream(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    .use { it.copyTo(output) }
+            }
         }
     }
 
@@ -234,7 +249,8 @@ internal class SegmentedPlayback(
                 files.forEach { it.delete() }
                 files.clear()
             }
-            runCatching { withTimeout(2000L) { call("stream_close") } }
+            if (native != null) runCatching { native?.close() }
+            else if (descriptor.has("initBlob")) runCatching { withTimeout(2000L) { call("stream_close") } }
         }
     }
 }

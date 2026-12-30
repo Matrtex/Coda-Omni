@@ -18,6 +18,8 @@ val syncRobolectricSdks by tasks.registering(Sync::class) {
 android {
     namespace = "dev.codaomni.android"
     compileSdk = 36
+    // 通用调用库还携带过时架构，避免系统误判这些设备也能运行脚本引擎。
+    packaging.jniLibs.excludes += setOf("lib/armeabi/**", "lib/mips/**", "lib/mips64/**")
     defaultConfig {
         applicationId = "dev.codaomni.android"
         minSdk = 26

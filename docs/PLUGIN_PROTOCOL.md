@@ -200,13 +200,13 @@ const auth = {
 
 ## 5. 插件自带原生动态库隔离加载契约（v1：`coda.native`）
 
-> 状态：**桌面端 `bridge-rs` 已落地 v1（Windows `.dll` / Unix `.so`/`.dylib` 隔离子进程加载）；Android 端保持同一 JS 契约对齐（未开放动态库执行时 `info()` 返回 `null`、`invoke*()` 返回标准错误码）。** 宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
+> 状态：**桌面端 `bridge-rs` 已落地 v1（Windows `.dll` / Unix `.so`/`.dylib` 隔离子进程加载）；Android 手机与平板端通过独立服务进程提供第 6 节的三符号 ABI 和 `isAvailable()`、`call()`，旧四符号 `info()` 返回 `null`、`invoke*()` 返回标准错误码。** 宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
 
 ### 5.1 清单声明与原生扩展默认启用（`plugin.json`）
 插件如需声明原生扩展模块，须同时满足：
 1. 在 `permissions` 中显式声明 `"native-addon"`（未声明时 `coda.native.info()` 返回 `null`，调用抛出 `permission-denied`）。
 2. 桌面端 Rust Bridge 在安装、更新与启动加载阶段核验插件包目录与原生动态库的 SHA-256 完整性及相对路径边界后，**默认自动启用**该原生扩展模块，无需用户手动启用或更新后重新授权；历史遗留状态文件在加载校验通过后同样自动生效。
-   - 只有 Rust Bridge 支持原生扩展。插件列表通过 `hasNativeAddon`、`nativeAddonApproved` 与 `nativeAddonError` 返回扩展、可用状态与完整性异常信息；保留 `PATCH /api/plugins/{id}/native-addon` 路由做无害兼容（仅在包与二进制完整性校验通过时返回启用状态，篡改时拒绝）。
+   - Rust Bridge 的插件列表通过 `hasNativeAddon`、`nativeAddonApproved` 与 `nativeAddonError` 返回扩展、可用状态与完整性异常信息；保留 `PATCH /api/plugins/{id}/native-addon` 路由做无害兼容（仅在包与二进制完整性校验通过时返回启用状态，篡改时拒绝）。
    - 运行时或加载期如检测到磁盘包摘要或原生库 SHA-256 失配、符号链接越界等篡改异常，将严格 fail-closed 拒载并提示重新安装插件。
 3. 在 `nativeAddons` 字段中按目标架构键（如 `x86_64-pc-windows-msvc` / `x86_64-pc-windows-gnu` / `windows-x86_64` / `x86_64-unknown-linux-gnu` / `aarch64-linux-android`）声明相对路径与强制 64 位小写十六进制 SHA-256 摘要：
 
@@ -266,7 +266,7 @@ return { url: out.url, mimeType: out.mimeType, quality: 'aac-256' };
 ```
 
 ### 5.4 安全与隔离边界
-1. **强制完整性与目录边界校验**：每次调用前均重新校验相对路径位于插件解包目录内、禁止符号链接逃逸、文件后缀与系统匹配、体积 `<= 32 MiB`，并实时核验文件 SHA-256 与清单声明完全一致。Windows 加载采用 `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` 防 DLL 搜索路径劫持。
+1. **强制完整性与目录边界校验**：每次调用前均重新校验相对路径位于插件解包目录内、禁止符号链接逃逸、文件后缀与系统匹配、体积 `<= 32 MiB`（Android 安装器限制为 16 MiB），并实时核验文件 SHA-256 与清单声明完全一致。Windows 加载采用 `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` 防 DLL 搜索路径劫持。
 2. **独立子进程隔离（桌面端）**：桌面端 `bridge-rs` 通过自身 `--native-addon-worker` 模式启动无特权子进程（清空环境变量，仅保留必要系统目录变量，不透传任何 `CODA_*` 令牌或代理凭据），以带协议前缀的 stdin/stdout 帧通信并限制 stdout/stderr 内存上限；子进程崩溃、异常退出或超时强制 `kill` 均不影响宿主主进程稳定性。
 3. **宿主独占路径控制权**：调用前宿主强制剥离插件 JS 自行传入的 `inputPath` / `outputPath` 字段，仅由宿主根据当前插件拥有的 `coda.media` Blob 与临时暂存区注入受控路径，杜绝任意文件读写。
 4. **严格零内置**：主端仓库仅保留通用加载器与纯桩测试，不打包、不分发、不硬编码任何第三方或商业平台的动态库。
@@ -349,7 +349,11 @@ return resolveExistingAudio(song, quality);
 
 `ticket` 是随机 32 位小写十六进制值，禁止写入持久队列或日志。相同路径前缀下的 `GET index.m3u8` 返回 VOD 清单，使用 `#EXT-X-MAP`、`#EXTINF` 和 `#EXT-X-ENDLIST`。相对资源为 `init.mp4` 和 `seg/<index>.m4s`。Rust Bridge 支持 HEAD 和分片 Range，`GET archive.mp4` 等待全片完成后按序输出可归档的字节流。客户端通过 `DELETE index.m3u8` 关闭 Bridge 票据。原生客户端不跟随其他地址或重定向。普通 URL 和旧 Blob 仍使用原来的代理与缓存。
 
-Android 本机 QuickJS 未加载插件动态库。插件可在 JS 实现同名操作，调用自身的 `stream_open` 后提交同一描述符与模块标识。额外在 `initBlob`、已就绪的 `segments[].blob` 和拉片成功回执的 `blob` 提供本沙盒 `coda.media.publishAudio` 或 `finishAudioBlob` 生成的回执对象。路径仍使用表中逻辑名，宿主按回执归属接管文件，不按脚本传入的路径打开磁盘文件。宿主回调 `playback.audio@1.stream_fetch_segment` 和 `stream_close`，请求增加 `moduleId:string`，即发布时的模块标识。Media3 使用本机 HLS 清单。连接远程 Bridge 时使用其原生插件实现。Node Bridge 无原生扩展入口，不声明分段发布能力。
+**Android 本机原生路径**。手机与平板端与 Rust Bridge 直接复用 6.1 示例。插件声明 `native-addon` 和 5.1 的匹配架构库，例如 `aarch64-linux-android`。必须以预期包 SHA-256 校验安装。旧版安装记录缺少清单和入口脚本摘要时需重新安装或更新。宿主校验清单、脚本、相对路径与库摘要后，在非导出的独立服务进程中检查 ABI 和符号。该进程与应用使用同一 UID，有应用权限，只应安装来自可信发布者的原生插件。未匹配、校验失败或服务不可用时 `await coda.native.isAvailable(ref)` 返回 `false`。
+
+`stream_open` 收到宿主分配的私有 `work_dir`。不传 `initBlob` 时，发布必须使用本宿主已打开、尚未发布的 `streamId` 和相同的 `nativeAddonRef`。初始化段和媒体段只接受 6.2、6.3 规定的确切路径，禁止链接。宿主直接向同一模块发送 6.3 的原生请求，优先处理定位，关闭时释放流目录。此路径无需 JS 拉片回调或 Blob。Android 只通过 Binder 传输每次至多 480 KiB 的 JSON 请求和回执，音频始终走工作目录。模块调用阻塞且被取消时可能回收服务进程，未完成的流需重新打开。
+
+**Android 本机纯 JS 兼容路径**。插件可在 JS 实现同名操作，调用自身的 `stream_open` 后提交同一描述符与模块标识。额外在 `initBlob`、已就绪的 `segments[].blob` 和拉片成功回执的 `blob` 提供本沙盒 `coda.media.publishAudio` 或 `finishAudioBlob` 生成的回执对象。路径仍使用表中逻辑名，宿主按回执归属接管文件，不按脚本传入的路径打开磁盘文件。宿主回调 `playback.audio@1.stream_fetch_segment` 和 `stream_close`，请求增加 `moduleId:string`，即发布时的模块标识。Media3 使用本机 HLS 清单。连接远程 Bridge 时使用其原生插件实现。Node Bridge 无原生扩展入口，不声明分段发布能力。
 
 ### 6.5 `playback.audio@1.prefetchTrack(req)`
 

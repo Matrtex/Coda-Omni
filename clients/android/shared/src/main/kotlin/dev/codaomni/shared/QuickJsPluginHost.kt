@@ -32,6 +32,7 @@ internal class QuickJsPluginHost(
     val plugin: InstalledLocalPlugin,
     private var storage: DirectStorage,
     private val inlineCode: String? = null,
+    internal var native: PluginNativeBridge = PluginNativeBridge(plugin, storage),
 ) {
     private val mutex = Mutex()
     val sessionMutex = Mutex()
@@ -43,6 +44,8 @@ internal class QuickJsPluginHost(
     @Volatile var qrKey = ""
 
     suspend fun attachStorage(target: DirectStorage) = mutex.withLock {
+        native.close()
+        native = PluginNativeBridge(plugin, target)
         storage = target
         saveCookies()
         saveKv()
@@ -142,6 +145,7 @@ internal class QuickJsPluginHost(
                 // 保持沙盒独占直到旧 Promise 处理完取消，登录和写操作不随媒体任务中断。
                 withContext(NonCancellable + Dispatchers.IO) {
                     caller.ensureActive()
+                    if (capability == "playback.audio@1" && method in setOf("getAudioSource", "resolve")) mediaStore.closeStreams()
                     mediaRequest = signal
                     evalAsyncJson(runtime, expr, "${plugin.id}_invoke.js")
                 }
@@ -202,6 +206,7 @@ internal class QuickJsPluginHost(
     suspend fun close() = mutex.withLock {
         invalidate()
         mediaStore.close()
+        native.close()
         runCatching { qjs?.close() }
         qjs = null
     }
@@ -329,7 +334,7 @@ internal class QuickJsPluginHost(
                 }
                 "media_stream_publish" -> mediaStore.publish(this@QuickJsPluginHost, p)
                 "coda_fetch" -> performPluginFetch(p, signal)
-                else -> PluginNativeBridge.handleAsyncOp(plugin, op, p)
+                else -> native.dispatch(op, p, signal)
                     ?: throw IllegalArgumentException("未知宿主异步操作: $op")
             }
             JSONObject().put("ok", res).toString()

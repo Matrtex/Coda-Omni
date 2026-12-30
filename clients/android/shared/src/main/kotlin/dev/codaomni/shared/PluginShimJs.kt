@@ -405,6 +405,10 @@ internal object PluginShimJs {
         }
       },
       native: {
+        isAvailable: function (m) { return rpc.asyncCall('native_is_available', { moduleId: m || null }); },
+        call: function (m, op, params, o) {
+          return rpc.asyncCall('native_call', {moduleId: m, method: op, params: params || {}, timeoutMs: (o || {}).timeoutMs || 15000});
+        },
         info: function () { return rpc.asyncCall('native_info', {}); },
         invoke: function (method, params, o) {
           var opts = o || {};

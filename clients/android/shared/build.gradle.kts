@@ -33,6 +33,8 @@ kotlin {
 }
 
 dependencies {
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    testRuntimeOnly("net.java.dev.jna:jna:5.18.1@jar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.github.dokar3:quickjs-kt:1.0.1")
     testImplementation("io.github.dokar3:quickjs-kt-jvm:1.0.1")

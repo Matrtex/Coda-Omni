@@ -19,6 +19,7 @@ class AndroidLocalStore(context: Context) : DirectStorage {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("coda_omni_mobile_store", Context.MODE_PRIVATE)
 
+    override fun nativeServiceContext(): Context = appContext
     override fun getPluginsDir(): File = File(appContext.filesDir, "coda-plugins").apply { mkdirs() }
 
     override fun getString(key: String): String? = prefs.getString(key, null)

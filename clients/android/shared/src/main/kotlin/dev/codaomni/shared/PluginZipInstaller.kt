@@ -30,6 +30,7 @@ data class InstalledLocalPlugin(
     val localesJson: String,
     val stateId: String = id,
     val packageName: String = name,
+    val nativeFingerprint: String = "",
 ) {
     val enabled: Boolean get() = mode != "disabled"
     val iconUrl: String? get() = iconPath?.takeIf { File(it).let { f -> f.isFile && f.length() > 0L } }?.let { "file://$it" }
@@ -92,6 +93,7 @@ internal object PluginZipInstaller {
                         overseas = o.optBoolean("overseas", false),
                         order = o.optInt("order", 100),
                         sha256 = o.optString("sha256", ""),
+                        nativeFingerprint = o.optString("nativeFingerprint", ""),
                         mode = o.optString("mode", "enabled"),
                         dirPath = dir,
                         stateId = o.optString("stateId", o.optString("id")),
@@ -128,6 +130,7 @@ internal object PluginZipInstaller {
                     .put("overseas", p.overseas)
                     .put("order", p.order)
                     .put("sha256", p.sha256)
+                    .put("nativeFingerprint", p.nativeFingerprint)
                     .put("mode", p.mode)
                     .put("dirPath", p.dirPath)
                     .put("localesJson", p.localesJson),
@@ -382,6 +385,9 @@ internal object PluginZipInstaller {
                 overseas = manifest.optBoolean("overseas", false),
                 order = manifest.optInt("order", 100),
                 sha256 = actualSha,
+                nativeFingerprint = if (expected.isNotEmpty() && manifest.has("nativeAddons")) {
+                    DirectHttp.sha256Hex(manifestBytes) + DirectHttp.sha256Hex(entries.getValue(entryFile))
+                } else "",
                 mode = "enabled",
                 dirPath = pluginDir.absolutePath,
                 localesJson = localesJson,
