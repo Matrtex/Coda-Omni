@@ -326,6 +326,7 @@ fn pure_fragment_clock_tolerance_and_hls_roundtrip() {
     }
 
     assert_eq!(SegmentError::from_native_code("native-timeout"), SegmentError::Timeout);
+    assert_eq!(SegmentError::from_native_code("native-queue-timeout"), SegmentError::Timeout);
     assert_eq!(SegmentError::from_native_code("other"), SegmentError::Fetch);
     assert_eq!(classify_http_status(502, Some("clock")), (Stage::Duration, Reason::ClockRejected));
     assert_eq!(classify_http_status(502, Some("timeout")), (Stage::Fetch, Reason::Timeout));

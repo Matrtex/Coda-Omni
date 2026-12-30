@@ -36,7 +36,7 @@ impl SegmentError {
 
     pub fn from_native_code(code: &str) -> Self {
         match code {
-            "native-timeout" => Self::Timeout,
+            "native-timeout" | "native-queue-timeout" => Self::Timeout,
             _ => Self::Fetch,
         }
     }
@@ -50,31 +50,33 @@ impl SegmentError {
     }
 }
 
+#[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
-    Init,
-    Fetch,
-    Duration,
-    Decode,
-    Output,
+    Init = 0,
+    Fetch = 1,
+    Duration = 2,
+    Decode = 3,
+    Output = 4,
 }
 
+#[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
-    Request,
-    Timeout,
-    Rejected,
-    InvalidLength,
-    ShortRead,
-    InvalidManifest,
-    ClockRejected,
-    Open,
-    Seek,
-    Incomplete,
-    FrameMismatch,
-    Empty,
-    EarlyEnd,
-    Device,
+    Request = 0,
+    Timeout = 1,
+    Rejected = 2,
+    InvalidLength = 3,
+    ShortRead = 4,
+    InvalidManifest = 5,
+    ClockRejected = 6,
+    Open = 7,
+    Seek = 8,
+    Incomplete = 9,
+    FrameMismatch = 10,
+    Empty = 11,
+    EarlyEnd = 12,
+    Device = 13,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

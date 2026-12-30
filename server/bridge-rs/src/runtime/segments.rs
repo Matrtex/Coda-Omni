@@ -28,7 +28,12 @@ mod tests;
 mod clock;
 #[path = "segment_failure.rs"]
 mod failure;
+#[path = "segment_queue.rs"]
+mod queue;
 use clock::{Clock, Timeline};
+use queue::Queue;
+#[cfg(test)]
+use queue::MAX_QUEUE_TIMEOUT_RETRIES;
 #[path = "stream_work.rs"]
 mod work;
 pub(super) use work::{dispatch, module_id, Opened, Workspace};
@@ -159,13 +164,6 @@ fn checked(
     Ok(path)
 }
 
-struct Queue {
-    ready: Vec<bool>,
-    urgent: VecDeque<usize>,
-    failed: Vec<Option<failure::Reject>>,
-    touched: Instant,
-    bytes: u64,
-}
 struct Stream {
     state: Arc<SandboxState>,
     scope: OnceLock<Scope>,
@@ -295,6 +293,7 @@ pub(super) async fn publish(
         trial: d["isTrial"] == true,
         queue: Mutex::new(Queue {
             failed: vec![None; ready.len()],
+            queue_timeouts: vec![0; ready.len()],
             ready,
             urgent: VecDeque::new(),
             touched: Instant::now(),
@@ -376,26 +375,31 @@ impl Stream {
             }
             let (job, remaining) = {
                 let Ok(mut q) = self.queue.lock() else { break };
-                while next < q.ready.len() && (q.ready[next] || q.failed[next].is_some()) {
-                    next += 1;
-                }
-                let job = q
-                    .urgent
-                    .pop_front()
-                    .or_else(|| (next < q.ready.len()).then_some(next));
-                (job, IDLE.saturating_sub(q.touched.elapsed()))
+                (
+                    q.next_job(&mut next),
+                    IDLE.saturating_sub(q.touched.elapsed()),
+                )
             };
             if remaining.is_zero() {
                 break;
             }
-            if let Some(i) = job {
+            if let Some((i, was_urgent)) = job {
                 let result = self.call(Some(i)).await;
-                if matches!(result, Err(("native-queue-timeout", _))) {
-                    tokio::time::sleep(Duration::from_millis(30)).await;
-                    continue;
-                }
                 if self.cancel.is_cancelled() || self.scope.get().is_some_and(|s| !s.current()) {
                     break;
+                }
+                if matches!(result, Err(("native-queue-timeout", _))) {
+                    let retry = self
+                        .queue
+                        .lock()
+                        .is_ok_and(|mut q| q.schedule_queue_timeout_retry(i, was_urgent));
+                    if retry {
+                        tokio::select! {
+                            _ = self.cancel.cancelled() => break,
+                            _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+                        }
+                        continue;
+                    }
                 }
                 let size = failure::validate(result, &self.work.path, &self.id, i, &self.timeline);
                 if let Ok(mut q) = self.queue.lock() {
@@ -446,8 +450,8 @@ impl Stream {
                     }
                 } else if q.ready.iter().all(|b| *b) {
                     return Ok(());
-                } else if q.failed.iter().any(Option::is_some) {
-                    return Err(StatusCode::BAD_GATEWAY.into_response());
+                } else if let Some(reason) = q.failed.iter().flatten().next().copied() {
+                    return Err(reason.into_response());
                 }
             }
             wake.await;

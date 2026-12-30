@@ -463,3 +463,64 @@ fn shared_23_csv_vectors_through_bridge_clock_and_error_contract() {
     assert_eq!(covered, 23);
     fs::remove_dir_all(tmp).unwrap();
 }
+
+#[test]
+fn urgent_queue_timeout_requeues_with_bounded_retry_and_reports_timeout() {
+    use coda_native::failure::{classify_http_status, Reason, SegmentError, Stage, SEGMENT_ERROR_HEADER};
+    use failure::{validate, Reject};
+
+    let mut q = Queue {
+        ready: vec![true, false, false, false, false, false],
+        urgent: VecDeque::from([3]),
+        failed: vec![None; 6],
+        queue_timeouts: vec![0; 6],
+        touched: Instant::now(),
+        bytes: 0,
+    };
+    let mut next = 0usize;
+
+    // 1. 首次出队紧急定位片 3，遭遇 native-queue-timeout 时必须重新放回 urgent，不能退化到后台顺序片 1。
+    assert_eq!(q.next_job(&mut next), Some((3, true)));
+    assert_eq!(next, 1);
+    assert!(q.schedule_queue_timeout_retry(3, true));
+    assert_eq!(q.urgent.front().copied(), Some(3));
+
+    // 2. 重试期间若有更新的紧急定位片 5 插入队头，先服务 5，再继续服务片 3，仍优先于顺序片 1。
+    q.urgent.push_front(5);
+    assert_eq!(q.next_job(&mut next), Some((5, true)));
+    q.ready[5] = true;
+    assert_eq!(q.next_job(&mut next), Some((3, true)));
+    assert!(q.schedule_queue_timeout_retry(3, true));
+
+    // 3. 达到重试上限后拒绝无限重试，错误经 validate 映射为 Timeout 并写回 failed[3]。
+    assert_eq!(q.next_job(&mut next), Some((3, true)));
+    assert!(!q.schedule_queue_timeout_retry(3, true));
+    let timeline = Mutex::new(Timeline::new(None, vec![1.; 6]).unwrap());
+    let err = validate(
+        Err(("native-queue-timeout", "slot busy".into())),
+        FilePath::new(""),
+        "",
+        3,
+        &timeline,
+    )
+    .unwrap_err();
+    assert_eq!(err, Reject(SegmentError::Timeout));
+    let resp = err.into_response();
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    let hdr = resp.headers()[SEGMENT_ERROR_HEADER].to_str().unwrap();
+    assert_eq!(hdr, "timeout");
+    assert_eq!(classify_http_status(502, Some(hdr)), (Stage::Fetch, Reason::Timeout));
+    q.failed[3] = Some(err);
+    q.urgent.retain(|j| *j != 3);
+
+    // 4. 后台顺序片 1 同样受有界重试保护，不会死循环；失败后 next 推进到 2。
+    for _ in 0..MAX_QUEUE_TIMEOUT_RETRIES {
+        assert_eq!(q.next_job(&mut next), Some((1, false)));
+        assert!(q.schedule_queue_timeout_retry(1, false));
+        assert!(q.urgent.is_empty());
+    }
+    assert_eq!(q.next_job(&mut next), Some((1, false)));
+    assert!(!q.schedule_queue_timeout_retry(1, false));
+    q.failed[1] = Some(err);
+    assert_eq!(q.next_job(&mut next), Some((2, false)));
+}
