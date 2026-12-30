@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -45,19 +46,6 @@ import dev.codaomni.shared.SongModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
-
-/** 为唯一主按钮「播放全部」计算高对比度珊瑚红（红底封面自动回退至对比度安全主色）。 */
-internal fun resolveLocalPlaylistPrimaryColors(
-    spec: LiquidGlassSpec,
-    tone: ArtistTonePalette,
-): Pair<Color, Color> {
-    val coral = spec.platformAccent
-    return if (computeContrastRatio(coral, tone.canvasTop) >= 3.0f) {
-        coral to Color.White
-    } else {
-        tone.primaryButtonBg to tone.primaryButtonFg
-    }
-}
 
 @Composable
 internal fun LocalPlaylistDetailScreen(
@@ -283,7 +271,6 @@ private fun LocalPlaylistHero(
 ) {
     val canvasLight = tone.contrast.isBrightBackdrop
     val topInk = tone.contrast.inkPrimary
-    val (playBg, playFg) = resolveLocalPlaylistPrimaryColors(spec, tone)
     val canPlay = playlist.songs.isNotEmpty()
     var menuOpen by remember { mutableStateOf(false) }
     val glowColor = if (canvasLight) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f)
@@ -422,19 +409,14 @@ private fun LocalPlaylistHero(
 
             Spacer(Modifier.height(18.dp))
 
-            Row(
+            Box(
                 modifier = Modifier
-                    .widthIn(min = 196.dp, max = 260.dp)
-                    .height(48.dp)
+                    .size(LocalPlaylistLayoutTokens.PrimaryPlaySize)
                     .iosTactileClickable(enabled = canPlay, pressedScale = 0.96f, role = Role.Button, onClick = onPlayAll)
-                    .clip(IosSquircleShape(LocalPlaylistLayoutTokens.PrimaryPlayRadius))
-                    .background(playBg.copy(alpha = if (canPlay) 1f else 0.45f))
-                    .padding(horizontal = 28.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    .background(spec.platformAccent.copy(alpha = if (canPlay) 1f else 0.45f), CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                CodaSfIcon(CodaSfGlyph.Play, playFg, 16.dp)
-                Text("播放全部", color = playFg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                CodaSfIcon(CodaSfGlyph.Play, Color.White, 28.dp, contentDescription = "播放全部")
             }
         }
     }

@@ -504,6 +504,7 @@ impl Model {
         }
         dirty |= self.update_shell(dt);
         dirty |= self.poll_auto_skip();
+        dirty |= self.online.expire_force_update_banner(Instant::now());
         if old != self.index() {
             self.online.reset_composer();
             self.up(0., 0., true);

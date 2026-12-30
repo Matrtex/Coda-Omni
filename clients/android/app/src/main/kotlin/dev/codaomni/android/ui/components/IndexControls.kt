@@ -28,8 +28,8 @@ import androidx.compose.ui.unit.*
 import dev.codaomni.android.R
 import kotlin.math.roundToInt
 
-internal val LiquidGlassSpec.groupPaper get() = if (isLight) Color(0xFFF0F0F3) else Color(0xFF1B1C20)
-internal val LiquidGlassSpec.indexMuted get() = if (isLight) Color(0xFF646773) else Color(0xFFB1B3BC)
+internal val LiquidGlassSpec.groupPaper get() = if (isLight) Color(0xFFF2F2F6) else Color(0xFF1B1C20)
+internal val LiquidGlassSpec.indexMuted get() = if (isLight) Color(0xFF6E6E73) else Color(0xFFB1B3BC)
 internal val LiquidGlassSpec.rule get() = foregroundInk.copy(alpha = if (isLight) .065f else .075f)
 internal val indexEase = CubicBezierEasing(.2f, 0f, 0f, 1f)
 
@@ -264,11 +264,14 @@ internal fun Modifier.grooves(spec: LiquidGlassSpec) = drawBehind {
 }
 
 @Composable
-internal fun IndexHeading(number: Int, title: String, spec: LiquidGlassSpec, count: String = "") {
+internal fun IndexHeading(number: Int?, title: String, spec: LiquidGlassSpec, count: String = "") {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(number.toString().padStart(2, '0'), Modifier.clearAndSetSemantics {}, fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp, letterSpacing = .6.sp, color = spec.indexMuted)
-        Text(title, Modifier.weight(1f).padding(start = 10.dp), color = spec.foregroundInk,
+        if (number != null) {
+            Text(number.toString().padStart(2, '0'), Modifier.clearAndSetSemantics {}, fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp, letterSpacing = .6.sp, color = spec.indexMuted)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(title, Modifier.weight(1f), color = spec.foregroundInk,
             fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (count.isNotEmpty() && LocalDensity.current.fontScale <= 1.2f)
             Text(count, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = spec.indexMuted)
@@ -280,7 +283,7 @@ internal fun IndexToggle(label: String, value: Boolean, spec: LiquidGlassSpec, e
     change: (Boolean) -> Unit) {
     val q = animateFloatAsState(if (value) 1f else 0f, tween(if (LocalMotion.current) 160 else 0, easing = indexEase))
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).alpha(if (enabled) 1f else .55f)
-        .toggleable(value, enabled, Role.Switch, change), verticalAlignment = Alignment.CenterVertically) {
+        .toggleable(value = value, enabled = enabled, role = Role.Switch, onValueChange = change), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 10.dp), color = spec.foregroundInk, fontSize = 15.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         Box(Modifier.size(46.dp, 28.dp).drawBehind {

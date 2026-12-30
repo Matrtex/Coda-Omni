@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import dev.codaomni.android.ui.screens.homeHeaderCollapseProgress
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -153,11 +155,9 @@ fun MainHeaderBar(
         platformMenuOpen = false
     }
 
-    val headerBackdropAlpha by animateFloatAsState(
-        targetValue = if (isHomeCollapsible) (0.26f + 0.74f * clampedCollapse).coerceIn(0f, 1f) else 1f,
-        animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
-        label = "headerBackdropAlpha",
-    )
+    // 直接跟随滚动，快速甩动时避免遮罩动画落后于正文。渐隐仅占用控件下方的留白。
+    val headerBackdropAlpha = 0.24f + 0.76f * (clampedCollapse * 1.35f).coerceAtMost(1f)
+    val fadeHeight = if (compact) 6.dp else if (isHomeCollapsible) 18.dp else 16.dp
     val pageTitle = when (activeTab) {
         "discover" -> "新发现"
         "search" -> "搜索"
@@ -176,16 +176,15 @@ fun MainHeaderBar(
                 .pageBackground(spec) {
                     val peak = headerBackdropAlpha
                     verticalMask(
-                        0f, size.height,
+                        size.height - fadeHeight.toPx(), size.height,
                         0f to peak,
-                        (if (compact) 0.86f else 0.60f) to peak,
-                        (if (compact) 0.90f else 0.76f) to peak * 0.82f,
-                        (if (compact) 0.96f else 0.89f) to peak * 0.36f,
+                        0.30f to peak * 0.78f,
+                        0.70f to peak * 0.22f,
                         1f to 0f,
                     )
                 }
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                .padding(bottom = if (compact) 6.dp else if (isHomeCollapsible) 12.dp else 16.dp),
+                .padding(bottom = fadeHeight),
         ) {
             if (expanded && canSwitchPlatformInHeader && activePlatform != null) {
                 ExpandedHomeHeader(
@@ -207,9 +206,9 @@ fun MainHeaderBar(
                     val titleFrame = (if (inlineContent == null) Modifier.weight(1f) else Modifier)
                         .padding(start = 2.dp, end = 6.dp)
                     val titleSize = when {
-                        compact -> 19f
-                        isHomeCollapsible -> 31f - 11f * clampedCollapse
-                        else -> 27f
+                        compact -> 20f
+                        isHomeCollapsible -> 33f - 12f * clampedCollapse
+                        else -> 32f
                     }
                     Text(
                         text = pageTitle,
@@ -217,10 +216,10 @@ fun MainHeaderBar(
                             interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTitleClick,
                         ),
                         color = spec.foregroundInk,
-                        fontSize = minOf(titleSize, 34f / LocalDensity.current.fontScale).sp,
-                        letterSpacing = (-0.55).sp,
+                        fontSize = minOf(titleSize, 36f / LocalDensity.current.fontScale).sp,
+                        letterSpacing = (-0.70).sp,
                         overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -229,10 +228,7 @@ fun MainHeaderBar(
                 if (inlineContent != null) {
                     Box(Modifier.weight(1f).padding(end = if (chrome) 10.dp else 0.dp)) { inlineContent() }
                 }
-                if (chrome) Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                if (chrome) HeaderActions {
                     if (canSwitchPlatformInHeader && activePlatform != null) {
                         HeaderPlatformGlassPill(
                             modifier = anchor,
@@ -267,7 +263,7 @@ fun MainHeaderBar(
                         CodaIcon(
                             kind = if (isDarkTheme) CodaIconKind.ThemeLight else CodaIconKind.ThemeDark,
                             tint = spec.foregroundInk,
-                            size = 18.dp,
+                            size = 20.dp,
                         )
                     }
                     if (activeTab == "plugins") {
@@ -276,7 +272,7 @@ fun MainHeaderBar(
                             modifier = Modifier.semantics { contentDescription = "设置与关于" },
                             onClick = onOpenSettings,
                         ) {
-                            CodaIcon(CodaIconKind.Settings, tint = spec.foregroundInk, size = 19.dp)
+                            CodaIcon(CodaIconKind.Settings, tint = spec.foregroundInk, size = 21.dp)
                         }
                     } else HomeMenuButton(spec) {
                         platformMenuOpen = false
@@ -323,6 +319,18 @@ fun MainHeaderBar(
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun HeaderActions(content: @Composable RowScope.() -> Unit) {
+    // 控件覆盖在顶栏底纹上，不能穿过遮罩再次采样滚动的歌名。
+    CompositionLocalProvider(LocalKyantBackdrop provides null, LocalLiquidGlassBackdrop provides null) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            content = content,
+        )
     }
 }
 
@@ -487,13 +495,26 @@ internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
     val turn = LocalTurn.current
     val back = turn?.wantsB == true || turn?.sheet == true
     val motion = LocalMotion.current
-    LiquidGlassOrbButton(
-        size = 40.dp,
-        isLight = spec.isLight,
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed) 0.46f else 1f,
+        animationSpec = tween(durationMillis = if (motion) 90 else 0),
+        label = "homeMenuBareAlpha",
+    )
+    Box(
         modifier = Modifier
+            .size(44.dp)
             .then(if (turn == null) Modifier else Modifier.focusRequester(turn.trigger))
-            .semantics { contentDescription = if (back) "返回封面" else "打开目录" },
-        onClick = open,
+            .semantics { contentDescription = if (back) "返回封面" else "打开目录" }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = open,
+            )
+            .graphicsLayer { alpha = pressAlpha },
+        contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
             targetState = back,
@@ -502,19 +523,19 @@ internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
                 (fadeIn(tween(duration)) + scaleIn(initialScale = 0.82f, animationSpec = tween(duration)))
                     .togetherWith(fadeOut(tween(duration)) + scaleOut(targetScale = 0.82f, animationSpec = tween(duration)))
             },
-            label = "homeMenuOrbIcon",
+            label = "homeMenuBareIcon",
         ) { isBack ->
             if (isBack) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Close,
                     tint = spec.platformAccent,
-                    size = 16.dp,
+                    size = 22.dp,
                 )
             } else {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Menu,
                     tint = spec.foregroundInk,
-                    size = 18.dp,
+                    size = 24.dp,
                 )
             }
         }

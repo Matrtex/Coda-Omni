@@ -54,7 +54,7 @@ pub fn primary(p: &Paint, m: &mut Model, r: Rect, text: &str, cmd: Cmd) -> Resul
     let action = Action::Do(cmd);
     let (face, hover, pressed) = m.effect(Kind::Button, action, r);
     let (bg, fg) = if m.light {
-        (0x141518, 0xffffff)
+        (0x0d0d10, 0xffffff)
     } else {
         (0xf4f5f8, 0x0e0f12)
     };
@@ -147,7 +147,7 @@ fn mode_button_style(light: bool, active: bool) -> (u32, f32, f32) {
     if active {
         (col, primary_a, 0.)
     } else {
-        (col, if light { 0.72 } else { 0.74 }, 0.)
+        (col, if light { 0.80 } else { 0.76 }, 0.)
     }
 }
 
@@ -322,12 +322,12 @@ impl Scene {
                 mode_glyph,
                 mode_col,
                 mode_alpha,
-                13.5,
+                14.5,
                 mode_bg_alpha,
             ),
-            (Action::Step(-1), "\u{e892}", col, a, 16., 0.),
-            (Action::Toggle, play_glyph, col, a, 19., 0.),
-            (Action::Step(1), "\u{e893}", col, a, 16., 0.),
+            (Action::Step(-1), "\u{e892}", col, a, 17., 0.),
+            (Action::Toggle, play_glyph, col, a, 20.5, 0.),
+            (Action::Step(1), "\u{e893}", col, a, 17., 0.),
         ];
         for (slot, (action, glyph, tint, alpha, size, active_bg)) in
             layout.left.into_iter().zip(left_buttons)
@@ -394,8 +394,8 @@ impl Scene {
             let text_w = (end - mid - 69.).max(1.);
             p.text(
                 title,
-                rect(mid + 41., y + 4.5, text_w, 17.),
-                12.2,
+                rect(mid + 41., y + 4., text_w, 18.),
+                13.,
                 Bold,
                 col,
                 a,
@@ -403,7 +403,7 @@ impl Scene {
             p.text(
                 sub_line.as_deref().unwrap_or(artist),
                 rect(mid + 41., y + 21.5, text_w, 15.),
-                10.5,
+                11.,
                 Text,
                 sub,
                 b,
@@ -477,11 +477,11 @@ impl Scene {
             let vol_act = Action::Do(Cmd::Pop(Panel::Volume));
             let lyrics_col = if desktop_on { 0xfa2d48 } else { col };
             if volume_open {
-                p.text("\u{e8fd}", queue_slot, 14.5, Icon, col, a * tools_alpha)?;
-                p.text("词", lyrics_slot, 13., CenterBold, lyrics_col, a * tools_alpha)?;
-                p.text(volume_glyph(m.media.volume()), vol_slot, 15.5, Icon, col, a * tools_alpha)?;
+                p.text("\u{e8fd}", queue_slot, 15.5, Icon, col, a * tools_alpha)?;
+                p.text("词", lyrics_slot, 13.5, CenterBold, lyrics_col, a * tools_alpha)?;
+                p.text(volume_glyph(m.media.volume()), vol_slot, 16.5, Icon, col, a * tools_alpha)?;
             } else {
-                circle_button(p, m, queue_act, queue_slot, "\u{e8fd}", col, a * tools_alpha, 14.5, hover_tint, light)?;
+                circle_button(p, m, queue_act, queue_slot, "\u{e8fd}", col, a * tools_alpha, 15.5, hover_tint, light)?;
                 // 迷你播放条右侧桌面歌词「词」按钮：激活态提供清晰红调高亮与柔和底纹。
                 m.register(lyrics_slot, lyrics_act);
                 let (face, hover, _) = m.effect(Kind::Circle, lyrics_act, lyrics_slot);
@@ -494,8 +494,8 @@ impl Scene {
                 if bg_a > 0.001 {
                     p.fill(face, (face.bottom - face.top) * 0.5, if desktop_on { 0xfa2d48 } else { hover_tint }, bg_a * tools_alpha);
                 }
-                p.text("词", face, 13. * scale, CenterBold, lyrics_col, (if desktop_on { 1. } else { a }) * tools_alpha)?;
-                circle_button(p, m, vol_act, vol_slot, volume_glyph(m.media.volume()), col, a * tools_alpha, 15.5, hover_tint, light)?;
+                p.text("词", face, 13.5 * scale, CenterBold, lyrics_col, (if desktop_on { 1. } else { a }) * tools_alpha)?;
+                circle_button(p, m, vol_act, vol_slot, volume_glyph(m.media.volume()), col, a * tools_alpha, 16.5, hover_tint, light)?;
             }
         }
         if f.bar_opacity < 1. {

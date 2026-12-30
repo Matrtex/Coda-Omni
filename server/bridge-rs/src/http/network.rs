@@ -1,10 +1,11 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
 use super::network_sys::{
-    build_http_client, build_loopback_direct_client, current_system_proxy_generation,
-    detect_system_proxy_on_failure, extract_proxy_host, is_loopback_url, local_loopback_override,
+    build_http_client, build_loopback_direct_client, extract_proxy_host, local_loopback_override,
     preflight_proxy_dns, redact_proxy_url,
 };
+#[path = "network_retry.rs"]
+mod retry;
 pub use super::network_sys::{
     detect_system_proxy, detect_system_proxy_fresh, is_loopback_url as is_loopback_url_for_catalog,
     is_overseas_host, preflight_proxy_dns_with,
@@ -304,7 +305,7 @@ impl NetworkProxyManager {
         Ok(cfg)
     }
 
-    fn apply_detected_system_proxy(&self, effective: Option<String>) -> bool {
+    pub(super) fn apply_detected_system_proxy(&self, effective: Option<String>) -> bool {
         if self.proxied_client.read().map(|g| g.0 == effective).unwrap_or(false) { return false; }
         let _rebuild = self.proxy_rebuild_lock.lock().ok();
         if self.proxied_client.read().map(|g| g.0 == effective).unwrap_or(false) { return false; }
@@ -317,6 +318,10 @@ impl NetworkProxyManager {
         false
     }
 
+    pub(super) fn current_effective_proxy_url(&self) -> Option<String> {
+        self.proxied_client.read().ok().and_then(|g| g.0.clone())
+    }
+
     /// 跟随系统代理模式下按 TTL（或强制）同步系统代理，单飞互斥防惊群且仅在变更时重建客户端。
     pub fn sync_system_proxy(&self, force: bool) -> bool {
         if self.current_config().mode != "system" { return false; }
@@ -325,41 +330,6 @@ impl NetworkProxyManager {
     }
 
     pub fn refresh_system_proxy(&self) { let _ = self.sync_system_proxy(true); }
-
-    /// 发起 GET：先强制校验外链安全边界（防私网经代理绕过），系统代理故障时合并刷新并重试一次。
-    pub async fn get_with_proxy_retry(
-        &self,
-        raw_url: &str,
-        headers: &[(&str, &str)],
-        timeout: Duration,
-    ) -> Result<reqwest::Response, String> {
-        if !crate::runtime::cookie_jar::is_safe_external_url(raw_url) && !is_loopback_url(raw_url) {
-            return Err("目标地址不允许（SSRF 防护）".to_string());
-        }
-        self.preflight_proxy_target_dns(false, raw_url).await?;
-        let send_once = |client: reqwest::Client| {
-            let mut req = client.get(raw_url).timeout(timeout);
-            for (k, v) in headers { req = req.header(*k, *v); }
-            req.send()
-        };
-        let before_gen = current_system_proxy_generation();
-        let used_proxy = self.proxied_client.read().ok().and_then(|g| g.0.clone());
-        match send_once(self.client_for_url(raw_url)).await {
-            Ok(resp) => Ok(resp),
-            Err(err) if (err.is_connect() || err.is_timeout()) && self.current_config().mode == "system" => {
-                let fresh = tokio::task::spawn_blocking(move || {
-                    detect_system_proxy_on_failure(before_gen, Duration::from_millis(500))
-                })
-                .await
-                .unwrap_or(None);
-                let _ = self.apply_detected_system_proxy(fresh.clone());
-                if fresh == used_proxy { return Err(err.to_string()); }
-                self.preflight_proxy_target_dns(false, raw_url).await?;
-                send_once(self.client_for_url(raw_url)).await.map_err(|e| e.to_string())
-            }
-            Err(err) => Err(err.to_string()),
-        }
-    }
 }
 
 /// 合并客户端提交的代理表单与已保存密码：空串或掩码保留原密码，供 PUT 与测速接口共用。
@@ -565,28 +535,5 @@ pub(crate) async fn test_proxy_connectivity(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn merge_saved_password_preserves_password_on_masked_or_empty_input() {
-        let prev = NetworkProxyConfig {
-            mode: "custom".into(),
-            protocol: "http".into(),
-            host: "127.0.0.1".into(),
-            port: 7890,
-            username: "alice".into(),
-            password: "Secret#123".into(),
-            clear_password: false,
-            scope: "overseas".into(),
-        };
-        let masked = NetworkProxyConfig { password: "********".into(), ..prev.clone() };
-        assert_eq!(merge_saved_password(masked, &prev).password, "Secret#123");
-
-        let omitted = NetworkProxyConfig { password: String::new(), ..prev.clone() };
-        assert_eq!(merge_saved_password(omitted, &prev).password, "Secret#123");
-
-        let cleared = NetworkProxyConfig { password: String::new(), clear_password: true, ..prev.clone() };
-        assert_eq!(merge_saved_password(cleared, &prev).password, "");
-    }
-}
+#[path = "network_tests.rs"]
+mod tests;

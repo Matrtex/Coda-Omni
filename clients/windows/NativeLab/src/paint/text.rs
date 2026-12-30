@@ -102,7 +102,10 @@ impl TextCache {
             )?;
             fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            if matches!(font, Font::Text | Font::Bold | Font::Semi | Font::Mono) {
+            if matches!(
+                font,
+                Font::Text | Font::Bold | Font::Semi | Font::Mono | Font::Center | Font::CenterBold
+            ) {
                 fmt.SetTrimming(
                     &DWRITE_TRIMMING {
                         granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,

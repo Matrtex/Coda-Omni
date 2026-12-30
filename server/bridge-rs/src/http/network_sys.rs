@@ -184,6 +184,17 @@ pub async fn preflight_proxy_dns(raw_url: &str) -> Result<(), String> {
     .await
 }
 
+pub(crate) fn is_retryable_reqwest_error(err: &reqwest::Error) -> bool {
+    if err.is_builder() {
+        return false;
+    }
+    let msg = err.to_string();
+    if msg.contains("SSRF") || msg.contains("不允许") || msg.contains("重定向") {
+        return false;
+    }
+    err.is_connect() || err.is_timeout() || err.is_request() || err.is_body()
+}
+
 /// 支持自定义读空闲超时的防 SSRF 客户端构建器（供本机解码流放宽首包等待时间）。
 pub fn build_http_client_with_read_timeout(
     proxy_url: Option<&str>,
@@ -194,6 +205,8 @@ pub fn build_http_client_with_read_timeout(
         .user_agent("Coda-Omni/0.1 (Noncommercial)")
         .connect_timeout(HTTP_CONNECT_TIMEOUT)
         .read_timeout(read_timeout)
+        .pool_idle_timeout(Duration::from_secs(30))
+        .tcp_keepalive(Duration::from_secs(30))
         .redirect(crate::runtime::cookie_jar::safe_external_redirect_policy())
         .dns_resolver(std::sync::Arc::new(
             crate::runtime::cookie_jar::SafeExternalDnsResolver::new(proxy_host),

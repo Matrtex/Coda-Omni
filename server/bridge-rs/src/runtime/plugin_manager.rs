@@ -447,19 +447,16 @@ impl PluginManager {
             }
             let native_source = publisher.filter(|_| catalog.is_some() && has_valid_sha && self.is_trusted_catalog_download_url(&parsed));
             let provenance = if native_source.is_some() { PluginInstallProvenance::Catalog } else { PluginInstallProvenance::Url };
-            match self.network.get_with_proxy_retry(&target, &[], Duration::from_secs(30)).await {
-                Ok(res) if res.status().is_success() => {
-                    let secure = self.is_trusted_catalog_download_url(res.url()) && parsed == *res.url();
-                    match res.bytes().await {
-                        // 镜像只重试传输失败；一旦进入安装事务，必须直接返回提交结果。
-                        Ok(bytes) => return self.install_checked_zip_atomic(
-                            &bytes, expected_sha256, catalog, provenance, native_source.filter(|_| secure),
-                            rebuild_native_approval, preserve_mode, require_installed,
-                        ).await,
-                        Err(e) => last_err = format!("读取插件包失败: {e}"),
-                    }
+            match self.network.get_bytes_with_proxy_retry(&target, &[], Duration::from_secs(60)).await {
+                Ok((status, final_url, bytes)) if status.is_success() => {
+                    let secure = self.is_trusted_catalog_download_url(&final_url) && parsed == final_url;
+                    // 镜像只重试传输失败；一旦进入安装事务，必须直接返回提交结果。
+                    return self.install_checked_zip_atomic(
+                        &bytes, expected_sha256, catalog, provenance, native_source.filter(|_| secure),
+                        rebuild_native_approval, preserve_mode, require_installed,
+                    ).await;
                 }
-                Ok(res) => last_err = format!("下载插件失败: HTTP {}", res.status().as_u16()),
+                Ok((status, _, _)) => last_err = format!("下载插件失败: HTTP {}", status.as_u16()),
                 Err(e) => last_err = format!("下载插件失败: {e}"),
             }
         }

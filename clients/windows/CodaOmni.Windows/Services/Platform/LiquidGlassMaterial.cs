@@ -52,7 +52,7 @@ public sealed class LiquidGlassOpticalSpec
 
 public static class LiquidGlassMaterial
 {
-    /// 浅色模式唯一 OriginOS 7 / iOS 26 物理液态玻璃光学参数（晶透银雾：10px 轻透空间模糊 + 7.5px 倒角折射 + 1.32x 透彩 + 1px 45° 边缘光）。
+    /// 浅色模式唯一 iOS 27 亮白液态玻璃光学参数（清透亮白磨砂 + 7.5px 倒角折射 + 1.32x 透彩 + 细微顶部高光 + 轻盈外影，零灰乌脏边）。
     public static LiquidGlassOpticalSpec LightSpec { get; } = new()
     {
         IsLight = true,
@@ -66,17 +66,17 @@ public static class LiquidGlassMaterial
         CenterSaturation = 1.32,
         VeilAlpha = 0.22,
         ShadowLift = 0.22,
-        EdgeDarken = 0.05,
-        TopGloss = 0.36,
+        EdgeDarken = 0.0,
+        TopGloss = 0.48,
         LensMagnification = 0.018,
-        GrainOpacity = 0.006,
+        GrainOpacity = 0.005,
         EdgeThickness = 0.0,
-        ShadowBlurRadius = 18.0,
-        ShadowDepth = 3.5,
-        ShadowOpacity = 0.085,
+        ShadowBlurRadius = 16.0,
+        ShadowDepth = 3.0,
+        ShadowOpacity = 0.055,
         ShadowPlateAlpha = 0xE8,
         LiveFaceBrush = Brushes.Transparent,
-        StandaloneFaceBrush = CreateVerticalGradient(Color.FromArgb(0xFD, 0xFF, 0xFF, 0xFF), Color.FromArgb(0xF5, 0xF8, 0xFB, 0xFF)),
+        StandaloneFaceBrush = CreateVerticalGradient(Color.FromArgb(0xFE, 0xFF, 0xFF, 0xFF), Color.FromArgb(0xF7, 0xFC, 0xFD, 0xFF)),
         LiveSheenBrush = Brushes.Transparent,
         StandaloneSheenBrush = CreateDiagonalSpecularBrush(
             Color.FromArgb(0x74, 0xFF, 0xFF, 0xFF), 0.00,
@@ -93,8 +93,8 @@ public static class LiquidGlassMaterial
             Color.FromArgb(0xDE, 0xFF, 0xFF, 0xFF), 1.00),
         StandalonePressGlowBrush = CreateRadialPressGlow(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
         StandaloneEdgeThickness = 0.85,
-        ForegroundInkBrush = CreateFrozenSolid(0xE8, 0x14, 0x15, 0x18),
-        SecondaryInkBrush = CreateFrozenSolid(0xA4, 0x1A, 0x1B, 0x1F)
+        ForegroundInkBrush = CreateFrozenSolid(0xFF, 0x0D, 0x0D, 0x10),
+        SecondaryInkBrush = CreateFrozenSolid(0xFF, 0x6E, 0x6E, 0x73)
     };
 
     /// 深色模式唯一 OriginOS 7 / iOS 26 物理液态玻璃光学参数（黑曜水晶：11.5px 轻透空间模糊 + 7.5px 倒角折射 + 1.38x 透彩 + 1px 45° 边缘光，零 360° 白边）。

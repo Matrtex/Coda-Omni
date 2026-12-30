@@ -160,6 +160,7 @@ pub enum Cmd {
     Choose(Option<usize>),
     Refresh,
     RetryForceUpdate,
+    DismissForceUpdateBanner,
     ToggleAdvanced,
     Install(usize),
     Uninstall(usize),
@@ -386,6 +387,7 @@ impl Model {
     fn enter_page(&mut self, page: Page) {
         if page != self.page {
             self.online.cancel_images();
+            self.online.dismiss_force_update_banner();
         }
         self.shell.cached = None;
         self.shell.favorites_cache = None;

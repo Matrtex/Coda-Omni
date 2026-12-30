@@ -136,6 +136,9 @@ impl Model {
             Refresh if self.page == Page::Sources => self.online.check_updates_manual(),
             Refresh => self.online.refresh(),
             RetryForceUpdate => self.online.retry_force_update(),
+            DismissForceUpdateBanner => {
+                self.online.dismiss_force_update_banner();
+            }
             Install(i) => {
                 if self.online.accepted {
                     self.online.install(i);
@@ -564,7 +567,9 @@ impl Model {
         if self.shell.last_status != self.online.status {
             self.shell.last_status.clone_from(&self.online.status);
             if !busy && !self.online.status.is_empty() && self.page != Page::Sources {
-                self.shell.notice(self.online.status.clone());
+                self.shell.notice(crate::online::friendly_update_error_message(
+                    &self.online.status,
+                ));
             }
             dirty = true;
         }

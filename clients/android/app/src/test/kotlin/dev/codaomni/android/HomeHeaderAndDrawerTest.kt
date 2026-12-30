@@ -193,11 +193,11 @@ class HomeHeaderAndDrawerTest {
         assertEquals(10.dp, concentricRadius(IndexRadii.GroupCard, 10.dp))
         assertEquals(6.dp, concentricRadius(10.dp, 8.dp))
 
-        // 首页右上角为 40dp 纯圆形单图标液态玻璃按钮，不渲染「目录 / 封面」文字。
+        // 首页右上角为 44dp 无底框裸图标热区，不渲染「目录 / 封面」文字。
         val orbNode = rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
         val orbBounds = orbNode.fetchSemanticsNode().boundsInRoot
         assertEquals(orbBounds.width, orbBounds.height, 1f)
-        assertEquals(40f, orbBounds.width, 1f)
+        assertEquals(44f, orbBounds.width, 1f)
         rule.onNodeWithText("目录").assertDoesNotExist()
         rule.onNodeWithText("封面").assertDoesNotExist()
 

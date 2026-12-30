@@ -225,13 +225,13 @@ fun SyncLiquidGlassScroll(scrollState: ScrollState) {
     }
 }
 
-// 抽屉和胶囊共用同一套亮度补偿与边缘阴影。
+// 抽屉和特殊裁边胶囊共用亮白透光公式，去除发灰暗边。
 internal const val LIGHT_GLASS_AGSL = """
     float3 lightGlass(float3 rgb, float luma, float tint, float edgeDp) {
-        // 深色封面上增加遮光，亮部保留透色。只在窄边缘极轻压暗以自然收边。
-        float veil = clamp(tint + 0.18 * (1.0 - luma), 0.58, 0.84);
-        float shade = (1.0 - smoothstep(0.0, 1.8, edgeDp)) * 0.042;
-        return mix(rgb, float3(0.960, 0.968, 0.980), veil) - float3(shade);
+        // 深色封面上适度提亮白纱护字，亮部清透泛白，零灰暗边缘压黑。
+        float veil = clamp(tint + 0.16 * (1.0 - luma), 0.62, 0.84);
+        float rimGlow = (1.0 - smoothstep(0.0, 1.6, edgeDp)) * 0.035;
+        return clamp(mix(rgb, float3(0.992, 0.994, 0.998), veil) + float3(rimGlow), 0.0, 1.0);
     }
 """
 
@@ -390,7 +390,7 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
         drawLayer(blurLayer)
     }
     drawRoundRect(
-        color = if (spec.isLight) Color(0xC2F6F8FC) else Color(0xD80E1016),
+        color = if (spec.isLight) Color(0xCCFFFFFF) else Color(0xD80E1016),
         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
     )
     drawRoundRect(

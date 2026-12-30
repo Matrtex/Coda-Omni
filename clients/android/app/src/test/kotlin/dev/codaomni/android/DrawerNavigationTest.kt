@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.storage.AndroidLocalStore
@@ -37,6 +39,7 @@ import dev.codaomni.android.ui.components.LocalGlassSpec
 import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.MainHeaderBar
 import dev.codaomni.android.ui.components.ProfileSubpage
+import dev.codaomni.android.ui.components.dockTabSelection
 import dev.codaomni.android.ui.screens.ProfileSubpageHost
 import dev.codaomni.shared.BridgeApiClient
 import org.junit.Assert.assertEquals
@@ -152,6 +155,43 @@ class DrawerNavigationTest {
             }
         }
         return navState
+    }
+
+    @Test
+    fun dockTintTracksSpringWithoutActivatingSkippedOrReversedTabs() {
+        assertEquals(0f, dockTabSelection(2, 2, 1.5f, false), 0f)
+        assertEquals(0.5f, dockTabSelection(2, 2, 1.75f, false), 0f)
+        assertEquals(1f, dockTabSelection(2, 2, 2f, false), 0f)
+        assertEquals(0f, dockTabSelection(1, 2, 1.75f, true), 0f)
+        assertEquals(0f, dockTabSelection(1, 2, 1f, false), 0f)
+        assertEquals(0f, dockTabSelection(2, 0, 1.5f, false), 0f)
+        assertEquals(1f, dockTabSelection(0, 0, 0f, false), 0f)
+        assertEquals(1f, dockTabSelection(1, 0, 1f, true), 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h910dp-mdpi")
+    fun dockDragCancelRestoresHomeAndReleaseCommitsOnlyTheFinalTab() {
+        val nav = mountShell()
+        val home = dockTab("主页")
+        val step = home.fetchSemanticsNode().boundsInRoot.width
+        home.performTouchInput {
+            down(center)
+            moveTo(center + Offset(step, 0f))
+            moveTo(center + Offset(2 * step, 0f))
+            cancel()
+        }
+        home.assertIsSelected()
+        assertEquals(TAB_HOME, nav.activeTab)
+        home.performTouchInput {
+            down(center)
+            moveTo(center + Offset(2 * step, 0f))
+            moveTo(center + Offset(step, 0f))
+            up()
+        }
+        dockTab("新发现").assertIsSelected()
+        assertEquals(TAB_DISCOVER, nav.activeTab)
+        rule.onNodeWithText("tab:discover").assertIsDisplayed()
     }
 
     @Test

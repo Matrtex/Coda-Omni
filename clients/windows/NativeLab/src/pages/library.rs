@@ -393,7 +393,7 @@ impl Scene {
     }
     pub(super) fn track_recommendations(&self, m: &mut Model, t: f32, remote: bool) -> Result<f32> {
         self.p
-            .text("为你挑选", rect(X, t, 300., 32.), 20., Bold, ink(m), 1.)?;
+            .text("为你挑选", rect(X, t, 300., 32.), 22., Bold, ink(m), 1.)?;
         let group = if remote {
             rows::Group::Recommended
         } else {

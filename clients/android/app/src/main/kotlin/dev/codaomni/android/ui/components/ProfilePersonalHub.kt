@@ -76,7 +76,8 @@ fun ProfileSubpageHeader(
         Text(
             text = title,
             color = spec.foregroundInk,
-            fontSize = 20.sp,
+            fontSize = 22.sp,
+            letterSpacing = (-0.4).sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -147,8 +148,8 @@ fun ProfileIdentityStrip(
             Text(
                 text = loggedInAccount?.nickname?.ifBlank { "已登录听友" } ?: "点击登录账号",
                 color = spec.foregroundInk,
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.5.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -170,8 +171,8 @@ fun ProfileIdentityStrip(
                     }
                     Text(
                         text = if (playlistCount > 0) "已同步 $playlistCount 个歌单" else "${loggedInPlatforms.size} 个账号已连接",
-                        color = spec.indexMuted,
-                        fontSize = 12.sp,
+                        color = spec.subtitleInk,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -179,8 +180,8 @@ fun ProfileIdentityStrip(
             } else {
                 Text(
                     text = if (installedPlatformCount > 0) "登录账号同步云端歌单" else "添加音乐平台，连接你的曲库",
-                    color = spec.indexMuted,
-                    fontSize = 12.sp,
+                    color = spec.subtitleInk,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -215,13 +216,13 @@ fun ProfileQuickAssetStrip(
             val frame = modifier.iosTactileClickable(pressedScale = .97f, onClick = click)
                 .clip(tileShape).background(spec.groupPaper).border(0.5.dp, hairline, tileShape)
                 .padding(horizontal = if (compact) 10.dp else 13.dp, vertical = if (compact) 10.dp else 11.dp)
-            val icon = @Composable { CodaSfIcon(glyph, spec.platformAccent, 19.dp) }
+            val icon = @Composable { CodaSfIcon(glyph, spec.platformAccent, 23.dp) }
             val label = @Composable {
                 Text(
                     title,
-                    color = spec.foregroundInk.copy(alpha = 0.88f),
+                    color = spec.foregroundInk,
                     fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -230,7 +231,7 @@ fun ProfileQuickAssetStrip(
                 Text(
                     count,
                     color = spec.foregroundInk,
-                    fontSize = 18.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     maxLines = 1,
@@ -450,12 +451,12 @@ fun ProfilePlaylistListRow(
                     CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = spec.mutedInk, size = 20.dp)
                 }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = playlist.name,
                     color = if (isActive) spec.platformAccent else spec.foregroundInk,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -468,8 +469,8 @@ fun ProfilePlaylistListRow(
                 }.ifBlank { playlist.groupName }
                 Text(
                     text = meta,
-                    color = spec.indexMuted,
-                    fontSize = 12.sp,
+                    color = spec.subtitleInk,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

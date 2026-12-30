@@ -39,7 +39,7 @@ internal object LocalPlaylistLayoutTokens {
     val DetailCoverRadius = 24.dp
     val DialogCoverSize = 168.dp
     val DialogCoverRadius = 22.dp
-    val PrimaryPlayRadius = 14.dp
+    val PrimaryPlaySize = 48.dp
     val ActionTileRadius = IndexRadii.MediumCard
 }
 

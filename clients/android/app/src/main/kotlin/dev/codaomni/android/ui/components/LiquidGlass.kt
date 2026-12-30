@@ -116,12 +116,12 @@ data class LiquidGlassSpec(
             trackFill = Color(0xFFF2F3F6),
         )
 
-        /** 浅色模式唯一参数（1:1 同步 Windows LightSpec：瓷白画布 #FAFAFB、中性银白霜雾 #F5F6F9/#ECEDF2、零顶面白带与零黑边）。 */
+        /** 浅色模式唯一参数：纯黑主文字 #000000、亮白晶透液态玻璃与高对比度中性灰阶。 */
         val Light = LiquidGlassSpec(
             isLight = true,
             pageCanvas = Color(0xFFFAFAFB),
-            fallbackFillTop = Color(0xF5F5F6F9),
-            fallbackFillBottom = Color(0xF0ECEDF2),
+            fallbackFillTop = Color(0xFAFFFFFF),
+            fallbackFillBottom = Color(0xF2F6F7FB),
             sheenTop = Color.Transparent,
             sheenMid = Color.Transparent,
             sheenBottom = Color.Transparent,
@@ -129,30 +129,34 @@ data class LiquidGlassSpec(
             borderMid = Color.Transparent,
             borderBottom = Color.Transparent,
             borderWidth = 0.dp,
-            shadowColor = Color.Black.copy(alpha = 0.17f),
-            foregroundInk = Color(0xE8141518),
-            secondaryInk = Color(0xFF30323A),
-            mutedInk = Color(0xFF454852),
-            activeAccent = Color(0xFF141518),
-            activePillBg = Color(0x14141518),
+            shadowColor = Color.Black.copy(alpha = 0.09f),
+            foregroundInk = Color(0xFF000000),
+            secondaryInk = Color(0xFF3A3A3E),
+            mutedInk = Color(0xFF4B4B50),
+            activeAccent = Color(0xFF000000),
+            activePillBg = Color(0x10000000),
             activePillBorder = Color.Transparent,
-            surfaceCardBg = Color(0xFFF2F3F6),
+            surfaceCardBg = Color(0xFFF2F3F7),
             surfaceBorder = Color.Transparent,
-            dividerColor = Color(0x12141518),
-            primaryCtaBg = Color(0xFF141518),
+            dividerColor = Color(0x14000000),
+            primaryCtaBg = Color(0xFF000000),
             primaryCtaFg = Color(0xFFFFFFFF),
-            secondaryCtaBg = Color(0x10141518),
-            secondaryCtaFg = Color(0xFF141518),
+            secondaryCtaBg = Color(0x0E000000),
+            secondaryCtaFg = Color(0xFF000000),
             inputBg = Color(0xFFEFF0F4),
             inputBorder = Color.Transparent,
-            inputFocusBorder = Color(0x24141518),
-            trackBg = Color(0x22141518),
-            trackFill = Color(0xFF141518),
+            inputFocusBorder = Color(0x28000000),
+            trackBg = Color(0x20000000),
+            trackFill = Color(0xFF000000),
         )
 
         fun of(isLight: Boolean): LiquidGlassSpec = if (isLight) Light else Dark
     }
 }
+
+/** 页面白底/深底卡片与列表副标题专用中性次级灰（对标 iOS Apple Music `#6E6E73`，与纯黑主标题形成清晰两档反差）。 */
+internal val LiquidGlassSpec.subtitleInk: Color
+    get() = if (isLight) Color(0xFF6E6E73) else Color(0xFFA8ABB5)
 
 // 弹窗、输入框和菜单与主页面同步，避免深色模式下弹出默认浅色面板。
 @Composable
@@ -185,6 +189,18 @@ fun Modifier.iosLiquidGlass(
     pressGlowProvider: (() -> Float)? = null,
 ): Modifier = composed {
     val spec = LiquidGlassSpec.of(isLight)
+    val kyantBackdrop = LocalKyantBackdrop.current.takeIf { LocalMotion.current }
+    if (kyantBackdrop != null && endFadeWidth == 0.dp) {
+        return@composed this.kyantLiquidGlass(
+            cornerRadius = cornerRadius,
+            isLight = isLight,
+            elevation = elevation,
+            surfaceAlpha = if (isLight) (0.18f + tintAlpha * 0.22f).coerceIn(0.20f, 0.38f) else (0.26f + tintAlpha * 0.24f).coerceIn(0.30f, 0.48f),
+            pressGlowProvider = pressGlowProvider,
+            pressGlow = pressGlow,
+            compactControl = compactControl,
+        )
+    }
     val shape = remember(cornerRadius) { IosSquircleShape(cornerRadius) }
     val backdrop = LocalLiquidGlassBackdrop.current.takeIf { LocalMotion.current }
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
@@ -261,44 +277,7 @@ fun Modifier.iosLiquidGlass(
             if (compactControl) {
                 drawControlGlass(spec, renderedLive, tintAlpha, resolvedGlow)
             } else if (!renderedLive) {
-                if (spec.isLight) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(spec.fallbackFillTop, spec.fallbackFillBottom),
-                        ),
-                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    )
-                } else {
-                    val alphaScale = 0.96f
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                spec.fallbackFillTop.copy(alpha = alphaScale),
-                                spec.fallbackFillBottom.copy(alpha = alphaScale),
-                            ),
-                        ),
-                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to spec.sheenTop,
-                            0.45f to spec.sheenMid,
-                            1.0f to spec.sheenBottom,
-                        ),
-                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    )
-                }
-                if (resolvedGlow > 0.01f) {
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = resolvedGlow * (if (spec.isLight) 0.24f else 0.16f)),
-                                Color.Transparent,
-                            ),
-                        ),
-                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    )
-                }
+                drawCleanFrostedFallback(spec, radiusPx, resolvedGlow, compactControl = false)
             }
             if (maskFallback && fade > 0f) {
                 val edge = if (rtl) 0f else size.width

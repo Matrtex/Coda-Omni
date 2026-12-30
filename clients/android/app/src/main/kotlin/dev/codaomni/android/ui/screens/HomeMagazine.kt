@@ -110,9 +110,10 @@ private fun GalleryCard(
             }
         }
         Spacer(Modifier.height(7.dp))
-        Text(name, color = spec.foregroundInk, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+        Text(name, color = spec.foregroundInk, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp,
+            lineHeight = 20.sp, letterSpacing = (-0.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(caption, color = spec.subtitleInk, fontSize = 13.5.sp, lineHeight = 18.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(caption, color = spec.mutedInk, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -2,6 +2,7 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -159,32 +160,38 @@ internal object PluginZipInstaller {
             addAll(CommunityPluginDiscovery.deriveFallbackDownloadUrls(primary))
         }
         var lastError: Throwable? = null
+        val retryBackoffsMs = longArrayOf(400L, 1_000L)
         for (target in candidates) {
             if (!CommunityPluginDiscovery.isSafeCatalogUrl(target, allowLoopback)) {
                 throw IllegalStateException("插件下载地址不受信任，已拒绝安装")
             }
-            val resp = DirectHttp.sendSafeCatalog(
-                url = target,
-                allowLoopback = allowLoopback,
-                connectTimeoutMs = 12_000,
-                readTimeoutMs = 25_000,
-                progress = progress,
-            )
-            if (resp != null && resp.code in 200..299 && resp.bytes.isNotEmpty()) {
-                return installFromZipBytes(
-                    storage = storage,
-                    zipBytes = resp.bytes,
-                    expectedSha256 = expectedSha256,
-                    expectedId = expectedId,
-                    expectedVersion = expectedVersion,
-                    requireSha256 = true,
-                    requireUpgrade = requireUpgrade,
-                    hooks = hooks,
+            for (attempt in 0..retryBackoffsMs.size) {
+                val resp = DirectHttp.sendSafeCatalog(
+                    url = target,
+                    allowLoopback = allowLoopback,
+                    connectTimeoutMs = 15_000,
+                    readTimeoutMs = 45_000,
+                    progress = progress,
                 )
+                if (resp != null && resp.code in 200..299 && resp.bytes.isNotEmpty()) {
+                    return installFromZipBytes(
+                        storage = storage,
+                        zipBytes = resp.bytes,
+                        expectedSha256 = expectedSha256,
+                        expectedId = expectedId,
+                        expectedVersion = expectedVersion,
+                        requireSha256 = true,
+                        requireUpgrade = requireUpgrade,
+                        hooks = hooks,
+                    )
+                }
+                lastError = IllegalStateException(
+                    if (resp == null) "下载插件包失败：$target" else "插件包下载返回异常状态 HTTP ${resp.code}",
+                )
+                val retryable = resp == null || resp.code >= 500 || resp.code == 429
+                if (!retryable || attempt == retryBackoffsMs.size) break
+                delay(retryBackoffsMs[attempt])
             }
-            lastError = IllegalStateException(
-                if (resp == null) "下载插件包失败：$target" else "插件包下载返回异常状态 HTTP ${resp.code}",
-            )
         }
         throw lastError ?: IllegalStateException("下载插件包失败：$url")
     }
@@ -385,9 +392,7 @@ internal object PluginZipInstaller {
                 overseas = manifest.optBoolean("overseas", false),
                 order = manifest.optInt("order", 100),
                 sha256 = actualSha,
-                nativeFingerprint = if (expected.isNotEmpty() && manifest.has("nativeAddons")) {
-                    DirectHttp.sha256Hex(manifestBytes) + DirectHttp.sha256Hex(entries.getValue(entryFile))
-                } else "",
+                nativeFingerprint = NativeModule.fingerprint(expected, manifest, manifestBytes, entries.getValue(entryFile)),
                 mode = "enabled",
                 dirPath = pluginDir.absolutePath,
                 localesJson = localesJson,

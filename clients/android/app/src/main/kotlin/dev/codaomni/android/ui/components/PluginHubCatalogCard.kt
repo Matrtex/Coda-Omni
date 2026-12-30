@@ -104,7 +104,7 @@ internal fun PluginHubCatalogCard(
     ) {
         if (!store) {
             if (installed.isNotEmpty()) item("sources-title") {
-                IndexHeading(1, "已安装", spec, "${installed.size} SOURCES")
+                IndexHeading(null, "已安装", spec, "${installed.size} SOURCES")
             }
             item("installed") {
                 if (installed.isEmpty()) {

@@ -58,7 +58,7 @@ impl Scene {
                 .fill(r, 14., tint, if m.light { 0.12 } else { 0.20 });
             self.p.edge(r, 14., tint, 0.35);
             let text_w = if is_failed {
-                (w - 104.).max(40.)
+                (w - 138.).max(40.)
             } else {
                 (w - 32.).max(40.)
             };
@@ -73,11 +73,20 @@ impl Scene {
             if is_failed {
                 self.index_action(
                     m,
-                    rect(end - 82., t + 9., 68., 28.),
+                    rect(end - 116., t + 9., 68., 28.),
                     "重试",
                     Cmd::RetryForceUpdate,
                     true,
                     false,
+                )?;
+                crate::view::button(
+                    &self.p,
+                    m,
+                    Action::Do(Cmd::DismissForceUpdateBanner),
+                    rect(end - 40., t + 9., 28., 28.),
+                    "\u{e711}",
+                    ink(m),
+                    11.,
                 )?;
             }
             t += 58.;

@@ -283,9 +283,9 @@ private fun PickCover(item: HomePick, index: Int, side: Dp, radius: Dp = 0.dp) {
 @Composable
 private fun PickLabel(item: HomePick, spec: LiquidGlassSpec, large: Boolean) {
     Text(item.title, color = if (item.active) spec.platformAccent else spec.foregroundInk,
-        fontSize = if (large) 17.sp else 15.sp, fontWeight = FontWeight.SemiBold,
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Text(item.subtitle, color = spec.foregroundInk.copy(alpha = 0.62f), fontSize = 14.sp,
+        fontSize = if (large) 16.5.sp else 15.5.sp, lineHeight = 21.sp, letterSpacing = (-0.2).sp,
+        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(item.subtitle, color = spec.subtitleInk, fontSize = 13.5.sp, lineHeight = 18.sp,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -359,14 +359,14 @@ private fun VinylGallery(
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val titleSp = if (this@BoxWithConstraints.maxWidth < 340.dp) 24.sp else 29.sp
+                    val titleSp = if (this@BoxWithConstraints.maxWidth < 340.dp) 25.sp else 30.sp
                     Column(Modifier.weight(1f)) {
-                        Text(item.title, color = spec.foregroundInk, fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.65).sp, fontSize = titleSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.subtitle, color = spec.foregroundInk.copy(alpha = 0.64f), fontSize = 16.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.title, color = spec.foregroundInk, fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.75).sp, fontSize = titleSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.subtitle, color = spec.subtitleInk, fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (item.play != null) CardPlayOrbButton(item.active, spec.isLight, item.play, size = 42.dp)
+                    if (item.play != null) CardPlayOrbButton(item.active, spec.isLight, item.play, size = 44.dp)
                 }
             }
         }
@@ -376,12 +376,12 @@ private fun VinylGallery(
 @Composable
 private fun RecordList(title: String, items: List<HomePick>, spec: LiquidGlassSpec) {
     Column(Modifier.fillMaxWidth().padding(end = HomeGutter)) {
-        HorizontalDivider(color = spec.foregroundInk.copy(alpha = 0.18f), thickness = 0.7.dp)
-        Text(title, Modifier.padding(top = 18.dp, bottom = 9.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold,
-            color = spec.foregroundInk)
+        HorizontalDivider(color = spec.foregroundInk.copy(alpha = 0.14f), thickness = 0.7.dp)
+        Text(title, Modifier.padding(top = 18.dp, bottom = 10.dp), fontSize = 22.sp, lineHeight = 27.sp,
+            letterSpacing = (-0.45).sp, fontWeight = FontWeight.Bold, color = spec.foregroundInk)
         items.forEachIndexed { index, item ->
             RecordRow(item, index, spec)
-            HorizontalDivider(color = spec.foregroundInk.copy(alpha = 0.15f), thickness = 0.5.dp)
+            HorizontalDivider(color = spec.foregroundInk.copy(alpha = 0.11f), thickness = 0.5.dp)
         }
     }
 }
@@ -400,7 +400,7 @@ private fun RecordRow(item: HomePick, index: Int, spec: LiquidGlassSpec, showPla
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         PickCover(item, index, 60.dp, 6.dp)
         Column(Modifier.weight(1f)) { PickLabel(item, spec, true) }
-        if (item.year.isNotBlank()) Text(item.year, color = spec.mutedInk, fontSize = 14.sp)
+        if (item.year.isNotBlank()) Text(item.year, color = spec.subtitleInk, fontSize = 13.5.sp)
         if (showPlay && item.play != null) CardPlayOrbButton(item.active, spec.isLight, item.play)
     }
 }

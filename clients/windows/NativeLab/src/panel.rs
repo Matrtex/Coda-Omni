@@ -65,15 +65,17 @@ pub(crate) fn toast_scrim(light: bool, alpha: f32) -> Option<(u32, f32, u32, f32
 }
 
 const TOAST_TRAVEL: f32 = 10.;
+const TOAST_PAD_X: f32 = 20.;
 
-fn toast_rect(w: f32, h: f32, stage: bool, chars: usize, alpha: f32) -> Rect {
+fn toast_rect_with_width(w: f32, h: f32, stage: bool, content_w: f32, alpha: f32) -> Rect {
     let height = 51.;
-    let mut width = (chars as f32 * 14. + 70.).clamp(152., (w * 0.63).max(152.));
+    let max_w = (w * 0.68).max(152.).min((w - 32.).max(152.));
+    let mut width = (content_w + TOAST_PAD_X * 2.).clamp(152., max_w);
     let (left, top) = if stage {
         // 舞台只调整锚点与可用宽度，给完整的滑入行程留出空间。
         let l = StageLayout::compute(w, h);
-        width = width.min(l.viewport.left - 24.);
-        let left = ((l.x + l.right - width) * 0.5).clamp(12., l.viewport.left - width - 8.);
+        width = width.min((l.viewport.left - 24.).max(152.));
+        let left = ((l.x + l.right - width) * 0.5).clamp(12., (l.viewport.left - width - 8.).max(12.));
         let below_title = l.top + 70.;
         let top = if below_title + height + TOAST_TRAVEL < l.bottom_top {
             below_title
@@ -82,9 +84,13 @@ fn toast_rect(w: f32, h: f32, stage: bool, chars: usize, alpha: f32) -> Rect {
         };
         (left, top)
     } else {
-        ((w - width) * 0.5, h * 0.48)
+        (((w - width) * 0.5).max(16.), h * 0.48)
     };
     rect(left, top + TOAST_TRAVEL * (1. - alpha), width, height)
+}
+
+fn toast_rect(w: f32, h: f32, stage: bool, chars: usize, alpha: f32) -> Rect {
+    toast_rect_with_width(w, h, stage, chars as f32 * 14. + 30., alpha)
 }
 
 fn overlay_panel(m: &Model) -> Option<Panel> {
@@ -254,13 +260,20 @@ impl Scene {
             let a = ((2.35 - m.shell.ttl) / 0.17)
                 .min(m.shell.ttl / 0.19)
                 .clamp(0., 1.);
-            let r = toast_rect(self.w, self.h, m.stage.open, m.shell.toast.chars().count(), a);
+            let measured = self.p.measure_width(&m.shell.toast, 13.5, Center);
+            let r = toast_rect_with_width(self.w, self.h, m.stage.open, measured, a);
             self.gpu.surface(r, 20., m.light, a, Variant::Panel, 0.)?;
             if let Some((fill_col, fill_a, edge_col, edge_a)) = toast_scrim(m.light, a) {
                 self.p.fill(r, 20., fill_col, fill_a);
                 self.p.edge(r, 20., edge_col, edge_a);
             }
-            self.p.text(&m.shell.toast, r, 13.5, Center, ink(m), a)?;
+            let inner = rect(
+                r.left + TOAST_PAD_X,
+                r.top,
+                (r.right - r.left - TOAST_PAD_X * 2.).max(16.),
+                r.bottom - r.top,
+            );
+            self.p.text(&m.shell.toast, inner, 13.5, Center, ink(m), a)?;
         }
         if (m.shell.busy || m.media.importing) && !m.stage.open {
             let x = 240. + (self.w - 240.) * m.loading;

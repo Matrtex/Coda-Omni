@@ -35,6 +35,7 @@ mod web_player;
 
 pub use artwork::CoverSize;
 pub(crate) use ops::LikeResult;
+pub(crate) use updates::friendly_update_error_message;
 pub use pages::DetailSnapshot;
 pub(crate) use priority::merge_active_order;
 pub use priority::sort_plugins_by_priority;

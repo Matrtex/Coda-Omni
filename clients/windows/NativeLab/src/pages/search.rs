@@ -489,25 +489,26 @@ impl Scene {
         trailing_cmd: Option<Cmd>,
     ) -> Result<()> {
         let c = ink(m);
-        let title_w = estimate_text_width(title, 19.) + 6.;
+        let (sc, sa) = crate::view::sub_ink(m);
+        let title_w = estimate_text_width(title, 22.) + 6.;
         let header = rect(X, t, title_w + 26., 28.);
         let header_act = Action::Do(Cmd::SearchSection(section));
         let (_, hover, press) = m.effect(Kind::Button, header_act, header);
         self.p.text(
             title,
             rect(X, t, title_w, 28.),
-            19.,
+            22.,
             Bold,
             c,
-            0.95 - 0.08 * press,
+            1. - 0.08 * press,
         )?;
         self.p.text(
             "\u{e76c}",
             rect(X + title_w + 2. + 3. * hover, t + 2., 14., 26.),
-            11.5,
+            12.,
             Icon,
-            c,
-            0.44 + 0.34 * hover,
+            sc,
+            (sa * 0.80 + 0.20 * hover).min(1.),
         )?;
         m.register(header, header_act);
 

@@ -285,7 +285,7 @@ class DeviceMatrixAdaptationTest {
 
         // 6. 360dp 自建歌单 / 专辑 / 歌手全屏详情页与播放大屏均正常展示不溢出
         rule.runOnIdle { stage = "local_playlist" }
-        assertTrue(rule.onNodeWithText("播放全部").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right <= 360f)
+        assertTrue(rule.onNodeWithContentDescription("播放全部").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right <= 360f)
         rule.runOnIdle { stage = "album" }
         assertTrue(rule.onNodeWithContentDescription("播放专辑").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right <= 360f)
         rule.runOnIdle { stage = "artist" }
@@ -397,7 +397,7 @@ class DeviceMatrixAdaptationTest {
         // 4. 自建歌单详情页双栏与折叠屏居中限宽断言
         for ((w, h) in keySizes) {
             rule.runOnIdle { view = "detail"; size = w to h }
-            val playAll = rule.onNodeWithText("播放全部").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val playAll = rule.onNodeWithContentDescription("播放全部").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val track = rule.onNodeWithText("夜航星（完整版）").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$w x $h detail in bounds", playAll.right <= w && track.right <= w)
             if (w >= 840) assertTrue("$w x $h tablet detail should be 2-pane", playAll.right < track.left)

@@ -76,8 +76,8 @@ fun HorizontalPlaylistRow(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val palettes = if (isLight) EDITORIAL_PALETTES_LIGHT else EDITORIAL_PALETTES_DARK
-    val coverStroke = if (isLight) Color(0x12141518) else Color(0x18FFFFFF)
-    val subtitleColor = if (isLight) spec.mutedInk else spec.mutedInk.copy(alpha = 0.80f)
+    val coverStroke = if (isLight) Color(0x12000000) else Color(0x18FFFFFF)
+    val subtitleColor = spec.subtitleInk
     val rowState = rememberPersistentLazyListState(persistKey)
     val pane = dev.codaomni.android.LocalPane.current
     val card = if (pane.landscape) (pane.height - 218.dp).coerceIn(108.dp, 160.dp) else 148.dp
@@ -134,9 +134,9 @@ fun HorizontalPlaylistRow(
                 Text(
                     text = pl.name,
                     color = spec.foregroundInk,
-                    fontSize = 13.5.sp,
-                    lineHeight = 18.sp,
-                    letterSpacing = (-0.1).sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 20.sp,
+                    letterSpacing = (-0.2).sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -152,8 +152,8 @@ fun HorizontalPlaylistRow(
                 Text(
                     text = subtitle,
                     color = subtitleColor,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -197,8 +197,8 @@ fun AppleMusicEditorialRow(
             ) {
                 Text(
                     text = eyebrow,
-                    color = eyebrowColor,
-                    fontSize = 11.5.sp,
+                    color = spec.subtitleInk,
+                    fontSize = 12.5.sp,
                     letterSpacing = 0.05.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -282,8 +282,8 @@ fun AppleMusicSquareDiscoveryRow(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val palettes = if (isLight) EDITORIAL_PALETTES_LIGHT else EDITORIAL_PALETTES_DARK
-    val coverStroke = if (isLight) Color(0x12141518) else Color(0x18FFFFFF)
-    val subtitleColor = if (isLight) spec.mutedInk else spec.mutedInk.copy(alpha = 0.80f)
+    val coverStroke = if (isLight) Color(0x12000000) else Color(0x18FFFFFF)
+    val subtitleColor = spec.subtitleInk
     val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
         state = rowState,
@@ -338,15 +338,15 @@ fun AppleMusicSquareDiscoveryRow(
                 Text(
                     text = song.title,
                     color = spec.foregroundInk,
-                    fontSize = 13.5.sp,
-                    lineHeight = 18.sp,
-                    letterSpacing = (-0.1).sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 20.sp,
+                    letterSpacing = (-0.2).sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                dev.codaomni.android.SongLinks(song, subtitleColor, 12.sp)
+                dev.codaomni.android.SongLinks(song, subtitleColor, 13.5.sp)
             }
         }
     }
@@ -405,8 +405,8 @@ fun TrackItemRow(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val inkPrimary = contrastOverride?.inkPrimary ?: spec.foregroundInk
-    val inkSecondary = contrastOverride?.inkSecondary ?: if (isLight) spec.mutedInk else spec.mutedInk.copy(alpha = 0.82f)
-    val inkMuted = contrastOverride?.inkMuted ?: if (isLight) spec.mutedInk.copy(alpha = 0.82f) else spec.mutedInk.copy(alpha = 0.70f)
+    val inkSecondary = contrastOverride?.inkSecondary ?: spec.subtitleInk
+    val inkMuted = contrastOverride?.inkMuted ?: spec.subtitleInk
     val activeBg = contrastOverride?.surface ?: spec.activePillBg
     val dividerTint = contrastOverride?.border ?: spec.dividerColor
     val coverStroke = if (isLight) Color(0x12141518) else Color(0x16FFFFFF)
@@ -461,14 +461,14 @@ fun TrackItemRow(
                 Text(
                     text = song.title,
                     color = inkPrimary,
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
-                    letterSpacing = (-0.15).sp,
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 15.5.sp,
+                    lineHeight = 20.5.sp,
+                    letterSpacing = (-0.2).sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                dev.codaomni.android.SongLinks(song, inkSecondary, 12.5.sp, fallback = onOpenArtist)
+                dev.codaomni.android.SongLinks(song, inkSecondary, 13.5.sp, fallback = onOpenArtist)
             }
             if (showSourceBadge) {
                 val badgeLabel = if (song.sourceId == "local") {

@@ -7,10 +7,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 
 internal object PanelTypography {
-    val title = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, letterSpacing = (-0.25).sp, fontWeight = FontWeight.SemiBold)
-    val section = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp, fontWeight = FontWeight.SemiBold)
-    val item = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = (-0.15).sp, fontWeight = FontWeight.Medium)
-    val value = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
+    val title = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = (-0.3).sp, fontWeight = FontWeight.Bold)
+    val section = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, letterSpacing = 0.1.sp, fontWeight = FontWeight.SemiBold)
+    val item = TextStyle(fontSize = 15.5.sp, lineHeight = 21.sp, letterSpacing = (-0.2).sp, fontWeight = FontWeight.SemiBold)
+    val value = TextStyle(fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
 }
 
 internal fun Modifier.menuGlass(spec: LiquidGlassSpec, radius: Dp) = iosLiquidGlass(

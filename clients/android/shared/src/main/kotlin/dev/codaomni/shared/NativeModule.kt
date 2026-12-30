@@ -79,6 +79,12 @@ internal class NativeModule(val library: File, val sha: String, val work: File) 
     }
 
     companion object {
+        // 只有经预期摘要校验的包才能获得原生加载指纹。
+        fun fingerprint(expected: String, manifest: JSONObject, bytes: ByteArray, entry: ByteArray): String =
+            if (expected.isNotEmpty() && manifest.has("nativeAddons")) {
+                DirectHttp.sha256Hex(bytes) + DirectHttp.sha256Hex(entry)
+            } else ""
+
         fun resolve(plugin: InstalledLocalPlugin, parent: File, targets: List<String>): NativeModule {
             require(plugin.enabled && plugin.nativeFingerprint.length == 128)
             require(plugin.id.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}")))

@@ -83,6 +83,17 @@ class PlatformManagerTest {
     }
 
     @Test
+    fun installedHeadingStartsAtTheGroupInsetAndCountsSources() {
+        val sources = List(10) { account.copy(sourceId = "source-$it", name = "音源 $it") }
+        mount(sources)
+        val title = rule.onNodeWithText("已安装").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val count = rule.onNodeWithText("10 SOURCES").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(30f, title.left, 1f)
+        assertEquals(360f, count.right, 1f)
+        assertTrue(title.right <= count.left)
+    }
+
+    @Test
     fun dragAcrossSharedPackageCommitsOnceAndCancelPreservesOrder() {
         val accounts = listOf(account, account.copy(sourceId = "radio", name = "电台"),
             account.copy(sourceId = "local", name = "本地", pluginId = "three"))
@@ -191,6 +202,7 @@ class PlatformManagerTest {
         val second = account.copy(sourceId = "second", name = "云朵电台")
         catalog = catalog.copy(disclaimerAccepted = true)
         mount(listOf(account, second), light = false)
+        rule.onNodeWithText("2 SOURCES").assertIsDisplayed()
         rule.onNodeWithContentDescription("管理云朵音乐").performClick()
         rule.onNodeWithText("更新").performClick()
         assertSame(installed, selected)

@@ -13,6 +13,7 @@ import dev.codaomni.android.ui.components.DockScrollEvent
 import dev.codaomni.android.ui.components.DockVisualStyle
 import dev.codaomni.android.ui.components.IndexRadii
 import dev.codaomni.android.ui.components.IndexSlotIconSpec
+import dev.codaomni.android.ui.components.Ios27GlassOptics
 import dev.codaomni.android.ui.components.ThemeWaveController
 import dev.codaomni.android.ui.components.ThemeWaveStage
 import dev.codaomni.android.ui.components.LiquidGlassSpec
@@ -20,6 +21,7 @@ import dev.codaomni.android.ui.components.platformAccent
 import dev.codaomni.android.ui.components.segmentThumbFill
 import dev.codaomni.android.ui.components.segmentThumbTopHighlight
 import dev.codaomni.android.ui.components.segmentTrackFill
+import dev.codaomni.android.ui.components.subtitleInk
 import dev.codaomni.android.ui.screens.*
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -290,5 +292,26 @@ class V0122UiRefactorTest {
         assertEquals(20.dp, IndexSlotIconSpec.GlyphSize)
         assertTrue(IndexSlotIconSpec.GlyphSize < IndexSlotIconSpec.SlotSize)
         assertTrue(IndexSlotIconSpec.StrokeRatio in 0.085f..0.095f)
+    }
+
+    @Test
+    fun lightModeUsesPureBlackPrimaryInkCrispGreySubtitleAndLuminousWhiteGlass() {
+        val light = LiquidGlassSpec.Light
+        assertEquals(Color(0xFF000000), light.foregroundInk)
+        assertEquals(Color(0xFF6E6E73), light.subtitleInk)
+        assertTrue(Ios27GlassOptics.DockBlurDp in 1.dp..2.5.dp)
+        assertTrue(Ios27GlassOptics.MiniPlayerBlurDp in 1.dp..2.5.dp)
+        val contrast = Ios27GlassOptics.LightBlackLiftContrast
+        val black = 0.5f * (1f - contrast) + Ios27GlassOptics.LightBlackLiftBrightness
+        assertEquals(0.40f, black, 0.001f)
+        assertEquals(1.02f, black + contrast, 0.001f)
+        assertTrue(Ios27GlassOptics.LightBlackLiftSaturation in 1.20f..1.25f)
+        val dockVeil = Ios27GlassOptics.dockSurfaceColor(isLight = true)
+        assertTrue(dockVeil.red >= 0.96f && dockVeil.green >= 0.96f && dockVeil.blue >= 0.96f)
+        assertTrue(dockVeil.alpha in 0.20f..0.28f)
+        val miniVeil = Ios27GlassOptics.miniPlayerSurfaceColor(isLight = true)
+        assertEquals(0.28f, miniVeil.alpha, 0.003f)
+        val darkVeil = Ios27GlassOptics.dockSurfaceColor(isLight = false)
+        assertTrue(darkVeil.red <= 0.12f && darkVeil.alpha in 0.28f..0.42f)
     }
 }

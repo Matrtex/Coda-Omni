@@ -36,27 +36,29 @@ internal fun Modifier.compactGlass(isLight: Boolean, glow: (() -> Float)? = null
     )
 
 internal fun DrawScope.drawControlGlass(spec: LiquidGlassSpec, live: Boolean, tint: Float, glow: Float) {
-    // 静态页面和省电模式保留底色透射，用一层斜向柔光表现曲率。
+    // 静态页面和省电模式保留亮白通透质感，零灰暗脏底。
     val light = spec.isLight
-    if (!live) drawRect((if (light) Color.White else Color(0xFF10121B)).copy(alpha = tint))
-    val shine = if (light) 0.38f else if (live) 0.14f else 0.19f
-    val shade = if (light) Color(0x151B2641) else Color(0x0BFFFFFF)
+    if (!live) {
+        drawRect((if (light) Color(0xFFFDFDFF) else Color(0xFF14161E)).copy(alpha = if (light) 0.90f else tint.coerceAtLeast(0.68f)))
+    }
+    val shine = if (light) 0.42f else if (live) 0.14f else 0.19f
+    val shade = if (light) Color(0x06000000) else Color(0x0BFFFFFF)
     drawRect(Brush.linearGradient(
         0f to Color.White.copy(alpha = shine),
         0.48f to shade,
-        0.78f to Color.White.copy(alpha = shine * 0.32f),
+        0.78f to Color.White.copy(alpha = shine * 0.35f),
         1f to Color.White.copy(alpha = shine * 0.72f),
     ))
     drawRoundRect(
         brush = Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.32f),
-            0.44f to Color.Transparent,
-            1f to Color.White.copy(alpha = 0.17f),
+            0f to Color.White.copy(alpha = if (light) 0.72f else 0.30f),
+            0.44f to if (light) Color.Black.copy(alpha = 0.055f) else Color.Transparent,
+            1f to Color.White.copy(alpha = if (light) 0.45f else 0.16f),
         ),
         cornerRadius = CornerRadius(size.minDimension / 2),
-        style = Stroke(if (live) 0.6.dp.toPx() else 0.9.dp.toPx()),
+        style = Stroke(if (live) 0.65.dp.toPx() else 0.85.dp.toPx()),
     )
-    if (!live && glow > 0f) drawRect(Color.White.copy(alpha = glow * 0.12f))
+    if (!live && glow > 0f) drawRect(Color.White.copy(alpha = glow * 0.14f))
 }
 
 @Composable

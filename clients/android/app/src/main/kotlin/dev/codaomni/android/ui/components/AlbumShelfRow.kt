@@ -46,8 +46,8 @@ fun HorizontalAlbumRow(
     showSourceBadge: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
-    val coverStroke = if (isLight) Color(0x12141518) else Color(0x18FFFFFF)
-    val subtitleColor = if (isLight) spec.mutedInk else spec.mutedInk.copy(alpha = 0.80f)
+    val coverStroke = if (isLight) Color(0x12000000) else Color(0x18FFFFFF)
+    val subtitleColor = spec.subtitleInk
     val pane = dev.codaomni.android.LocalPane.current
     val card = if (pane.landscape) (pane.height - 218.dp).coerceIn(108.dp, 160.dp) else 144.dp
     val rowState = rememberPersistentLazyListState(persistKey)
@@ -138,9 +138,9 @@ fun HorizontalAlbumRow(
                 Text(
                     text = album.name,
                     color = spec.foregroundInk,
-                    fontSize = 13.5.sp,
-                    lineHeight = 18.sp,
-                    letterSpacing = (-0.1).sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 20.sp,
+                    letterSpacing = (-0.2).sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -150,8 +150,8 @@ fun HorizontalAlbumRow(
                 Text(
                     text = sub,
                     color = subtitleColor,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -185,9 +185,9 @@ fun HomeSectionHeader(
             Text(
                 text = title,
                 color = spec.foregroundInk,
-                fontSize = 21.sp,
-                lineHeight = 26.sp,
-                letterSpacing = (-0.35).sp,
+                fontSize = 22.sp,
+                lineHeight = 27.sp,
+                letterSpacing = (-0.45).sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -195,8 +195,8 @@ fun HomeSectionHeader(
             if (onClick != null) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.ChevronRight,
-                    tint = spec.mutedInk.copy(alpha = 0.72f),
-                    size = 14.dp,
+                    tint = spec.subtitleInk,
+                    size = 15.dp,
                     contentDescription = "查看全部",
                 )
             }
@@ -204,8 +204,8 @@ fun HomeSectionHeader(
         if (!countBadge.isNullOrBlank()) {
             Text(
                 text = countBadge,
-                color = spec.mutedInk.copy(alpha = if (spec.isLight) 0.85f else 0.72f),
-                fontSize = 13.sp,
+                color = spec.subtitleInk,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,

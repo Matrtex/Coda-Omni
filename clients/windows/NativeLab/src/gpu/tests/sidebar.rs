@@ -12,7 +12,7 @@ use windows::core::Result;
 
 #[test]
 fn selected_icons_and_labels_share_theme_coral_only_on_active_rows() {
-    for (light, accent, neutral) in [(true, 0xe52240, 0x4e525c), (false, 0xfa2d48, 0x9a9ea8)] {
+    for (light, accent, neutral) in [(true, 0xe52240, 0x1c1c1e), (false, 0xfa2d48, 0xa8acb6)] {
         assert_eq!(icon_tone(light, true), accent);
         assert_eq!(icon_tone(light, false), neutral);
         assert_eq!(nav_text_ink(light, true), (accent, 1.));

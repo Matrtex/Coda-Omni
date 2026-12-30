@@ -209,9 +209,9 @@ private fun LibraryHeading(title: String, count: Int?, spec: LiquidGlassSpec,
     actions: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
-            color = spec.foregroundInk)
-        if (count != null) Text("$count", color = spec.indexMuted, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+        Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 21.sp,
+            letterSpacing = (-0.4).sp, color = spec.foregroundInk)
+        if (count != null) Text("$count", color = spec.subtitleInk, fontSize = 13.5.sp, fontFamily = FontFamily.Monospace)
         Spacer(Modifier.weight(1f))
         actions()
     }
@@ -270,11 +270,11 @@ private fun PersonalShelf(store: PlaylistStore, spec: LiquidGlassSpec) {
                         .padding(start = cardInset, top = cardInset, bottom = cardInset, end = 14.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                         PlaylistSquareCover(list.coverImage, 48.dp, coverRadius, list.songs.firstOrNull()?.coverUrl)
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(list.title, fontSize = 14.sp, color = spec.foregroundInk, fontWeight = FontWeight.Medium,
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(list.title, fontSize = 15.5.sp, color = spec.foregroundInk, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${list.songs.size} 首", color = spec.indexMuted,
-                                style = TextStyle(fontFeatureSettings = "tnum"), fontSize = 12.sp)
+                            Text("${list.songs.size} 首", color = spec.subtitleInk,
+                                style = TextStyle(fontFeatureSettings = "tnum"), fontSize = 13.sp)
                         }
                     }
                 }

@@ -82,8 +82,11 @@ impl Scene {
     fn library_row(&self, m: &mut Model, r: Rect, cmd: Cmd, h: f32, pal: Option<Palette>) -> Result<()> {
         let p = &self.p;
         let c = pal.map_or_else(|| ink(m), |v| v.primary);
-        let sub_a = pal.map_or(0.77, |v| v.secondary_a);
-        let dur_a = pal.map_or(0.60, |v| v.tertiary_a);
+        let (default_sc, default_sa) = crate::view::sub_ink(m);
+        let sub_col = pal.map_or(default_sc, |v| v.primary);
+        let sub_a = pal.map_or(default_sa, |v| v.secondary_a);
+        let dur_col = pal.map_or(default_sc, |v| v.primary);
+        let dur_a = pal.map_or(default_sa, |v| v.tertiary_a);
         let badge_col = pal.map_or(c, |v| v.badge);
         let badge_a = pal.map_or(if m.light { 0.055 } else { 0.08 }, |v| v.badge_a);
         let div_col = pal.map_or(c, |v| v.divider);
@@ -153,9 +156,9 @@ impl Scene {
         p.text(
             &time(duration),
             rect(edge + 4., r.top, dx - 4., height),
-            11.5,
+            12.,
             Center,
-            c,
+            dur_col,
             dur_a,
         )?;
         if available > dx + badge_width + 114. && !platform.is_empty() {
@@ -205,10 +208,10 @@ impl Scene {
         p.text(
             &title,
             rect(x, mid - 19., width, 21.),
-            13.5,
-            Bold,
+            14.,
+            Semi,
             if current { 0xfa2d48 } else { c },
-            0.98,
+            1.,
         )?;
         let sub_r = rect(x, mid + 1., width, 18.);
         if let Cmd::Remote(i, rec) = cmd {
@@ -221,20 +224,20 @@ impl Scene {
             let link_album = s.album_shelf().is_some();
             let artist_t = artist.trim();
             let album_t = album.trim();
-            let seg = badges::subtitle_link_rects(p, sub_r, 11.5, artist_t, album_t, None);
+            let seg = badges::subtitle_link_rects(p, sub_r, 12., artist_t, album_t, None);
             if let (Some(hit), Some(draw)) = (seg.artist, seg.artist_draw) {
                 let hot = link_artist && inside(hit, m.cursor.0, m.cursor.1);
-                p.text(artist_t, draw, 11.5, Text, c, if hot { 0.96 } else { sub_a })?;
+                p.text(artist_t, draw, 12., Text, if hot { c } else { sub_col }, if hot { 1. } else { sub_a })?;
                 if link_artist {
                     m.register(hit, Action::Do(Cmd::SongDetail(i, rec, true)));
                 }
             }
             if let Some(sep_r) = seg.sep {
-                p.text(" · ", sep_r, 11.5, Text, c, sub_a)?;
+                p.text(" · ", sep_r, 12., Text, sub_col, sub_a)?;
             }
             if let (Some(hit), Some(draw)) = (seg.album, seg.album_draw) {
                 let hot = link_album && inside(hit, m.cursor.0, m.cursor.1);
-                p.text(album_t, draw, 11.5, Text, c, if hot { 0.96 } else { sub_a })?;
+                p.text(album_t, draw, 12., Text, if hot { c } else { sub_col }, if hot { 1. } else { sub_a })?;
                 if link_album {
                     m.register(hit, Action::Do(Cmd::SongDetail(i, rec, false)));
                 }
@@ -247,7 +250,7 @@ impl Scene {
             } else {
                 format!("{artist} · {album}")
             };
-            p.text(&sub, sub_r, 11.5, Text, c, sub_a)?;
+            p.text(&sub, sub_r, 12., Text, sub_col, sub_a)?;
         }
         p.fill(
             rect(x, r.bottom - 0.7, r.right - x, 0.7),
