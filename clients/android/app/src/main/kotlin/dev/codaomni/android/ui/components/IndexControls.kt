@@ -72,71 +72,73 @@ internal fun IndexMark(spec: LiquidGlassSpec, size: Dp = 20.dp) {
     )
 }
 
-/** 唱片目录五项 iOS 设置页风格彩色连续曲率方块色板（上浅下深自然立体微渐变）。 */
-internal data class IndexSlotBadgePalette(val top: Color, val bottom: Color)
-
-internal fun indexSlotBadgePalette(slot: Int): IndexSlotBadgePalette = when (slot) {
-    0 -> IndexSlotBadgePalette(Color(0xFFFA2D48), Color(0xFFDF1E3A)) // Apple Music 珊瑚红
-    1 -> IndexSlotBadgePalette(Color(0xFF6866EA), Color(0xFF4E4CD0)) // iOS 靛蓝
-    2 -> IndexSlotBadgePalette(Color(0xFF2E9BFF), Color(0xFF0A78F5)) // iOS 晴空蓝
-    3 -> IndexSlotBadgePalette(Color(0xFFFFAC26), Color(0xFFF28400)) // iOS 琥珀橙
-    else -> IndexSlotBadgePalette(Color(0xFF8E8E93), Color(0xFF68686E)) // 经典 iOS 设置冷灰
+/** 唱片目录五项正统 Apple Music / SF Symbols 裸图标规格（无底框、纯主题珊瑚红、居中对齐槽）。 */
+internal object IndexSlotIconSpec {
+    val SlotSize = 24.dp
+    val CompactSlotSize = 22.dp
+    val GlyphSize = 20.dp
+    val CompactGlyphSize = 18.5.dp
+    const val StrokeRatio = 0.088f
 }
 
-/** 唱片目录五项正统 iOS 彩色连续曲率圆角方块图标（iOS Squircle Badge + 纯白实心 SF Symbols 风格图形）。 */
+/** 唱片目录五项正统 Apple Music / SF Symbols 无底框珊瑚红图标。 */
 @Composable
 internal fun IndexSlotIcon(slot: Int, spec: LiquidGlassSpec, compact: Boolean = false) {
-    val badgeSize = if (compact) 24.dp else 26.dp
-    val cornerRadius = if (compact) 6.5.dp else 7.dp
-    val glyphSize = if (compact) 13.5.dp else 14.dp
-    val badgeShape = remember(cornerRadius) { IosSquircleShape(cornerRadius) }
-    val palette = indexSlotBadgePalette(slot)
-    val rimBrush = if (spec.isLight) {
-        SolidColor(Color.Black.copy(alpha = 0.05f))
-    } else {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.03f)),
-        )
-    }
+    val slotSize = if (compact) IndexSlotIconSpec.CompactSlotSize else IndexSlotIconSpec.SlotSize
+    val glyphSize = if (compact) IndexSlotIconSpec.CompactGlyphSize else IndexSlotIconSpec.GlyphSize
+    val tint = spec.platformAccent
     Box(
-        modifier = Modifier
-            .size(badgeSize)
-            .clip(badgeShape)
-            .background(Brush.verticalGradient(listOf(palette.top, palette.bottom)), badgeShape)
-            .border(0.5.dp, rimBrush, badgeShape),
+        modifier = Modifier.size(slotSize),
         contentAlignment = Alignment.Center,
     ) {
-        val tint = Color.White
         Spacer(
             Modifier
                 .size(glyphSize)
                 .drawWithCache {
                     val w = size.width
                     val h = size.height
+                    val strokeW = w * IndexSlotIconSpec.StrokeRatio
+                    val roundStroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+                    fun fourPointStar(cx: Float, cy: Float, outerR: Float): Path = Path().apply {
+                        moveTo(cx, cy - outerR)
+                        quadraticTo(cx, cy, cx + outerR, cy)
+                        quadraticTo(cx, cy, cx, cy + outerR)
+                        quadraticTo(cx, cy, cx - outerR, cy)
+                        quadraticTo(cx, cy, cx, cy - outerR)
+                        close()
+                    }
+
                     val moonPath = if (slot == 1 && !spec.isLight) {
                         val outer = Path().apply {
-                            addOval(Rect(center = Offset(w * 0.50f, h * 0.51f), radius = w * 0.41f))
+                            addOval(Rect(center = Offset(w * 0.45f, h * 0.54f), radius = w * 0.35f))
                         }
                         val cutout = Path().apply {
-                            addOval(Rect(center = Offset(w * 0.69f, h * 0.31f), radius = w * 0.34f))
+                            addOval(Rect(center = Offset(w * 0.64f, h * 0.35f), radius = w * 0.30f))
                         }
                         Path.combine(PathOperation.Difference, outer, cutout)
                     } else null
+                    val starLarge = if (slot == 1 && !spec.isLight) {
+                        fourPointStar(w * 0.72f, h * 0.24f, w * 0.115f)
+                    } else null
+                    val starSmall = if (slot == 1 && !spec.isLight) {
+                        fourPointStar(w * 0.85f, h * 0.43f, w * 0.072f)
+                    } else null
 
-                    val gearPath = if (slot !in 0..3) {
+                    val gearOuterPath = if (slot !in 0..3) {
                         val cx = w * 0.5f
                         val cy = h * 0.5f
                         val teeth = android.graphics.Path()
-                        val toothHalfW = w * 0.095f
-                        val toothHalfH = h * 0.455f
-                        val toothCorner = w * 0.055f
+                        val toothHalfW = w * 0.078f
+                        val toothHalfH = h * 0.43f
+                        val toothCorner = w * 0.052f
                         val rect = android.graphics.RectF(
                             cx - toothHalfW,
                             cy - toothHalfH,
                             cx + toothHalfW,
                             cy + toothHalfH,
                         )
-                        for (deg in listOf(0f, 60f, 120f)) {
+                        for (deg in listOf(0f, 45f, 90f, 135f)) {
                             val bar = android.graphics.Path().apply {
                                 addRoundRect(rect, toothCorner, toothCorner, android.graphics.Path.Direction.CW)
                             }
@@ -147,39 +149,40 @@ internal fun IndexSlotIcon(slot: Int, spec: LiquidGlassSpec, compact: Boolean = 
                             teeth.op(bar, android.graphics.Path.Op.UNION)
                         }
                         val body = android.graphics.Path().apply {
-                            addCircle(cx, cy, w * 0.335f, android.graphics.Path.Direction.CW)
+                            addCircle(cx, cy, w * 0.315f, android.graphics.Path.Direction.CW)
                         }
                         teeth.op(body, android.graphics.Path.Op.UNION)
-                        val hole = android.graphics.Path().apply {
-                            addCircle(cx, cy, w * 0.145f, android.graphics.Path.Direction.CW)
-                        }
-                        teeth.op(hole, android.graphics.Path.Op.DIFFERENCE)
                         teeth.asComposePath()
                     } else null
 
                     onDrawBehind {
                         when (slot) {
-                            // 音乐平台与插件：纯白实心圆角四宫格
+                            // 音乐平台与插件：SF square.grid.2x2
                             0 -> {
-                                val pad = w * 0.08f
-                                val gap = w * 0.12f
-                                val cell = (w - pad * 2f - gap) / 2f
-                                val r = CornerRadius(cell * 0.30f, cell * 0.30f)
+                                val cell = w * 0.305f
+                                val gap = w * 0.17f
+                                val pad = (w - cell * 2f - gap) * 0.5f
+                                val r = CornerRadius(cell * 0.28f, cell * 0.28f)
                                 for (row in 0..1) for (col in 0..1) {
                                     drawRoundRect(
                                         color = tint,
                                         topLeft = Offset(pad + col * (cell + gap), pad + row * (cell + gap)),
                                         size = Size(cell, cell),
                                         cornerRadius = r,
+                                        style = roundStroke,
                                     )
                                 }
                             }
-                            // 外观模式：浅色态为纯白实心太阳，深色态为纯白实心弯月
+                            // 外观模式：浅色态 SF sun.max，深色态 SF moon.stars
                             1 -> if (spec.isLight) {
-                                drawCircle(tint, radius = w * 0.23f, center = center)
-                                val rayWidth = w * 0.11f
-                                val inner = w * 0.34f
-                                val outer = w * 0.44f
+                                drawCircle(
+                                    color = tint,
+                                    radius = w * 0.195f,
+                                    center = center,
+                                    style = roundStroke,
+                                )
+                                val inner = w * 0.335f
+                                val outer = w * 0.43f
                                 for (i in 0 until 8) {
                                     val rad = i * kotlin.math.PI / 4.0
                                     val dx = kotlin.math.cos(rad).toFloat()
@@ -188,49 +191,65 @@ internal fun IndexSlotIcon(slot: Int, spec: LiquidGlassSpec, compact: Boolean = 
                                         color = tint,
                                         start = Offset(center.x + dx * inner, center.y + dy * inner),
                                         end = Offset(center.x + dx * outer, center.y + dy * outer),
-                                        strokeWidth = rayWidth,
+                                        strokeWidth = strokeW,
                                         cap = StrokeCap.Round,
                                     )
                                 }
                             } else {
-                                moonPath?.let { drawPath(it, tint) }
+                                moonPath?.let { drawPath(it, tint, style = roundStroke) }
+                                starLarge?.let { drawPath(it, tint) }
+                                starSmall?.let { drawPath(it, tint) }
                             }
-                            // 音质与缓存：纯白实心圆润双轨调音滑块
+                            // 音质与缓存：SF slider.horizontal.3（3 条圆头横轨 + 3 个镂空圆润滑钮）
                             2 -> {
-                                val x0 = w * 0.09f
-                                val x1 = w * 0.91f
-                                val trackStroke = w * 0.11f
-                                val knobRadius = w * 0.145f
-                                val yTop = h * 0.31f
-                                val kxTop = w * 0.65f
-                                drawLine(tint, Offset(x0, yTop), Offset(x1, yTop), trackStroke, StrokeCap.Round)
-                                drawCircle(tint, knobRadius, Offset(kxTop, yTop))
-                                val yBot = h * 0.69f
-                                val kxBot = w * 0.35f
-                                drawLine(tint, Offset(x0, yBot), Offset(x1, yBot), trackStroke, StrokeCap.Round)
-                                drawCircle(tint, knobRadius, Offset(kxBot, yBot))
+                                val x0 = w * 0.10f
+                                val x1 = w * 0.90f
+                                val knobR = w * 0.092f
+                                val rows = listOf(
+                                    0.20f to 0.68f,
+                                    0.50f to 0.34f,
+                                    0.80f to 0.62f,
+                                )
+                                rows.forEach { (yf, kxf) ->
+                                    val y = h * yf
+                                    val kx = w * kxf
+                                    if (kx - knobR > x0) {
+                                        drawLine(tint, Offset(x0, y), Offset(kx - knobR, y), strokeW, StrokeCap.Round)
+                                    }
+                                    if (kx + knobR < x1) {
+                                        drawLine(tint, Offset(kx + knobR, y), Offset(x1, y), strokeW, StrokeCap.Round)
+                                    }
+                                    drawCircle(tint, knobR, Offset(kx, y), style = roundStroke)
+                                }
                             }
-                            // 听歌报告：纯白实心圆顶三柱统计图
+                            // 听歌报告：SF chart.bar（Apple Music Replay 风格 3 根圆顶不等高柱条）
                             3 -> {
-                                val barWidth = w * 0.21f
-                                val gap = w * 0.105f
-                                val startX = (w - barWidth * 3f - gap * 2f) * 0.5f
-                                val bottomY = h * 0.88f
-                                val corner = CornerRadius(barWidth * 0.44f, barWidth * 0.44f)
-                                val topFractions = listOf(0.46f, 0.14f, 0.32f)
+                                val barW = w * 0.195f
+                                val gap = w * 0.135f
+                                val startX = (w - barW * 3f - gap * 2f) * 0.5f
+                                val bottomY = h * 0.87f
+                                val corner = CornerRadius(w * 0.055f, w * 0.055f)
+                                val topFractions = listOf(0.48f, 0.15f, 0.33f)
                                 topFractions.forEachIndexed { idx, topF ->
                                     val topY = h * topF
                                     drawRoundRect(
                                         color = tint,
-                                        topLeft = Offset(startX + idx * (barWidth + gap), topY),
-                                        size = Size(barWidth, bottomY - topY),
+                                        topLeft = Offset(startX + idx * (barW + gap), topY),
+                                        size = Size(barW, bottomY - topY),
                                         cornerRadius = corner,
+                                        style = roundStroke,
                                     )
                                 }
                             }
-                            // 设置与关于：纯白实心经典齿轮
+                            // 设置与关于：SF gearshape（经典 Apple 8 齿圆润齿轮）
                             else -> {
-                                gearPath?.let { drawPath(it, tint) }
+                                gearOuterPath?.let { drawPath(it, tint, style = roundStroke) }
+                                drawCircle(
+                                    color = tint,
+                                    radius = w * 0.135f,
+                                    center = center,
+                                    style = roundStroke,
+                                )
                             }
                         }
                     }

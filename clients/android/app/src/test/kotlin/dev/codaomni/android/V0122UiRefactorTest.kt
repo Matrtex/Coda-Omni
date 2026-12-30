@@ -12,6 +12,7 @@ import dev.codaomni.android.ui.components.DockMergePolicy
 import dev.codaomni.android.ui.components.DockScrollEvent
 import dev.codaomni.android.ui.components.DockVisualStyle
 import dev.codaomni.android.ui.components.IndexRadii
+import dev.codaomni.android.ui.components.IndexSlotIconSpec
 import dev.codaomni.android.ui.components.ThemeWaveController
 import dev.codaomni.android.ui.components.ThemeWaveStage
 import dev.codaomni.android.ui.components.LiquidGlassSpec
@@ -281,5 +282,13 @@ class V0122UiRefactorTest {
     fun brandMarkUsesUnifiedCoralRedAccentTokens() {
         assertEquals(Color(0xFFE52240), LiquidGlassSpec.of(true).platformAccent)
         assertEquals(Color(0xFFFA2D48), LiquidGlassSpec.of(false).platformAccent)
+    }
+
+    @Test
+    fun bSideSlotIconsUseBareSfSymbolSlotGeometry() {
+        assertEquals(24.dp, IndexSlotIconSpec.SlotSize)
+        assertEquals(20.dp, IndexSlotIconSpec.GlyphSize)
+        assertTrue(IndexSlotIconSpec.GlyphSize < IndexSlotIconSpec.SlotSize)
+        assertTrue(IndexSlotIconSpec.StrokeRatio in 0.085f..0.095f)
     }
 }
