@@ -24,7 +24,10 @@ pub struct SeekPoint {
     pub skip_frames: u64,
 }
 
+pub const REMEASURE_TAG: &str = "#CODA-REMEASURE:1";
+
 pub struct Timeline {
+    parts: Vec<Duration>,
     ends: Vec<Duration>,
     remeasure: bool,
 }
@@ -34,11 +37,23 @@ fn frames(duration: Duration, rate: NonZeroU32) -> u64 {
     ((duration.as_nanos() * rate.get() as u128 + 500_000_000) / 1_000_000_000) as u64
 }
 
+fn checked_part(seconds: f64) -> Result<Duration, Issue> {
+    if !seconds.is_finite() || seconds <= 0.0 || seconds > 600.0 {
+        return Err(Issue::InvalidManifest);
+    }
+    let part = Duration::try_from_secs_f64(seconds).map_err(|_| Issue::InvalidManifest)?;
+    if part.is_zero() || part > Duration::from_secs(600) {
+        return Err(Issue::InvalidManifest);
+    }
+    Ok(part)
+}
+
 impl Timeline {
     pub fn new(
         durations: impl IntoIterator<Item = Duration>,
         remeasure: bool,
     ) -> Result<Self, Issue> {
+        let mut parts = Vec::new();
         let mut ends = Vec::new();
         let mut total = Duration::ZERO;
         for part in durations {
@@ -46,12 +61,28 @@ impl Timeline {
                 return Err(Issue::InvalidManifest);
             }
             total += part;
+            parts.push(part);
             ends.push(total);
         }
         if ends.is_empty() {
             return Err(Issue::InvalidManifest);
         }
-        Ok(Self { ends, remeasure })
+        Ok(Self {
+            parts,
+            ends,
+            remeasure,
+        })
+    }
+
+    pub fn from_seconds(
+        durations: impl IntoIterator<Item = f64>,
+        remeasure: bool,
+    ) -> Result<Self, Issue> {
+        let mut parts = Vec::new();
+        for seconds in durations {
+            parts.push(checked_part(seconds)?);
+        }
+        Self::new(parts, remeasure)
     }
 
     pub fn count(&self) -> usize {
@@ -60,6 +91,77 @@ impl Timeline {
 
     pub fn remeasures(&self) -> bool {
         self.remeasure
+    }
+
+    pub fn part(&self, index: usize) -> Option<Duration> {
+        self.parts.get(index).copied()
+    }
+
+    pub fn part_seconds(&self, index: usize) -> Option<f64> {
+        self.part(index).map(|d| d.as_secs_f64())
+    }
+
+    /// 按下标替换已核验的分片时长，仅重算该片及之后的累计边界。
+    pub fn replace_part(&mut self, index: usize, seconds: f64) -> Result<bool, Issue> {
+        let updated = checked_part(seconds)?;
+        if index >= self.parts.len() {
+            return Err(Issue::InvalidManifest);
+        }
+        if self.parts[index] == updated {
+            return Ok(false);
+        }
+        self.parts[index] = updated;
+        let mut total = self.start(index);
+        for i in index..self.parts.len() {
+            total += self.parts[i];
+            self.ends[i] = total;
+        }
+        Ok(true)
+    }
+
+    pub fn to_hls_playlist(&self) -> String {
+        let longest = self
+            .parts
+            .iter()
+            .map(|d| d.as_secs_f64())
+            .fold(0.0_f64, f64::max)
+            .ceil() as u64;
+        let mut text = format!(
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{longest}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+        );
+        if self.remeasure {
+            text.push_str(REMEASURE_TAG);
+            text.push('\n');
+        }
+        for (i, d) in self.parts.iter().enumerate() {
+            text.push_str(&format!(
+                "#EXTINF:{}.{:09},\nseg/{i}.m4s\n",
+                d.as_secs(),
+                d.subsec_nanos()
+            ));
+        }
+        text.push_str("#EXT-X-ENDLIST\n");
+        text
+    }
+
+    pub fn parse_hls_playlist(manifest: &str) -> Result<Self, Issue> {
+        if manifest.lines().next() != Some("#EXTM3U")
+            || !manifest.lines().any(|s| s == "#EXT-X-ENDLIST")
+        {
+            return Err(Issue::InvalidManifest);
+        }
+        let mut parts = Vec::new();
+        for line in manifest.lines() {
+            if let Some(raw) = line.strip_prefix("#EXTINF:") {
+                let value = raw
+                    .split(',')
+                    .next()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .ok_or(Issue::InvalidManifest)?;
+                parts.push(checked_part(value)?);
+            }
+        }
+        Self::new(parts, manifest.lines().any(|s| s == REMEASURE_TAG))
     }
 
     /// 同一清单的新版边界优先。未拉取片仍可保留估时，不能据此认定已播完。

@@ -1,8 +1,6 @@
 // Symphonia 后台解码与 CPAL 原生输出控制句柄，设备回调无锁消费缓冲并保持无损时钟。
 
-#[path = "failure.rs"]
-mod failure;
-pub use failure::{Failure, Reason, Stage};
+pub use crate::failure::{Failure, Reason, SegmentError, Stage};
 use crate::backend::CpalBackend;
 use crate::input;
 use crate::playback::{play_with_backend, RecoveryConfig};

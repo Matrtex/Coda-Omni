@@ -199,3 +199,137 @@ fn decimal_manifest_rounds_boundaries_to_source_frames() {
         Ok(End::Estimated)
     );
 }
+
+const SEED: &[u8] = include_bytes!("../tests/fixtures/silent.mp4");
+
+fn synth_init(rate: u32) -> Vec<u8> {
+    let mut init = SEED[..711].to_vec();
+    for offset in [56, 272, 443, 481] {
+        init[offset..offset + 4].copy_from_slice(&rate.to_be_bytes());
+    }
+    init
+}
+
+fn synth_fragment(index: usize, stride_packets: usize, packets: usize) -> Vec<u8> {
+    let mut data = SEED[711..711 + 108 + 19 * packets].to_vec();
+    data[20..24].copy_from_slice(&(index as u32 + 1).to_be_bytes());
+    data[72..80].copy_from_slice(&((index * stride_packets * 4096) as u64).to_be_bytes());
+    data[92..96].copy_from_slice(&(packets as u32).to_be_bytes());
+    data[100..104].copy_from_slice(&((8 + 19 * packets) as u32).to_be_bytes());
+    data
+}
+
+fn synth_single_sample_fragment(frames: u32) -> Vec<u8> {
+    let mut data = Vec::with_capacity(76);
+    for field in [
+        64u32,
+        u32::from_be_bytes(*b"moof"),
+        56,
+        u32::from_be_bytes(*b"traf"),
+        24,
+        u32::from_be_bytes(*b"tfhd"),
+        0x020018,
+        1,
+        0,
+        4,
+        24,
+        u32::from_be_bytes(*b"trun"),
+        0x101,
+        1,
+        72,
+        frames,
+        12,
+        u32::from_be_bytes(*b"mdat"),
+        0,
+    ] {
+        data.extend_from_slice(&field.to_be_bytes());
+    }
+    data
+}
+
+#[test]
+fn pure_fragment_clock_tolerance_and_hls_roundtrip() {
+    use crate::failure::{classify_http_status, Reason, SegmentError, Stage};
+    use crate::fragment_clock::FragmentClock;
+    use std::io::Cursor;
+
+    for (rate, pass_extra, fail_extra) in [(48_000u32, 240u32, 241u32), (44_100, 221, 222)] {
+        let init = synth_init(rate);
+        let clock = FragmentClock::read(&mut Cursor::new(&init), init.len() as u64).unwrap();
+        assert_eq!(clock.scale(), rate);
+        let ok_frag = synth_single_sample_fragment(rate + pass_extra);
+        let measured = clock
+            .measure(&mut Cursor::new(&ok_frag), ok_frag.len() as u64, 1.0)
+            .unwrap();
+        assert!((measured - (rate + pass_extra) as f64 / rate as f64).abs() < 1e-9);
+        let bad_frag = synth_single_sample_fragment(rate + fail_extra);
+        assert!(clock
+            .measure(&mut Cursor::new(&bad_frag), bad_frag.len() as u64, 1.0)
+            .is_none());
+        let truncated = &ok_frag[..ok_frag.len() - 1];
+        assert!(clock
+            .measure(&mut Cursor::new(truncated), truncated.len() as u64, 1.0)
+            .is_none());
+        assert!(clock
+            .measure(&mut Cursor::new(&ok_frag), ok_frag.len() as u64, f64::NAN)
+            .is_none());
+    }
+
+    // 23 组 CSV 全量过纯核片时钟 + HLS 清单序列化/解析往返。
+    for case in cases() {
+        let init = synth_init(case.rate);
+        let clock = FragmentClock::read(&mut Cursor::new(&init), init.len() as u64).unwrap();
+        let initial: Vec<f64> = (0..case.count)
+            .map(|i| {
+                if case.known || i == 0 {
+                    case.part_frames(i) as f64 / case.rate as f64
+                } else {
+                    case.estimate_ms as f64 / 1000.0
+                }
+            })
+            .collect();
+        let mut timeline = Timeline::from_seconds(initial, true).unwrap();
+        let rate = case.rate.try_into().unwrap();
+        let parsed = Timeline::parse_hls_playlist(&timeline.to_hls_playlist()).unwrap();
+        assert_eq!(parsed.duration(rate).as_millis() as u64, case.initial, "{}", case.id);
+        let stride = case.frames / 4096;
+        let last = case.count - 1;
+        let last_frag = synth_fragment(last, stride, case.tail / 4096);
+        let measured = clock
+            .measure(
+                &mut Cursor::new(&last_frag),
+                last_frag.len() as u64,
+                timeline.part_seconds(last).unwrap(),
+            )
+            .unwrap();
+        timeline.replace_part(last, measured).unwrap();
+        let refreshed = Timeline::parse_hls_playlist(&timeline.to_hls_playlist()).unwrap();
+        assert!(refreshed.remeasures());
+        if case.fault == "ShortRead" {
+            let short = &last_frag[..last_frag.len() - 1];
+            assert!(clock
+                .measure(&mut Cursor::new(short), short.len() as u64, case.estimate_ms as f64 / 1000.0)
+                .is_none());
+        }
+        if case.fault == "FewerFrames" {
+            let fewer = synth_fragment(last, stride, case.tail / 4096 - 1);
+            assert!(clock
+                .measure(&mut Cursor::new(&fewer), fewer.len() as u64, case.estimate_ms as f64 / 1000.0)
+                .is_none());
+        }
+        if case.fault == "ExtraPacket" {
+            let extra = synth_fragment(last, stride, case.tail / 4096 + 1);
+            assert!(clock
+                .measure(&mut Cursor::new(&extra), extra.len() as u64, case.estimate_ms as f64 / 1000.0)
+                .is_none());
+        }
+    }
+
+    assert_eq!(SegmentError::from_native_code("native-timeout"), SegmentError::Timeout);
+    assert_eq!(SegmentError::from_native_code("other"), SegmentError::Fetch);
+    assert_eq!(classify_http_status(502, Some("clock")), (Stage::Duration, Reason::ClockRejected));
+    assert_eq!(classify_http_status(502, Some("timeout")), (Stage::Fetch, Reason::Timeout));
+    assert_eq!(classify_http_status(502, Some("fetch")), (Stage::Fetch, Reason::Rejected));
+    assert_eq!(classify_http_status(502, Some("noise")), (Stage::Fetch, Reason::Rejected));
+    assert_eq!(classify_http_status(504, None), (Stage::Fetch, Reason::Timeout));
+}

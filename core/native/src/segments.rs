@@ -142,13 +142,12 @@ impl Parts {
         if response.status() != 200 {
             let code = response
                 .headers()
-                .get("x-coda-segment-error")
+                .get(crate::failure::SEGMENT_ERROR_HEADER)
                 .and_then(|v| v.to_str().ok());
-            return Err(match (response.status().as_u16(), code) {
-                (502, Some("clock")) => (Stage::Duration, Reason::ClockRejected),
-                (502, Some("timeout")) | (408 | 504, _) => (Stage::Fetch, Reason::Timeout),
-                _ => (Stage::Fetch, Reason::Rejected),
-            });
+            return Err(crate::failure::classify_http_status(
+                response.status().as_u16(),
+                code,
+            ));
         }
         self.remaining = response
             .headers()
@@ -222,27 +221,7 @@ fn boundaries(agent: &Agent, url: &str) -> Result<Timeline, Reason> {
         .limit(512 * 1024)
         .read_to_string()
         .map_err(request_reason)?;
-    if manifest.lines().next() != Some("#EXTM3U")
-        || !manifest.lines().any(|s| s == "#EXT-X-ENDLIST")
-    {
-        return Err(Reason::InvalidManifest);
-    }
-    let durations = manifest.lines().filter_map(|line| {
-        let raw = line.strip_prefix("#EXTINF:")?;
-        Some(
-            raw.split(',')
-                .next()
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|v| *v > 0. && *v <= 600.)
-                .and_then(|v| Duration::try_from_secs_f64(v).ok())
-                .unwrap_or_default(),
-        )
-    });
-    Timeline::new(
-        durations,
-        manifest.lines().any(|s| s == "#CODA-REMEASURE:1"),
-    )
-    .map_err(|_| Reason::InvalidManifest)
+    Timeline::parse_hls_playlist(&manifest).map_err(|_| Reason::InvalidManifest)
 }
 
 impl Segmented {
