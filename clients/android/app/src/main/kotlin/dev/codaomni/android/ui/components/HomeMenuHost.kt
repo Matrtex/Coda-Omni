@@ -256,7 +256,7 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
                 },
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(leadingWidth).clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
-                    IndexSlotIcon(i, spec, compact = useCompactIcons)
+                    IndexSlotIcon(i, spec, sheet = sheet, compact = useCompactIcons)
                 }
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(

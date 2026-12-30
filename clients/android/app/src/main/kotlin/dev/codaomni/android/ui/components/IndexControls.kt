@@ -72,7 +72,7 @@ internal fun IndexMark(spec: LiquidGlassSpec, size: Dp = 20.dp) {
     )
 }
 
-/** 唱片目录五项正统 Apple Music / SF Symbols 裸图标规格（无底框、纯主题珊瑚红、居中对齐槽）。 */
+/** 唱片目录五项正统 Apple Music / SF Symbols 裸图标规格（无底框、居中对齐槽）。 */
 internal object IndexSlotIconSpec {
     val SlotSize = 24.dp
     val CompactSlotSize = 22.dp
@@ -81,12 +81,12 @@ internal object IndexSlotIconSpec {
     const val StrokeRatio = 0.088f
 }
 
-/** 唱片目录五项正统 Apple Music / SF Symbols 无底框珊瑚红图标。 */
+/** 唱片目录五项正统 Apple Music / SF Symbols 无底框图标。 */
 @Composable
-internal fun IndexSlotIcon(slot: Int, spec: LiquidGlassSpec, compact: Boolean = false) {
+internal fun IndexSlotIcon(slot: Int, spec: LiquidGlassSpec, sheet: Boolean, compact: Boolean = false) {
     val slotSize = if (compact) IndexSlotIconSpec.CompactSlotSize else IndexSlotIconSpec.SlotSize
     val glyphSize = if (compact) IndexSlotIconSpec.CompactGlyphSize else IndexSlotIconSpec.GlyphSize
-    val tint = spec.platformAccent
+    val tint = if (sheet) spec.platformAccent else spec.foregroundInk
     Box(
         modifier = Modifier.size(slotSize),
         contentAlignment = Alignment.Center,
