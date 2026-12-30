@@ -1,7 +1,7 @@
 // 绘制品牌、更新徽标与平台选择器，顶部固定区不参与歌单滚动。
 use super::*;
 impl Scene {
-    pub(super) fn sidebar_top(&mut self, m: &mut Model, top: f32) -> Result<()> {
+    pub(crate) fn sidebar_top(&mut self, m: &mut Model, top: f32) -> Result<()> {
         let light = m.light;
         let c = ink(m);
         self.sidebar_backdrop(rect(0., 0., 240., top), light);
@@ -17,7 +17,7 @@ impl Scene {
         };
         let force_banner = m.online.force_update_banner();
         let has_app_update = m.online.release.has_offer();
-        self.p.logo(rect(23., 19., 24., 24.), light)?;
+        self.p.logo(rect(20., 16., 30., 30.), light)?;
         let title_w = if force_banner.is_some() || updates != 0 || has_app_update {
             92.
         } else {

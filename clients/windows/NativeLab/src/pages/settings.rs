@@ -423,7 +423,7 @@ impl Scene {
     }
 
     pub(super) fn settings(&mut self, m: &mut Model, mut t: f32) -> Result<f32> {
-        self.index_title(m, t, "设置")?;
+        self.index_title(m, t, "设置", "Settings")?;
         t = self.settings_appearance(m, t + 52.)?;
         t = self.settings_lyric_themes(m, t)?;
         t = self.settings_audio_cache(m, t)?;

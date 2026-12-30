@@ -391,10 +391,11 @@ fn disabled_collapsed_row_renders_real_plugin_bitmaps_in_light_and_dark() -> Res
 
 #[test]
 #[ignore = "需要 Windows 图形设备和隐藏窗口"]
-fn small_brand_logo_renders_bare_coral_red_symbol_without_container() -> Result<()> {
+fn sidebar_logo_restores_original_palette_and_index_headers_render_coral_english_without_icon(
+) -> Result<()> {
     let window = create_window()?;
-    let width = 320usize;
-    let height = 88usize;
+    let width = 760usize;
+    let height = 240usize;
     let mut scene = Scene::new(window.0, width as u32, height as u32, 96)?;
     let mut m = Model::new();
     for (light, bg, expected_red, tag) in [
@@ -407,39 +408,52 @@ fn small_brand_logo_renders_bare_coral_red_symbol_without_container() -> Result<
         m.shell.micro.begin();
         scene.gpu.begin();
         scene.p.clear(bg, 1.);
-        // 侧栏 24x24 裸符号 + 抬头 16x16 INDEX 符号
-        scene.p.logo(crate::paint::rect(20., 22., 24., 24.), light)?;
-        crate::pages::index::mark(&scene.p, &m, 80., 34., "INDEX")?;
+        // 左侧栏顶部原版 Coda-Omni Logo（30x30 原版浅色深灰黑/深色纯白）
+        scene.sidebar_top(&mut m, height as f32)?;
+        // 右侧实渲「设置 Settings」与「音乐平台 Platforms」无图标珊瑚红英文抬头
+        scene.index_title(&m, 26., "设置", "Settings")?;
+        scene.index_title(&m, 118., "音乐平台", "Platforms")?;
         let bmp = scene.gpu.finish_and_readback(None, false)?;
         assert!(!m.shell.micro.moving());
         if let Some(dir) = std::env::var_os("CODA_QA_FRAMES") {
-            let file = format!("brand-mark-{tag}.bmp");
+            let file = format!("headers-and-logo-{tag}.bmp");
             std::fs::write(std::path::PathBuf::from(dir).join(file), &bmp).unwrap();
         }
         let px = |x: usize, y: usize| {
             let i = 54 + 4 * (y * width + x);
             pack_rgb(bmp[i + 2], bmp[i + 1], bmp[i])
         };
-        // 四角必须与背景完全一致，杜绝任何方框/圆底/描边容器残留。
-        for (cx, cy) in [(20, 22), (43, 22), (20, 45), (43, 45)] {
-            assert_eq!(
-                px(cx, cy),
-                bg,
-                "brand mark corner ({cx},{cy}) in {tag} should be transparent to bg {bg:06x}"
-            );
-        }
-        let mut coral_hits = 0usize;
-        for py in 22..46 {
-            for px_x in 20..44 {
-                if max_channel_diff(px(px_x, py), expected_red) <= 10 {
-                    coral_hits += 1;
+        // 左侧栏顶部 30x30 Logo 恢复原版中性配色，严禁出现珊瑚红像素。
+        let mut logo_coral = 0usize;
+        for py in 16..46 {
+            for px_x in 20..50 {
+                let [h, s, _] = rgb_u32_to_hsl(px(px_x, py));
+                if !(20.0..=340.0).contains(&h) && s > 0.45 {
+                    logo_coral += 1;
                 }
             }
         }
-        assert!(
-            coral_hits >= 40,
-            "expected bare coral red ({expected_red:06x}) music symbol pixels in {tag}, got {coral_hits}"
+        assert_eq!(
+            logo_coral, 0,
+            "sidebar logo in {tag} must restore original neutral palette without coral red"
         );
+        // 「设置 Settings」与「音乐平台 Platforms」副标区域应呈现珊瑚红文字，且标题与副标之间无图标残留。
+        for (title, subtitle_y) in [("设置", 26usize), ("音乐平台", 118usize)] {
+            let title_w = scene.p.measure_width(title, 33., crate::paint::Font::Semi);
+            let sub_x = (276. + title_w + 14.).round() as usize;
+            let mut sub_coral = 0usize;
+            for py in (subtitle_y + 15)..(subtitle_y + 42) {
+                for px_x in sub_x..(sub_x + 110).min(width) {
+                    if max_channel_diff(px(px_x, py), expected_red) <= 28 {
+                        sub_coral += 1;
+                    }
+                }
+            }
+            assert!(
+                sub_coral >= 18,
+                "expected coral red ({expected_red:06x}) subtitle pixels for {title} in {tag}, got {sub_coral}"
+            );
+        }
     }
     Ok(())
 }

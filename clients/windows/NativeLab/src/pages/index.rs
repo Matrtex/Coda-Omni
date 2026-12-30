@@ -185,24 +185,22 @@ pub(crate) fn right(p: &Paint, label: &str, r: Rect, size: f32, font: Font, c: u
     )
 }
 pub(crate) fn mark(p: &Paint, m: &Model, x: f32, y: f32, text: &str) -> Result<()> {
-    // 复用官方自带双音品牌 Logo（静息零重绘），替代五竖条声波标以统一品牌识别。
-    p.logo(rect(x, y - 8., 16., 16.), m.light)?;
-    p.text(
-        text,
-        rect(x + 22., y - 10., 136., 20.),
-        11.5,
-        Mono,
-        muted(m),
-        0.96,
-    )
+    p.text(text, rect(x, y - 10., 136., 20.), 11.5, Semi, red(m), 0.96)
 }
 impl Scene {
-    pub(crate) fn index_title(&self, m: &Model, y: f32, label: &str) -> Result<()> {
+    pub(crate) fn index_title(
+        &self,
+        m: &Model,
+        y: f32,
+        label: &str,
+        subtitle: &str,
+    ) -> Result<()> {
         self.p
             .text(label, rect(X, y, 200., 42.), 33., Semi, ink(m), 1.)?;
-        let x = X + self.p.measure_width(label, 33., Semi) + 22.;
-        if self.w - x > 258. {
-            mark(&self.p, m, x, y + 26., "INDEX")?;
+        let x = X + self.p.measure_width(label, 33., Semi) + 14.;
+        if !subtitle.is_empty() && self.w - x > 200. {
+            self.p
+                .text(subtitle, rect(x, y + 17., 180., 22.), 15.5, Semi, red(m), 1.)?;
         }
         Ok(())
     }

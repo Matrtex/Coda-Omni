@@ -61,7 +61,7 @@ impl Scene {
         } else {
             let p = &m.online.plugins[i];
             let (url, name, version) = (p.icon.clone(), p.name.clone(), p.version_badge());
-            index::mark(&self.p, m, r.left + 16., r.top + 20., "INDEX")?;
+            index::mark(&self.p, m, r.left + 16., r.top + 20., "Platform")?;
             self.platform_logo(m, &url, &name, rect(r.left + 16., r.top + 36., 30., 30.))?;
             self.p.text(
                 &name,

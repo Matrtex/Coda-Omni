@@ -36,7 +36,7 @@ impl Scene {
         let w = self.w - X - 36.;
         let end = X + w;
         m.shell.platform_anchor = None;
-        self.index_title(m, top, "音乐平台")?;
+        self.index_title(m, top, "音乐平台", "Platforms")?;
         let check_w = self.index_action_width("检查更新");
         self.index_action(
             m,
