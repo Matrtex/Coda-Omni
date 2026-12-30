@@ -238,30 +238,11 @@ class DrawerNavigationTest {
     }
 
     @Test
-    fun drawerPlatformManagerFromHomeKeepsHomeTabAndReturnsHomeOnSystemBack() {
-        val nav = mountShell(TAB_HOME)
-
+    fun homeAvatarHasNoDirectoryEntry() {
+        mountShell(TAB_HOME)
         dockTab("主页").assertIsSelected()
-        dockTab("我的").assertIsNotSelected()
-
-        rule.onNodeWithContentDescription("打开目录").performClick()
-        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
-        rule.waitForIdle()
-
-        assertEquals(TAB_HOME, nav.activeTab)
-        assertEquals(ProfileSubpage.PLATFORM_MANAGER, nav.activeSubpage)
-        dockTab("主页").assertIsSelected()
-        dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithContentDescription("返回").assertIsDisplayed()
-
-        pressSystemBack()
-
-        assertEquals(TAB_HOME, nav.activeTab)
-        assertEquals(ProfileSubpage.NONE, nav.activeSubpage)
-        dockTab("主页").assertIsSelected()
-        dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
-        rule.onNodeWithText("tab:home").assertIsDisplayed()
+        rule.onNodeWithContentDescription("默认头像").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
     }
 
     @Test
@@ -324,7 +305,7 @@ class DrawerNavigationTest {
 
     @Test
     fun tappingDockTabWhileSubpageOpenClosesSubpage() {
-        val nav = mountShell(TAB_HOME)
+        val nav = mountShell(TAB_DISCOVER)
 
         rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("音乐平台与插件").performClick()
@@ -335,7 +316,7 @@ class DrawerNavigationTest {
         rule.waitForIdle()
         assertEquals(TAB_HOME, nav.activeTab)
         assertEquals(ProfileSubpage.NONE, nav.activeSubpage)
-        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
     }
 
     @Test

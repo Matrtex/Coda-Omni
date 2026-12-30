@@ -297,35 +297,21 @@ private fun VinylGallery(
     horizontalBleed: Dp = HomeGutter,
 ) {
     val pane = LocalPane.current
-    val turn = LocalTurn.current
-    val locked = turn?.locked == true
     val restingShape = remember { IosSquircleShape(SleeveCornerRadius) }
-    if (turn != null) {
-        SideEffect { turn.scrolling = pager.isScrollInProgress }
-        DisposableEffect(turn, pager) {
-            onDispose { turn.scrolling = false; turn.candidate = null }
-        }
-    }
-    // 使用水平 contentPadding 为封套四边留足阴影扩散空间，避免 HorizontalPager 裁切左缘或翻面落影。
+    // 使用水平 contentPadding 为封套四边留足阴影扩散空间，避免 HorizontalPager 裁切封套边缘或阴影。
     HorizontalPager(
         state = pager,
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = horizontalBleed),
         pageSpacing = horizontalBleed + 8.dp,
         key = { records[it].id },
-        userScrollEnabled = !locked,
     ) { index ->
         val item = records[index]
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val side = if (pane.landscape) minOf(maxWidth * 0.84f, (pane.height - 222.dp).coerceIn(145.dp, 288.dp))
                 else minOf(maxWidth * 0.84f, (pane.height - 260.dp).coerceIn(220.dp, 360.dp))
             val art = rememberCachedArtwork(item.cover, item.id, side.value.toInt(), item.referer)
-            val current = index == pager.settledPage
-            val fits = side >= 260.dp && !pane.landscape && LocalDensity.current.fontScale <= 1.2f
-            if (current && turn != null) {
-                SideEffect { turn.candidate = item.id.takeIf { fits && art != null } }
-            }
-            Column(Modifier.fillMaxWidth().iosTactileClickable(enabled = !locked, pressedScale = 0.985f, onClick = item.open)) {
+            Column(Modifier.fillMaxWidth().iosTactileClickable(pressedScale = 0.985f, onClick = item.open)) {
                 Box(Modifier.width(side / 0.84f).height(side)) {
                     // 将固定的 88 圈唱纹合成一层，横划时只移动这一层。
                     Canvas(Modifier.align(Alignment.CenterEnd).size(side * 0.97f).graphicsLayer {
@@ -342,13 +328,10 @@ private fun VinylGallery(
                             r * (0.55f + it * 0.005f), style = Stroke(0.65f)) }
                         drawCircle(Color(0xFF424245), r, style = Stroke(1.dp.toPx()))
                     }
-                    if (current && fits && turn != null && art != null) RecordSleeve(art, side, spec, turn)
-                    else Box(Modifier.size(side)) {
+                    Box(Modifier.size(side)) {
                         SleeveShadowCanvas(
                             shape = restingShape,
                             isLight = spec.isLight,
-                            reduced = true,
-                            phaseProvider = { 0f },
                             modifier = Modifier.matchParentSize(),
                         )
                         Box(Modifier.matchParentSize().clip(restingShape)) {

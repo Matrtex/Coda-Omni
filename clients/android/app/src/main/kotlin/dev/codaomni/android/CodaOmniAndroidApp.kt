@@ -269,7 +269,6 @@ internal fun CodaOmniAndroidApp(
             themeImmediate = ::applyThemeImmediate,
             available = feedState.hubCatalog.items.takeIf { it.isNotEmpty() }?.count { !it.installed }),
         home = homeRoot, foreground = foreground, motion = !eco,
-        atTop = { homeListState.firstVisibleItemIndex == 0 && homeListState.firstVisibleItemScrollOffset < 16 },
         onNavigate = { destination -> actions.store.closePlaylist(); navigation.stack.clear(); navState.openSubpage(destination) },
     ) { openDrawer, drawerVisible ->
         // 菜单打开时暂停底层页面动画，浮层从静止页面取景。
@@ -301,6 +300,7 @@ internal fun CodaOmniAndroidApp(
                 onOpenPlatformManager = { navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) },
                 onOpenSettings = { navState.openSubpage(ProfileSubpage.SETTINGS) },
                 onOpenDrawer = openDrawer,
+                homeAccount = homeAvatarAccount(authPlatforms),
                 onOpenLocal = { navState.openSubpage(ProfileSubpage.LOCAL) },
                 onToggleTheme = { toggleThemeWithWave(!isDarkTheme, themeBtnCenter) },
                 modifier = if (inlineHeader) Modifier else pageFrame,

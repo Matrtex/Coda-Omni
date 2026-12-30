@@ -47,6 +47,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.hasText
 import dev.codaomni.android.ui.components.HomeLayoutChoice
 import org.junit.Assert.assertEquals
@@ -146,6 +147,9 @@ class HomeHeaderAndDrawerTest {
             }
         }
         fun checkAnchor() {
+            rule.onNodeWithContentDescription("默认头像").assertIsDisplayed().assertHasNoClickAction()
+            rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
+            rule.onNodeWithContentDescription("返回封面").assertDoesNotExist()
             val trigger = rule.onNodeWithContentDescription("切换音乐平台：测试源")
             val button = trigger.fetchSemanticsNode().boundsInRoot
             trigger.performClick()
@@ -163,7 +167,7 @@ class HomeHeaderAndDrawerTest {
     }
 
     @Test
-    fun bSideFiveSlotsThemeToggleMatteSleeveAndConcentricRadii() {
+    fun directorySheetThemeToggleAndConcentricRadii() {
         val pages = mutableListOf<ProfileSubpage>()
         val origins = mutableListOf<Offset>()
         var isDark by mutableStateOf(false)
@@ -182,8 +186,6 @@ class HomeHeaderAndDrawerTest {
                 HomeMenuButton(spec, open)
             }
         }
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFF4F5F8), matteSleeveBackground(true))
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF16171C), matteSleeveBackground(false))
         assertEquals(20.dp, IndexRadii.GroupCard)
         assertEquals(18.dp, IndexRadii.MediumCard)
         assertEquals(14.dp, IndexRadii.SegmentTrack)
@@ -193,7 +195,7 @@ class HomeHeaderAndDrawerTest {
         assertEquals(10.dp, concentricRadius(IndexRadii.GroupCard, 10.dp))
         assertEquals(6.dp, concentricRadius(10.dp, 8.dp))
 
-        // 首页右上角为 44dp 无底框裸图标热区，不渲染「目录 / 封面」文字。
+        // 其他页面目录按钮为 44dp 无底框裸图标热区，不渲染「目录 / 封面」文字。
         val orbNode = rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
         val orbBounds = orbNode.fetchSemanticsNode().boundsInRoot
         assertEquals(orbBounds.width, orbBounds.height, 1f)
@@ -202,7 +204,7 @@ class HomeHeaderAndDrawerTest {
         rule.onNodeWithText("封面").assertDoesNotExist()
 
         orbNode.performClick()
-        rule.onNodeWithContentDescription("返回封面").assertIsDisplayed()
+        rule.onNodeWithContentDescription("关闭菜单").assertIsDisplayed()
         rule.onNodeWithText("封面").assertDoesNotExist()
         rule.onNodeWithText("音乐平台与插件").assertIsDisplayed()
         rule.onNodeWithText("1 已登录").assertIsDisplayed()
@@ -237,7 +239,7 @@ class HomeHeaderAndDrawerTest {
     }
 
     @Test
-    fun bSideQualitySlotRoutesToSettingsAndPlatformSlotRoutesToManager() {
+    fun directoryQualitySlotRoutesToSettings() {
         val pages = mutableListOf<ProfileSubpage>()
         rule.setContent {
             HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(signedIn = 2, quality = "无损"), { pages.add(it) }) { open, _ ->
@@ -249,74 +251,6 @@ class HomeHeaderAndDrawerTest {
         rule.onNodeWithText("无损").assertIsDisplayed()
         rule.onNodeWithText("音质与缓存").performClick()
         assertEquals(listOf(ProfileSubpage.SETTINGS), pages)
-    }
-
-    @Test
-    fun reverseAndBackUseSamePhaseAndRemoveHiddenRows() {
-        lateinit var turn: SleeveTurn
-        rule.setContent {
-            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(), {}) { open, _ ->
-                turn = LocalTurn.current!!
-                androidx.compose.runtime.SideEffect { turn.candidate = "album" }
-                Column {
-                    HomeMenuButton(LiquidGlassSpec.Light, open)
-                    RecordSleeve(androidx.compose.ui.graphics.ImageBitmap(8, 8), 310.dp, LiquidGlassSpec.Light, turn)
-                }
-            }
-        }
-        rule.mainClock.autoAdvance = false
-        rule.onNodeWithContentDescription("打开目录").performClick()
-        rule.mainClock.advanceTimeBy(96)
-        rule.runOnUiThread {
-            val previous = turn.phase.value
-            check(previous > 0 && previous < 1)
-            turn.toggle { true }
-            assertEquals(previous, turn.phase.value, .001f)
-        }
-        rule.mainClock.autoAdvance = true
-        rule.waitForIdle()
-        rule.onNodeWithText("音乐平台与插件").assertDoesNotExist()
-        rule.onNodeWithContentDescription("打开目录").performClick()
-        rule.onNodeWithText("INDEX").assertDoesNotExist()
-        rule.onNodeWithText("目录").assertDoesNotExist()
-        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed()
-        val firstRow = rule.onNodeWithText("音乐平台与插件").fetchSemanticsNode().boundsInRoot
-        val lastRow = rule.onNodeWithText("设置与关于").fetchSemanticsNode().boundsInRoot
-        check(firstRow.bottom < lastRow.top)
-        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
-        rule.onNodeWithText("音乐平台与插件").assertDoesNotExist()
-    }
-
-    @Test
-    fun reducedMotionFadesAndControlsCommitOnce() {
-        lateinit var turn: SleeveTurn
-        var changes = 0
-        var value by mutableStateOf(false)
-        var cap by mutableStateOf(1)
-        rule.setContent {
-            HomeMenuHost(LiquidGlassSpec.Dark, null, HomeMenu(), {}, motion = false) { open, _ ->
-                turn = LocalTurn.current!!
-                androidx.compose.runtime.SideEffect { turn.candidate = "album" }
-                Column {
-                    HomeMenuButton(LiquidGlassSpec.Dark, open)
-                    IndexToggle("保持常亮", value, LiquidGlassSpec.Dark) { value = it; changes++ }
-                    IndexSegments(listOf("256 MB", "512 MB", "1 GB", "2 GB"), cap, LiquidGlassSpec.Dark,
-                        Modifier.fillMaxWidth(), numeric = true) { cap = it }
-                }
-            }
-        }
-        rule.onNodeWithText("保持常亮").performClick().assertIsOn()
-        assertEquals(1, changes)
-        rule.onNodeWithText("1 GB").performClick().assertIsSelected()
-        assertEquals(2, cap)
-        rule.mainClock.autoAdvance = false
-        rule.onNodeWithContentDescription("打开目录").performClick()
-        rule.mainClock.advanceTimeBy(80)
-        rule.runOnUiThread { check(turn.reduced && turn.phase.value in .3f.. .65f) }
-        rule.mainClock.advanceTimeBy(96)
-        rule.runOnUiThread { assertEquals(1f, turn.phase.value, .001f) }
-        rule.mainClock.autoAdvance = true
     }
 
     @Test
@@ -338,87 +272,5 @@ class HomeHeaderAndDrawerTest {
         rule.runOnIdle { layout = HomeLayout.G }
         rule.onNodeWithText("曲目2").performClick()
         rule.runOnIdle { assertEquals(listOf("0", "recent", "4", "2"), played) }
-    }
-
-    @Test
-    fun edgeIsOnePixelAndRowsStaggerInBothDirections() {
-        assertEquals(0, sleeveSide(.5f, 800f))
-        assertEquals(0, sleeveSide(.5001f, 800f))
-        assertEquals(-1, sleeveSide(89f / 180, 800f))
-        assertEquals(1, sleeveSide(91f / 180, 800f))
-        check(rowReveal(.8f, 0) > rowReveal(.8f, 4))
-        assertEquals(1f, rowReveal(1f, 4), .001f)
-    }
-
-    @Test
-    fun sleeveFlipShadowAndSpringAreContinuousWithoutOvershootOrEndpointJump() {
-        // 1. 阻尼比必须无过冲且收尾阈值精细，避免终点回弹与阶跃抽搐。
-        check(SleeveFlipSpring.dampingRatio >= 1f)
-        check(SleeveFlipVisibilityThreshold <= 0.0005f)
-        assertEquals(0f, sleeveAngle(-0.05f), 0.0001f)
-        assertEquals(0f, sleeveAngle(0f), 0.0001f)
-        assertEquals(90f, sleeveAngle(0.5f), 0.0001f)
-        assertEquals(180f, sleeveAngle(1f), 0.0001f)
-        assertEquals(180f, sleeveAngle(1.05f), 0.0001f)
-
-        // 2. 深浅双模式下 0°/180° 落影完全对称，0°→90°→180° 逐帧连续无跳变，减动效模式全程恒定。
-        for (isLight in listOf(true, false)) {
-            val start = sleeveShadowMetrics(0f, isLight, reduced = false)
-            val end = sleeveShadowMetrics(1f, isLight, reduced = false)
-            assertEquals(start, end)
-            assertEquals(0f, start.liftAlpha, 0.0001f)
-            check(start.contactAlpha > 0f && start.ambientAlpha > 0f)
-
-            var prev = start
-            for (step in 1..200) {
-                val q = step / 200f
-                val cur = sleeveShadowMetrics(q, isLight, reduced = false)
-                check(cur.scaleX >= 0.025f && cur.scaleY >= 1f)
-                check(kotlin.math.abs(cur.contactAlpha - prev.contactAlpha) < 0.02f)
-                check(kotlin.math.abs(cur.ambientAlpha - prev.ambientAlpha) < 0.02f)
-                check(kotlin.math.abs(cur.liftAlpha - prev.liftAlpha) < 0.02f)
-                check(kotlin.math.abs(cur.ambientDyDp - prev.ambientDyDp) < 0.2f)
-                prev = cur
-            }
-            val reducedStart = sleeveShadowMetrics(0f, isLight, reduced = true)
-            val reducedMid = sleeveShadowMetrics(0.5f, isLight, reduced = true)
-            val reducedEnd = sleeveShadowMetrics(1f, isLight, reduced = true)
-            assertEquals(reducedStart, reducedMid)
-            assertEquals(reducedStart, reducedEnd)
-        }
-
-        // 3. 完整翻面与翻回过程中相位严格单调无过冲（0→1 永不 >1，1→0 永不 <0）。
-        lateinit var turn: SleeveTurn
-        rule.setContent {
-            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(), {}) { open, _ ->
-                turn = LocalTurn.current!!
-                androidx.compose.runtime.SideEffect { turn.candidate = "album" }
-                Column {
-                    HomeMenuButton(LiquidGlassSpec.Light, open)
-                    RecordSleeve(androidx.compose.ui.graphics.ImageBitmap(8, 8), 310.dp, LiquidGlassSpec.Light, turn)
-                }
-            }
-        }
-        rule.mainClock.autoAdvance = false
-        rule.onNodeWithContentDescription("打开目录").performClick()
-        var last = 0f
-        repeat(60) {
-            rule.mainClock.advanceTimeBy(16)
-            val cur = turn.phase.value
-            check(cur >= last - 0.0001f && cur <= 1.0001f) { "forward flip overshoot/jitter: prev=$last cur=$cur" }
-            last = cur
-        }
-        assertEquals(1f, turn.phase.value, 0.001f)
-
-        rule.onNodeWithContentDescription("返回封面").performClick()
-        last = 1f
-        repeat(60) {
-            rule.mainClock.advanceTimeBy(16)
-            val cur = turn.phase.value
-            check(cur <= last + 0.0001f && cur >= -0.0001f) { "reverse flip overshoot/jitter: prev=$last cur=$cur" }
-            last = cur
-        }
-        assertEquals(0f, turn.phase.value, 0.001f)
-        rule.mainClock.autoAdvance = true
     }
 }
