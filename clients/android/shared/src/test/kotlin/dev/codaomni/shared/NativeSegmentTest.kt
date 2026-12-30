@@ -25,6 +25,42 @@ import kotlin.io.path.createTempDirectory
 class NativeSegmentTest {
     private val audio = File("../../../core/test/fixtures/segments.mp4").readBytes()
 
+    @Test
+    fun nativeStageAcceptsDataDirAliasButVerifiesCopiedBytes() {
+        val root = createTempDirectory("native-stage-").toFile().canonicalFile
+        try {
+            val cache = File(root, "code_cache").apply { mkdir() }
+            val alias = File(root, ".")
+            val stage = createNativeStage(alias, File(alias, cache.name))
+            assertEquals(cache, stage.parentFile)
+            val bytes = byteArrayOf(1, 2, 3)
+            stage.writeBytes(bytes)
+            val module = NativeModule(stage, DirectHttp.sha256Hex(bytes), root)
+            module.verify()
+            stage.writeBytes(byteArrayOf(1, 2, 4))
+            assertThrows(IllegalArgumentException::class.java) { module.verify() }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun nativeStageRejectsOutsideOrLinkedCacheBeforeWriting() {
+        val root = createTempDirectory("native-stage-").toFile().canonicalFile
+        val outside = createTempDirectory("outside-").toFile().canonicalFile
+        val cache = File(root, "code_cache")
+        try {
+            assertThrows(IllegalArgumentException::class.java) { createNativeStage(root, outside) }
+            if (runCatching { Files.createSymbolicLink(cache.toPath(), outside.toPath()) }.isFailure) {
+                assertEquals(0, ProcessBuilder("cmd.exe", "/c", "mklink", "/J", cache.path, outside.path).start().waitFor())
+            }
+            assertThrows(IllegalArgumentException::class.java) { createNativeStage(root, cache) }
+            assertTrue(outside.listFiles()!!.isEmpty())
+        } finally {
+            Files.deleteIfExists(cache.toPath())
+            root.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
+
     private suspend fun install(storage: DirectStorage, library: ByteArray): InstalledLocalPlugin {
         val manifest = """{"coda":1,"id":"native-test","version":"1.0.0","main":"main.js",
             "sources":[{"id":"demo"}],"permissions":["native-addon"],
