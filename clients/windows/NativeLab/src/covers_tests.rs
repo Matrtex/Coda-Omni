@@ -73,7 +73,7 @@ fn jpeg_crop_and_dimension_limit() {
     let path = root.join("灰.WAV");
     let too_big = root.join("超限.WAV");
     fs::write(&path, wave(&gray_jpeg(3, 2))).unwrap();
-    fs::write(&too_big, wave(&gray_jpeg(5000, 4000))).unwrap();
+    fs::write(&too_big, wave(&gray_jpeg(10_000, 8_000))).unwrap();
     let mut covers = Covers::default();
     covers.begin();
     covers.request(1, &too_big);
@@ -242,6 +242,35 @@ fn hero_decode_preserves_wide_aspect_ratio_up_to_1024px() {
     assert_eq!(id, 9001);
     assert_eq!(pixels.width, 1024);
     assert_eq!(pixels.height, 576);
+    assert_eq!(covers.shutdown_and_join(), DECODE_WORKERS);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn hero_decode_accepts_high_megapixel_studio_portrait() {
+    let root = std::env::temp_dir().join(format!("coda-cover-hero-hires-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir(&root).unwrap();
+    // 复现 4843×3934（约 19.05MP）高像素歌手原图肖像，过去会因 12MP 像素上限被静默拒解码回退为首字占位。
+    let portrait = root.join("artist-studio-4843x3934.jpg");
+    fs::write(&portrait, gray_jpeg(4843, 3934)).unwrap();
+
+    let mut covers = Covers::default();
+    covers.begin();
+    covers.request_hero(9002, &portrait);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut decoded = None;
+    while Instant::now() < deadline {
+        if let Some(pair) = covers.poll() {
+            decoded = Some(pair);
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let (id, Decoded { pixels, .. }) = decoded.expect("高像素歌手原图肖像应成功解码并缩放至 1024px");
+    assert_eq!(id, 9002);
+    assert_eq!(pixels.width, 1024);
+    assert_eq!(pixels.height, 832);
     assert_eq!(covers.shutdown_and_join(), DECODE_WORKERS);
     let _ = fs::remove_dir_all(&root);
 }
