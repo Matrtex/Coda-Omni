@@ -530,22 +530,22 @@ internal fun buildSourceDeckFieldPalette(brand: Color, enabled: Boolean): Source
     val rWarm = exp(-((angDiffDeg(h, 4f) / 35f).let { it * it }).toDouble()).toFloat()
     val bCool = exp(-((angDiffDeg(h, 222f) / 38f).let { it * it }).toDouble()).toFloat()
 
-    val hLeft = h - 34f * gWarm + 12f * gCool + 6f * rWarm - 3f * bCool
-    val sLeft = min(0.90f, sBase + 0.24f * gWarm + 0.05f * gCool + 0.12f * rWarm + 0.24f * bCool + 0.04f)
-    val lLeft = min(0.80f, lBase + 0.185f - 0.135f * gWarm)
+    val hLeft = h - 34f * gWarm + 18f * gCool + 6f * rWarm - 3f * bCool
+    val sLeft = min(0.90f, sBase + 0.24f * gWarm - 0.04f * gCool + 0.12f * rWarm + 0.24f * bCool + 0.04f)
+    val lLeft = min(0.80f, lBase + 0.185f - 0.135f * gWarm + 0.02f * gCool)
 
     val hPocket = h + 20f * gWarm - 14f * gCool + 1f * bCool
-    val sPocket = (sBase * 0.84f).coerceIn(0.26f, 0.62f)
+    val sPocket = (sBase * 0.84f + 0.097f * bCool).coerceIn(0.26f, 0.67f)
     val lPocket = max(0.24f, lBase - 0.125f + 0.02f * gWarm)
 
-    val hTr = h + angDiffDeg(58f, h) * (0.94f * gWarm + 0.68f * gCool + 0.15f * rWarm) +
+    val hTr = h + angDiffDeg(58f, h) * (0.90f * gWarm + 0.56f * gCool + 0.15f * rWarm) +
         angDiffDeg(214f, h) * (0.85f * bCool)
     val sTr = min(0.88f, sBase + 0.30f * gWarm + 0.16f * gCool + 0.16f * rWarm + 0.24f * bCool + 0.06f)
-    val lTr = min(0.74f, lBase + 0.21f * gCool + 0.03f * gWarm + 0.105f * rWarm + 0.13f * bCool + 0.04f)
+    val lTr = min(0.74f, lBase + 0.18f * gCool - 0.015f * gWarm + 0.105f * rWarm + 0.13f * bCool + 0.04f)
 
     val baseTop = hslToColor(h, sBase, min(0.68f, lBase + 0.02f))
     val baseMid = hslToColor(h, sBase, lBase)
-    val baseBot = hslToColor(h + 6f * gCool + 12f * gWarm, (sBase * 0.90f).coerceIn(0.28f, 0.64f), max(0.29f, lBase - 0.052f))
+    val baseBot = hslToColor(h + 6f * gCool + 12f * gWarm, (sBase * 0.90f + 0.08f * bCool).coerceIn(0.28f, 0.64f), max(0.29f, lBase - 0.052f + 0.045f * bCool))
     return SourceDeckFieldPalette(
         baseTop = baseTop,
         baseMid = baseMid,

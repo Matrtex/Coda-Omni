@@ -200,6 +200,9 @@ class SourceAccountDeckTest {
         val blueDisabled = buildSourceDeckFieldPalette(Color(0xFF4B77D8), enabled = false)
         val redDisabled = buildSourceDeckFieldPalette(Color(0xFFDA645E), enabled = false)
         assertTrue("启用态左亮光斑应高于暗部深谷", blueEnabled.leftGlow.blue > blueEnabled.deepPocket.blue)
+        val valley = blueEnabled.deepPocket
+        assertTrue("蓝色暗部仍应保留色相与对比", valley.blue - valley.red > 0.54f)
+        assertTrue("右上光斑应比暗部更鲜亮", blueEnabled.topRightBloom.blue > valley.blue)
         assertTrue("蓝色停用态应保留蓝色通道主导", blueDisabled.baseMid.blue > blueDisabled.baseMid.red)
         assertTrue("红色停用态应保留红色通道主导", redDisabled.baseMid.red > redDisabled.baseMid.blue)
         assertTrue("停用态明度与饱和度应低于启用态", blueDisabled.baseMid.blue < blueEnabled.baseMid.blue)

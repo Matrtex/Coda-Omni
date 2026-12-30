@@ -246,12 +246,12 @@ internal fun SourceDeckCardFace(
                 )
                 // 2. 非均匀多点弥散光斑：左亮 -> 上中右低饱和深谷 -> 右上柔光斑
                 val glowSpecs = if (enabled) listOf(
-                    Triple(Offset(w * 0.05f, h * 0.24f), (w * 0.46f) to (h * 0.90f), Triple(palette.leftGlow, 0.96f, 0.45f)),
+                    Triple(Offset(w * 0.05f, h * 0.24f), (w * 0.53f) to (h * 0.90f), Triple(palette.leftGlow, 0.96f, 0.57f)),
                     Triple(Offset(w * 0.65f, h * 0.10f), (w * 0.33f) to (h * 0.88f), Triple(palette.deepPocket, 0.90f, 0.34f)),
                     Triple(Offset(w * 0.97f, h * 0.08f), (w * 0.31f) to (h * 0.78f), Triple(palette.topRightBloom, 0.96f, 0.44f)),
                 ) else listOf(
                     Triple(Offset(w * 0.06f, h * 0.24f), (w * 0.46f) to (h * 0.90f), Triple(palette.leftGlow, 0.52f, 0.20f)),
-                    Triple(Offset(w * 0.64f, h * 0.12f), (w * 0.34f) to (h * 0.86f), Triple(palette.deepPocket, 0.58f, 0.22f)),
+                    Triple(Offset(w * 0.64f, h * 0.12f), (w * 0.34f) to (h * 0.86f), Triple(palette.deepPocket, 0.28f, 0.12f)),
                     Triple(Offset(w * 0.96f, h * 0.10f), (w * 0.30f) to (h * 0.78f), Triple(palette.topRightBloom, 0.50f, 0.18f)),
                 )
                 for ((center, radii, colAlpha) in glowSpecs) {
@@ -260,28 +260,28 @@ internal fun SourceDeckCardFace(
                 // 3. 顶部轻柔折射与底缘轻压暗
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = if (enabled) 0.10f else 0.07f),
+                        0f to Color.White.copy(alpha = if (enabled) 0.042f else 0.06f),
                         0.18f to Color.Transparent,
                         0.74f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = if (enabled) 0.13f else 0.11f),
+                        1f to Color.Black.copy(alpha = if (enabled) 0.07f else 0.11f),
                     ),
                 )
-                // 4. 沿连续曲率内侧的极细半透明白色高光：外半宽由 clip(shape) 裁掉，仅留约 0.8dp 内侧细边光，顶部与四角略亮、底边渐弱
+                // 4. 沿连续曲率内侧的极细半透明白色高光：外半宽由 clip(shape) 裁掉，仅留约 0.32dp 内侧细边光，顶部与四角略亮、底边渐弱
                 val outline = shape.createOutline(size, layoutDirection, this)
-                val innerStroke = Stroke(width = 1.6.dp.toPx())
+                val innerStroke = Stroke(width = 0.64.dp.toPx())
                 drawOutline(
                     outline = outline,
                     brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = if (enabled) 0.38f else 0.30f),
-                        0.38f to Color.White.copy(alpha = if (enabled) 0.15f else 0.12f),
-                        1f to Color.White.copy(alpha = 0.05f),
+                        0f to Color.White.copy(alpha = if (enabled) 0.075f else 0.055f),
+                        0.38f to Color.White.copy(alpha = if (enabled) 0.032f else 0.025f),
+                        1f to Color.White.copy(alpha = 0.012f),
                     ),
                     style = innerStroke,
                 )
                 val cornerR = (h * 0.72f).coerceAtLeast(18f)
-                val cornerTopAlpha = if (enabled) 0.44f else 0.34f
-                val cornerBotAlpha = if (enabled) 0.16f else 0.12f
-                val cornerStroke = Stroke(width = 1.8.dp.toPx())
+                val cornerTopAlpha = if (enabled) 0.11f else 0.08f
+                val cornerBotAlpha = if (enabled) 0.046f else 0.035f
+                val cornerStroke = Stroke(width = 0.76.dp.toPx())
                 val corners = listOf(
                     Triple(Offset(w * 0.02f, h * 0.06f), cornerTopAlpha, cornerR to cornerStroke),
                     Triple(Offset(w * 0.98f, h * 0.06f), cornerTopAlpha, cornerR to cornerStroke),
