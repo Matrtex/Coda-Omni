@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.codaomni.android.playback.PlayedAudioCache
+import dev.codaomni.android.ui.components.CodaTheme
 import dev.codaomni.android.ui.components.IndexHeading
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.screens.MediaSettings
@@ -29,15 +30,17 @@ class SectionHeadingTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         PlayedAudioCache.initialize(context)
         rule.setContent {
-            val spec = LiquidGlassSpec.of(light)
-            Column(
-                Modifier.fillMaxSize().background(spec.pageCanvas)
-                    .verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                MediaSettings(spec)
-                IndexHeading("已安装", spec, "4 SOURCES")
-                IndexHeading("最近听过", spec, "10 TRACKS")
+            CodaTheme(light) {
+                val spec = LiquidGlassSpec.of(light)
+                Column(
+                    Modifier.fillMaxSize().background(spec.pageCanvas)
+                        .verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    MediaSettings(spec)
+                    IndexHeading("已安装", spec, "4 SOURCES")
+                    IndexHeading("最近听过", spec, "10 TRACKS")
+                }
             }
         }
         listOf("外观与播放", "音频缓存", "已安装", "最近听过").forEach {

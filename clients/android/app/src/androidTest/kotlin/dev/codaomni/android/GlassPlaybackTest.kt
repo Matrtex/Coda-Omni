@@ -13,6 +13,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.codaomni.android.playback.CommentState
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.LocalMotion
+import dev.codaomni.android.ui.components.CodaTheme
+import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.LocalGlassSpec
 import dev.codaomni.android.ui.nowplaying.NowPlayingScreen
 import dev.codaomni.android.ui.screens.AlbumDetailScreen
 import dev.codaomni.shared.*
@@ -30,7 +33,7 @@ class GlassPlaybackTest {
         if (!capture) return
         rule.waitForIdle()
         // 曲目菜单独立成窗，整屏截取才能同时检查遮罩与底下的专辑页。
-        val bitmap = if (name.startsWith("album-long-")) {
+        val bitmap = if (name.startsWith("album-long-") || name.startsWith("menu-")) {
             InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         } else rule.onRoot().captureToImage().asAndroidBitmap()
         dir.resolve("stage-$name.png").outputStream().use {
@@ -65,61 +68,130 @@ class GlassPlaybackTest {
     @Test fun lightAlbum() = stage(true, true)
 
     @Test fun longAlbum() = stage(true, true, longTitle = true)
+    @Test fun menuLight() = stage(true, true, longTitle = true, menu = true)
+    @Test fun menuDark() = stage(false, true, longTitle = true, menu = true)
+    @Test fun menuLongSong() = stage(false, true, longTitle = true, menu = true, longSong = true)
     @Test fun titleActionsAndRapidTrackReversal() = stage(false, false, true)
 
-    private fun stage(light: Boolean, album: Boolean, actions: Boolean = false, longTitle: Boolean = false) {
+    private fun stage(light: Boolean, album: Boolean, actions: Boolean = false, longTitle: Boolean = false,
+                      menu: Boolean = false, longSong: Boolean = false) {
         val albumName = if (longTitle) "山野札记与沿河步行观察报告".repeat(4) else "山野札记"
-        val name = if (longTitle) "album-long" else (if (album) "album" else "player") + if (light) "-light" else "-dark"
+        val name = if (menu) "menu-" + (if (longSong) "long" else if (light) "light" else "dark")
+            else if (longTitle) "album-long" else (if (album) "album" else "player") + if (light) "-light" else "-dark"
         val url = cover(light)
         val (art, palette) = runBlocking { ArtworkCache.loadBitmapAndPalette(url, name, size = 512) }
         val alternate = if (actions) runBlocking { ArtworkCache.loadBitmapAndPalette(cover(true), "alt", size = 512) }
             else art to palette
         var other by mutableStateOf(false)
         var liked by mutableStateOf(false)
-        val songs = List(10) { SongModel("id-$it", "sample", "记录点 " + (it + 1), "山谷研究所", "山野札记", 194000, url) }
+        val songs = List(10) {
+            val title = if (it == 0 && longSong) "延伸到河口的观测点".repeat(8) else "记录点 " + (it + 1)
+            SongModel("id-$it", "sample", title, "山谷研究所", "山野札记", 194000, url)
+        }
         var taps = 0
+        var played = 0
+        var exported: SongModel? = null
+        lateinit var libraryActions: LibraryActions
         var playing by mutableStateOf(!light)
         rule.mainClock.autoAdvance = false
         rule.setContent {
-            CompositionLocalProvider(LocalMotion provides true) {
-                WindowContent(emptyList()) {
-                    if (album) {
-                        val scope = rememberCoroutineScope()
-                        val context = androidx.compose.ui.platform.LocalContext.current
-                        val local = remember {
-                            LibraryActions(DetailNavigation(), AccountLibraryState(null, emptyList()) {},
-                                PlaylistStore(context, scope) {}) { emptyList() }
-                        }
-                        CompositionLocalProvider(LocalActions provides local) {
-                            AlbumDetailScreen(
-                                albumName, "山谷研究所", url,
-                                AlbumDetailModel("study", "sample", albumName, "山谷研究所", coverUrl = url,
-                                    publishDate = "2026-12-01", tracks = songs),
-                                false, null, false, light, { taps++ }, {}, { _, _, _ -> }, { _, _ -> },
-                                { taps++ }, {}, 10, null, {},
+            CodaTheme(light) {
+                CompositionLocalProvider(LocalMotion provides true, LocalGlassSpec provides LiquidGlassSpec.of(light)) {
+                    WindowContent(emptyList()) {
+                        if (album) {
+                            val scope = rememberCoroutineScope()
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            val local = remember {
+                                LibraryActions(DetailNavigation(), AccountLibraryState(null, emptyList()) {},
+                                    PlaylistStore(context, scope) {}) { emptyList() }
+                            }
+                            SideEffect { libraryActions = local }
+                            CompositionLocalProvider(LocalActions provides local) {
+                                AlbumDetailScreen(
+                                    albumName, "山谷研究所", url,
+                                    AlbumDetailModel("study", "sample", albumName, "山谷研究所", coverUrl = url,
+                                        publishDate = "2026-12-01", tracks = songs),
+                                    false, null, false, light, { taps++ }, {}, { _, _, _ -> }, { _, _ -> played++ },
+                                    { taps++ }, {}, 10, null, {},
+                                )
+                                SongActions(local) { exported = it }
+                            }
+                        } else {
+                            NowPlayingScreen(
+                                if (other) songs[1].copy(title = "混色样本与一段需要截断的超长标题".repeat(3)) else songs.first(),
+                                if (other) alternate.first else art, if (other) alternate.second else palette,
+                                playing, liked, LyricStatus.READY, 72000, 194000, "", "无损",
+                                lyrics = emptyList(), cursor = LyricCursorModel(-1, -1, 0f), lyricOffsetMs = 0,
+                                queue = songs, currentQueueIndex = 0, loopModeLabel = "顺序", comments = CommentState(total = 23),
+                                onMoreComments = {}, sleepMinutesLeft = 0, onDismiss = {},
+                                onTogglePlay = { playing = !playing; taps++ }, onToggleLike = { liked = !liked },
+                                onCycleLoopMode = {}, onCycleSleepTimer = {}, onSelectQuality = {},
+                                onCommentsVisibilityChanged = {}, onSwitchCommentSort = {}, onPostComment = {},
+                                onAdjustLyricOffset = {}, onSelectQueueIndex = {}, onMoveQueueIndex = { _, _ -> },
+                                onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = { other = false }, onNext = { other = true }, onSeek = {},
                             )
-                            SongActions(local) {}
                         }
-                    } else {
-                        NowPlayingScreen(
-                            if (other) songs[1].copy(title = "混色样本与一段需要截断的超长标题".repeat(3)) else songs.first(),
-                            if (other) alternate.first else art, if (other) alternate.second else palette,
-                            playing, liked, LyricStatus.READY, 72000, 194000, "", "无损",
-                            lyrics = emptyList(), cursor = LyricCursorModel(-1, -1, 0f), lyricOffsetMs = 0,
-                            queue = songs, currentQueueIndex = 0, loopModeLabel = "顺序", comments = CommentState(total = 23),
-                            onMoreComments = {}, sleepMinutesLeft = 0, onDismiss = {},
-                            onTogglePlay = { playing = !playing; taps++ }, onToggleLike = { liked = !liked },
-                            onCycleLoopMode = {}, onCycleSleepTimer = {}, onSelectQuality = {},
-                            onCommentsVisibilityChanged = {}, onSwitchCommentSort = {}, onPostComment = {},
-                            onAdjustLyricOffset = {}, onSelectQueueIndex = {}, onMoveQueueIndex = { _, _ -> },
-                            onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = { other = false }, onNext = { other = true }, onSeek = {},
-                        )
                     }
                 }
             }
         }
         rule.mainClock.advanceTimeBy(800)
         rule.waitForIdle()
+        if (menu) {
+            val more = rule.onAllNodesWithContentDescription("曲目操作")[0]
+            val close = rule.onNodeWithText("关闭")
+            val local = rule.onNodeWithText("加入本机收藏")
+            fun sequence(event: String, count: Int) {
+                repeat(count) {
+                    rule.mainClock.advanceTimeBy(32)
+                    if (!longSong) frame("$name-$event-$it")
+                }
+            }
+            more.performScrollTo().performTouchInput { down(center); cancel() }
+            rule.mainClock.advanceTimeBy(300)
+            close.assertDoesNotExist()
+            more.performTouchInput { click() }
+            sequence("open", 9)
+            local.assertIsDisplayed()
+            if (capture) InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(240, 3000)
+            frame(name)
+            close.assertIsDisplayed().performTouchInput { click() }
+            sequence("close", 8)
+            close.assertDoesNotExist()
+            more.performClick()
+            sequence("reverse", 2)
+            close.performClick()
+            sequence("back", 8)
+            close.assertDoesNotExist()
+            assertEquals(0, played)
+            more.performClick()
+            rule.mainClock.advanceTimeBy(400)
+            local.performClick()
+            rule.mainClock.advanceTimeBy(400)
+            assertEquals(songs.first().songKey, libraryActions.library.local.single().songKey)
+            more.performClick()
+            rule.mainClock.advanceTimeBy(400)
+            rule.onNodeWithText("取消本机收藏").performClick()
+            rule.mainClock.advanceTimeBy(400)
+            assertEquals(0, libraryActions.library.local.size)
+            more.performClick()
+            rule.mainClock.advanceTimeBy(400)
+            rule.onNodeWithText("导出单曲 JSON").performClick()
+            rule.mainClock.advanceTimeBy(300)
+            assertEquals(songs.first(), exported)
+            more.performClick()
+            rule.mainClock.advanceTimeBy(400)
+            rule.onNodeWithText("加入自建歌单").performClick()
+            rule.mainClock.advanceTimeBy(300)
+            assertEquals(songs.first(), libraryActions.store.adding)
+            rule.onNodeWithText(songs.first().title, useUnmergedTree = true).performTouchInput { click() }
+            rule.mainClock.advanceTimeBy(300)
+            assertEquals(1, played)
+            rule.onRoot().performTouchInput { swipeUp() }
+            rule.mainClock.advanceTimeBy(1200)
+            rule.onNodeWithText(songs.last().title).assertIsDisplayed()
+            return
+        }
         if (actions) {
             val heart = rule.onNodeWithContentDescription("喜欢")
             val more = rule.onNodeWithContentDescription("更多选项")

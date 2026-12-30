@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.codaomni.android.ui.screens.*
 import org.junit.Assert.*
+import dev.codaomni.android.ui.components.CodaTheme
 import org.junit.Rule
 import org.junit.Test
 
@@ -30,22 +31,24 @@ class AlbumHeroTest {
         val paper = 0xfff1b864.toInt()
         val signal = 0xff116a80.toInt()
         rule.setContent {
-            val image = remember(wide) {
-                val height = if (wide) 200 else 320
-                val bitmap = Bitmap.createBitmap(320, height, Bitmap.Config.ARGB_8888)
-                Canvas(bitmap).apply {
-                    drawColor(paper)
-                    val paint = Paint().apply { color = signal }
-                    drawRect(0f, 0f, 24f, height.toFloat(), paint)
-                    drawRect(296f, 0f, 320f, height.toFloat(), paint)
-                    drawCircle(160f, height * 0.4f, 52f, paint)
+            CodaTheme(isLight = wide) {
+                val image = remember(wide) {
+                    val height = if (wide) 200 else 320
+                    val bitmap = Bitmap.createBitmap(320, height, Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).apply {
+                        drawColor(paper)
+                        val paint = Paint().apply { color = signal }
+                        drawRect(0f, 0f, 24f, height.toFloat(), paint)
+                        drawRect(296f, 0f, 320f, height.toFloat(), paint)
+                        drawCircle(160f, height * 0.4f, 52f, paint)
+                    }
+                    bitmap.asImageBitmap()
                 }
-                bitmap.asImageBitmap()
-            }
-            val tone = rememberDetailTonePalette(null, wide)
-            Box(Modifier.width(if (wide) 300.dp else 380.dp).background(tone.canvasTop)) {
-                AlbumHero("日照样本", image, tone, true, false, "测试乐团", {}, "2026 · 10 首曲目",
-                    {}, {}, { plays++ }, {})
+                val tone = rememberDetailTonePalette(null, wide)
+                Box(Modifier.width(if (wide) 300.dp else 380.dp).background(tone.canvasTop)) {
+                    AlbumHero("日照样本", image, tone, true, false, "测试乐团", {}, "2026 · 10 首曲目",
+                        {}, {}, { plays++ }, {})
+                }
             }
         }
         for (landscape in listOf(false, true)) {

@@ -24,6 +24,7 @@ import dev.codaomni.shared.LyricStatus
 import dev.codaomni.shared.SongModel
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import dev.codaomni.android.ui.components.CodaTheme
 import org.junit.Rule
 import org.junit.Test
 
@@ -56,17 +57,19 @@ class LandscapePlayerTest {
         val artwork = cover.asImageBitmap()
         val colors = FluidColors.seeded("sea")
         rule.setContent {
-            CompositionLocalProvider(LocalMotion provides true) {
-                WindowContent(emptyList()) {
-                    NowPlayingScreen(
-                        songs.first(), artwork, colors, false, false, LyricStatus.READY, 16000, 210000, "", "原声",
-                        lyrics = lines, cursor = LyricCursorModel(2, 0, 0f), lyricOffsetMs = 0, queue = songs,
-                        currentQueueIndex = 0, loopModeLabel = "列表循环", comments = CommentState(),
-                        onMoreComments = {}, sleepMinutesLeft = 0, onDismiss = {}, onTogglePlay = {}, onToggleLike = {},
-                        onCycleLoopMode = {}, onCycleSleepTimer = {}, onSelectQuality = {}, onCommentsVisibilityChanged = {},
-                        onSwitchCommentSort = {}, onPostComment = {}, onAdjustLyricOffset = {}, onSelectQueueIndex = {},
-                        onMoveQueueIndex = { _, _ -> }, onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = {}, onNext = {}, onSeek = {},
-                    )
+            CodaTheme(isLight = false) {
+                CompositionLocalProvider(LocalMotion provides true) {
+                    WindowContent(emptyList()) {
+                        NowPlayingScreen(
+                            songs.first(), artwork, colors, false, false, LyricStatus.READY, 16000, 210000, "", "原声",
+                            lyrics = lines, cursor = LyricCursorModel(2, 0, 0f), lyricOffsetMs = 0, queue = songs,
+                            currentQueueIndex = 0, loopModeLabel = "列表循环", comments = CommentState(),
+                            onMoreComments = {}, sleepMinutesLeft = 0, onDismiss = {}, onTogglePlay = {}, onToggleLike = {},
+                            onCycleLoopMode = {}, onCycleSleepTimer = {}, onSelectQuality = {}, onCommentsVisibilityChanged = {},
+                            onSwitchCommentSort = {}, onPostComment = {}, onAdjustLyricOffset = {}, onSelectQueueIndex = {},
+                            onMoveQueueIndex = { _, _ -> }, onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = {}, onNext = {}, onSeek = {},
+                        )
+                    }
                 }
             }
         }

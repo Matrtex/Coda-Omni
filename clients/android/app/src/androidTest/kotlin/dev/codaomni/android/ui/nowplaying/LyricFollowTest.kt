@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.codaomni.android.ui.components.CodaTheme
 import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.LyricParser
@@ -34,12 +35,14 @@ class LyricFollowTest {
         var sought = -1L
         rule.mainClock.autoAdvance = false
         rule.setContent {
-            CompositionLocalProvider(LocalMotion provides true, LocalLyricViewport provides viewport) {
-                Box(Modifier.fillMaxSize().background(Color(0xff253347))) {
-                    NowPlayingLyricsPanel(
-                        lines, LyricStatus.READY, LyricParser.findCursor(lines, position), playing,
-                        0, position, {}, { sought = it; position = it }, showInlineTools = false,
-                    )
+            CodaTheme(isLight = false) {
+                CompositionLocalProvider(LocalMotion provides true, LocalLyricViewport provides viewport) {
+                    Box(Modifier.fillMaxSize().background(Color(0xff253347))) {
+                        NowPlayingLyricsPanel(
+                            lines, LyricStatus.READY, LyricParser.findCursor(lines, position), playing,
+                            0, position, {}, { sought = it; position = it }, showInlineTools = false,
+                        )
+                    }
                 }
             }
         }
