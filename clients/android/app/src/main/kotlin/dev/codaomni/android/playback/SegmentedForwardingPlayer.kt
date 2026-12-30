@@ -3,6 +3,7 @@ package dev.codaomni.android.playback
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -44,16 +45,18 @@ internal open class SegmentedForwardingPlayer(
     private var verifiedEndMs: Long? = null
     private var pendingSeekTargetMs: Long? = null
     private var seekResumeIntent: Boolean? = null
+    private var advertisedPlayWhenReady: Boolean? = null
     private var reselectDepth: Int = 0
     private var syntheticError: PlaybackException? = null
     private var currentManifestUrl: String? =
         exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString() ?: activeManifest.url
 
-    // 独立内部监听：确保定位等待期间无论外部监听器数量，失焦或系统暂停都立刻清除待恢复意图。
+    // 独立内部监听：确保定位等待期间无论外部监听器数量，失焦或系统暂停都立刻清除待恢复意图并保持广播一致。
     private val internalExoListener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (pendingSeekTargetMs != null && !playWhenReady) {
                 seekResumeIntent = false
+                advertisedPlayWhenReady = null
             }
         }
 
@@ -61,7 +64,14 @@ internal open class SegmentedForwardingPlayer(
             if (pendingSeekTargetMs != null &&
                 playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             ) {
+                val hadAdvertisedTrue = advertisedPlayWhenReady == true
                 seekResumeIntent = false
+                advertisedPlayWhenReady = null
+                emitPlayWhenReadyFallbackIfNeeded(
+                    wasExoPlayWhenReady = exoPlayer.playWhenReady,
+                    hadAdvertisedTrue = hadAdvertisedTrue,
+                    reason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+                )
             }
         }
 
@@ -72,6 +82,23 @@ internal open class SegmentedForwardingPlayer(
                         ?.let { group.getTrackFormat(it).sampleMimeType }
                 }
             activeSession()?.onAudioInputMimeType(audioMime)
+        }
+    }
+
+    private fun emitSyntheticEvents(vararg eventFlags: Int) {
+        if (eventFlags.isEmpty()) return
+        val events = Player.Events(FlagSet.Builder().addAll(*eventFlags).build())
+        listeners.forEach { it.onEvents(this, events) }
+    }
+
+    private fun emitPlayWhenReadyFallbackIfNeeded(
+        wasExoPlayWhenReady: Boolean,
+        hadAdvertisedTrue: Boolean,
+        reason: Int,
+    ) {
+        if (!wasExoPlayWhenReady && hadAdvertisedTrue) {
+            listeners.forEach { it.onPlayWhenReadyChanged(false, reason) }
+            emitSyntheticEvents(Player.EVENT_PLAY_WHEN_READY_CHANGED)
         }
     }
 
@@ -163,6 +190,7 @@ internal open class SegmentedForwardingPlayer(
         pendingSeekTargetMs = null
         if (!preserveSeekIntent) {
             seekResumeIntent = null
+            advertisedPlayWhenReady = null
             if (releaseQuiesceOnFlush) armQuiesceReleaseForTransition() else clearQuiesceImmediately()
         }
         reselectDepth = 0
@@ -238,6 +266,7 @@ internal open class SegmentedForwardingPlayer(
                 // 提交后回填若缩短总时长，终态进度不倒跳回小于已播放高水位的位置。
                 verifiedEndMs = maxOf(finalDurationMs, highWater)
                 listeners.forEach { it.onPlaybackStateChanged(Player.STATE_ENDED) }
+                emitSyntheticEvents(Player.EVENT_PLAYBACK_STATE_CHANGED)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: StreamResourceException) {
@@ -252,6 +281,7 @@ internal open class SegmentedForwardingPlayer(
                     it.onPlayerErrorChanged(playbackEx)
                     it.onPlayerError(playbackEx)
                 }
+                emitSyntheticEvents(Player.EVENT_PLAYER_ERROR, Player.EVENT_PLAYBACK_STATE_CHANGED)
             }
         }
         return true
@@ -284,13 +314,35 @@ internal open class SegmentedForwardingPlayer(
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
         if (pendingSeekTargetMs != null) {
-            val prev = seekResumeIntent
-            seekResumeIntent = playWhenReady
             if (!playWhenReady) {
+                val hadAdvertisedTrue = advertisedPlayWhenReady == true
+                val wasExoPlayWhenReady = exoPlayer.playWhenReady
+                seekResumeIntent = false
+                advertisedPlayWhenReady = null
                 super.setPlayWhenReady(false)
-            } else if (prev != true) {
-                listeners.forEach {
-                    it.onPlayWhenReadyChanged(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                emitPlayWhenReadyFallbackIfNeeded(
+                    wasExoPlayWhenReady = wasExoPlayWhenReady,
+                    hadAdvertisedTrue = hadAdvertisedTrue,
+                    reason = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+                )
+            } else if (exoPlayer.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                val hadAdvertisedTrue = advertisedPlayWhenReady == true
+                seekResumeIntent = false
+                advertisedPlayWhenReady = null
+                emitPlayWhenReadyFallbackIfNeeded(
+                    wasExoPlayWhenReady = exoPlayer.playWhenReady,
+                    hadAdvertisedTrue = hadAdvertisedTrue,
+                    reason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+                )
+            } else {
+                val prev = seekResumeIntent
+                seekResumeIntent = true
+                if (prev != true) {
+                    advertisedPlayWhenReady = true
+                    listeners.forEach {
+                        it.onPlayWhenReadyChanged(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                    }
+                    emitSyntheticEvents(Player.EVENT_PLAY_WHEN_READY_CHANGED)
                 }
             }
             return
@@ -429,11 +481,21 @@ internal open class SegmentedForwardingPlayer(
                     session.applyLegacySeekPosition(positionMs, initialTimeline, rateHz)
                     val shouldResume = seekResumeIntent == true &&
                         exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                    val hadAdvertisedTrue = advertisedPlayWhenReady == true
+                    val wasExoPlayWhenReady = exoPlayer.playWhenReady
                     pendingSeekTargetMs = null
                     seekResumeIntent = null
+                    advertisedPlayWhenReady = null
                     activeManifest.resumeSinkAfterQuiesceFlush.set(shouldResume)
                     armQuiesceReleaseForTransition()
                     exoPlayer.playWhenReady = shouldResume
+                    if (!shouldResume) {
+                        emitPlayWhenReadyFallbackIfNeeded(
+                            wasExoPlayWhenReady = wasExoPlayWhenReady,
+                            hadAdvertisedTrue = hadAdvertisedTrue,
+                            reason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+                        )
+                    }
                     exoPlayer.seekTo(positionMs)
                     return@launch
                 }
@@ -453,21 +515,39 @@ internal open class SegmentedForwardingPlayer(
                 if (!session.applySeekResult(gen, resolved, positionMs)) return@launch
                 val shouldResume = seekResumeIntent == true &&
                     exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                val hadAdvertisedTrue = advertisedPlayWhenReady == true
+                val wasExoPlayWhenReady = exoPlayer.playWhenReady
                 pendingSeekTargetMs = null
                 seekResumeIntent = null
+                advertisedPlayWhenReady = null
                 armQuiesceReleaseForTransition()
                 exoPlayer.playWhenReady = shouldResume
+                if (!shouldResume) {
+                    emitPlayWhenReadyFallbackIfNeeded(
+                        wasExoPlayWhenReady = wasExoPlayWhenReady,
+                        hadAdvertisedTrue = hadAdvertisedTrue,
+                        reason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+                    )
+                }
                 exoPlayer.setMediaSource(createMediaSource(item), resolved.targetMs)
                 exoPlayer.prepare()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: StreamResourceException) {
                 if (!session.isCurrentSeek(gen) || currentManifestUrl != url) return@launch
+                val hadAdvertisedTrue = advertisedPlayWhenReady == true
+                val wasExoPlayWhenReady = exoPlayer.playWhenReady
                 pendingSeekTargetMs = null
                 seekResumeIntent = null
+                advertisedPlayWhenReady = null
                 armQuiesceReleaseForTransition()
                 session.recordFailure(e)
                 exoPlayer.playWhenReady = false
+                emitPlayWhenReadyFallbackIfNeeded(
+                    wasExoPlayWhenReady = wasExoPlayWhenReady,
+                    hadAdvertisedTrue = hadAdvertisedTrue,
+                    reason = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+                )
                 exoPlayer.stop()
                 val playbackEx = toPlaybackException(e)
                 syntheticError = playbackEx
@@ -475,6 +555,7 @@ internal open class SegmentedForwardingPlayer(
                     it.onPlayerErrorChanged(playbackEx)
                     it.onPlayerError(playbackEx)
                 }
+                emitSyntheticEvents(Player.EVENT_PLAYER_ERROR, Player.EVENT_PLAYBACK_STATE_CHANGED)
             }
         }
         return true

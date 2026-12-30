@@ -55,7 +55,7 @@ class CodaPlaybackService : MediaLibraryService() {
     private var mediaSession: MediaLibrarySession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val segmentedSessions = SegmentedSessionRegistry()
+    private var activeSessions = SegmentedSessionRegistry()
     private var lastTitle: String = ""
     @Volatile
     private var liveArtworkMediaId: String = ""
@@ -121,7 +121,10 @@ class CodaPlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        fun sourceFactory(headers: Map<String, String>? = null): StreamSourceFactory {
+        fun sourceFactory(
+            headers: Map<String, String>? = null,
+            sessions: SegmentedSessionRegistry = activeSessions,
+        ): StreamSourceFactory {
             val base = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(10_000)
@@ -137,14 +140,17 @@ class CodaPlaybackService : MediaLibraryService() {
             }
             return StreamSourceFactory(
                 DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)),
-                sessions = segmentedSessions,
+                sessions = sessions,
             )
         }
 
-        fun createPlayer(): Pair<ExoPlayer, ActiveManifestHolder> {
+        fun createPlayer(
+            sessions: SegmentedSessionRegistry = activeSessions,
+            headers: Map<String, String>? = null,
+        ): Pair<ExoPlayer, ActiveManifestHolder> {
             val holder = ActiveManifestHolder()
-            val player = ExoPlayer.Builder(this, segmentedRenderers(this, holder, segmentedSessions))
-                .setMediaSourceFactory(sourceFactory())
+            val player = ExoPlayer.Builder(this, segmentedRenderers(this, holder, sessions))
+                .setMediaSourceFactory(sourceFactory(headers, sessions))
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -155,14 +161,15 @@ class CodaPlaybackService : MediaLibraryService() {
         fun bindPlayer(
             exoPlayer: ExoPlayer,
             holder: ActiveManifestHolder,
+            sessions: SegmentedSessionRegistry,
             headers: Map<String, String>? = null,
         ): SegmentedForwardingPlayer {
             // 通过 SegmentedForwardingPlayer 统一承载分段清单刷新重选、终态帧校验、规范元数据与切歌能力
             val forwarding = object : SegmentedForwardingPlayer(
                 exoPlayer = exoPlayer,
                 activeManifest = holder,
-                sessions = segmentedSessions,
-                createMediaSource = { item -> sourceFactory(headers).createMediaSource(item) },
+                sessions = sessions,
+                createMediaSource = { item -> sourceFactory(headers, sessions).createMediaSource(item) },
                 mainScope = serviceScope,
             ) {
                 override fun getMediaMetadata(): MediaMetadata {
@@ -280,18 +287,19 @@ class CodaPlaybackService : MediaLibraryService() {
             return forwarding
         }
 
-        var (exoPlayer, activeHolder) = createPlayer()
-        var compatPlayer = bindPlayer(exoPlayer, activeHolder)
+        var (exoPlayer, activeHolder) = createPlayer(activeSessions)
+        var compatPlayer = bindPlayer(exoPlayer, activeHolder, activeSessions)
         OemPlaybackBridge.switchStream = switch@{ item, headers, current ->
             val session = mediaSession ?: return@switch false
             val original = exoPlayer
             val originalCompat = compatPlayer
-            val originalUrl = original.currentMediaItem?.localConfiguration?.uri?.toString()
-            val (candidate, candidateHolder) = createPlayer()
+            // 候选流使用独立会话注册表，即便在 STATE_BUFFERING 下同 URL 重试也绝不覆写原播放器会话。
+            val candidateSessions = SegmentedSessionRegistry()
+            val (candidate, candidateHolder) = createPlayer(candidateSessions, headers)
             val candidateUrl = item.localConfiguration?.uri?.toString()
             candidateHolder.url = candidateUrl
             val candidateSession = candidateUrl?.takeIf { dev.codaomni.shared.isStreamRoute(it) }?.let {
-                segmentedSessions.getOrCreate(it).also { s -> s.beginInitialRun() }
+                candidateSessions.getOrCreate(it).also { s -> s.beginInitialRun() }
             }
             var committed = false
             // 候选流使用独立请求头，原播放器仍由通知、锁屏和前台共同控制。
@@ -308,11 +316,11 @@ class CodaPlaybackService : MediaLibraryService() {
                                 item = item,
                                 positionMs = position,
                                 session = candidateSession,
-                                createMediaSource = { sourceFactory(headers).createMediaSource(it) },
+                                createMediaSource = { sourceFactory(headers, candidateSessions).createMediaSource(it) },
                             )
                         } else {
                             if (first) {
-                                candidate.setMediaSource(sourceFactory(headers).createMediaSource(item), position)
+                                candidate.setMediaSource(sourceFactory(headers, candidateSessions).createMediaSource(item), position)
                                 candidate.prepare()
                             } else {
                                 candidate.seekTo(position)
@@ -322,26 +330,24 @@ class CodaPlaybackService : MediaLibraryService() {
                     },
                     activate = { resume ->
                         originalCompat.cancelPendingOperations()
-                        val next = bindPlayer(candidate, candidateHolder, headers)
-                        if (candidateSession != null && candidateUrl != null) {
-                            next.adoptCommittedSession(candidateUrl, candidateSession)
+                        val next = bindPlayer(candidate, candidateHolder, candidateSessions, headers)
+                        if (candidateSession != null) {
+                            next.adoptCommittedSession(candidateSession.manifestUrl, candidateSession)
                         }
                         session.setPlayer(next)
+                        val previousSessions = activeSessions
                         exoPlayer = candidate
                         activeHolder = candidateHolder
+                        activeSessions = candidateSessions
                         compatPlayer = next
-                        if (originalUrl != null && originalUrl != candidateUrl) {
-                            segmentedSessions.remove(originalUrl)
-                        }
+                        previousSessions.clear()
                         runCatching { original.release() }
                         runCatching { candidate.playWhenReady = resume }
                     },
                 )
                 committed
             } finally {
-                if (!committed && candidateUrl != null && candidateUrl != originalUrl) {
-                    segmentedSessions.remove(candidateUrl)
-                }
+                if (!committed) candidateSessions.clear()
             }
         }
 
@@ -466,7 +472,7 @@ class CodaPlaybackService : MediaLibraryService() {
         OemPlaybackBridge.switchStream = null
         OemPlaybackBridge.onUpdateArtwork = null
         serviceScope.cancel()
-        segmentedSessions.clear()
+        activeSessions.clear()
         mediaSession?.run {
             player.currentMediaItem?.localConfiguration?.uri?.toString()?.let {
                 dev.codaomni.shared.releaseLocalStream(it)

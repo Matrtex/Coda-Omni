@@ -297,16 +297,25 @@ class BridgeApiClient(
                         val source = if (alternate) root.optCleanString("sourceId", song.sourceId) else song.sourceId
                         val audio = parseAudioResponse(root, source, root.optCleanString("sourceName", source), quality,
                             remoteAccounts[source]?.loggedIn == true, endpoint, code)
-                        if (!audio.unavailable && isStreamRoute(audio.url) && !registerRemoteManifest(audio.url) {
+                        if (!audio.unavailable && isStreamRoute(audio.url)) {
+                            if (!registerRemoteManifest(audio.url) {
                                 remoteBridgeOnline && normalizedBase == endpoint && playbackGeneration.value == version
                             }) return@withContext audioFailure(source)
+                            // 注册成功后立刻登记 candidate，避免后续挂起点响应取消时泄露迟到票据。
+                            candidate = audio.url
+                        }
                         when {
                             audio.unavailable -> audio
                             !automatic && audio.qualityId != quality -> {
                                 releaseStream(audio.url)
+                                candidate = null
                                 audioFailure(source, "quality_unsupported")
                             }
-                            else -> validateResolvedAudioStream(audio, song.durationMs) ?: audioFailure(source, "network_error")
+                            else -> validateResolvedAudioStream(audio, song.durationMs) ?: run {
+                                releaseStream(audio.url)
+                                candidate = null
+                                audioFailure(source, "network_error")
+                            }
                         }
                     } else {
                         val hit = if (!alternate) cache.stream(song, quality, automatic) else null

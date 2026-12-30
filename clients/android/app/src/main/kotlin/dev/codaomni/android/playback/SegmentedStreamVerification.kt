@@ -1,15 +1,202 @@
-// Android 分段播放终态核验与可证压缩编码时间戳对齐校验。
+// Android 分段播放清单刷新定位、切档候选预准备、终态核验与可证压缩编码时间戳对齐校验。
 package dev.codaomni.android.playback
 
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
+import dev.codaomni.shared.InitAudioInfo
+import dev.codaomni.shared.PlaybackReason
 import dev.codaomni.shared.PlaybackStage
 import dev.codaomni.shared.SegmentTimeline
-import dev.codaomni.shared.TimelineEnd
+import dev.codaomni.shared.StreamResourceException
 import dev.codaomni.shared.TimelineIssue
 import dev.codaomni.shared.TimelineVerifyResult
+import dev.codaomni.shared.openStreamResource
+import dev.codaomni.shared.probeStreamSegment
+import dev.codaomni.shared.readInitAudioInfo
+import dev.codaomni.shared.readStreamManifest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.SocketTimeoutException
 import kotlin.math.abs
+
+private suspend fun <T> withBoundedTransientRetry(
+    maxTransientRetries: Int = SegmentLoadErrorPolicy.MAX_TRANSIENT_RETRIES,
+    baseRetryDelayMs: Long = SegmentLoadErrorPolicy.BASE_RETRY_DELAY_MS,
+    block: () -> T,
+): T {
+    var attempt = 0
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        try {
+            return block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: StreamResourceException) {
+            if (!e.retryable || attempt >= maxTransientRetries) throw e
+            attempt++
+            delay(baseRetryDelayMs * attempt)
+        }
+    }
+}
+
+internal suspend fun fetchParsedManifest(
+    manifestUrl: String,
+    stageOnInvalid: PlaybackStage,
+    maxTransientRetries: Int = SegmentLoadErrorPolicy.MAX_TRANSIENT_RETRIES,
+): SegmentTimeline {
+    val text = withBoundedTransientRetry(maxTransientRetries) { readStreamManifest(manifestUrl) }
+    return SegmentTimeline.parseHlsPlaylist(text)
+        ?: throw StreamResourceException(stageOnInvalid, PlaybackReason.InvalidManifest, "分段清单无效", retryable = false)
+}
+
+internal suspend fun loadInitAudioInfo(manifestUrl: String): InitAudioInfo? = withBoundedTransientRetry {
+    val initUri = manifestUrl.substringBeforeLast('/') + "/init.mp4"
+    val conn = openStreamResource(manifestUrl, initUri, 0L, method = "GET")
+    try {
+        val expected = conn.contentLengthLong
+        val buffer = ByteArray(8192)
+        val out = ByteArrayOutputStream(expected.toInt().coerceAtLeast(256))
+        var remaining = expected
+        val input = try {
+            conn.inputStream
+        } catch (_: SocketTimeoutException) {
+            throw StreamResourceException(PlaybackStage.Init, PlaybackReason.Timeout, "初始化段读取超时", retryable = true)
+        } catch (_: IOException) {
+            throw StreamResourceException(PlaybackStage.Init, PlaybackReason.Request, "无法打开初始化段", retryable = true)
+        }
+        while (remaining > 0L) {
+            val n = try {
+                input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            } catch (_: SocketTimeoutException) {
+                throw StreamResourceException(PlaybackStage.Init, PlaybackReason.Timeout, "初始化段读取超时", retryable = true)
+            } catch (_: IOException) {
+                throw StreamResourceException(PlaybackStage.Init, PlaybackReason.ShortRead, "初始化段读取中断", retryable = true)
+            }
+            if (n < 0) {
+                throw StreamResourceException(PlaybackStage.Init, PlaybackReason.ShortRead, "初始化段读取不完整", retryable = true)
+            }
+            if (n > 0) {
+                out.write(buffer, 0, n)
+                remaining -= n.toLong()
+            }
+        }
+        readInitAudioInfo(out.toByteArray())
+    } finally {
+        conn.disconnect()
+    }
+}
+
+internal suspend fun resolveSegmentedSeek(
+    manifestUrl: String,
+    initialTimeline: SegmentTimeline,
+    sampleRateHz: Int,
+    targetMs: Long,
+    maxTransientRetries: Int = SegmentLoadErrorPolicy.MAX_TRANSIENT_RETRIES,
+): ResolvedSegmentSeek {
+    require(sampleRateHz > 0)
+    val working = SegmentTimeline.parseHlsPlaylist(initialTimeline.toHlsPlaylist())
+        ?: throw StreamResourceException(PlaybackStage.Duration, PlaybackReason.InvalidManifest, "分段清单无效", retryable = false)
+
+    fun applyRefresh(updated: SegmentTimeline) {
+        val issue = working.refresh(updated)
+        if (issue != null) throw issue.toStreamResourceException()
+    }
+
+    applyRefresh(fetchParsedManifest(manifestUrl, PlaybackStage.Duration, maxTransientRetries))
+
+    val target = targetMs.coerceAtLeast(0L)
+    repeat(working.count) {
+        currentCoroutineContext().ensureActive()
+        val candidate = working.locate(target, sampleRateHz)
+        withBoundedTransientRetry(maxTransientRetries) {
+            probeStreamSegment(manifestUrl, candidate.index)
+        }
+        applyRefresh(fetchParsedManifest(manifestUrl, PlaybackStage.Duration, maxTransientRetries))
+        val confirmed = working.locate(target, sampleRateHz)
+        if (confirmed.index == candidate.index) {
+            val durationMs = working.durationMs(sampleRateHz)
+            return ResolvedSegmentSeek(
+                timeline = working,
+                point = confirmed,
+                durationMs = durationMs,
+                targetMs = target.coerceIn(0L, durationMs),
+            )
+        }
+    }
+    throw StreamResourceException(PlaybackStage.Decode, PlaybackReason.Seek, "分段定位未能收敛", retryable = false)
+}
+
+@OptIn(UnstableApi::class)
+internal suspend fun prepareSegmentedCandidate(
+    candidate: ExoPlayer,
+    item: MediaItem,
+    positionMs: Long,
+    session: SegmentedStreamSession,
+    createMediaSource: (MediaItem) -> MediaSource,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Boolean {
+    return try {
+        val url = session.manifestUrl
+        val initialTimeline = session.currentTimeline() ?: withContext(ioDispatcher) {
+            fetchParsedManifest(url, PlaybackStage.Init).also { session.onManifestLoaded(it) }
+        }
+        currentCoroutineContext().ensureActive()
+        val rateHz = session.currentSampleRateHz()
+            ?: withContext(ioDispatcher) { loadInitAudioInfo(url) }?.also { session.onInitAudioInfo(it) }?.sampleRateHz
+            ?: DEFAULT_SEGMENT_SAMPLE_RATE_HZ
+        if (!initialTimeline.remeasures) {
+            if (positionMs > 0L) session.applyLegacySeekPosition(positionMs, initialTimeline, rateHz, resetFinalSegmentEnd = true)
+            else session.beginInitialRun()
+            candidate.setMediaSource(createMediaSource(item), positionMs.coerceAtLeast(0L))
+            candidate.prepare()
+            val ready = candidate.awaitReady()
+            if (ready) session.markCommitted()
+            return ready
+        }
+        if (positionMs <= 0L) {
+            session.beginInitialRun()
+            candidate.setMediaSource(createMediaSource(item), 0L)
+            candidate.prepare()
+            val ready = candidate.awaitReady()
+            if (ready) session.markCommitted()
+            return ready
+        }
+        repeat(initialTimeline.count) {
+            currentCoroutineContext().ensureActive()
+            val latestTimeline = session.currentTimeline() ?: initialTimeline
+            val resolved = withContext(ioDispatcher) {
+                resolveSegmentedSeek(url, latestTimeline, rateHz, positionMs)
+            }
+            val gen = session.nextSeekGeneration()
+            session.applySeekResult(gen, resolved, positionMs)
+            candidate.setMediaSource(createMediaSource(item), resolved.targetMs)
+            candidate.prepare()
+            val ready = candidate.awaitReady()
+            if (!ready) return false
+            if (session.consumePreCommitReselect() == null) {
+                session.markCommitted(gen)
+                return true
+            }
+        }
+        false
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: StreamResourceException) {
+        session.recordFailure(e)
+        false
+    }
+}
 
 private val NON_COMPRESSED_CODEC_TAGS = setOf(
     "sowt", "twos", "lpcm", "ipcm", "fpcm", "raw ", "fl32", "fl64", "in24", "in32", "ulaw", "alaw",
