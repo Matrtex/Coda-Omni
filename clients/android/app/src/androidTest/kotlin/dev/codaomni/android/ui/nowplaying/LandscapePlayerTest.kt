@@ -64,7 +64,7 @@ class LandscapePlayerTest {
                         currentQueueIndex = 0, loopModeLabel = "列表循环", comments = CommentState(),
                         onMoreComments = {}, sleepMinutesLeft = 0, onDismiss = {}, onTogglePlay = {}, onToggleLike = {},
                         onCycleLoopMode = {}, onCycleSleepTimer = {}, onSelectQuality = {}, onCommentsVisibilityChanged = {},
-                        onSwitchCommentSort = {}, onSubmitCommentNote = {}, onAdjustLyricOffset = {}, onSelectQueueIndex = {},
+                        onSwitchCommentSort = {}, onPostComment = {}, onAdjustLyricOffset = {}, onSelectQueueIndex = {},
                         onMoveQueueIndex = { _, _ -> }, onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = {}, onNext = {}, onSeek = {},
                     )
                 }

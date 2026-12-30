@@ -34,32 +34,49 @@ class NowPlayingLyricsTest {
     fun lyricsDefaultLeftAlignedWithBackingScaleAndClearSingleLineHierarchy() {
         assertFalse(DEFAULT_LYRICS_CENTER_ALIGNED)
         assertEquals(0.85f, LYRIC_BACKING_FONT_RATIO, 0.001f)
-        val focusedAlpha = computeLyricRowTargetAlpha(
-            isFocused = true, isBackingActive = false, isBackingLine = false, isBrowsingClear = false, dist = 0,
-        )
-        val neighborAlpha = computeLyricRowTargetAlpha(
-            isFocused = false, isBackingActive = false, isBackingLine = false, isBrowsingClear = false, dist = 1,
-        )
-        val activeBackingAlpha = computeLyricRowTargetAlpha(
-            isFocused = false, isBackingActive = true, isBackingLine = true, isBrowsingClear = false, dist = 1,
-        )
-        assertEquals(1.0f, focusedAlpha, 0.001f)
-        assertTrue(neighborAlpha in 0.36f..0.46f)
-        assertTrue(activeBackingAlpha in 0.75f..0.90f && activeBackingAlpha < focusedAlpha)
+        val active = lyricFocus(0f, true, false, 0f)
+        assertEquals(1.14f, active.scale, 0.001f)
+        assertEquals(1f, active.alpha, 0f)
+        val neighbor = lyricFocus(1f, false, false, 0f)
+        assertTrue(neighbor.alpha in 0.41f..0.43f)
+        assertTrue(neighbor.blur in 1.5f..1.7f)
+        assertEquals(0.84f, LYRIC_BACKING_BRIGHTNESS, 0f)
+        assertEquals(0f, lyricFocus(2f, true, false, 0f).blur, 0f)
+        assertTrue(lyricFocus(2f, true, true, 1f).blur > 0f)
     }
 
     @Test
-    fun lyricBlurGradientAndMenuChoreographyAreGentleAndNonOverlapping() {
-        // 紧邻上下 1~2 行渐进失焦、柔和可读，绝不隔两行就糊成一团
-        val blur0 = computeLyricRowTargetBlurDp(motion = true, isActiveRow = true, isBrowsingClear = false, dist = 0)
-        val blur1 = computeLyricRowTargetBlurDp(motion = true, isActiveRow = false, isBrowsingClear = false, dist = 1)
-        val blur2 = computeLyricRowTargetBlurDp(motion = true, isActiveRow = false, isBrowsingClear = false, dist = 2)
-        val blur5 = computeLyricRowTargetBlurDp(motion = true, isActiveRow = false, isBrowsingClear = false, dist = 5)
-        assertEquals(0f, blur0, 0.001f)
-        assertTrue(blur1 in 0.4f..1.0f)
-        assertTrue(blur2 in 1.2f..1.9f && blur2 > blur1)
-        assertTrue(blur5 in 3.0f..4.0f && blur5 > blur2)
+    fun nativeFollowRetainsVelocityAndResumesAfterReleaseEvenAcrossPause() {
+        for (hz in listOf(30, 60, 120)) {
+            val state = LyricMotion(0, 20)
+            repeat(hz / 5) { state.tick(1f / hz, 1, true) }
+            assertEquals(69f * (1f - 3.1f * kotlin.math.exp(-2.1f)), state.offset, 0.001f)
+            val before = state.offset
+            state.tick(0.001f, 0, true)
+            assertTrue(state.offset > before)
+            state.drag(80f)
+            state.tick(4f, 8, true)
+            assertTrue(state.manual)
+            state.release(200f)
+            state.tick(2.59f, 8, true)
+            assertTrue(state.manual)
+            state.tick(1f, 10, false)
+            assertTrue(state.manual)
+            state.tick(0.1f, 10, true)
+            assertFalse(state.manual)
+            assertTrue(state.offset < 690f)
+            state.tick(2f, 10, true)
+            assertEquals(690f, state.offset, 0f)
+            state.drag(-100f)
+            state.release(-1000f)
+            state.seek(5)
+            assertFalse(state.manual)
+            assertEquals(345f, state.offset, 0f)
+        }
+    }
 
+    @Test
+    fun menuChoreographyAndLeadingSpaces() {
         // 封面底栏在前半段完全淡出后，歌词页右下角三点按钮才准备浮现，彻底杜绝同框错位闪现
         assertEquals(1f, computeCoverDeckAlpha(0f), 0.001f)
         assertEquals(0f, computeCoverDeckAlpha(0.40f), 0.001f)
