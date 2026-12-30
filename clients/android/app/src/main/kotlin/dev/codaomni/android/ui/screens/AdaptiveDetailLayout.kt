@@ -32,13 +32,14 @@ internal fun AdaptiveDetailLayout(
     summary: String,
     expanded: Boolean,
     onExpand: () -> Unit,
+    fullBleedCover: Boolean = true,
     hero: @Composable () -> Unit,
     info: @Composable () -> Unit,
     tracks: LazyListScope.() -> Unit,
 ) {
     val pane = LocalPane.current
     val frame = LocalDetailFrame.current
-    val (portrait, light) = rememberImmersivePortraitState(state, tone)
+    val (portrait, light) = rememberImmersivePortraitState(state, tone, fullBleedCover)
     LaunchedEffect(expanded) { if (expanded) state.animateScrollToItem(0) }
     val bottom = rememberPageBottomInset()
     Box(

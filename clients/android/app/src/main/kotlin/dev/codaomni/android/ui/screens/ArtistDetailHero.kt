@@ -419,7 +419,7 @@ internal fun CinematicDetailHero(
 }
 
 @Composable
-private fun HeroActionOrbsRow(
+internal fun HeroActionOrbsRow(
     tone: ArtistTonePalette,
     canvasLight: Boolean,
     canPlay: Boolean,
