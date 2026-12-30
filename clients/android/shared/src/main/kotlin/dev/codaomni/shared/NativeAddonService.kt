@@ -20,6 +20,13 @@ internal const val ABORT = CALL + 1
 internal const val RESERVE = CALL + 2
 internal const val MAX_RPC = 480 * 1024
 
+internal fun createNativeStage(dataDir: File, codeCacheDir: File): File {
+    // 系统数据目录可能带别名。只规范化该根目录，仍拒绝缓存子目录和暂存库自身的链接。
+    require(codeCacheDir.parentFile == dataDir)
+    val cache = File(dataDir.canonicalFile, codeCacheDir.name).checkedNode(true)
+    return File.createTempFile("plugin-", ".so", cache)
+}
+
 internal class NativeAbi(file: File) : AutoCloseable {
     private val lib = NativeLibrary.getInstance(file.absolutePath)
     private val invoke = lib.getFunction("coda_plugin_call")
@@ -64,7 +71,7 @@ internal open class NativeAddonService : Service() {
     @Synchronized
     private fun load(module: NativeModule): NativeAbi = modules.getOrPut(module.library.path to module.sha) {
         require(modules.size < 16)
-        val stage = File.createTempFile("plugin-", ".so", codeCacheDir)
+        val stage = createNativeStage(dataDir, codeCacheDir)
         try {
             val library = module.library.checkedNode()
             require(library.length() in 1..PluginZipInstaller.MAX_SINGLE_FILE_BYTES)
