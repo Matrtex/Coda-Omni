@@ -50,7 +50,7 @@ internal fun MediaSettings(spec: LiquidGlassSpec) {
         refresh()
     }
     val menu = LocalHomeMenu.current
-    SettingsSectionGroup(1, "外观与播放", spec) {
+    SettingsSectionGroup("外观与播放", spec) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("外观", Modifier.weight(1f), color = spec.foregroundInk, fontSize = 15.sp)
             IndexSegments(listOf("浅色", "深色"), if (spec.isLight) 0 else 1, spec, Modifier.width(148.dp)) {
@@ -66,7 +66,7 @@ internal fun MediaSettings(spec: LiquidGlassSpec) {
         }
     }
     Column {
-        SettingsSectionGroup(2, "音频缓存", spec) {
+        SettingsSectionGroup("音频缓存", spec) {
             IndexToggle("缓存完整音频", enabled, spec) {
                 enabled = it
                 cache.setEnabled(it)

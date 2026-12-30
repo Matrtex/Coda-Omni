@@ -264,13 +264,8 @@ internal fun Modifier.grooves(spec: LiquidGlassSpec) = drawBehind {
 }
 
 @Composable
-internal fun IndexHeading(number: Int?, title: String, spec: LiquidGlassSpec, count: String = "") {
+internal fun IndexHeading(title: String, spec: LiquidGlassSpec, count: String = "") {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (number != null) {
-            Text(number.toString().padStart(2, '0'), Modifier.clearAndSetSemantics {}, fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp, letterSpacing = .6.sp, color = spec.indexMuted)
-            Spacer(Modifier.width(10.dp))
-        }
         Text(title, Modifier.weight(1f), color = spec.foregroundInk,
             fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (count.isNotEmpty() && LocalDensity.current.fontScale <= 1.2f)

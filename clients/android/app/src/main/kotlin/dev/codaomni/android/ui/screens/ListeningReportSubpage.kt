@@ -71,7 +71,7 @@ internal fun ListeningReportSubpage(
         ) {
             item(key = "report-overview") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IndexHeading(1, "听歌概览", spec, "${report.totalPlays} PLAYS")
+                    IndexHeading("听歌概览", spec, "${report.totalPlays} PLAYS")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -107,7 +107,7 @@ internal fun ListeningReportSubpage(
                 }
             }
             item(key = "report-recent-heading") {
-                IndexHeading(2, "最近听过", spec, "${recentTracks.size} TRACKS")
+                IndexHeading("最近听过", spec, "${recentTracks.size} TRACKS")
             }
             if (recentTracks.isEmpty()) {
                 item(key = "report-empty") {

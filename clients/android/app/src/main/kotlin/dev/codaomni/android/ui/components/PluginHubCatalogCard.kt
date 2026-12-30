@@ -104,7 +104,7 @@ internal fun PluginHubCatalogCard(
     ) {
         if (!store) {
             if (installed.isNotEmpty()) item("sources-title") {
-                IndexHeading(null, "已安装", spec, "${installed.size} SOURCES")
+                IndexHeading("已安装", spec, "${installed.size} SOURCES")
             }
             item("installed") {
                 if (installed.isEmpty()) {
@@ -176,7 +176,7 @@ internal fun PluginHubCatalogCard(
             groups.entries.forEachIndexed { i, (present, rows) ->
                 item("group-$present") {
                     Spacer(Modifier.height(if (i == 0) 8.dp else 24.dp))
-                    IndexHeading(i + 1, if (present) "已安装" else "可获取", spec, "${rows.size} PLUGINS")
+                    IndexHeading(if (present) "已安装" else "可获取", spec, "${rows.size} PLUGINS")
                     Spacer(Modifier.height(8.dp))
                 }
                 itemsIndexed(rows, key = { _, item -> "plugin:" + item.id }, contentType = { _, _ -> "plugin" }) { index, entry ->
