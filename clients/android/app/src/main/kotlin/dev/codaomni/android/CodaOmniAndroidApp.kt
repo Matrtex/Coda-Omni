@@ -8,6 +8,10 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,22 +36,8 @@ import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.playback.rememberPlaybackCoordinator
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.*
-import dev.codaomni.android.ui.screens.DiscoverScreen
-import dev.codaomni.android.ui.screens.HomeScreen
-import dev.codaomni.android.ui.screens.HomeCollectionSection
-import dev.codaomni.android.ui.screens.PlatformsScreen
-import dev.codaomni.android.ui.screens.ProfileSubpageHost
-import dev.codaomni.android.ui.screens.SearchScreen
-import dev.codaomni.shared.BridgeApiClient
-import dev.codaomni.shared.DiagnosticEvent
-import dev.codaomni.shared.LocalDiagnostics
-import dev.codaomni.shared.PlatformAccountModel
-import dev.codaomni.shared.PluginSummaryModel
-import dev.codaomni.shared.SongModel
-import dev.codaomni.shared.fetchAuthSummaryOrNull
-import dev.codaomni.shared.fetchPlaylistSummary
-import dev.codaomni.shared.isDeviceAudio
-import dev.codaomni.shared.withLibraryLoader
+import dev.codaomni.android.ui.screens.*
+import dev.codaomni.shared.*
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -123,16 +113,17 @@ internal fun CodaOmniAndroidApp(
     }
     LaunchedEffect(miniPlayerExpanded) { dockMerge.onPlayerExpandedChanged(miniPlayerExpanded) }
 
-    // 浅色评论面板或歌手亮色主调背景时，系统状态栏图标同步自适应反色。
+    // 浅色评论面板或歌手亮色主调背景时，系统状态栏图标同步自适应反色；退出详情瞬间即刻恢复，避免延时一帧闪跳。
+    val effectiveArtistHeader = if (localDetailOpen || navigation.stack.isNotEmpty()) artistHeader else ArtistHeader.Hidden
     val lightSurface = isLight && (!nowPlayingOpen || playback.commentFeed.opened)
     val lightStatusBar = when {
         nowPlayingOpen -> lightSurface
-        artistHeader == ArtistHeader.PortraitLight || artistHeader == ArtistHeader.CanvasLight -> true
-        artistHeader == ArtistHeader.PortraitDark || artistHeader == ArtistHeader.CanvasDark -> false
+        effectiveArtistHeader == ArtistHeader.PortraitLight || effectiveArtistHeader == ArtistHeader.CanvasLight -> true
+        effectiveArtistHeader == ArtistHeader.PortraitDark || effectiveArtistHeader == ArtistHeader.CanvasDark -> false
         else -> lightSurface
     }
-    SideEffect {
-        val act = context as? Activity ?: return@SideEffect
+    LaunchedEffect(lightStatusBar, lightSurface) {
+        val act = context as? Activity ?: return@LaunchedEffect
         runCatching {
             val ctrl = WindowCompat.getInsetsController(act.window, view)
             ctrl.isAppearanceLightStatusBars = lightStatusBar
@@ -266,6 +257,12 @@ internal fun CodaOmniAndroidApp(
             themeWaveController.toggleWithWave(rootCaptureLayer, origin, !nextDark, eco) { onThemeChange(nextDark) }
         }
     }
+    fun applyThemeImmediate(nextDark: Boolean) {
+        if (nextDark == isDarkTheme) return
+        val fromCanvas = spec.pageCanvas
+        onThemeChange(nextDark)
+        themeWaveController.transitionInstant(fromCanvas, eco)
+    }
     val primaryPlatform = authPlatforms.firstOrNull { it.enabled } ?: authPlatforms.firstOrNull()
     val primaryQualityId = primaryPlatform?.let { bridge.pluginEngine.preferences.quality(it.sourceId) }.orEmpty()
     val primaryQualityLabel = if (primaryQualityId.isBlank()) "自动最高" else {
@@ -279,6 +276,7 @@ internal fun CodaOmniAndroidApp(
             local = localTracks.size, quality = primaryQualityLabel,
             theme = { toggleThemeWithWave(it) },
             themeFrom = { nextDark, origin -> toggleThemeWithWave(nextDark, origin) },
+            themeImmediate = ::applyThemeImmediate,
             available = feedState.hubCatalog.items.takeIf { it.isNotEmpty() }?.count { !it.installed }),
         home = homeRoot, foreground = foreground, motion = !eco,
         atTop = { homeListState.firstVisibleItemIndex == 0 && homeListState.firstVisibleItemScrollOffset < 16 },
@@ -358,7 +356,7 @@ internal fun CodaOmniAndroidApp(
                         ) {
                             Box(
                                 modifier = if (wall) Modifier.fillMaxSize().imePadding() else contentFrame
-                                    .padding(horizontal = if (immersiveHeroActive || activeTab == "search" || activeTab == "home") 0.dp else 18.dp),
+                                    .padding(horizontal = if (activeTab == "search" || activeTab == "home") 0.dp else 18.dp),
                             ) {
                                 when (activeTab) {
                                     "discover" -> DiscoverScreen(
@@ -494,14 +492,19 @@ internal fun CodaOmniAndroidApp(
                                     },
                                 )
                             }
-                            dev.codaomni.android.ui.screens.LocalPlaylistDetailHost(actions, playlistHost, isLight, contentFrame)
-                            dev.codaomni.android.ui.screens.DetailHost(navigation, isLight, contentFrame)
+                            LocalPlaylistDetailHost(actions, playlistHost, isLight, contentFrame)
+                            DetailHost(navigation, isLight, contentFrame)
                         }
                     }
 
                     CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost.takeIf { pageGlass }) {
-                        val showMainHeader = collection.value == null && !hidePageHeader() && !immersiveHeroActive && !navState.hasSubpage && !localDetailOpen && navigation.stack.lastOrNull()?.expanded != false
-                        if (showMainHeader && !inlineHeader && (!pane.landscape || navigation.stack.isEmpty())) {
+                        val showMainHeader = collection.value == null && !hidePageHeader() && !navState.hasSubpage && !localDetailOpen && navigation.stack.lastOrNull()?.expanded != false && effectiveArtistHeader == ArtistHeader.Hidden
+                        val headerVisible = showMainHeader && !inlineHeader && (!pane.landscape || navigation.stack.isEmpty())
+                        AnimatedVisibility(
+                            visible = headerVisible,
+                            enter = fadeIn(tween(if (pageMotion) 180 else 0, easing = AppPageMotion.Ease)),
+                            exit = fadeOut(tween(if (pageMotion) 110 else 0, easing = AppPageMotion.Ease)),
+                        ) {
                             header(null)
                         }
 

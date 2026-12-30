@@ -13,7 +13,11 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -108,6 +112,7 @@ half4 main(float2 fragCoord) {
 sealed interface ThemeWaveStage {
     data object Idle : ThemeWaveStage
     data class FrozenOld(val oldBitmap: Bitmap) : ThemeWaveStage
+    data class InstantFade(val id: Int, val fromColor: Color) : ThemeWaveStage
     data class Animating(
         val id: Int,
         val origin: Offset,
@@ -124,7 +129,21 @@ class ThemeWaveController {
     private var nextWaveId = 0
 
     val isRunning: Boolean
-        get() = stage !is ThemeWaveStage.Idle
+        get() = stage is ThemeWaveStage.FrozenOld || stage is ThemeWaveStage.Animating
+
+    /** 零延迟主题过渡：跳过 GPU 回读与锁帧，在内存主题即时更新后叠加 160ms 轻量柔和渐变薄纱，不阻塞连续点击。 */
+    fun transitionInstant(fromColor: Color, reducedEffects: Boolean = false) {
+        if (reducedEffects) {
+            stage = ThemeWaveStage.Idle
+            return
+        }
+        nextWaveId += 1
+        stage = ThemeWaveStage.InstantFade(id = nextWaveId, fromColor = fromColor)
+    }
+
+    fun cancel() {
+        stage = ThemeWaveStage.Idle
+    }
 
     /** 按 Windows 端三阶段协议执行：锁旧帧 -> 静默切主题并等新帧合成 -> 780ms GPU 折射波扩散。 */
     suspend fun toggleWithWave(
@@ -139,7 +158,8 @@ class ThemeWaveController {
             applyTheme()
             return
         }
-        val oldBmp = runCatching { captureLayer.toImageBitmap().asAndroidBitmap().ensureSoftwareArgb() }.getOrNull()
+        val rawOld = runCatching { captureLayer.toImageBitmap().asAndroidBitmap() }.getOrNull()
+        val oldBmp = rawOld?.let { withContext(Dispatchers.Default) { runCatching { it.ensureSoftwareArgb() }.getOrNull() } }
         if (oldBmp == null || oldBmp.width <= 1 || oldBmp.height <= 1) {
             applyTheme()
             return
@@ -148,8 +168,8 @@ class ThemeWaveController {
         withFrameNanos { }
         applyTheme()
         withFrameNanos { }
-        withFrameNanos { }
-        val newBmp = runCatching { captureLayer.toImageBitmap().asAndroidBitmap().ensureSoftwareArgb() }.getOrNull()
+        val rawNew = runCatching { captureLayer.toImageBitmap().asAndroidBitmap() }.getOrNull()
+        val newBmp = rawNew?.let { withContext(Dispatchers.Default) { runCatching { it.ensureSoftwareArgb() }.getOrNull() } }
         if (newBmp == null || newBmp.width <= 1 || newBmp.height <= 1) {
             stage = ThemeWaveStage.Idle
             return
@@ -164,8 +184,16 @@ class ThemeWaveController {
         )
     }
 
-    internal fun finish() {
-        stage = ThemeWaveStage.Idle
+    internal fun finish(waveId: Int? = null) {
+        if (waveId == null || currentStageId() == waveId) {
+            stage = ThemeWaveStage.Idle
+        }
+    }
+
+    private fun currentStageId(): Int? = when (val s = stage) {
+        is ThemeWaveStage.Animating -> s.id
+        is ThemeWaveStage.InstantFade -> s.id
+        else -> null
     }
 }
 
@@ -185,12 +213,21 @@ fun ThemeWaveTransitionOverlay(controller: ThemeWaveController) {
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        is ThemeWaveStage.InstantFade -> {
+            val alpha = remember(s.id) { Animatable(0.32f) }
+            LaunchedEffect(s.id) {
+                alpha.snapTo(0.32f)
+                alpha.animateTo(0f, animationSpec = tween(durationMillis = 160, easing = indexEase))
+                controller.finish(s.id)
+            }
+            Box(modifier = Modifier.fillMaxSize().background(s.fromColor.copy(alpha = alpha.value)))
+        }
         is ThemeWaveStage.Animating -> {
             val progress = remember(s.id) { Animatable(0f) }
             LaunchedEffect(s.id) {
                 progress.snapTo(0f)
                 progress.animateTo(1f, animationSpec = tween(durationMillis = 780, easing = LinearEasing))
-                controller.finish()
+                controller.finish(s.id)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 AgslThemeWaveCanvas(stage = s, progress = progress.value)

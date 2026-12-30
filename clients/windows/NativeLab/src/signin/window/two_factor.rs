@@ -375,10 +375,14 @@ impl Form {
         *self.view.tf_panel.borrow_mut() = next_panel;
 
         if height_changed {
-            let mut anchor = RECT::default();
-            if GetWindowRect(self.hwnd, &mut anchor).is_ok() {
-                let dpi = self.view.dpi.get().max(96);
-                let _ = self.view.resize(self.hwnd, dpi, anchor, false);
+            let dpi = self.view.dpi.get().max(96);
+            let mut current = RECT::default();
+            let anchor = anchor_work_area()
+                .ok()
+                .map(|(a, _, _)| a)
+                .or_else(|| GetWindowRect(self.hwnd, &mut current).ok().map(|_| current));
+            if let Some(anchor) = anchor {
+                let _ = self.view.resize(self.hwnd, dpi, anchor, true);
             }
         } else {
             let dpi = self.view.dpi.get().max(96);

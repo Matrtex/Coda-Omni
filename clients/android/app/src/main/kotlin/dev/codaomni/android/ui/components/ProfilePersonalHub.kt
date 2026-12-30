@@ -84,7 +84,7 @@ fun ProfileSubpageHeader(
         )
         if (title in listOf("设置与关于", "音乐平台与账号", "系统权限", "关于与更新", "听歌报告")) {
             Box(Modifier.size(68.dp, 44.dp).clipToBounds().grooves(spec), contentAlignment = Alignment.Center) {
-                IndexMark(spec)
+                IndexMark(spec, size = 24.dp)
             }
         }
         trailingAction?.invoke()

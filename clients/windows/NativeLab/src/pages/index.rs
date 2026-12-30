@@ -167,9 +167,8 @@ pub(crate) fn right(p: &Paint, label: &str, r: Rect, size: f32, font: Font, c: u
     )
 }
 pub(crate) fn mark(p: &Paint, m: &Model, x: f32, y: f32, text: &str) -> Result<()> {
-    for (j, h) in [4., 9., 13., 8., 5.].into_iter().enumerate() {
-        p.fill(rect(x + j as f32 * 3., y - h * 0.5, 1.9, h), 1., red(m), 1.);
-    }
+    // 复用官方自带双音品牌 Logo（静息零重绘），替代五竖条声波标以统一品牌识别。
+    p.logo(rect(x, y - 8., 16., 16.), m.light)?;
     p.text(
         text,
         rect(x + 22., y - 10., 136., 20.),

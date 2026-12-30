@@ -220,6 +220,16 @@ pub fn ack_async_wake() {
     WAKE_PENDING.store(false, Ordering::Release);
 }
 
+/// 返回当前存活的主窗口句柄，供独立登录窗按父窗口物理矩形严格居中。
+pub fn main_hwnd() -> Option<HWND> {
+    let raw = WAKE_HWND.load(Ordering::Acquire);
+    if raw == 0 {
+        return None;
+    }
+    let hwnd = HWND(raw as *mut _);
+    unsafe { IsWindow(Some(hwnd)).as_bool().then_some(hwnd) }
+}
+
 /// 后台网络/封面解码完成时合并唤醒主窗口消息循环，消除 WaitMessage 空等延迟且空闲零开销。
 pub fn notify_async_ready() {
     let raw = WAKE_HWND.load(Ordering::Acquire);

@@ -6,11 +6,19 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import dev.codaomni.android.ui.components.AppPageMotion
 import dev.codaomni.android.ui.components.DockMergeController
 import dev.codaomni.android.ui.components.DockMergePolicy
 import dev.codaomni.android.ui.components.DockScrollEvent
 import dev.codaomni.android.ui.components.DockVisualStyle
+import dev.codaomni.android.ui.components.IndexRadii
+import dev.codaomni.android.ui.components.ThemeWaveController
+import dev.codaomni.android.ui.components.ThemeWaveStage
+import dev.codaomni.android.ui.components.segmentThumbFill
+import dev.codaomni.android.ui.components.segmentThumbTopHighlight
+import dev.codaomni.android.ui.components.segmentTrackFill
 import dev.codaomni.android.ui.screens.*
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -197,5 +205,73 @@ class V0122UiRefactorTest {
         assertEquals(DockVisualStyle.PLAN_A, DockVisualStyle.fromId("unknown"))
         assertEquals(DockVisualStyle.PLAN_A, DockVisualStyle.fromId("plan_a"))
         assertEquals(DockVisualStyle.PLAN_C, DockVisualStyle.fromId("plan_c"))
+    }
+
+    @Test
+    fun darkSegmentedThumbUsesMatteGrayConcentricSquircleAndSubtleTopHighlight() {
+        assertEquals(14.dp, IndexRadii.SegmentTrack)
+        assertEquals(3.dp, IndexRadii.SegmentInset)
+        assertEquals(IndexRadii.SegmentTrack - IndexRadii.SegmentInset, IndexRadii.SegmentThumb)
+        assertEquals(Color(0xFF28292F), segmentTrackFill(isLight = false))
+        assertEquals(Color(0xFF4A4C56), segmentThumbFill(isLight = false))
+        assertEquals(Color(0xFFFCFCFE), segmentThumbFill(isLight = true))
+        assertEquals(0.08f, segmentThumbTopHighlight(isLight = false).alpha, 0.005f)
+    }
+
+    @Test
+    fun instantThemeTransitionNeverBlocksRapidToggles() {
+        val controller = ThemeWaveController()
+        controller.transitionInstant(Color(0xFF0E0F12), reducedEffects = false)
+        assertFalse(controller.isRunning)
+        assertTrue(controller.stage is ThemeWaveStage.InstantFade)
+        val firstId = (controller.stage as ThemeWaveStage.InstantFade).id
+        controller.transitionInstant(Color(0xFFF6F7F9), reducedEffects = false)
+        assertFalse(controller.isRunning)
+        val secondId = (controller.stage as ThemeWaveStage.InstantFade).id
+        assertTrue(secondId > firstId)
+        controller.finish(firstId)
+        assertTrue(controller.stage is ThemeWaveStage.InstantFade)
+        controller.finish(secondId)
+        assertEquals(ThemeWaveStage.Idle, controller.stage)
+    }
+
+    @Test
+    fun coverPickerPrefersPhotoPickerAndFallsBackGracefully() {
+        val calls = mutableListOf<String>()
+        assertTrue(
+            launchCoverPicker(
+                photoPickerSupported = true,
+                launchPhotoPicker = { calls.add("photo_picker") },
+                launchFallback = { calls.add("open_document") },
+            ),
+        )
+        assertEquals(listOf("photo_picker"), calls)
+
+        calls.clear()
+        assertTrue(
+            launchCoverPicker(
+                photoPickerSupported = false,
+                launchPhotoPicker = { calls.add("photo_picker") },
+                launchFallback = { calls.add("open_document") },
+            ),
+        )
+        assertEquals(listOf("open_document"), calls)
+
+        calls.clear()
+        assertTrue(
+            launchCoverPicker(
+                photoPickerSupported = true,
+                launchPhotoPicker = { error("ActivityNotFound") },
+                launchFallback = { calls.add("open_document") },
+            ),
+        )
+        assertEquals(listOf("open_document"), calls)
+    }
+
+    @Test
+    fun appPageMotionMaintainsUnifiedPushAndPopTimings() {
+        assertEquals(260, AppPageMotion.PushDurationMs)
+        assertEquals(230, AppPageMotion.PopDurationMs)
+        assertEquals(120, AppPageMotion.ReducedDurationMs)
     }
 }

@@ -9,6 +9,33 @@ pub(in crate::signin::window) enum ButtonTier {
     Chip(bool),
 }
 
+/// 主确认按钮纯中性黑白色板（彻底去除蓝色色偏）：浅色纯黑配白字，深色纯白配黑字。
+pub(in crate::signin::window) fn primary_button_colors(
+    light: bool,
+    hover: bool,
+    selected: bool,
+) -> (u32, u32) {
+    if light {
+        let bg = if selected {
+            0x050505
+        } else if hover {
+            0x262626
+        } else {
+            0x111111
+        };
+        (bg, 0xffffff)
+    } else {
+        let bg = if selected {
+            0xd9d9d9
+        } else if hover {
+            0xffffff
+        } else {
+            0xf2f2f2
+        };
+        (bg, 0x111111)
+    }
+}
+
 impl Canvas {
     pub(super) unsafe fn button(
         &self,
@@ -42,25 +69,7 @@ impl Canvas {
         let r = rect(1., 1., w - 2., h - 2.);
         match tier {
             ButtonTier::Primary => {
-                let (fill, ink) = if self.light {
-                    let bg = if selected {
-                        0x19202e
-                    } else if hover {
-                        0x2d3548
-                    } else {
-                        0x232a3a
-                    };
-                    (bg, 0xffffff)
-                } else {
-                    let bg = if selected {
-                        0xd7dbe4
-                    } else if hover {
-                        0xffffff
-                    } else {
-                        0xf0f2f6
-                    };
-                    (bg, 0x0f1117)
-                };
+                let (fill, ink) = primary_button_colors(self.light, hover, selected);
                 let alpha = if disabled { 0.42 } else { 1. };
                 self.shape(r, 12., fill, alpha, 0.)?;
                 if focus {
@@ -165,5 +174,26 @@ impl Canvas {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::primary_button_colors;
+
+    #[test]
+    fn primary_button_palette_is_pure_neutral_without_blue_cast() {
+        for light in [true, false] {
+            for (hover, selected) in [(false, false), (true, false), (false, true)] {
+                let (bg, ink) = primary_button_colors(light, hover, selected);
+                for color in [bg, ink] {
+                    let (r, g, b) = ((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+                    assert_eq!(r, g, "颜色含色偏: {color:#08x}");
+                    assert_eq!(g, b, "颜色含色偏: {color:#08x}");
+                }
+            }
+        }
+        assert_eq!(primary_button_colors(true, false, false), (0x111111, 0xffffff));
+        assert_eq!(primary_button_colors(false, false, false), (0xf2f2f2, 0x111111));
     }
 }

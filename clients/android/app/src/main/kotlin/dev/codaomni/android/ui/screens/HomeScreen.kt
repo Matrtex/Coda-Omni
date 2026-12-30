@@ -3,6 +3,8 @@
 package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +49,8 @@ import dev.codaomni.android.ui.components.HorizontalAlbumRow
 import dev.codaomni.android.ui.components.HorizontalPlaylistRow
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.LocalMotion
+import dev.codaomni.android.ui.components.appPageTransition
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.iosTactileClickable
@@ -360,7 +364,21 @@ fun HomeScreen(
         }
 
         if (header != null && openedSection == null) header(null)
-        openedSection?.let { activeSection ->
+        BackHandler(enabled = openedSection != null) { openedSection = null }
+        val motion = LocalMotion.current
+        AnimatedContent(
+            targetState = openedSection,
+            transitionSpec = {
+                appPageTransition(
+                    motion = motion,
+                    isPush = targetState != null,
+                    hasInitialContent = initialState != null,
+                    hasTargetContent = targetState != null,
+                )
+            },
+            label = "homeCollectionNav",
+        ) { activeSection ->
+            if (activeSection == null) return@AnimatedContent
             val sectionTitle = when (activeSection) {
                 HomeCollectionSection.MY_PLAYLISTS -> "我的歌单"
                 HomeCollectionSection.RECOMMEND_PLAYLISTS -> recommendPlaylistTitle

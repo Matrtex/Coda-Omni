@@ -269,7 +269,7 @@ impl ManualOptions {
 
 pub(crate) mod active;
 mod window;
-pub(crate) use window::{choose, px, work_area, Canvas};
+pub(crate) use window::{anchor_work_area, centered_origin, choose, px, Canvas};
 
 #[cfg(test)]
 mod tests {

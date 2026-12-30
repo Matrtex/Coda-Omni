@@ -1,7 +1,10 @@
 // 自建歌单共享控制器：统一托管系统文件/图片选择器、Activity 重建保活暂存与弹窗编辑状态。
 package dev.codaomni.android
 
+import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -132,10 +135,25 @@ internal class PlaylistEditorHost(
     }
 }
 
+/** 检测当前系统环境是否支持原生 Photo Picker 相册照片墙，支持时免额外存储权限直接弹图库网格。 */
+internal fun isPhotoPickerSupported(context: Context): Boolean =
+    runCatching { ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context) }.getOrDefault(false)
+
+/** 优先调起原生相册照片墙，不支持或拉起失败时优雅回退至系统文档选择器。 */
+internal fun launchCoverPicker(
+    photoPickerSupported: Boolean,
+    launchPhotoPicker: () -> Unit,
+    launchFallback: () -> Unit,
+): Boolean {
+    if (photoPickerSupported && runCatching(launchPhotoPicker).isSuccess) return true
+    return runCatching(launchFallback).isSuccess
+}
+
 @Composable
 internal fun rememberPlaylistEditorHost(actions: LibraryActions): PlaylistEditorHost {
     val store = actions.store
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
     val scope: CoroutineScope = rememberCoroutineScope()
     var pendingExportToken by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingExportFilename by rememberSaveable { mutableStateOf<String?>(null) }
@@ -187,10 +205,10 @@ internal fun rememberPlaylistEditorHost(actions: LibraryActions): PlaylistEditor
         }
     }
 
-    val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    fun handlePickedCover(uri: Uri?) {
         val target = pendingCoverTarget
         pendingCoverTarget = null
-        if (uri == null || target == null) return@rememberLauncherForActivityResult
+        if (uri == null || target == null) return
         scope.launch {
             try {
                 val processed = withContext(Dispatchers.IO) {
@@ -215,6 +233,9 @@ internal fun rememberPlaylistEditorHost(actions: LibraryActions): PlaylistEditor
             }
         }
     }
+
+    val pickVisualCover = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::handlePickedCover)
+    val pickFallbackCover = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::handlePickedCover)
 
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -265,7 +286,17 @@ internal fun rememberPlaylistEditorHost(actions: LibraryActions): PlaylistEditor
             },
             onLaunchPickCover = { target ->
                 pendingCoverTarget = target
-                pickCover.launch(arrayOf("image/*"))
+                val launched = launchCoverPicker(
+                    photoPickerSupported = isPhotoPickerSupported(context),
+                    launchPhotoPicker = {
+                        pickVisualCover.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    launchFallback = { pickFallbackCover.launch(arrayOf("image/*")) },
+                )
+                if (!launched) {
+                    pendingCoverTarget = null
+                    store.notify("当前设备无法打开图片选择器")
+                }
             },
             onResetDraftCoverAction = ::resetDraftCover,
             onClearDraftCoverAction = {

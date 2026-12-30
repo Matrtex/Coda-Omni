@@ -9,7 +9,7 @@ use super::{
 };
 use layout::*;
 use two_factor::*;
-pub(crate) use layout::{px, work_area};
+pub(crate) use layout::{anchor_work_area, centered_origin, px};
 pub(crate) use paint::Canvas;
 use std::{
     cell::{Cell, RefCell},
@@ -259,7 +259,7 @@ impl Form {
         }) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
             return Err(Error::from_thread());
         }
-        let (work, dpi) = work_area()?;
+        let (anchor, _work, dpi) = anchor_work_area()?;
         let method = methods.first().ok_or_else(Error::empty)?;
         let layout = Layout::new(method, methods.len(), manual);
         let accounts = methods
@@ -283,7 +283,7 @@ impl Form {
         // 不跨线程绑定主窗 owner HWND，避免隐式 AttachThreadInput 死锁；唤回改由异步 WM_RAISE 驱动。
         let hwnd = CreateWindowExW(
             ex_style, class, w!("Coda-Omni  ·  插件登录"), STYLE,
-            work.left, work.top, 1, 1, None, None, Some(instance.into()), None,
+            anchor.left, anchor.top, 1, 1, None, None, Some(instance.into()), None,
         )?;
         let form = Self { hwnd, view };
         // View 装箱后地址固定。销毁 HWND 前解除关联，回调只借用共享引用。
@@ -304,7 +304,7 @@ impl Form {
             }
             SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
         }
-        form.view.resize(hwnd, GetDpiForWindow(hwnd).max(96), work, true)?;
+        form.view.resize(hwnd, GetDpiForWindow(hwnd).max(dpi), anchor, true)?;
         if form.view.layout.is_blocked() {
             form.apply_blocked_ui();
         }

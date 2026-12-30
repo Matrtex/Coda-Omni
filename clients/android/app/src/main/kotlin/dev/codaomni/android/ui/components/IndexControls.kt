@@ -1,6 +1,7 @@
 // 唱片内页共用分组、开关、读数及等宽拨档。开关整行只有一个命中节点。
 package dev.codaomni.android.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -17,11 +18,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import dev.codaomni.android.R
+import kotlin.math.roundToInt
 
 internal val LiquidGlassSpec.groupPaper get() = if (isLight) Color(0xFFF0F0F3) else Color(0xFF1B1C20)
 internal val LiquidGlassSpec.indexMuted get() = if (isLight) Color(0xFF646773) else Color(0xFFB1B3BC)
@@ -46,14 +50,37 @@ internal object IndexRadii {
 internal fun concentricRadius(outer: Dp, inset: Dp, minRadius: Dp = 6.dp): Dp =
     maxOf(minRadius, outer - inset)
 
+/** Segmented Control 槽底与选中滑块色板：深色采用正统 iOS 哑光暗灰实底，仅顶缘保留 0.5dp 微高光。 */
+internal fun segmentTrackFill(isLight: Boolean): Color =
+    if (isLight) Color(0xFFE0E1E6) else Color(0xFF28292F)
+
+internal fun segmentThumbFill(isLight: Boolean): Color =
+    if (isLight) Color(0xFFFCFCFE) else Color(0xFF4A4C56)
+
+internal fun segmentThumbTopHighlight(isLight: Boolean): Color =
+    Color.White.copy(alpha = if (isLight) 0.55f else 0.08f)
+
+/** 复用 Coda-Omni 官方自带「02 · 破界飞跃双音」品牌 Logo，克制融入目录与页眉。 */
 @Composable
-internal fun IndexMark(spec: LiquidGlassSpec) {
-    Canvas(Modifier.size(18.dp)) {
-        listOf(.22f, .61f, .96f, .55f, .3f).forEachIndexed { i, h ->
-            val x = (i + .5f) * size.width / 5
-            val dy = (size.height - 2.dp.toPx()) * h / 2
-            drawLine(spec.platformAccent, Offset(x, center.y - dy), Offset(x, center.y + dy), 2.dp.toPx(), StrokeCap.Round)
-        }
+internal fun IndexMark(spec: LiquidGlassSpec, size: Dp = 20.dp) {
+    val badgeShape = remember(size) { IosSquircleShape(size * 0.27f) }
+    val bgTop = if (spec.isLight) Color(0xFFF9FAFB) else Color(0xFF1C1C21)
+    val bgBottom = if (spec.isLight) Color(0xFFECECF0) else Color(0xFF0B0C0E)
+    val rim = if (spec.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
+    val resId = if (spec.isLight) R.drawable.ic_coda_brand_mark_light else R.drawable.ic_coda_brand_mark_dark
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(badgeShape)
+            .background(Brush.linearGradient(listOf(bgTop, bgBottom)), badgeShape)
+            .border(0.5.dp, rim, badgeShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(resId),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize().padding(size * 0.06f),
+        )
     }
 }
 
@@ -213,26 +240,49 @@ internal fun IndexSegments(labels: List<String>, selected: Int, spec: LiquidGlas
                 }
             }
         } else {
-            val trackShape = IosSquircleShape(IndexRadii.SegmentTrack)
+            val inset = IndexRadii.SegmentInset
+            val trackShape = remember { IosSquircleShape(IndexRadii.SegmentTrack) }
+            val thumbShape = remember { IosSquircleShape(IndexRadii.SegmentThumb) }
+            val step = (maxWidth - inset * 2) / labels.size
+            val motionMs = if (LocalMotion.current) 180 else 0
+            val trackColor by animateColorAsState(segmentTrackFill(spec.isLight), tween(motionMs, easing = indexEase), label = "segTrack")
+            val thumbColor by animateColorAsState(segmentThumbFill(spec.isLight), tween(motionMs, easing = indexEase), label = "segThumb")
+            val topHighlight = segmentThumbTopHighlight(spec.isLight)
             Box(Modifier.fillMaxWidth().height(if (numeric) 38.dp else 42.dp).clip(trackShape)
-                .background(if (spec.isLight) Color(0xFFE0E1E6) else Color(0xFF28292F)).drawBehind {
+                .background(trackColor).drawBehind {
+                    val innerStart = inset.toPx()
+                    val innerWidth = size.width - innerStart * 2f
                     if (numeric) for (i in 1 until labels.size) {
-                        val x = size.width * i / labels.size
+                        val x = innerStart + innerWidth * i / labels.size
                         for (y in listOf(0f, size.height - 2.dp.toPx()))
-                            drawLine(spec.foregroundInk.copy(.24f), Offset(x,y), Offset(x,y + 2.dp.toPx()), .8.dp.toPx())
+                            drawLine(spec.foregroundInk.copy(.24f), Offset(x, y), Offset(x, y + 2.dp.toPx()), .8.dp.toPx())
                     }
-                }) {
-                Box(Modifier.offset { IntOffset((width.toPx() * pos.value).toInt(), 0) }.width(width).fillMaxHeight()
-                    .padding(IndexRadii.SegmentInset)
-                    .iosLiquidGlass(
-                        cornerRadius = IndexRadii.SegmentThumb,
-                        tintAlpha = if (spec.isLight) 0.90f else 0.72f,
-                        elevation = 3.dp,
-                        isLight = spec.isLight,
-                        compactControl = true,
-                    ))
+                }.padding(inset)) {
+                Box(Modifier.offset { IntOffset((step.toPx() * pos.value).roundToInt(), 0) }.width(step).fillMaxHeight()
+                    .shadow(
+                        elevation = if (spec.isLight) 2.dp else 1.5.dp,
+                        shape = thumbShape,
+                        clip = false,
+                        ambientColor = Color.Black.copy(alpha = if (spec.isLight) 0.10f else 0.28f),
+                        spotColor = Color.Black.copy(alpha = if (spec.isLight) 0.14f else 0.34f),
+                    )
+                    .clip(thumbShape)
+                    .background(thumbColor, thumbShape)
+                    .drawWithContent {
+                        drawContent()
+                        // 仅在顶缘保留极柔和 0.5dp 微高光，绝不绘制刺眼全周白边。
+                        val edgeInset = IndexRadii.SegmentThumb.toPx().coerceAtMost(size.width * 0.32f)
+                        val stroke = 0.5.dp.toPx()
+                        drawLine(
+                            color = topHighlight,
+                            start = Offset(edgeInset, stroke * 0.5f),
+                            end = Offset(size.width - edgeInset, stroke * 0.5f),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round,
+                        )
+                    })
             }
-            Row(Modifier.fillMaxWidth().selectableGroup()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = inset).selectableGroup()) {
                 labels.forEachIndexed { i, label ->
                     Row(Modifier.weight(1f).heightIn(min = 48.dp).tactileSelectable(i == slot, Role.Tab) { select(i) }
                         .padding(horizontal = 4.dp),

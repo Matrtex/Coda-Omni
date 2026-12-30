@@ -4,6 +4,7 @@ package dev.codaomni.android.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -177,22 +178,35 @@ fun SettingsScreen(
     val close: () -> Unit = { if (section.isEmpty()) onBack() else section = "" }
     androidx.activity.compose.BackHandler(section.isNotEmpty(), close)
     val overview = rememberScrollState()
-    val scrollState = androidx.compose.runtime.key(section) { if (section.isEmpty()) overview else rememberScrollState() }
-    SyncLiquidGlassScroll(scrollState)
     val readableWidth = dev.codaomni.android.LocalPane.current.readableWidth
-
+    val motion = LocalMotion.current
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(modifier = Modifier.fillMaxHeight().widthIn(max = readableWidth).fillMaxWidth()) {
-            ProfileSubpageHeader(section.ifEmpty { "设置与关于" }, isLight, spec, close)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(scrollState)
-                    .padding(top = 14.dp, bottom = rememberPageBottomInset() + 16.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-        if (section.isEmpty()) {
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                appPageTransition(
+                    motion = motion,
+                    isPush = targetState.isNotEmpty(),
+                    hasInitialContent = true,
+                    hasTargetContent = true,
+                )
+            },
+            label = "settingsSectionNav",
+            modifier = Modifier.fillMaxHeight().widthIn(max = readableWidth).fillMaxWidth(),
+        ) { currentSection ->
+            val sectionScroll = remember(currentSection) { if (currentSection.isEmpty()) overview else null } ?: rememberScrollState()
+            SyncLiquidGlassScroll(sectionScroll)
+            Column(modifier = Modifier.fillMaxSize()) {
+                ProfileSubpageHeader(currentSection.ifEmpty { "设置与关于" }, isLight, spec, close)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(sectionScroll)
+                        .padding(top = 14.dp, bottom = rememberPageBottomInset() + 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
+        if (currentSection.isEmpty()) {
             MediaSettings(spec)
             SettingsSectionGroup(3, "系统与更新", spec) {
                 SettingsActionRow("系统权限", "通知与后台播放", spec) { section = "系统权限" }
@@ -213,7 +227,7 @@ fun SettingsScreen(
             )
         }
 
-        if (section == "系统权限") {
+        if (currentSection == "系统权限") {
             SettingsSectionGroup(1, title = "播放与后台", spec = spec) {
                 SettingsActionRow(
                     label = "当前音频输出",
@@ -358,6 +372,7 @@ fun SettingsScreen(
                 }
             }
         }
+                }
             }
         }
     }

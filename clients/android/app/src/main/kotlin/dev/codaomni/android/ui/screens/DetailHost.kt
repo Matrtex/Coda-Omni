@@ -2,6 +2,7 @@
 package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,29 +37,51 @@ internal fun DetailTail(rows: DetailRows, spec: LiquidGlassSpec) {
     }
 }
 
+private data class DetailRouteState(
+    val entry: dev.codaomni.android.DetailEntry?,
+    val depth: Int,
+)
+
 @Composable
 internal fun DetailHost(nav: DetailNavigation, isLight: Boolean, frame: Modifier) {
-    val entry = nav.stack.lastOrNull() ?: return
-    val playback = nav.playback
-    val twoColumns = useTwoColumns()
-    val spec = LiquidGlassSpec.of(isLight)
-    val rows = entry.rows
-    val t = rows.target
-    val m = rows.meta
-    val albums = entry.albums
-    val name = m?.name ?: t.name
-    val active = playback.currentSong?.songKey
-    val playing = playback.isPlaying
-    val loading = rows.next == 0 && !rows.error
-    val scope = rememberCoroutineScope()
-    val retry: () -> Unit = {
-        scope.launch {
-            rows.retryEmpty()
-            if (albums != null) rows.fillArtist()
+    val activeEntry = nav.stack.lastOrNull()
+    val routeState = DetailRouteState(activeEntry, nav.stack.size)
+    val motion = LocalMotion.current
+    val parentHeroSetter = LocalImmersiveHeroSetter.current
+    BackHandler(enabled = activeEntry != null) { nav.back() }
+    AnimatedContent(
+        targetState = routeState,
+        contentKey = { it.entry },
+        transitionSpec = {
+            appPageTransition(
+                motion = motion,
+                isPush = targetState.depth > initialState.depth,
+                hasInitialContent = initialState.entry != null,
+                hasTargetContent = targetState.entry != null,
+            )
+        },
+        label = "detailStackNav",
+    ) { state ->
+        val entry = state.entry ?: return@AnimatedContent
+        val isActive = entry == activeEntry
+        val playback = nav.playback
+        val twoColumns = useTwoColumns()
+        val spec = LiquidGlassSpec.of(isLight)
+        val rows = entry.rows
+        val t = rows.target
+        val m = rows.meta
+        val albums = entry.albums
+        val name = m?.name ?: t.name
+        val active = playback.currentSong?.songKey
+        val playing = playback.isPlaying
+        val loading = rows.next == 0 && !rows.error
+        val scope = rememberCoroutineScope()
+        val retry: () -> Unit = {
+            scope.launch {
+                rows.retryEmpty()
+                if (albums != null) rows.fillArtist()
+            }
         }
-    }
-    BackHandler { nav.back() }
-    key(entry) {
         LaunchedEffect(rows) {
             if (rows.next == 0 && !rows.error) {
                 rows.load(0)
@@ -67,7 +90,10 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean, frame: Modifier
         }
         LaunchedEffect(albums) { if (albums?.next == 0 && !albums.error) albums.load(0) }
         val fullBleedDetail = !entry.expanded
-        CompositionLocalProvider(LocalDetailFrame provides frame) {
+        CompositionLocalProvider(
+            LocalDetailFrame provides frame,
+            LocalImmersiveHeroSetter provides if (isActive) parentHeroSetter else null,
+        ) {
             Box(Modifier.fillMaxSize().pageBackground(spec).then(if (fullBleedDetail) Modifier else frame.padding(horizontal = 18.dp))) {
                 when {
                     entry.expanded -> {

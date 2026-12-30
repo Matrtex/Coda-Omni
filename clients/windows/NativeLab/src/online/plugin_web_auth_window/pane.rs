@@ -1,5 +1,5 @@
 // 独立授权窗口的 Win32 窗口、来源警示卡片、焦点、尺寸与销毁顺序。
-use crate::signin::{active, px, work_area, Canvas};
+use crate::signin::{active, anchor_work_area, centered_origin, px, Canvas};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -184,17 +184,18 @@ impl Pane {
             ..Default::default()
         };
         RegisterClassW(&desc);
-        let (area, dpi) = work_area()?;
+        let (anchor, area, dpi) = anchor_work_area()?;
         let width = (area.right - area.left).min(px(if is_popup { 540 } else { 680 }, dpi));
         let height = (area.bottom - area.top).min(px(820, dpi));
+        let (win_x, win_y) = centered_origin(anchor, area, width, height);
         let canvas = Canvas::new(light, "lock")?;
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class,
             w!("正在连接"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            area.left + (area.right - area.left - width) / 2,
-            area.top + (area.bottom - area.top - height) / 2,
+            win_x,
+            win_y,
             width,
             height,
             owner,

@@ -35,6 +35,7 @@ internal data class HomeMenu(
     val store: Boolean = false,
     val theme: (Boolean) -> Unit = {},
     val themeFrom: ((Boolean, Offset) -> Unit)? = null,
+    val themeImmediate: ((Boolean) -> Unit)? = null,
     val sources: () -> Unit = {},
 )
 

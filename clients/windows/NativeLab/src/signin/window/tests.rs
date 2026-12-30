@@ -533,3 +533,39 @@ fn password_dialog_switches_in_place_for_email_and_two_factor() -> WinResult<()>
     }
     Ok(())
 }
+
+#[test]
+fn centered_origin_aligns_to_parent_center_across_dpis_and_clamps_to_work_area() {
+    // 模拟主窗口位于屏幕偏右侧以及负坐标副屏场景，覆盖 100%–200% 全 DPI 与高度重排版。
+    let work = RECT { left: 0, top: 0, right: 2560, bottom: 1392 };
+    let parent = RECT { left: 900, top: 120, right: 2200, bottom: 960 };
+    for dpi in [96u32, 120, 144, 168, 192] {
+        let w = px(WIDTH + INSET * 2, dpi);
+        for extra_h in [0i32, 92] {
+            let h = px(380 + extra_h + INSET * 2, dpi);
+            let (x, y) = centered_origin(parent, work, w, h);
+            assert_eq!(x, parent.left + (parent.right - parent.left - w) / 2, "dpi={dpi}");
+            assert_eq!(y, parent.top + (parent.bottom - parent.top - h) / 2, "dpi={dpi}");
+            assert!(x >= work.left && x + w <= work.right);
+            assert!(y >= work.top && y + h <= work.bottom);
+        }
+    }
+
+    // 负坐标副屏同样按父窗口几何中心对齐。
+    let secondary_work = RECT { left: -1920, top: 0, right: 0, bottom: 1040 };
+    let secondary_parent = RECT { left: -1400, top: 80, right: -100, bottom: 920 };
+    let (sx, sy) = centered_origin(secondary_parent, secondary_work, 460, 400);
+    assert_eq!(sx, -980);
+    assert_eq!(sy, 300);
+
+    // 父窗口拖出屏幕边缘时仅钳制回工作区，绝不截断弹窗。
+    let off_right = RECT { left: 2100, top: 900, right: 3400, bottom: 1740 };
+    let (cx, cy) = centered_origin(off_right, work, 520, 480);
+    assert_eq!(cx, work.right - 520);
+    assert_eq!(cy, work.bottom - 480);
+
+    let off_left = RECT { left: -900, top: -600, right: 200, bottom: 100 };
+    let (lx, ly) = centered_origin(off_left, work, 520, 480);
+    assert_eq!(lx, work.left);
+    assert_eq!(ly, work.top);
+}

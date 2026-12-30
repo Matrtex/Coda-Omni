@@ -15,9 +15,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val pendingExternalAudio = mutableStateOf<Uri?>(null)
@@ -36,7 +39,17 @@ class MainActivity : ComponentActivity() {
                 val store = remember { AndroidLocalStore(this) }
                 var dark by remember { mutableStateOf(store.loadDarkTheme(true)) }
                 CodaTheme(isLight = !dark) {
-                    CodaOmniAndroidApp(store, dark, { dark = it; store.saveDarkTheme(it) }, pendingExternalAudio.value) {
+                    CodaOmniAndroidApp(
+                        store,
+                        dark,
+                        { nextDark ->
+                            if (dark != nextDark) {
+                                dark = nextDark
+                                lifecycleScope.launch(Dispatchers.IO) { store.saveDarkTheme(nextDark) }
+                            }
+                        },
+                        pendingExternalAudio.value,
+                    ) {
                         pendingExternalAudio.value = null
                     }
                 }

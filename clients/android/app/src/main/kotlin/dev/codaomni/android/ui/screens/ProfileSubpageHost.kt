@@ -4,17 +4,13 @@ package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.ProfileSubpageHeader
+import dev.codaomni.android.ui.components.appPageTransition
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -109,16 +105,16 @@ internal fun ProfileSubpageHost(
         }
     }
 
+    val motion = LocalMotion.current
     AnimatedContent(
         targetState = screen,
         transitionSpec = {
-            if (targetState != ProfileSubpage.NONE) {
-                (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(150)))
-            } else {
-                (slideInHorizontally(tween(220)) { -it / 4 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(160)))
-            }
+            appPageTransition(
+                motion = motion,
+                isPush = targetState != ProfileSubpage.NONE && (initialState == ProfileSubpage.NONE || quality),
+                hasInitialContent = initialState != ProfileSubpage.NONE,
+                hasTargetContent = targetState != ProfileSubpage.NONE,
+            )
         },
         label = "profileSubpageNav",
     ) { subpage ->

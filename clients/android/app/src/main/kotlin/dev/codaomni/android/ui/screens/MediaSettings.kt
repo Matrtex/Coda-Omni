@@ -54,7 +54,7 @@ internal fun MediaSettings(spec: LiquidGlassSpec) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("外观", Modifier.weight(1f), color = spec.foregroundInk, fontSize = 15.sp)
             IndexSegments(listOf("浅色", "深色"), if (spec.isLight) 0 else 1, spec, Modifier.width(148.dp)) {
-                menu.theme(it == 1)
+                (menu.themeImmediate ?: menu.theme)(it == 1)
             }
         }
         SettingsGroupDivider(spec)

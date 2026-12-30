@@ -257,10 +257,16 @@ pub(crate) fn px(dip: i32, dpi: u32) -> i32 {
     (dip * dpi as i32 + 48) / 96
 }
 
-pub(crate) unsafe fn work_area() -> WinResult<(RECT, u32)> {
-    let mut point = POINT::default();
-    GetCursorPos(&mut point)?;
-    let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+pub(crate) fn centered_origin(anchor: RECT, work: RECT, w: i32, h: i32) -> (i32, i32) {
+    // 严格按父主窗口物理矩形几何中心水平和垂直居中，仅在超出当前显示器工作区时做边界钳制。
+    let ideal_x = anchor.left + (anchor.right - anchor.left - w) / 2;
+    let ideal_y = anchor.top + (anchor.bottom - anchor.top - h) / 2;
+    let max_x = (work.right - w).max(work.left);
+    let max_y = (work.bottom - h).max(work.top);
+    (ideal_x.clamp(work.left, max_x), ideal_y.clamp(work.top, max_y))
+}
+
+unsafe fn monitor_work_and_dpi(monitor: HMONITOR) -> WinResult<(RECT, u32)> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -271,6 +277,36 @@ pub(crate) unsafe fn work_area() -> WinResult<(RECT, u32)> {
         x = GetDpiForSystem();
     }
     Ok((info.rcWork, x.max(96)))
+}
+
+pub(crate) unsafe fn work_area_for_rect(bounds: RECT) -> Option<RECT> {
+    let monitor = MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST);
+    monitor_work_and_dpi(monitor).ok().map(|(work, _)| work)
+}
+
+pub(crate) unsafe fn anchor_work_area() -> WinResult<(RECT, RECT, u32)> {
+    if let Some(main) = crate::window_loop::main_hwnd() {
+        if IsWindowVisible(main).as_bool() && !IsIconic(main).as_bool() {
+            let mut parent = RECT::default();
+            if GetWindowRect(main, &mut parent).is_ok()
+                && parent.right > parent.left
+                && parent.bottom > parent.top
+            {
+                let monitor = MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST);
+                let (work, dpi) = monitor_work_and_dpi(monitor)?;
+                return Ok((parent, work, dpi));
+            }
+        }
+    }
+    let (work, dpi) = work_area()?;
+    Ok((work, work, dpi))
+}
+
+pub(crate) unsafe fn work_area() -> WinResult<(RECT, u32)> {
+    let mut point = POINT::default();
+    GetCursorPos(&mut point)?;
+    let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+    monitor_work_and_dpi(monitor)
 }
 
 impl View {
@@ -440,11 +476,12 @@ impl View {
         let inset = self.inset();
         let w = px(WIDTH + inset * 2);
         let h = px(self.total_height() + inset * 2);
-        let (mut x, mut y) = (anchor.left, anchor.top);
-        if center {
-            x += (anchor.right - x - w).max(0) / 2;
-            y += (anchor.bottom - y - h).max(0) / 2;
-        }
+        let (x, y) = if center {
+            let work = work_area_for_rect(anchor).unwrap_or(anchor);
+            centered_origin(anchor, work, w, h)
+        } else {
+            (anchor.left, anchor.top)
+        };
         self.dpi.set(dpi);
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         SetWindowPos(hwnd, None, x, y, w, h, flags)?;
