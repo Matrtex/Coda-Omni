@@ -473,6 +473,7 @@ internal fun HeroPlayButton(
     canPlay: Boolean,
     playDescription: String,
     onPlayAll: () -> Unit,
+    iconSize: androidx.compose.ui.unit.Dp = 23.dp,
 ) {
     val playInteraction = remember { MutableInteractionSource() }
     val playPressed by playInteraction.collectIsPressedAsState()
@@ -496,7 +497,7 @@ internal fun HeroPlayButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = tone.primaryButtonFg, size = 23.dp, contentDescription = playDescription)
+        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = tone.primaryButtonFg, size = iconSize, contentDescription = playDescription)
     }
 }
 

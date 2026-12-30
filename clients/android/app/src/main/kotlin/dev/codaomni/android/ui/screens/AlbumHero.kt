@@ -32,9 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
+import dev.codaomni.android.ui.components.AlbumAction
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.codaomni.android.ui.components.Ios27GlassOptics
@@ -113,9 +111,9 @@ internal fun AlbumHero(
                         lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-                    AlbumGlassButton(CodaSfGlyph.Info, "专辑介绍", tone, onToggleInfo, side = 42.dp, active = infoExpanded)
-                    HeroPlayButton(tone, canPlay, "播放专辑", onPlayAll)
-                    AlbumGlassButton(CodaSfGlyph.PlaylistAdd, "加入播放队列", tone, onRightOrbClick, side = 42.dp, enabled = canPlay)
+                    AlbumAction(CodaSfGlyph.Info, "专辑介绍", ink, onToggleInfo, active = infoExpanded)
+                    HeroPlayButton(tone, canPlay, "播放专辑", onPlayAll, iconSize = 30.dp)
+                    AlbumAction(CodaSfGlyph.PlaylistAdd, "加入播放队列", ink, onRightOrbClick, enabled = canPlay)
                 }
             }
         }
@@ -129,9 +127,6 @@ private fun AlbumGlassButton(
     tone: ArtistTonePalette,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    side: Dp = 38.dp,
-    enabled: Boolean = true,
-    active: Boolean? = null,
 ) {
     val light = tone.contrast.isBrightBackdrop
     val interaction = remember { MutableInteractionSource() }
@@ -139,12 +134,11 @@ private fun AlbumGlassButton(
     val glow = animateFloatAsState(if (pressed) 1f else 0f, spring(.8f, 420f), label = "albumPress")
     Box(
         modifier.size(48.dp)
-            .semantics { if (active != null) selected = active }
-            .clickable(interaction, null, enabled, role = Role.Button, onClick = onClick),
+            .clickable(interaction, null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(side)
+            Modifier.size(38.dp)
                 .graphicsLayer {
                     scaleX = 1f - .045f * glow.value
                     scaleY = scaleX
@@ -162,8 +156,7 @@ private fun AlbumGlassButton(
             contentAlignment = Alignment.Center,
         ) {
             CodaSfIcon(
-                glyph, tint = tone.contrast.inkPrimary.copy(alpha = if (enabled) 1f else .45f),
-                size = if (active == true) 24.dp else 20.dp, contentDescription = label,
+                glyph, tint = tone.contrast.inkPrimary, size = 24.dp, contentDescription = label,
             )
         }
     }

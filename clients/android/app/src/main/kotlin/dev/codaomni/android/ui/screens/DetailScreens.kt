@@ -173,6 +173,7 @@ fun AlbumDetailScreen(
                         onOpenArtist = { onOpenArtist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim()) },
                         showDivider = idx + 1 < tracks.size,
                         contrastOverride = albumTone.contrast,
+                        albumActions = true,
                     )
                 }
             }

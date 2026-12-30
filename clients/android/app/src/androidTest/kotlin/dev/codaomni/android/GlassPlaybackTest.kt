@@ -29,8 +29,12 @@ class GlassPlaybackTest {
     private fun frame(name: String) {
         if (!capture) return
         rule.waitForIdle()
+        // 曲目菜单独立成窗，整屏截取才能同时检查遮罩与底下的专辑页。
+        val bitmap = if (name.startsWith("album-long-")) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        } else rule.onRoot().captureToImage().asAndroidBitmap()
         dir.resolve("stage-$name.png").outputStream().use {
-            rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
     }
 
@@ -60,10 +64,12 @@ class GlassPlaybackTest {
     @Test fun darkAlbum() = stage(false, true)
     @Test fun lightAlbum() = stage(true, true)
 
+    @Test fun longAlbum() = stage(true, true, longTitle = true)
     @Test fun titleActionsAndRapidTrackReversal() = stage(false, false, true)
 
-    private fun stage(light: Boolean, album: Boolean, actions: Boolean = false) {
-        val name = (if (album) "album" else "player") + if (light) "-light" else "-dark"
+    private fun stage(light: Boolean, album: Boolean, actions: Boolean = false, longTitle: Boolean = false) {
+        val albumName = if (longTitle) "山野札记与沿河步行观察报告".repeat(4) else "山野札记"
+        val name = if (longTitle) "album-long" else (if (album) "album" else "player") + if (light) "-light" else "-dark"
         val url = cover(light)
         val (art, palette) = runBlocking { ArtworkCache.loadBitmapAndPalette(url, name, size = 512) }
         val alternate = if (actions) runBlocking { ArtworkCache.loadBitmapAndPalette(cover(true), "alt", size = 512) }
@@ -78,13 +84,22 @@ class GlassPlaybackTest {
             CompositionLocalProvider(LocalMotion provides true) {
                 WindowContent(emptyList()) {
                     if (album) {
-                        AlbumDetailScreen(
-                            "山野札记", "山谷研究所", url,
-                            AlbumDetailModel("study", "sample", "山野札记", "山谷研究所", coverUrl = url,
-                                publishDate = "2026-12-01", tracks = songs),
-                            false, null, false, light, { taps++ }, {}, { _, _, _ -> }, { _, _ -> },
-                            { taps++ }, {}, 10, null, {},
-                        )
+                        val scope = rememberCoroutineScope()
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val local = remember {
+                            LibraryActions(DetailNavigation(), AccountLibraryState(null, emptyList()) {},
+                                PlaylistStore(context, scope) {}) { emptyList() }
+                        }
+                        CompositionLocalProvider(LocalActions provides local) {
+                            AlbumDetailScreen(
+                                albumName, "山谷研究所", url,
+                                AlbumDetailModel("study", "sample", albumName, "山谷研究所", coverUrl = url,
+                                    publishDate = "2026-12-01", tracks = songs),
+                                false, null, false, light, { taps++ }, {}, { _, _, _ -> }, { _, _ -> },
+                                { taps++ }, {}, 10, null, {},
+                            )
+                            SongActions(local) {}
+                        }
                     } else {
                         NowPlayingScreen(
                             if (other) songs[1].copy(title = "混色样本与一段需要截断的超长标题".repeat(3)) else songs.first(),
@@ -159,6 +174,29 @@ class GlassPlaybackTest {
         rule.mainClock.advanceTimeBy(420)
         assertEquals(2, taps)
         if (album) {
+            rule.onNodeWithContentDescription("专辑介绍").performClick()
+            repeat(12) {
+                rule.mainClock.advanceTimeBy(32)
+                if (!light) frame("$name-expand-$it")
+            }
+            rule.onNodeWithText("专辑简介").assertExists()
+            rule.onNodeWithContentDescription("专辑更多信息").performClick()
+            repeat(12) {
+                rule.mainClock.advanceTimeBy(32)
+                if (!light) frame("$name-fold-$it")
+            }
+            rule.onAllNodesWithContentDescription("曲目操作")[0].performClick()
+            repeat(12) {
+                rule.mainClock.advanceTimeBy(32)
+                if (longTitle) frame("$name-menu-$it")
+            }
+            rule.onNodeWithText("加入本机收藏").assertExists()
+            rule.onNodeWithText("关闭").performClick()
+            repeat(12) {
+                rule.mainClock.advanceTimeBy(32)
+                if (longTitle) frame("$name-close-$it")
+            }
+            rule.onNodeWithText("加入本机收藏").assertDoesNotExist()
             rule.onRoot().performTouchInput { swipeUp() }
             rule.mainClock.advanceTimeBy(1000)
             frame("$name-scroll")
