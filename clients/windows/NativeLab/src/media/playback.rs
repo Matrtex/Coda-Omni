@@ -72,11 +72,18 @@ impl Media {
                 }
                 return;
             };
-            if self.duration > 0.0 && self.position >= self.duration {
+            let segmented = player.segmented();
+            if !segmented && self.duration > 0.0 && self.position >= self.duration {
                 self.position = 0.0;
             }
             if self.position > 0.0 {
                 player.seek((self.position * 1000.0).round() as u64);
+            }
+            if segmented {
+                // 分段流真实时长由首张回环清单决定，预起播阶段清零旧时长防止残留或误截断。
+                self.duration = 0.0;
+            } else if self.streams.contains_key(&self.current) {
+                self.duration = self.tracks[self.current].duration;
             }
             player.set_volume(self.volume());
             self.player = Some(player);
@@ -86,5 +93,32 @@ impl Media {
         self.playing = true;
         self.status = "正在播放".into();
         self.changed();
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.gain.unwrap_or(0.85)
+    }
+
+    pub fn set_volume(&mut self, level: f32) {
+        if !level.is_finite() {
+            return;
+        }
+        let volume = level.clamp(0., 1.);
+        self.gain = Some(volume);
+        if volume > 0.01 {
+            self.before_mute = Some(volume);
+        }
+        if let Some(player) = &self.player {
+            player.set_volume(volume);
+        }
+        self.changed();
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.set_volume(if self.volume() > 0.01 {
+            0.
+        } else {
+            self.before_mute.unwrap_or(0.85)
+        });
     }
 }

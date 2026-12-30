@@ -251,6 +251,7 @@ impl Media {
         }
         self.started = false;
         self.player = None;
+        self.duration = 0.0;
         self.cached_fallback = Some((idx, cache_key));
         if self.playing {
             self.status = "缓存已失效，正在回退在线播放…".into();

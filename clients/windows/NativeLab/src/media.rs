@@ -94,6 +94,8 @@ pub struct Media {
     player: Option<Output>,
     quality_switch: Option<quality::QualitySwitch>,
     switched_quality: Option<(String, String, bool, String, bool)>,
+    #[cfg(test)]
+    pub(super) last_switch_failure: Option<String>,
     terminal_failure: Option<(usize, String)>,
     playback_ready: bool,
     pub(super) started: bool,
@@ -193,14 +195,24 @@ impl Media {
             return false;
         };
         let native = matches!(player, Output::Native(..));
+        let segmented = player.segmented();
         let Some(snapshot) = player.snapshot() else {
             // 资源繁忙不代表音源损坏。保留导航路径和进度，但播放中超时须纳入失败态避免回显旧音质。
+            let pos_ms = (self.position * 1000.).round() as u64;
+            player.report_failure(pos_ms);
             self.cancel_quality();
             self.player = None;
             let was_playing = self.playing;
             let msg = if was_playing { "音频资源忙，请稍后重试" } else { "已暂停" };
             self.status = msg.into();
             self.playing = false;
+            if !self.started {
+                self.duration = if segmented {
+                    0.0
+                } else {
+                    self.tracks[self.current].duration
+                };
+            }
             self.started = false;
             if was_playing {
                 self.terminal_failure = Some((self.current, msg.into()));
@@ -248,6 +260,7 @@ impl Media {
                 next.set_paused(!self.playing);
                 next.seek((self.position * 1000.).round() as u64);
                 next.set_volume(self.volume());
+                self.duration = 0.0;
                 self.player = Some(next);
                 self.status = "正在使用系统解码".into();
                 return true;
@@ -542,33 +555,6 @@ impl Media {
         self.duration = 0.;
         self.lyrics_generation = self.lyrics_generation.wrapping_add(1);
         self.clear_lyrics();
-    }
-
-    pub fn volume(&self) -> f32 {
-        self.gain.unwrap_or(0.85)
-    }
-
-    pub fn set_volume(&mut self, level: f32) {
-        if !level.is_finite() {
-            return;
-        }
-        let volume = level.clamp(0., 1.);
-        self.gain = Some(volume);
-        if volume > 0.01 {
-            self.before_mute = Some(volume);
-        }
-        if let Some(player) = &self.player {
-            player.set_volume(volume);
-        }
-        self.changed();
-    }
-
-    pub fn toggle_mute(&mut self) {
-        self.set_volume(if self.volume() > 0.01 {
-            0.
-        } else {
-            self.before_mute.unwrap_or(0.85)
-        });
     }
 
     pub fn seek(&mut self, seconds: f64) {
