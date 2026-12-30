@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
@@ -62,6 +63,15 @@ internal open class SegmentedForwardingPlayer(
             ) {
                 seekResumeIntent = false
             }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            val audioMime = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+                ?.let { group ->
+                    (0 until group.length).firstOrNull { group.isTrackSelected(it) }
+                        ?.let { group.getTrackFormat(it).sampleMimeType }
+                }
+            activeSession()?.onAudioInputMimeType(audioMime)
         }
     }
 
@@ -412,7 +422,7 @@ internal open class SegmentedForwardingPlayer(
                 }
                 val rateHz = session.currentSampleRateHz()
                     ?: exoPlayer.audioFormat?.sampleRate?.takeIf { it > 0 }
-                    ?: withContext(ioDispatcher) { loadInitSampleRate(url) }?.also { session.onInitSampleRate(it) }
+                    ?: withContext(ioDispatcher) { loadInitAudioInfo(url) }?.also { session.onInitAudioInfo(it) }?.sampleRateHz
                     ?: DEFAULT_SEGMENT_SAMPLE_RATE_HZ
                 val resolved = withContext(ioDispatcher) {
                     resolveSegmentedSeek(

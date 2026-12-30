@@ -136,6 +136,12 @@ class SegmentTimeline private constructor(
 
     fun rawDurationMs(): Long = endNanos() / 1_000_000L
 
+    fun startFrames(index: Int, rateHz: Int): Long {
+        require(rateHz > 0)
+        require(index in parts.indices) { "分片下标越界" }
+        return nanosToFrames(startNanos(index), rateHz)
+    }
+
     fun startMs(index: Int, rateHz: Int): Long {
         require(rateHz > 0)
         require(index in parts.indices) { "分片下标越界" }

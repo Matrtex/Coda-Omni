@@ -97,6 +97,12 @@ private fun ByteArray.boxes(kind: String): Pair<ByteBuffer, Long> {
     error("分片盒数超限")
 }
 
+data class InitAudioInfo(
+    val sampleRateHz: Int,
+    val codecTag: String,
+    val defaultSampleDuration: Long,
+)
+
 internal class FragmentClock private constructor(
     private val track: Long,
     val scale: Long,
@@ -122,6 +128,14 @@ internal class FragmentClock private constructor(
             return FragmentClock(track, scale, trex.word(12), trex.word(16))
         }
 
+        private fun parseCodecTag(moov: ByteBuffer): String {
+            val stsd = moov.one("trak").one("mdia").one("minf").one("stbl").one("stsd")
+            require(stsd.limit() >= 16 && stsd.word(4) >= 1L)
+            val entrySize = stsd.word(8)
+            require(entrySize in 8L..(stsd.limit() - 8).toLong())
+            return stsd.tag(12)
+        }
+
         fun read(init: File): FragmentClock? = runCatching {
             parseMoov(init.boxes("moov").first)
         }.getOrNull()
@@ -129,6 +143,14 @@ internal class FragmentClock private constructor(
         fun readSampleRate(initBytes: ByteArray): Int? = runCatching {
             val scale = parseMoov(initBytes.boxes("moov").first).scale
             scale.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt()
+        }.getOrNull()
+
+        fun readAudioInfo(initBytes: ByteArray): InitAudioInfo? = runCatching {
+            val moov = initBytes.boxes("moov").first
+            val clock = parseMoov(moov)
+            val rate = clock.scale.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt() ?: return null
+            val codecTag = parseCodecTag(moov)
+            InitAudioInfo(sampleRateHz = rate, codecTag = codecTag, defaultSampleDuration = clock.ticks)
         }.getOrNull()
     }
 
@@ -177,3 +199,5 @@ internal class FragmentClock private constructor(
 }
 
 fun readInitSampleRate(initBytes: ByteArray): Int? = FragmentClock.readSampleRate(initBytes)
+
+fun readInitAudioInfo(initBytes: ByteArray): InitAudioInfo? = FragmentClock.readAudioInfo(initBytes)

@@ -18,7 +18,7 @@ import dev.codaomni.shared.SegmentTimeline
 import dev.codaomni.shared.StreamResourceException
 import dev.codaomni.shared.isStreamRoute
 import dev.codaomni.shared.openStreamResource
-import dev.codaomni.shared.readInitSampleRate
+import dev.codaomni.shared.readInitAudioInfo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -175,7 +175,7 @@ internal class TicketSource(
                 ?: fail(StreamResourceException(PlaybackStage.Init, PlaybackReason.InvalidManifest, "分段清单无效", retryable = false))
             session?.onManifestLoaded(parsed)
         } else if (isInitRequest && data != null) {
-            session?.onInitSampleRate(readInitSampleRate(data))
+            session?.onInitAudioInfo(readInitAudioInfo(data))
         } else {
             fullSegmentIndex?.let { session?.onSegmentReadComplete(it) }
         }

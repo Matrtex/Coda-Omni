@@ -145,6 +145,16 @@ internal object SegmentedPlaybackTestSupport {
             if (MimeTypes.isAudio(format.sampleMimeType)) RendererCapabilities.create(C.FORMAT_HANDLED)
             else RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
 
+        override fun onStreamChanged(
+            formats: Array<out Format>,
+            startPositionUs: Long,
+            offsetUs: Long,
+            mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId,
+        ) {
+            super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+            sink.setOutputStreamOffsetUs(offsetUs)
+        }
+
         override fun onPositionReset(positionUs: Long, joining: Boolean) {
             sink.flush()
             resetPositionUs = positionUs.coerceAtLeast(0L)

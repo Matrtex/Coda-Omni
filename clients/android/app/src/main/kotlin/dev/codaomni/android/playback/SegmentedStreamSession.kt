@@ -2,21 +2,20 @@
 package dev.codaomni.android.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
+import dev.codaomni.shared.InitAudioInfo
 import dev.codaomni.shared.PlaybackReason
 import dev.codaomni.shared.PlaybackStage
 import dev.codaomni.shared.SeekPoint
 import dev.codaomni.shared.SegmentTimeline
 import dev.codaomni.shared.StreamResourceException
-import dev.codaomni.shared.TimelineEnd
-import dev.codaomni.shared.TimelineIssue
-import dev.codaomni.shared.TimelineVerifyResult
 import dev.codaomni.shared.openStreamResource
 import dev.codaomni.shared.probeStreamSegment
-import dev.codaomni.shared.readInitSampleRate
+import dev.codaomni.shared.readInitAudioInfo
 import dev.codaomni.shared.readStreamManifest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,7 +44,12 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
     private var timeline: SegmentTimeline? = null
     private var sampleRateHz: Int? = null
     private var channels: Int = 0
-    private var packetSamples: Int = 0
+    private var initCodecTag: String? = null
+    private var initDefaultSampleDuration: Long = 0L
+    private var inputMimeType: String? = null
+    private var observedFullChunkCount: Int = 0
+    private var observedFullPacketSamples: Int = 0
+    private var firstMediaPtsUs: Long? = null
     private var firstSegmentIndex: Int = 0
     private var seekSkipFrames: Long = 0L
     private var decodedPcmSamples: Long = 0L
@@ -69,7 +73,12 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         val timeline: SegmentTimeline?,
         val sampleRateHz: Int?,
         val channels: Int,
-        val packetSamples: Int,
+        val initCodecTag: String?,
+        val initDefaultSampleDuration: Long,
+        val inputMimeType: String?,
+        val observedFullPacketSamples: Int,
+        val firstMediaPtsUs: Long?,
+        val committedTargetMs: Long,
         val firstSegmentIndex: Int,
         val seekSkipFrames: Long,
         val decodedPcmSamples: Long,
@@ -78,7 +87,13 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         val seekAtEnd: Boolean,
         val lastSeekPoint: SeekPoint?,
         val runGeneration: Long,
-    )
+    ) {
+        fun provablePacketFrames(): Long = when {
+            initDefaultSampleDuration > 1L -> initDefaultSampleDuration
+            channels > 0 && observedFullPacketSamples > 0 -> observedFullPacketSamples.toLong() / channels.toLong()
+            else -> 0L
+        }
+    }
 
     fun setPreCommitReselectListener(listener: ((gen: Long, originalTargetMs: Long) -> Unit)?) {
         onPreCommitReselect = listener
@@ -128,10 +143,26 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         return false
     }
 
+    fun onInitAudioInfo(info: InitAudioInfo?) {
+        if (info == null) return
+        synchronized(lock) {
+            if (info.sampleRateHz > 0 && sampleRateHz == null) sampleRateHz = info.sampleRateHz
+            if (info.codecTag.isNotEmpty()) initCodecTag = info.codecTag
+            if (info.defaultSampleDuration > 0L) initDefaultSampleDuration = info.defaultSampleDuration
+        }
+    }
+
     fun onInitSampleRate(rateHz: Int?) {
         if (rateHz == null || rateHz <= 0) return
         synchronized(lock) {
             if (sampleRateHz == null) sampleRateHz = rateHz
+        }
+    }
+
+    fun onAudioInputMimeType(mimeType: String?) {
+        if (mimeType.isNullOrBlank()) return
+        synchronized(lock) {
+            inputMimeType = mimeType
         }
     }
 
@@ -142,12 +173,21 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         }
     }
 
-    fun onAudioSamplesConsumed(samples: Long, chunkSamples: Int) {
+    fun onAudioSamplesConsumed(samples: Long, chunkSamples: Int, mediaPtsUs: Long = C.TIME_UNSET) {
         if (samples <= 0L) return
         synchronized(lock) {
-            sawAudioSinkBuffer = true
+            if (!sawAudioSinkBuffer) {
+                sawAudioSinkBuffer = true
+                if (mediaPtsUs >= 0L) firstMediaPtsUs = mediaPtsUs
+            }
             decodedPcmSamples += samples
-            if (chunkSamples > 0 && packetSamples == 0) packetSamples = chunkSamples
+            if (chunkSamples > 0) {
+                observedFullChunkCount++
+                // 严禁以片内定位裁剪后的首个 PCM 缓冲推定包长：仅在从片首起播或第 2 个及以上完整缓冲处记录。
+                if (observedFullPacketSamples == 0 && (seekSkipFrames == 0L || observedFullChunkCount >= 2)) {
+                    observedFullPacketSamples = chunkSamples
+                }
+            }
         }
     }
 
@@ -157,7 +197,9 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
             if (pendingCommitGen != null) {
                 decodedPcmSamples = 0L
                 sawAudioSinkBuffer = false
-                packetSamples = 0
+                observedFullChunkCount = 0
+                observedFullPacketSamples = 0
+                firstMediaPtsUs = null
             }
         }
     }
@@ -176,6 +218,9 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         seekSkipFrames = 0L
         decodedPcmSamples = 0L
         sawAudioSinkBuffer = false
+        observedFullChunkCount = 0
+        observedFullPacketSamples = 0
+        firstMediaPtsUs = null
         reachedFinalSegmentEnd = false
         seekAtEnd = false
         lastSeekPoint = null
@@ -201,6 +246,9 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         seekSkipFrames = resolved.point.skipFrames
         decodedPcmSamples = 0L
         sawAudioSinkBuffer = false
+        observedFullChunkCount = 0
+        observedFullPacketSamples = 0
+        firstMediaPtsUs = null
         reachedFinalSegmentEnd = false
         seekAtEnd = requestedTargetMs >= resolved.durationMs
         lastSeekPoint = resolved.point
@@ -227,6 +275,9 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
             seekSkipFrames = point.skipFrames
             decodedPcmSamples = 0L
             sawAudioSinkBuffer = false
+            observedFullChunkCount = 0
+            observedFullPacketSamples = 0
+            firstMediaPtsUs = null
             reachedFinalSegmentEnd = false
             seekAtEnd = target >= duration
             lastSeekPoint = point
@@ -304,7 +355,12 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
             timeline = timeline,
             sampleRateHz = sampleRateHz,
             channels = channels,
-            packetSamples = packetSamples,
+            initCodecTag = initCodecTag,
+            initDefaultSampleDuration = initDefaultSampleDuration,
+            inputMimeType = inputMimeType,
+            observedFullPacketSamples = observedFullPacketSamples,
+            firstMediaPtsUs = firstMediaPtsUs,
+            committedTargetMs = committedBaseMs,
             firstSegmentIndex = firstSegmentIndex,
             seekSkipFrames = seekSkipFrames,
             decodedPcmSamples = decodedPcmSamples,
@@ -377,7 +433,7 @@ internal suspend fun fetchParsedManifest(
         ?: throw StreamResourceException(stageOnInvalid, PlaybackReason.InvalidManifest, "分段清单无效", retryable = false)
 }
 
-internal suspend fun loadInitSampleRate(manifestUrl: String): Int? = withBoundedTransientRetry {
+internal suspend fun loadInitAudioInfo(manifestUrl: String): InitAudioInfo? = withBoundedTransientRetry {
     val initUri = manifestUrl.substringBeforeLast('/') + "/init.mp4"
     val conn = openStreamResource(manifestUrl, initUri, 0L, method = "GET")
     try {
@@ -408,7 +464,7 @@ internal suspend fun loadInitSampleRate(manifestUrl: String): Int? = withBounded
                 remaining -= n.toLong()
             }
         }
-        readInitSampleRate(out.toByteArray())
+        readInitAudioInfo(out.toByteArray())
     } finally {
         conn.disconnect()
     }
@@ -470,7 +526,7 @@ internal suspend fun prepareSegmentedCandidate(
         }
         currentCoroutineContext().ensureActive()
         val rateHz = session.currentSampleRateHz()
-            ?: withContext(ioDispatcher) { loadInitSampleRate(url) }?.also { session.onInitSampleRate(it) }
+            ?: withContext(ioDispatcher) { loadInitAudioInfo(url) }?.also { session.onInitAudioInfo(it) }?.sampleRateHz
             ?: DEFAULT_SEGMENT_SAMPLE_RATE_HZ
         if (!initialTimeline.remeasures) {
             if (positionMs > 0L) session.applyLegacySeekPosition(positionMs, initialTimeline, rateHz)
@@ -513,69 +569,4 @@ internal suspend fun prepareSegmentedCandidate(
         session.recordFailure(e)
         false
     }
-}
-
-internal suspend fun verifySegmentedTerminal(
-    session: SegmentedStreamSession,
-    playedMs: Long,
-): Long {
-    currentCoroutineContext().ensureActive()
-    val snap = session.snapshot()
-    val existing = snap.timeline ?: return playedMs
-    if (existing.remeasures) {
-        val updated = fetchParsedManifest(session.manifestUrl, PlaybackStage.Duration)
-        session.updateTimelineAfterTerminalRefresh(snap.runGeneration, updated)
-    }
-    val latest = session.snapshot()
-    val timeline = latest.timeline ?: return playedMs
-    val rate = latest.sampleRateHz
-    val totalMs = if (rate != null && rate > 0) timeline.durationMs(rate) else timeline.rawDurationMs()
-
-    if (latest.sawAudioSinkBuffer && rate != null && rate > 0 && latest.channels > 0) {
-        val totalSamples = latest.decodedPcmSamples + latest.seekSkipFrames * latest.channels.toLong()
-        val actualPlayedMs = timeline.startMs(latest.firstSegmentIndex, rate) +
-            ((latest.decodedPcmSamples / latest.channels.toLong()) + latest.seekSkipFrames) * 1000L / rate.toLong()
-        when (val result = timeline.verify(
-            first = latest.firstSegmentIndex,
-            complete = latest.reachedFinalSegmentEnd,
-            rateHz = rate,
-            channels = latest.channels,
-            samples = totalSamples,
-            packetSamples = latest.packetSamples,
-        )) {
-            is TimelineVerifyResult.Err -> {
-                // Media3 按微秒裁剪片内定位起点，压缩编码器（如 AAC-LC 1024 帧/AU）则整包丢弃起始 pts < targetUs 的前置 AU；
-                // 从片首起播（seekSkipFrames == 0）仍严格要求 0 帧偏差，真实截断（缺失整包以上）仍严格失败。
-                val issue = result.issue
-                val packetFrames = if (latest.channels > 0) latest.packetSamples.toLong() / latest.channels.toLong() else 0L
-                val media3SeekQuantization = latest.seekSkipFrames > 0L &&
-                    issue is TimelineIssue.FrameMismatch &&
-                    (kotlin.math.abs(issue.delta) == 1L ||
-                        isCompressedSeekPacketAlignment(latest.seekSkipFrames, packetFrames, issue.delta))
-                if (!media3SeekQuantization) throw issue.toStreamResourceException()
-            }
-            is TimelineVerifyResult.Ok -> {
-                result.end.afterDrain(failed = false, playedMs = actualPlayedMs, totalMs = totalMs)?.let {
-                    throw it.toStreamResourceException()
-                }
-            }
-        }
-    } else {
-        if (!latest.seekAtEnd && !latest.reachedFinalSegmentEnd) {
-            throw TimelineIssue.Incomplete.toStreamResourceException()
-        }
-        if (!timeline.remeasures && !latest.seekAtEnd) {
-            TimelineEnd.Estimated.afterDrain(failed = false, playedMs = playedMs, totalMs = totalMs)?.let {
-                throw it.toStreamResourceException()
-            }
-        }
-    }
-    return totalMs
-}
-
-private fun isCompressedSeekPacketAlignment(seekSkipFrames: Long, packetFrames: Long, delta: Long): Boolean {
-    if (seekSkipFrames <= 0L || packetFrames <= 1L) return false
-    val rem = seekSkipFrames % packetFrames
-    val expectedDiscardExtra = if (rem == 0L) 0L else packetFrames - rem
-    return delta == -expectedDiscardExtra || (rem == 0L && delta == -packetFrames)
 }

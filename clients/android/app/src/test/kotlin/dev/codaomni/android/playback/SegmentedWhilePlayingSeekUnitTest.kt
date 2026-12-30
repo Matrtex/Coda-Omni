@@ -15,6 +15,7 @@ import dev.codaomni.android.playback.SegmentedPlaybackTestSupport.resetOemBridge
 import dev.codaomni.android.playback.SegmentedPlaybackTestSupport.synthFragment
 import dev.codaomni.android.playback.SegmentedPlaybackTestSupport.synthInit
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.InitAudioInfo
 import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.MemoryDirectStorage
 import dev.codaomni.shared.PlaybackReason
@@ -23,6 +24,7 @@ import dev.codaomni.shared.REMEASURE_TAG
 import dev.codaomni.shared.SegmentTimeline
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.StreamResourceException
+import dev.codaomni.shared.readInitAudioInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -166,27 +168,48 @@ class SegmentedWhilePlayingSeekUnitTest {
             assertTrue(bridge.checkHealth())
             val resolved = requireNotNull(bridge.resolveAudioFull(SongModel("align_aac", "demo", "AAC对齐")))
             val manifestUrl = resolved.url
-            // 场景 1：AAC-LC (1024 帧/AU) 片内跳播 2800ms -> seekSkipFrames=3328 (3*1024+256)，MediaCodec 整包丢弃 4096 帧 -> 精确 delta=-768。
+            // 场景 1：AAC-LC (mp4a, 1024 帧/AU) 片内跳播 2800ms -> seekSkipFrames=3328 (3*1024+256)，
+            // MediaCodec 整包丢弃起始 pts<2800000us 的前置 AU，首交付 AU 起点为 2816000us，精确 delta=-768。
             val okSession = SegmentedStreamSession(manifestUrl)
             okSession.onManifestLoaded(timeline)
+            okSession.onInitAudioInfo(InitAudioInfo(48000, "mp4a", 1024L))
             okSession.onAudioConfigured(48000, 1)
             val point = timeline.locate(2800L, 48000)
             assertEquals(2, point.index)
             assertEquals(3328L, point.skipFrames)
             val gen = okSession.nextSeekGeneration()
             assertTrue(okSession.applySeekResult(gen, ResolvedSegmentSeek(timeline, point, 5461L, 2800L), 2800L))
-            okSession.onAudioSamplesConsumed(126_976L, 1024)
+            okSession.onAudioSamplesConsumed(126_976L, 1024, mediaPtsUs = 2_816_000L)
             okSession.onSegmentReadComplete(3)
             val endDur = verifySegmentedTerminal(okSession, 5461L)
             assertEquals(5461L, endDur)
 
+            // 场景 1b：即便编码为 mp4a 且 delta==-768，若首缓冲时间戳为 2800000us（未发生起始整包丢弃，而是尾部截断），必须失败。
+            val tailTruncSession = SegmentedStreamSession(manifestUrl)
+            tailTruncSession.onManifestLoaded(timeline)
+            tailTruncSession.onInitAudioInfo(InitAudioInfo(48000, "mp4a", 1024L))
+            tailTruncSession.onAudioConfigured(48000, 1)
+            val genTail = tailTruncSession.nextSeekGeneration()
+            assertTrue(tailTruncSession.applySeekResult(genTail, ResolvedSegmentSeek(timeline, point, 5461L, 2800L), 2800L))
+            tailTruncSession.onAudioSamplesConsumed(126_976L, 1024, mediaPtsUs = 2_800_000L)
+            tailTruncSession.onSegmentReadComplete(3)
+            try {
+                verifySegmentedTerminal(tailTruncSession, 5461L)
+                fail("无起始时间戳偏移证据的尾部截断必须抛出 FrameMismatch")
+            } catch (e: StreamResourceException) {
+                assertEquals(PlaybackStage.Decode, e.stage)
+                assertEquals(PlaybackReason.FrameMismatch, e.reason)
+                assertEquals(-768L, e.deltaFrames)
+            }
+
             // 场景 2：少解码 1 个完整 AU（delta=-1792）必须严格判定为 FrameMismatch 失败。
             val truncSession = SegmentedStreamSession(manifestUrl)
             truncSession.onManifestLoaded(timeline)
+            truncSession.onInitAudioInfo(InitAudioInfo(48000, "mp4a", 1024L))
             truncSession.onAudioConfigured(48000, 1)
             val gen2 = truncSession.nextSeekGeneration()
             assertTrue(truncSession.applySeekResult(gen2, ResolvedSegmentSeek(timeline, point, 5461L, 2800L), 2800L))
-            truncSession.onAudioSamplesConsumed(126_976L - 1024L, 1024)
+            truncSession.onAudioSamplesConsumed(126_976L - 1024L, 1024, mediaPtsUs = 2_816_000L)
             truncSession.onSegmentReadComplete(3)
             try {
                 verifySegmentedTerminal(truncSession, 5461L)
@@ -202,4 +225,126 @@ class SegmentedWhilePlayingSeekUnitTest {
             dir.deleteRecursively()
         }
     }
+
+    private fun checkSuffix(
+        targetMs: Long,
+        frames: Int,
+        expectedFailure: PlaybackReason?,
+        rate: Int = 48_000,
+        initInfo: InitAudioInfo? = null,
+        firstBufferPtsUs: Long = targetMs * 1_000L,
+        firstChunkSize: Int = 1024,
+    ) = runBlocking {
+        val timeline = requireNotNull(SegmentTimeline.fromSeconds(DoubleArray(4) { 65536.0 / rate }, remeasure = true))
+        val server = LoopbackBridgeServer(
+            ticket = "e3".repeat(16),
+            onPlaylist = { timeline.toHlsPlaylist() },
+            onInit = { synthInit(rate) },
+            onSegment = { _, index, _ -> LoopbackBridgeServer.SegmentResponse.Ok(synthFragment(index, 16, 16)) },
+        )
+        val dir = createTempDirectory("suffix-").toFile()
+        val bridge = BridgeApiClient(initialBaseUrl = server.baseUrl, storage = MemoryDirectStorage(dir))
+        try {
+            assertTrue(bridge.checkHealth())
+            val url = requireNotNull(bridge.resolveAudioFull(SongModel("suffix", "demo", "片内定位"))).url
+            val sessions = SegmentedSessionRegistry()
+            val session = sessions.getOrCreate(url)
+            initInfo?.let { session.onInitAudioInfo(it) }
+            val point = timeline.locate(targetMs, rate)
+            val duration = timeline.durationMs(rate)
+            val seek = ResolvedSegmentSeek(timeline, point, duration, minOf(targetMs, duration))
+            assertTrue(session.applySeekResult(session.nextSeekGeneration(), seek, targetMs))
+            val sink = SegmentedAudioSink(
+                SegmentedPlaybackTestSupport.capturingAudioSink(context),
+                ActiveManifestHolder().apply { this.url = url },
+                sessions,
+            )
+            sink.configure(androidx.media3.common.Format.Builder()
+                .setSampleMimeType("audio/raw").setSampleRate(rate).setChannelCount(1)
+                .setPcmEncoding(androidx.media3.common.C.ENCODING_PCM_16BIT).build(), 0, null)
+            var consumed = 0
+            var first = true
+            while (consumed < frames) {
+                val step = if (first) firstChunkSize else 1024
+                val count = minOf(step, frames - consumed)
+                sink.handleBuffer(
+                    java.nio.ByteBuffer.allocate(2 * count),
+                    firstBufferPtsUs + consumed * 1_000_000L / rate,
+                    1,
+                )
+                consumed += count
+                first = false
+            }
+            session.onSegmentReadComplete(3)
+            val error = try {
+                assertEquals(duration, verifySegmentedTerminal(session, duration))
+                null
+            } catch (e: StreamResourceException) { e }
+            assertEquals(expectedFailure, error?.reason)
+            if (error != null) assertEquals(PlaybackStage.Decode, error.stage)
+            bridge.releaseStream(url)
+        } finally {
+            server.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun exact1536MissingPacketFails() = checkSuffix(1536, 262144 - 73728 - 1024, PlaybackReason.FrameMismatch)
+    @Test fun exact1536AacMissingPacketStillFails() = checkSuffix(
+        targetMs = 1536,
+        frames = 262144 - 73728 - 1024,
+        expectedFailure = PlaybackReason.FrameMismatch,
+        initInfo = InitAudioInfo(48_000, "mp4a", 1024L),
+        firstBufferPtsUs = 1_536_000L,
+    )
+    @Test fun pcmCannotClaimCompressedDiscard() = checkSuffix(
+        targetMs = 2800,
+        frames = 126976,
+        expectedFailure = PlaybackReason.FrameMismatch,
+        initInfo = InitAudioInfo(48_000, "sowt", 1L),
+        firstBufferPtsUs = 2_816_000L,
+    )
+    @Test fun alacCannotClaimCompressedDiscard() = checkSuffix(
+        targetMs = 2800,
+        frames = 126976,
+        expectedFailure = PlaybackReason.FrameMismatch,
+        initInfo = requireNotNull(readInitAudioInfo(synthInit(48_000))),
+        firstBufferPtsUs = 2_816_000L,
+    )
+    @Test fun aac44100RemZeroFractionalPtsDiscardPassesWithPtsEvidence() = checkSuffix(
+        targetMs = 1161,
+        frames = 262144 - 51200 - 1024,
+        expectedFailure = null,
+        rate = 44_100,
+        initInfo = InitAudioInfo(44_100, "mp4a", 1024L),
+        firstBufferPtsUs = 1_184_217L,
+    )
+    @Test fun aac44100RemZeroTailDropWithoutPtsAdvanceFails() = checkSuffix(
+        targetMs = 1161,
+        frames = 262144 - 51200 - 1024,
+        expectedFailure = PlaybackReason.FrameMismatch,
+        rate = 44_100,
+        initInfo = InitAudioInfo(44_100, "mp4a", 1024L),
+        firstBufferPtsUs = 1_160_997L,
+    )
+    @Test fun clippedFirstPcmBufferNeverInfersPacketLength() = runBlocking {
+        val timeline = requireNotNull(SegmentTimeline.fromSeconds(DoubleArray(4) { 65536.0 / 48_000.0 }, remeasure = true))
+        val session = SegmentedStreamSession("http://127.0.0.1/api/proxy/stream/${"e4".repeat(16)}/index.m3u8")
+        session.onManifestLoaded(timeline)
+        session.onInitAudioInfo(InitAudioInfo(48_000, "mp4a", 0L))
+        session.onAudioConfigured(48_000, 1)
+        val point = timeline.locate(2800L, 48_000)
+        assertTrue(session.applySeekResult(session.nextSeekGeneration(), ResolvedSegmentSeek(timeline, point, 5461L, 2800L), 2800L))
+        // 首包为片内裁剪余量 48 帧：绝不能以此推定包长。
+        session.onAudioSamplesConsumed(48L, 48, mediaPtsUs = 2_800_000L)
+        assertEquals(0L, session.snapshot().provablePacketFrames())
+        // 后续完整 AU（1024 帧）到达后才可记录包长。
+        session.onAudioSamplesConsumed(1024L, 1024, mediaPtsUs = 2_801_000L)
+        assertEquals(1024L, session.snapshot().provablePacketFrames())
+    }
+    @Test fun noPcmBeforeEndFails() = checkSuffix(2800, 0, PlaybackReason.Empty)
+    @Test fun noPcmAtStreamStartFails() = checkSuffix(0, 0, PlaybackReason.Empty)
+    @Test fun noPcmAtExactDurationIsValid() = checkSuffix(5461, 0, null)
+    @Test fun noPcmAtExplicitEndIsValid() = checkSuffix(5500, 0, null)
+    @Test fun fractional44100PcmIsExact() = checkSuffix(2801, 262144 - 123524, null, 44100)
 }
