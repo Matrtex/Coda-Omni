@@ -1,10 +1,8 @@
-// 横纵导航共用 iOS 26/27 清透液态玻璃、清透选中微光胶囊与按压/拖动真物理色散透镜。
+// 横纵导航共用内嵌选区与弹簧过渡，整栏只采样一次页面背景。
 package dev.codaomni.android.ui.components
 
-import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -21,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -46,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -58,11 +56,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.highlight.Highlight
 import com.kyant.capsule.ContinuousCapsule
-import kotlin.math.roundToInt
+import kotlin.math.abs
+
+// 点击只标记已切换的页面，跨项时不点亮路过的标签。拖动预览与选区使用同一个弹簧位置。
+internal fun dockTabSelection(index: Int, activeIndex: Int, position: Float, dragging: Boolean): Float {
+    if (!dragging && index != activeIndex) return 0f
+    // 选区边缘到达槽位中心才开始上色，跨越分界时不会同时点亮两个标签。
+    return (1f - 2f * abs(position - index)).coerceIn(0f, 1f)
+}
 
 @Composable
 internal fun NavigationLiquidPill(
@@ -107,7 +109,7 @@ internal fun NavigationLiquidPill(
     val interactions = remember { List(allDockItems.size) { MutableInteractionSource() } }
     val pressedStates = interactions.map { it.collectIsPressedAsState() }
     val anyTabPressed = pressedStates.any { it.value }
-    val interactiveLensState = animateFloatAsState(
+    val pressStretchState = animateFloatAsState(
         targetValue = when {
             dragging -> 1f
             anyTabPressed -> 0.72f
@@ -115,7 +117,7 @@ internal fun NavigationLiquidPill(
         },
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
         visibilityThreshold = 0.002f,
-        label = "dockInteractiveLens",
+        label = "dockPressStretch",
     )
     val scaleStates = pressedStates.mapIndexed { idx, pressedState ->
         animateFloatAsState(
@@ -163,38 +165,40 @@ internal fun NavigationLiquidPill(
     ) {
         if (expandedAlpha > 0.02f) {
             val dragModifier = if (!vertical) {
-                Modifier.pointerInput(allDockItems.size) {
+                Modifier.pointerInput(allDockItems.size, innerPadH) {
                     val slotCount = allDockItems.size
                     val slop = viewConfiguration.touchSlop
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (latestMerge >= 0.35f) return@awaitEachGesture
                         val startX = down.position.x
-                        var activeDrag = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (activeDrag) {
-                                    val target = dragIndex.roundToInt().coerceIn(0, slotCount - 1)
-                                    dragging = false
-                                    latestSelectTab(allDockItems[target].id)
+                        val padPx = innerPadH.toPx()
+                        val slotW = (size.width - padPx * 2f).coerceAtLeast(1f) / slotCount
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (latestMerge >= 0.35f || event.changes.size != 1) break
+                                if (!change.pressed) {
+                                    // 系统取消也会生成未按下的事件，只有未消费的抬手才提交导航。
+                                    val inside = change.position.x in 0f..size.width.toFloat() &&
+                                        change.position.y in 0f..size.height.toFloat()
+                                    if (dragging && inside && change.changedToUp()) {
+                                        val slot = (change.position.x - padPx) / slotW
+                                        val target = slot.toInt().coerceIn(0, slotCount - 1)
+                                        latestSelectTab(allDockItems[target].id)
+                                    }
+                                    break
                                 }
-                                break
-                            }
-                            if (!activeDrag && kotlin.math.abs(change.position.x - startX) > slop) {
-                                activeDrag = true
+                                if (!dragging && abs(change.position.x - startX) <= slop) continue
                                 dragging = true
-                            }
-                            if (activeDrag) {
                                 change.consume()
-                                val padPx = innerPadH.toPx()
-                                val innerW = (size.width - padPx * 2f).coerceAtLeast(1f)
-                                val slotW = innerW / slotCount
-                                dragIndex = ((change.position.x - padPx) / slotW - 0.5f).coerceIn(0f, (slotCount - 1).toFloat())
+                                val slot = (change.position.x - padPx) / slotW
+                                dragIndex = (slot - 0.5f).coerceIn(0f, (slotCount - 1).toFloat())
                             }
+                        } finally {
+                            dragging = false
                         }
-                        if (dragging) dragging = false
                     }
                 }
             } else {
@@ -238,22 +242,20 @@ internal fun NavigationLiquidPill(
                         }
                     },
             ) {
-                // 2. 选中态清透微光胶囊（静止态 100% 透射底层玻璃色彩；按压/拖动时启用 Kyant0 真物理色散透镜放大）
+                // 选区始终叠在整栏已滤色的玻璃上。按压只改变形状与透光度，避免二次取景透出原始列表。
                 val slotCount = allDockItems.size
                 val innerWidthDp = (maxWidth - innerPadH * 2).coerceAtLeast(1.dp)
                 val innerHeightDp = (maxHeight - innerPadV * 2).coerceAtLeast(1.dp)
                 val slotWidthDp = if (vertical) innerWidthDp else innerWidthDp / slotCount
                 val slotHeightDp = if (vertical) innerHeightDp / slotCount else innerHeightDp
                 val indicatorPos = indicatorIndexState.value.coerceIn(0f, (slotCount - 1).toFloat())
-                val pLens = interactiveLensState.value.coerceIn(0f, 1f)
+                val stretch = pressStretchState.value.coerceIn(0f, 1f)
                 val dragLift = dragLiftState.value.coerceIn(0f, 1f)
                 val activeScale = scaleStates[activeIndex].value
                 val density = LocalDensity.current
                 val pillOffsetX = with(density) { (innerPadH + if (vertical) 0.dp else slotWidthDp * indicatorPos).roundToPx() }
                 val pillOffsetY = with(density) { (innerPadV + if (vertical) slotHeightDp * indicatorPos else 0.dp).roundToPx() }
                 val restTint = if (spec.isLight) Color.Black.copy(alpha = 0.075f) else Color.White.copy(alpha = 0.12f)
-                val kyantBackdrop = LocalKyantBackdrop.current.takeIf { LocalMotion.current }
-                val useInteractiveLens = pLens > 0.01f && kyantBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
                 Box(
                     modifier = Modifier
@@ -261,54 +263,25 @@ internal fun NavigationLiquidPill(
                         .width(slotWidthDp)
                         .height(slotHeightDp)
                         .graphicsLayer {
-                            val stretchX = (1f + 0.08f * pLens + 0.04f * dragLift) * (1f - (1f - activeScale) * 0.25f)
-                            val stretchY = (1f + 0.06f * pLens + 0.02f * dragLift) * (1f - (1f - activeScale) * 0.20f)
+                            val stretchX = (1f + 0.08f * stretch + 0.04f * dragLift) * (1f - (1f - activeScale) * 0.25f)
+                            val stretchY = (1f + 0.06f * stretch + 0.02f * dragLift) * (1f - (1f - activeScale) * 0.20f)
                             scaleX = stretchX
                             scaleY = stretchY
                         }
-                        .then(
-                            if (useInteractiveLens) {
-                                Modifier.drawBackdrop(
-                                    backdrop = kyantBackdrop,
-                                    shape = { ContinuousCapsule },
-                                    effects = {
-                                        lens(
-                                            refractionHeight = 10f.dp.toPx() * pLens,
-                                            refractionAmount = 14f.dp.toPx() * pLens,
-                                            depthEffect = false,
-                                            chromaticAberration = true,
-                                        )
-                                    },
-                                    highlight = { Highlight.Default.copy(alpha = Highlight.Default.alpha * pLens) },
-                                    shadow = { null },
-                                    innerShadow = { null },
-                                    onDrawSurface = {
-                                        drawRect(restTint.copy(alpha = restTint.alpha * (1f - 0.45f * pLens)))
-                                    },
-                                )
-                            } else {
-                                Modifier
-                                    .clip(ContinuousCapsule)
-                                    .drawBehind { drawRect(restTint) }
-                            },
-                        ),
+                        .clip(ContinuousCapsule)
+                        .drawBehind {
+                            drawRect(restTint.copy(alpha = restTint.alpha * (1f - 0.45f * stretch)))
+                        },
                 )
 
                 val tabsModifier = Modifier.fillMaxSize()
                     .padding(horizontal = innerPadH, vertical = if (vertical) innerPadV else 0.dp)
                     .selectableGroup()
                 val labelSize = if (vertical) minOf(11.5f, 14f / LocalDensity.current.fontScale).sp else 11.5.sp
-                val hoveredIdx = if (dragging) dragIndex.roundToInt().coerceIn(0, allDockItems.lastIndex) else activeIndex
                 val tab: @Composable (Int, DockItem, Modifier) -> Unit = { idx, item, cell ->
                     val inactiveIconInk = if (spec.isLight) spec.foregroundInk else Color(0xFFF5F7FA)
                     val inactiveTextInk = if (spec.isLight) spec.foregroundInk else Color(0xFFEAEFF8)
-                    val selected = if (dragging) idx == hoveredIdx else activeTab == item.id
-                    // 只插值选中程度，切换主题的第一帧直接使用新色板，避免波纹截到旧前景色。
-                    val selection by animateFloatAsState(
-                        targetValue = if (selected) 1f else 0f,
-                        animationSpec = tween(160),
-                        label = "selection",
-                    )
+                    val selection = dockTabSelection(idx, activeIndex, indicatorPos, dragging)
                     val iconTint = lerp(inactiveIconInk, accentRed, selection)
                     val labelTint = lerp(inactiveTextInk, accentRed, selection)
                     val scaleState = scaleStates[idx]
