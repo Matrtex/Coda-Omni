@@ -329,4 +329,53 @@ class SegmentedEdgeCasesTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun forwardingListenerPropagatesIsPlayingAndSinkFlushClearsStalePreSeekSamples() {
+        val server = LoopbackBridgeServer(
+            ticket = "5".repeat(32),
+            onPlaylist = {
+                "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n" +
+                    "#EXT-X-MAP:URI=\"init.mp4\"\n$REMEASURE_TAG\n#EXTINF:1.024000000,\nseg/0.m4s\n#EXT-X-ENDLIST\n"
+            },
+            onInit = { synthInit(48000) },
+            onSegment = { _, index, _ -> LoopbackBridgeServer.SegmentResponse.Ok(synthFragment(index, 12, 12)) },
+        )
+        val dir = createTempDirectory("app-listener-flush-").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val harness = buildHarness(context, scope)
+        val bridge = BridgeApiClient(initialBaseUrl = server.baseUrl, storage = MemoryDirectStorage(dir))
+        runBlocking { assertTrue(bridge.checkHealth()) }
+        val coordinator = PlaybackCoordinator(bridge, scope).apply {
+            boundPlayer = harness.player
+            while (loopMode != LoopMode.SEQUENCE) cycleLoopMode()
+        }
+        var sawIsPlayingCallback = false
+        harness.player.addListener(createCoordinatorPlayerListener(coordinator, bridge, harness.player))
+        harness.player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) sawIsPlayingCallback = true
+            }
+        })
+        try {
+            coordinator.playSongList(listOf(SongModel("lp", "demo", "回调转发")), 0)
+            awaitCondition(harness.exoPlayer) { sawIsPlayingCallback && coordinator.isPlaying }
+            assertTrue("SegmentedForwardingPlayer 必须转发 onIsPlayingChanged", sawIsPlayingCallback)
+
+            val session = requireNotNull(harness.sessions.getIfPresent(server.manifestUrl))
+            val tl = requireNotNull(session.currentTimeline())
+            val gen = session.nextSeekGeneration()
+            assertTrue(session.applySeekResult(gen, ResolvedSegmentSeek(tl, SeekPoint(0, 0L), 1024L, 0L), 0L))
+            session.onAudioSamplesConsumed(480L, 480)
+            assertEquals(480L, session.snapshot().decodedPcmSamples)
+            session.onAudioSinkFlushed()
+            assertEquals("提交前 AudioSink.flush 必须清零旧源残留采样", 0L, session.snapshot().decodedPcmSamples)
+        } finally {
+            harness.player.release()
+            scope.cancel()
+            shadowOf(Looper.getMainLooper()).idle()
+            server.close()
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -146,6 +146,7 @@ internal object SegmentedPlaybackTestSupport {
             else RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
 
         override fun onPositionReset(positionUs: Long, joining: Boolean) {
+            sink.flush()
             resetPositionUs = positionUs.coerceAtLeast(0L)
             lastPositionUs = resetPositionUs
             lastSampleEndUs = resetPositionUs
@@ -320,7 +321,8 @@ internal object SegmentedPlaybackTestSupport {
                         }
                     }
                 } else ByteArray(0)
-                val parts = firstLine?.split(' ') ?: return
+                val headerLine = firstLine ?: return
+                val parts = headerLine.split(' ')
                 if (parts.size < 2) return
                 val method = parts[0]
                 val path = parts[1]
