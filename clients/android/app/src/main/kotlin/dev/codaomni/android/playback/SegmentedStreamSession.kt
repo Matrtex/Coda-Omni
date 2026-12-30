@@ -29,6 +29,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val DEFAULT_SEGMENT_SAMPLE_RATE_HZ = 48_000
 
@@ -341,6 +342,9 @@ internal class SegmentedSessionRegistry {
 internal class ActiveManifestHolder {
     @Volatile
     var url: String? = null
+
+    val seekQuiesced = AtomicBoolean(false)
+    val clearQuiesceOnNextFlush = AtomicBoolean(false)
 }
 
 private suspend fun <T> withBoundedTransientRetry(
@@ -540,12 +544,14 @@ internal suspend fun verifySegmentedTerminal(
             packetSamples = latest.packetSamples,
         )) {
             is TimelineVerifyResult.Err -> {
-                // Media3 按微秒裁剪片内定位起点，跨多片非整微秒边界时可能产生至多 1 帧量化差；
-                // 从片首起播（seekSkipFrames == 0）或误差 >= 2 帧仍严格失败。
+                // Media3 按微秒裁剪片内定位起点，压缩编码器（如 AAC-LC 1024 帧/AU）则整包丢弃起始 pts < targetUs 的前置 AU；
+                // 从片首起播（seekSkipFrames == 0）仍严格要求 0 帧偏差，真实截断（缺失整包以上）仍严格失败。
                 val issue = result.issue
+                val packetFrames = if (latest.channels > 0) latest.packetSamples.toLong() / latest.channels.toLong() else 0L
                 val media3SeekQuantization = latest.seekSkipFrames > 0L &&
                     issue is TimelineIssue.FrameMismatch &&
-                    kotlin.math.abs(issue.delta) == 1L
+                    (kotlin.math.abs(issue.delta) == 1L ||
+                        isCompressedSeekPacketAlignment(latest.seekSkipFrames, packetFrames, issue.delta))
                 if (!media3SeekQuantization) throw issue.toStreamResourceException()
             }
             is TimelineVerifyResult.Ok -> {
@@ -565,4 +571,11 @@ internal suspend fun verifySegmentedTerminal(
         }
     }
     return totalMs
+}
+
+private fun isCompressedSeekPacketAlignment(seekSkipFrames: Long, packetFrames: Long, delta: Long): Boolean {
+    if (seekSkipFrames <= 0L || packetFrames <= 1L) return false
+    val rem = seekSkipFrames % packetFrames
+    val expectedDiscardExtra = if (rem == 0L) 0L else packetFrames - rem
+    return delta == -expectedDiscardExtra || (rem == 0L && delta == -packetFrames)
 }

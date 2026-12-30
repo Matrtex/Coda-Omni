@@ -472,9 +472,9 @@ class PlaybackCoordinator(
     }
 
     fun seekTo(ms: Long) {
-        val target = ms.coerceAtLeast(0L)
+        if (ms < 0L || currentSong == null) return
         val segmented = currentAudioUrl?.let(::isStreamRoute) == true
-        val effective = if (segmented) target else target.coerceIn(0L, durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        val effective = if (segmented) ms else ms.coerceIn(0L, durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
         positionMs = effective
         activePlayer?.seekTo(effective)
     }

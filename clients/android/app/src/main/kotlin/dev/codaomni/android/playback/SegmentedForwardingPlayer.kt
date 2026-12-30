@@ -1,29 +1,15 @@
-// Android Media3 分段转发播放器与音频接收器：负责提交前按原目标重选、提交后不倒跳、就绪态与终态核验。
+// Android Media3 分段转发播放器：负责在播跳播静默止旧、最新意图锁定、提交前重选与终态核验。
 package dev.codaomni.android.playback
 
 import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.DeviceInfo
-import androidx.media3.common.Format
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Metadata
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import androidx.media3.common.Timeline
-import androidx.media3.common.TrackSelectionParameters
-import androidx.media3.common.Tracks
-import androidx.media3.common.VideoSize
-import androidx.media3.common.text.Cue
-import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.source.MediaSource
 import dev.codaomni.shared.PlaybackStage
 import dev.codaomni.shared.StreamResourceException
@@ -36,112 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-
-@OptIn(UnstableApi::class)
-internal class SegmentedAudioSink(
-    delegate: AudioSink,
-    private val activeManifest: ActiveManifestHolder,
-    private val sessions: SegmentedSessionRegistry,
-) : ForwardingAudioSink(delegate) {
-    private var pcm = false
-    private var sampleRate = 0
-    private var channelCount = 0
-    private var bytesPerSample = 0
-
-    override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
-        super.configure(inputFormat, specifiedBufferSize, outputChannels)
-        pcm = inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW
-        sampleRate = inputFormat.sampleRate
-        channelCount = inputFormat.channelCount
-        bytesPerSample = if (pcm && channelCount > 0 && inputFormat.pcmEncoding != Format.NO_VALUE) {
-            val frameSize = Util.getPcmFrameSize(inputFormat.pcmEncoding, channelCount)
-            if (frameSize > 0) frameSize / channelCount else 0
-        } else 0
-        if (pcm && sampleRate > 0 && channelCount > 0) {
-            sessions.getIfPresent(activeManifest.url)?.onAudioConfigured(sampleRate, channelCount)
-        }
-    }
-
-    override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-        val before = buffer.position()
-        val hasData = pcm && buffer.hasRemaining()
-        if (hasData) SegmentTiming.decoded()
-        val handled = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
-        if (hasData && bytesPerSample > 0) {
-            val consumedBytes = buffer.position() - before
-            if (consumedBytes > 0) {
-                val samples = consumedBytes.toLong() / bytesPerSample.toLong()
-                val packet = if (encodedAccessUnitCount > 0) {
-                    (samples / encodedAccessUnitCount.toLong()).toInt()
-                } else 0
-                sessions.getIfPresent(activeManifest.url)?.onAudioSamplesConsumed(samples, packet)
-            }
-        }
-        return handled
-    }
-
-    override fun flush() {
-        super.flush()
-        sessions.getIfPresent(activeManifest.url)?.onAudioSinkFlushed()
-    }
-
-    override fun reset() {
-        super.reset()
-        sessions.getIfPresent(activeManifest.url)?.onAudioSinkFlushed()
-    }
-}
-
-// 显式转发全部 Player.Listener 回调，避免 Kotlin 接口委托跳过 Java default 方法导致 isPlaying 等事件丢失。
-@OptIn(UnstableApi::class)
-private open class DelegatingPlayerListener(
-    protected val delegate: Player.Listener,
-) : Player.Listener {
-    override fun onEvents(player: Player, events: Player.Events) = delegate.onEvents(player, events)
-    override fun onTimelineChanged(timeline: Timeline, reason: Int) = delegate.onTimelineChanged(timeline, reason)
-    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = delegate.onMediaItemTransition(mediaItem, reason)
-    override fun onTracksChanged(tracks: Tracks) = delegate.onTracksChanged(tracks)
-    override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = delegate.onMediaMetadataChanged(mediaMetadata)
-    override fun onPlaylistMetadataChanged(mediaMetadata: MediaMetadata) = delegate.onPlaylistMetadataChanged(mediaMetadata)
-    override fun onIsLoadingChanged(isLoading: Boolean) = delegate.onIsLoadingChanged(isLoading)
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onLoadingChanged(isLoading: Boolean) = delegate.onLoadingChanged(isLoading)
-    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) = delegate.onAvailableCommandsChanged(availableCommands)
-    override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = delegate.onTrackSelectionParametersChanged(parameters)
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) = delegate.onPlayerStateChanged(playWhenReady, playbackState)
-    override fun onPlaybackStateChanged(playbackState: Int) = delegate.onPlaybackStateChanged(playbackState)
-    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = delegate.onPlayWhenReadyChanged(playWhenReady, reason)
-    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = delegate.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
-    override fun onIsPlayingChanged(isPlaying: Boolean) = delegate.onIsPlayingChanged(isPlaying)
-    override fun onRepeatModeChanged(repeatMode: Int) = delegate.onRepeatModeChanged(repeatMode)
-    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = delegate.onShuffleModeEnabledChanged(shuffleModeEnabled)
-    override fun onPlayerError(error: PlaybackException) = delegate.onPlayerError(error)
-    override fun onPlayerErrorChanged(error: PlaybackException?) = delegate.onPlayerErrorChanged(error)
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onPositionDiscontinuity(reason: Int) = delegate.onPositionDiscontinuity(reason)
-    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) =
-        delegate.onPositionDiscontinuity(oldPosition, newPosition, reason)
-    override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) = delegate.onPlaybackParametersChanged(playbackParameters)
-    override fun onSeekBackIncrementChanged(seekBackIncrementMs: Long) = delegate.onSeekBackIncrementChanged(seekBackIncrementMs)
-    override fun onSeekForwardIncrementChanged(seekForwardIncrementMs: Long) = delegate.onSeekForwardIncrementChanged(seekForwardIncrementMs)
-    override fun onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs: Long) = delegate.onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs)
-    override fun onAudioSessionIdChanged(audioSessionId: Int) = delegate.onAudioSessionIdChanged(audioSessionId)
-    override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) = delegate.onAudioAttributesChanged(audioAttributes)
-    override fun onVolumeChanged(volume: Float) = delegate.onVolumeChanged(volume)
-    override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) = delegate.onSkipSilenceEnabledChanged(skipSilenceEnabled)
-    override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) = delegate.onDeviceInfoChanged(deviceInfo)
-    override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) = delegate.onDeviceVolumeChanged(volume, muted)
-    override fun onVideoSizeChanged(videoSize: VideoSize) = delegate.onVideoSizeChanged(videoSize)
-    override fun onSurfaceSizeChanged(width: Int, height: Int) = delegate.onSurfaceSizeChanged(width, height)
-    override fun onRenderedFirstFrame() = delegate.onRenderedFirstFrame()
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onCues(cues: MutableList<Cue>) = delegate.onCues(cues)
-    override fun onCues(cueGroup: CueGroup) = delegate.onCues(cueGroup)
-    override fun onMetadata(metadata: Metadata) = delegate.onMetadata(metadata)
-}
 
 @OptIn(UnstableApi::class)
 internal open class SegmentedForwardingPlayer(
@@ -160,10 +42,32 @@ internal open class SegmentedForwardingPlayer(
     private var verifyingEnd: Boolean = false
     private var verifiedEndMs: Long? = null
     private var pendingSeekTargetMs: Long? = null
+    private var seekResumeIntent: Boolean? = null
     private var reselectDepth: Int = 0
     private var syntheticError: PlaybackException? = null
     private var currentManifestUrl: String? =
         exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString() ?: activeManifest.url
+
+    // 独立内部监听：确保定位等待期间无论外部监听器数量，失焦或系统暂停都立刻清除待恢复意图。
+    private val internalExoListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (pendingSeekTargetMs != null && !playWhenReady) {
+                seekResumeIntent = false
+            }
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+            if (pendingSeekTargetMs != null &&
+                playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+            ) {
+                seekResumeIntent = false
+            }
+        }
+    }
+
+    init {
+        exoPlayer.addListener(internalExoListener)
+    }
 
     private inner class InterceptingListener(
         delegate: Player.Listener,
@@ -186,6 +90,11 @@ internal open class SegmentedForwardingPlayer(
             }
             if (playbackState == Player.STATE_ENDED && handleSegmentedEnded()) return
             delegate.onPlaybackStateChanged(playbackState)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (pendingSeekTargetMs != null && isPlaying) return
+            delegate.onIsPlayingChanged(isPlaying)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -216,7 +125,22 @@ internal open class SegmentedForwardingPlayer(
         return sessions.getIfPresent(url)
     }
 
-    private fun resetOverlayState(cancelJobs: Boolean = true) {
+    private fun armQuiesceReleaseForTransition() {
+        if (activeManifest.seekQuiesced.get()) {
+            activeManifest.clearQuiesceOnNextFlush.set(true)
+        }
+    }
+
+    private fun clearQuiesceImmediately() {
+        activeManifest.clearQuiesceOnNextFlush.set(false)
+        activeManifest.seekQuiesced.set(false)
+    }
+
+    private fun resetOverlayState(
+        cancelJobs: Boolean = true,
+        preserveSeekIntent: Boolean = false,
+        releaseQuiesceOnFlush: Boolean = false,
+    ) {
         if (cancelJobs) {
             seekJob?.cancel()
             seekJob = null
@@ -226,12 +150,17 @@ internal open class SegmentedForwardingPlayer(
         verifyingEnd = false
         verifiedEndMs = null
         pendingSeekTargetMs = null
+        if (!preserveSeekIntent) {
+            seekResumeIntent = null
+            if (releaseQuiesceOnFlush) armQuiesceReleaseForTransition() else clearQuiesceImmediately()
+        }
         reselectDepth = 0
         syntheticError = null
     }
 
     fun cancelPendingOperations() {
         activeSession()?.setPreCommitReselectListener(null)
+        activeSession()?.nextSeekGeneration()
         resetOverlayState(cancelJobs = true)
     }
 
@@ -259,12 +188,15 @@ internal open class SegmentedForwardingPlayer(
         val url = item?.localConfiguration?.uri?.toString()
         val prev = currentManifestUrl
         if (prev != null && prev != url) {
-            sessions.getIfPresent(prev)?.setPreCommitReselectListener(null)
+            sessions.getIfPresent(prev)?.let {
+                it.setPreCommitReselectListener(null)
+                it.nextSeekGeneration()
+            }
             sessions.remove(prev)
         }
         currentManifestUrl = url
         activeManifest.url = url
-        resetOverlayState(cancelJobs = true)
+        resetOverlayState(cancelJobs = true, releaseQuiesceOnFlush = url != null)
         if (url != null && isStreamRoute(url)) {
             val session = sessions.getOrCreate(url)
             session.beginInitialRun()
@@ -329,6 +261,34 @@ internal open class SegmentedForwardingPlayer(
         onMetadataUpdated?.invoke(metadata)
     }
 
+    override fun play() {
+        setPlayWhenReady(true)
+    }
+
+    override fun pause() {
+        setPlayWhenReady(false)
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (pendingSeekTargetMs != null) {
+            val prev = seekResumeIntent
+            seekResumeIntent = playWhenReady
+            if (!playWhenReady) {
+                super.setPlayWhenReady(false)
+            } else if (prev != true) {
+                listeners.forEach {
+                    it.onPlayWhenReadyChanged(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                }
+            }
+            return
+        }
+        super.setPlayWhenReady(playWhenReady)
+    }
+
+    override fun getPlayWhenReady(): Boolean = seekResumeIntent ?: super.getPlayWhenReady()
+
+    override fun isPlaying(): Boolean = if (pendingSeekTargetMs != null) false else super.isPlaying()
+
     override fun setMediaItem(mediaItem: MediaItem) {
         trackMediaItem(mediaItem)
         super.setMediaItem(mediaItem)
@@ -360,7 +320,8 @@ internal open class SegmentedForwardingPlayer(
     }
 
     override fun stop() {
-        resetOverlayState(cancelJobs = true)
+        activeSession()?.nextSeekGeneration()
+        resetOverlayState(cancelJobs = true, releaseQuiesceOnFlush = true)
         super.stop()
     }
 
@@ -370,6 +331,7 @@ internal open class SegmentedForwardingPlayer(
     }
 
     override fun release() {
+        exoPlayer.removeListener(internalExoListener)
         trackMediaItem(null)
         super.release()
     }
@@ -403,6 +365,7 @@ internal open class SegmentedForwardingPlayer(
         val item = exoPlayer.currentMediaItem ?: return false
         val url = item.localConfiguration?.uri?.toString() ?: return false
         if (positionMs < 0L || !isStreamRoute(url) || !streamResourceAllowed(url, url)) return false
+        if (exoPlayer.playbackState == Player.STATE_IDLE && pendingSeekTargetMs == null) return true
         currentManifestUrl = url
         activeManifest.url = url
         val session = sessions.getOrCreate(url)
@@ -411,20 +374,39 @@ internal open class SegmentedForwardingPlayer(
         // 无 #CODA-REMEASURE:1 的旧端/旧素材：保留原有 Media3 定位行为，不刷新清单也不探测分片。
         if (existingTimeline != null && !existingTimeline.remeasures) return false
 
-        resetOverlayState(cancelJobs = true)
+        val alreadySeeking = pendingSeekTargetMs != null
+        val wasPlaying = !alreadySeeking && exoPlayer.isPlaying
+        val lockedIntent = if (alreadySeeking) {
+            seekResumeIntent == true
+        } else {
+            exoPlayer.playWhenReady && exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        }
+        resetOverlayState(cancelJobs = true, preserveSeekIntent = true)
+        seekResumeIntent = lockedIntent
         reselectDepth = depth
         val gen = session.nextSeekGeneration()
         pendingSeekTargetMs = positionMs
-        val resume = exoPlayer.playWhenReady
-        listeners.forEach { it.onPlaybackStateChanged(Player.STATE_BUFFERING) }
+        activeManifest.clearQuiesceOnNextFlush.set(false)
+        activeManifest.seekQuiesced.set(true)
+        if (!alreadySeeking) {
+            listeners.forEach {
+                if (wasPlaying) it.onIsPlayingChanged(false)
+                it.onPlaybackStateChanged(Player.STATE_BUFFERING)
+            }
+        }
         seekJob = mainScope.launch {
             try {
                 val initialTimeline = existingTimeline ?: withContext(ioDispatcher) {
                     fetchParsedManifest(url, PlaybackStage.Init).also { session.onManifestLoaded(it) }
                 }
-                if (!session.isCurrentSeek(gen) || currentManifestUrl != url) return@launch
+                if (!session.isCurrentSeek(gen) || currentManifestUrl != url || pendingSeekTargetMs == null) return@launch
                 if (!initialTimeline.remeasures) {
+                    val shouldResume = seekResumeIntent == true &&
+                        exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
                     pendingSeekTargetMs = null
+                    seekResumeIntent = null
+                    armQuiesceReleaseForTransition()
+                    exoPlayer.playWhenReady = shouldResume
                     exoPlayer.seekTo(positionMs)
                     return@launch
                 }
@@ -440,18 +422,25 @@ internal open class SegmentedForwardingPlayer(
                         targetMs = positionMs,
                     )
                 }
-                if (!session.isCurrentSeek(gen) || currentManifestUrl != url) return@launch
+                if (!session.isCurrentSeek(gen) || currentManifestUrl != url || pendingSeekTargetMs == null) return@launch
                 if (!session.applySeekResult(gen, resolved, positionMs)) return@launch
+                val shouldResume = seekResumeIntent == true &&
+                    exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
                 pendingSeekTargetMs = null
+                seekResumeIntent = null
+                armQuiesceReleaseForTransition()
+                exoPlayer.playWhenReady = shouldResume
                 exoPlayer.setMediaSource(createMediaSource(item), resolved.targetMs)
                 exoPlayer.prepare()
-                exoPlayer.playWhenReady = resume
             } catch (e: CancellationException) {
                 throw e
             } catch (e: StreamResourceException) {
                 if (!session.isCurrentSeek(gen) || currentManifestUrl != url) return@launch
                 pendingSeekTargetMs = null
+                seekResumeIntent = null
+                armQuiesceReleaseForTransition()
                 session.recordFailure(e)
+                exoPlayer.playWhenReady = false
                 exoPlayer.stop()
                 val playbackEx = toPlaybackException(e)
                 syntheticError = playbackEx
@@ -464,11 +453,35 @@ internal open class SegmentedForwardingPlayer(
         return true
     }
 
+    private fun syncCurrentPositionToListeners() {
+        val pos = currentPosition.coerceAtLeast(0L)
+        val info = Player.PositionInfo(
+            null,
+            currentMediaItemIndex,
+            currentMediaItem,
+            null,
+            currentPeriodIndex,
+            pos,
+            pos,
+            C.INDEX_UNSET,
+            C.INDEX_UNSET,
+        )
+        listeners.forEach { it.onPositionDiscontinuity(info, info, Player.DISCONTINUITY_REASON_INTERNAL) }
+    }
+
     override fun seekTo(positionMs: Long) {
+        if (positionMs < 0L && positionMs != C.TIME_UNSET) {
+            syncCurrentPositionToListeners()
+            return
+        }
         if (!handleSegmentedSeek(positionMs)) super.seekTo(positionMs)
     }
 
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        if (positionMs < 0L && positionMs != C.TIME_UNSET) {
+            syncCurrentPositionToListeners()
+            return
+        }
         if (mediaItemIndex != currentMediaItemIndex || !handleSegmentedSeek(positionMs)) {
             super.seekTo(mediaItemIndex, positionMs)
         }
