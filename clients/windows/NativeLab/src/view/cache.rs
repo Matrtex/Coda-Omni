@@ -75,7 +75,7 @@ pub(crate) fn static_cache_eligible(m: &Model) -> bool {
         && m.shell.index.drag.is_none()
         && m.shell.focus.is_none()
         && !(inside(rect(152., 18., 74., 25.), m.cursor.0, m.cursor.1)
-            && m.online.update_count() > 0)
+            && (m.online.update_count() > 0 || m.online.force_update_banner().is_some()))
 }
 
 pub(crate) fn rects_overlap_padded(a: Rect, b: Rect, pad: f32) -> bool {

@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -487,13 +488,26 @@ internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
     val turn = LocalTurn.current
     val back = turn?.wantsB == true || turn?.sheet == true
     val motion = LocalMotion.current
-    LiquidGlassOrbButton(
-        size = 40.dp,
-        isLight = spec.isLight,
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed) 0.46f else 1f,
+        animationSpec = tween(durationMillis = if (motion) 90 else 0),
+        label = "homeMenuBareAlpha",
+    )
+    Box(
         modifier = Modifier
+            .size(44.dp)
             .then(if (turn == null) Modifier else Modifier.focusRequester(turn.trigger))
-            .semantics { contentDescription = if (back) "返回封面" else "打开目录" },
-        onClick = open,
+            .semantics { contentDescription = if (back) "返回封面" else "打开目录" }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = open,
+            )
+            .graphicsLayer { alpha = pressAlpha },
+        contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
             targetState = back,
@@ -502,19 +516,19 @@ internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
                 (fadeIn(tween(duration)) + scaleIn(initialScale = 0.82f, animationSpec = tween(duration)))
                     .togetherWith(fadeOut(tween(duration)) + scaleOut(targetScale = 0.82f, animationSpec = tween(duration)))
             },
-            label = "homeMenuOrbIcon",
+            label = "homeMenuBareIcon",
         ) { isBack ->
             if (isBack) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Close,
                     tint = spec.platformAccent,
-                    size = 16.dp,
+                    size = 21.dp,
                 )
             } else {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Menu,
                     tint = spec.foregroundInk,
-                    size = 18.dp,
+                    size = 23.dp,
                 )
             }
         }

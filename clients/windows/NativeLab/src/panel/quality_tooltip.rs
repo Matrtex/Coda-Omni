@@ -94,13 +94,16 @@ pub(crate) fn quality_source_name(m: &Model) -> Option<&str> {
         .map(|p| p.name.as_str())
 }
 
+const TOOLTIP_PAD_X: f32 = 10.;
+
 /// 计算禁用音质项悬停提示胶囊的屏幕矩形，优先展示在行上方并在贴顶时自动下翻。
-pub(crate) fn disabled_tooltip_rect(anchor: Rect, text: &str, bounds_w: f32, bounds_h: f32) -> Rect {
-    let text_w: f32 = text
-        .chars()
-        .map(|ch| if ch.is_ascii() { 6.6 } else { 11.5 })
-        .sum();
-    let w = (text_w + 18.).clamp(66., (bounds_w - 16.).max(66.));
+pub(crate) fn disabled_tooltip_rect_with_width(
+    anchor: Rect,
+    text_w: f32,
+    bounds_w: f32,
+    bounds_h: f32,
+) -> Rect {
+    let w = (text_w + TOOLTIP_PAD_X * 2.).clamp(66., (bounds_w - 16.).max(66.));
     let h = 24.;
     let cx = (anchor.left + anchor.right) * 0.5;
     let left = (cx - w * 0.5).clamp(8., (bounds_w - w - 8.).max(8.));
@@ -110,6 +113,16 @@ pub(crate) fn disabled_tooltip_rect(anchor: Rect, text: &str, bounds_w: f32, bou
         (anchor.bottom + 6.).min((bounds_h - h - 8.).max(8.))
     };
     rect(left, top, w, h)
+}
+
+/// 计算禁用音质项悬停提示胶囊的屏幕矩形（供无 Paint 上下文单测复用）。
+#[cfg(test)]
+pub(crate) fn disabled_tooltip_rect(anchor: Rect, text: &str, bounds_w: f32, bounds_h: f32) -> Rect {
+    let text_w: f32 = text
+        .chars()
+        .map(|ch| if ch.is_ascii() { 6.6 } else { 11.5 })
+        .sum();
+    disabled_tooltip_rect_with_width(anchor, text_w, bounds_w, bounds_h)
 }
 
 /// 绘制禁用音质项悬停提示胶囊（需在浮层裁切出栈后调用，避免被列表容器裁剪）。
@@ -124,7 +137,8 @@ pub(crate) fn draw_disabled_tooltip(
     if text.trim().is_empty() {
         return Ok(());
     }
-    let tip = disabled_tooltip_rect(anchor, text, bounds_w, bounds_h);
+    let text_w = p.measure_width(text, 11., Center);
+    let tip = disabled_tooltip_rect_with_width(anchor, text_w, bounds_w, bounds_h);
     let (bg, bg_a, border, border_a, fg) = if light {
         (0x181b24, 0.94, 0xffffff, 0.14, 0xffffff)
     } else {
@@ -132,5 +146,11 @@ pub(crate) fn draw_disabled_tooltip(
     };
     p.fill(tip, 8., bg, bg_a);
     p.edge(tip, 8., border, border_a);
-    p.text(text, tip, 11., Center, fg, 0.96)
+    let inner = rect(
+        tip.left + TOOLTIP_PAD_X,
+        tip.top,
+        (tip.right - tip.left - TOOLTIP_PAD_X * 2.).max(16.),
+        tip.bottom - tip.top,
+    );
+    p.text(text, inner, 11., Center, fg, 0.96)
 }

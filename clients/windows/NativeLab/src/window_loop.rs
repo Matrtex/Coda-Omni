@@ -281,6 +281,7 @@ pub fn timer_for_loop(hidden: bool, scene: Option<&Scene>, m: &Model) -> MainTim
             m.shell.scrolling.hold_remaining(),
             m.mosaic.suggest.debounce_pending(),
             m.next_lyric_wake(),
+            m.online.force_update_banner_remaining(),
             skip_rem,
         ]
         .into_iter()
