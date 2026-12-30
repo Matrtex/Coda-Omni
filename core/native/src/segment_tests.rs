@@ -74,12 +74,15 @@ fn continuous_decode_and_random_seek() {
         .unwrap()
         .collect();
     let begin = Instant::now();
-    let mut source = Segmented::open(&url, Arc::default(), Arc::default(), #[cfg(debug_assertions)] None).unwrap();
+    let mut source = Segmented::open(&url, Arc::default()).unwrap();
     assert_eq!(source.total_duration().unwrap().as_millis(), 4012);
     let mut pcm: Vec<_> = source.by_ref().take(1024).collect();
     eprintln!("首包解码 {:?}", begin.elapsed());
     assert_eq!(*log.lock().unwrap(), [0]);
     pcm.extend(source.by_ref());
+    assert_eq!(source.plan.state.failure.get(), None);
+    assert!(source.plan.state.measured_end.load(Ordering::Acquire));
+    assert_eq!(pcm.len(), 193024 + 512);
     assert!(pcm.len() > 190000);
     assert_eq!(pcm.len(), expected.len());
     assert!(pcm.iter().zip(&expected).all(|(a, b)| a == b));
@@ -101,4 +104,12 @@ fn continuous_decode_and_random_seek() {
     let player = crate::audio::Player::prepare(&url, 1.).unwrap();
     drop(player);
     peer.join().unwrap();
+}
+
+#[test]
+fn wrapped_read_timeout_is_distinct_from_truncation() {
+    let timeout = ureq::Error::Timeout(ureq::Timeout::PerRead).into_io();
+    assert_eq!(body_reason(timeout), Reason::Timeout);
+    assert_eq!(body_reason(io::ErrorKind::TimedOut.into()), Reason::Timeout);
+    assert_eq!(body_reason(io::ErrorKind::UnexpectedEof.into()), Reason::ShortRead);
 }
