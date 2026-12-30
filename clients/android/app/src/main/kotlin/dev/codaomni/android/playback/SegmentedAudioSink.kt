@@ -52,11 +52,13 @@ internal class SegmentedAudioSink(
         super.setOutputStreamOffsetUs(outputStreamOffsetUs)
     }
 
-    private fun releasePendingQuiesceIfArmed() {
+    private fun releasePendingQuiesceIfArmed(): Boolean {
         if (activeManifest.clearQuiesceOnNextFlush.compareAndSet(true, false)) {
             activeManifest.seekQuiesced.set(false)
             quiescePaused = false
+            return true
         }
+        return false
     }
 
     private fun enforceQuiesceIfNeeded(): Boolean {
@@ -76,6 +78,7 @@ internal class SegmentedAudioSink(
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         releasePendingQuiesceIfArmed()
+        activeManifest.resumeSinkAfterQuiesceFlush.set(false)
         super.configure(inputFormat, specifiedBufferSize, outputChannels)
         pcm = inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW
         sampleRate = inputFormat.sampleRate
@@ -137,26 +140,35 @@ internal class SegmentedAudioSink(
 
     override fun play() {
         if (enforceQuiesceIfNeeded()) return
+        activeManifest.resumeSinkAfterQuiesceFlush.set(false)
         observer?.onLifecycle(activeManifest.url, "PLAY", SystemClock.elapsedRealtimeNanos())
         super.play()
     }
 
     override fun pause() {
         quiescePaused = false
+        activeManifest.resumeSinkAfterQuiesceFlush.set(false)
         observer?.onLifecycle(activeManifest.url, "PAUSE", SystemClock.elapsedRealtimeNanos())
         super.pause()
     }
 
     override fun flush() {
-        releasePendingQuiesceIfArmed()
+        val wasQuiescePaused = quiescePaused
+        val releasedQuiesce = releasePendingQuiesceIfArmed()
+        val shouldResumeSink = activeManifest.resumeSinkAfterQuiesceFlush.getAndSet(false)
         quiescePaused = false
         observer?.onLifecycle(activeManifest.url, "FLUSH", SystemClock.elapsedRealtimeNanos())
         super.flush()
         sessions.getIfPresent(activeManifest.url)?.onAudioSinkFlushed()
+        if (wasQuiescePaused && releasedQuiesce && shouldResumeSink) {
+            observer?.onLifecycle(activeManifest.url, "PLAY", SystemClock.elapsedRealtimeNanos())
+            super.play()
+        }
     }
 
     override fun reset() {
         releasePendingQuiesceIfArmed()
+        activeManifest.resumeSinkAfterQuiesceFlush.set(false)
         quiescePaused = false
         observer?.onLifecycle(activeManifest.url, "RESET", SystemClock.elapsedRealtimeNanos())
         super.reset()

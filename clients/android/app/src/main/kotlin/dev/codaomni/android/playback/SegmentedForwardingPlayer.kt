@@ -142,6 +142,7 @@ internal open class SegmentedForwardingPlayer(
     }
 
     private fun clearQuiesceImmediately() {
+        activeManifest.resumeSinkAfterQuiesceFlush.set(false)
         activeManifest.clearQuiesceOnNextFlush.set(false)
         activeManifest.seekQuiesced.set(false)
     }
@@ -243,6 +244,8 @@ internal open class SegmentedForwardingPlayer(
                 if (currentManifestUrl != url || session.snapshot().runGeneration != snap.runGeneration) return@launch
                 verifyingEnd = false
                 session.recordFailure(e)
+                exoPlayer.playWhenReady = false
+                exoPlayer.stop()
                 val playbackEx = toPlaybackException(e)
                 syntheticError = playbackEx
                 listeners.forEach {
@@ -375,14 +378,21 @@ internal open class SegmentedForwardingPlayer(
         val item = exoPlayer.currentMediaItem ?: return false
         val url = item.localConfiguration?.uri?.toString() ?: return false
         if (positionMs < 0L || !isStreamRoute(url) || !streamResourceAllowed(url, url)) return false
-        if (exoPlayer.playbackState == Player.STATE_IDLE && pendingSeekTargetMs == null) return true
+        if ((exoPlayer.playbackState == Player.STATE_IDLE || syntheticError != null) && pendingSeekTargetMs == null) return true
         currentManifestUrl = url
         activeManifest.url = url
         val session = sessions.getOrCreate(url)
         bindPreCommitReselect(url, session)
         val existingTimeline = session.currentTimeline()
-        // 无 #CODA-REMEASURE:1 的旧端/旧素材：保留原有 Media3 定位行为，不刷新清单也不探测分片。
-        if (existingTimeline != null && !existingTimeline.remeasures) return false
+        // 无 #CODA-REMEASURE:1 的旧端/旧素材：保留原有 Media3 定位行为，不刷新清单也不探测分片，但必须同步重置会话基线。
+        if (existingTimeline != null && !existingTimeline.remeasures) {
+            resetOverlayState(cancelJobs = true)
+            val rateHz = session.currentSampleRateHz()
+                ?: exoPlayer.audioFormat?.sampleRate?.takeIf { it > 0 }
+                ?: DEFAULT_SEGMENT_SAMPLE_RATE_HZ
+            session.applyLegacySeekPosition(positionMs, existingTimeline, rateHz)
+            return false
+        }
 
         val alreadySeeking = pendingSeekTargetMs != null
         val wasPlaying = !alreadySeeking && exoPlayer.isPlaying
@@ -411,10 +421,17 @@ internal open class SegmentedForwardingPlayer(
                 }
                 if (!session.isCurrentSeek(gen) || currentManifestUrl != url || pendingSeekTargetMs == null) return@launch
                 if (!initialTimeline.remeasures) {
+                    val rateHz = session.currentSampleRateHz()
+                        ?: exoPlayer.audioFormat?.sampleRate?.takeIf { it > 0 }
+                        ?: withContext(ioDispatcher) { loadInitAudioInfo(url) }?.also { session.onInitAudioInfo(it) }?.sampleRateHz
+                        ?: DEFAULT_SEGMENT_SAMPLE_RATE_HZ
+                    if (!session.isCurrentSeek(gen) || currentManifestUrl != url || pendingSeekTargetMs == null) return@launch
+                    session.applyLegacySeekPosition(positionMs, initialTimeline, rateHz)
                     val shouldResume = seekResumeIntent == true &&
                         exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
                     pendingSeekTargetMs = null
                     seekResumeIntent = null
+                    activeManifest.resumeSinkAfterQuiesceFlush.set(shouldResume)
                     armQuiesceReleaseForTransition()
                     exoPlayer.playWhenReady = shouldResume
                     exoPlayer.seekTo(positionMs)

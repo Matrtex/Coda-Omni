@@ -262,7 +262,12 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         true
     }
 
-    fun applyLegacySeekPosition(positionMs: Long, parsed: SegmentTimeline, rateHz: Int) {
+    fun applyLegacySeekPosition(
+        positionMs: Long,
+        parsed: SegmentTimeline,
+        rateHz: Int,
+        resetFinalSegmentEnd: Boolean = false,
+    ) {
         synchronized(lock) {
             val target = positionMs.coerceAtLeast(0L)
             val duration = parsed.durationMs(rateHz)
@@ -278,11 +283,11 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
             observedFullChunkCount = 0
             observedFullPacketSamples = 0
             firstMediaPtsUs = null
-            reachedFinalSegmentEnd = false
+            if (resetFinalSegmentEnd) reachedFinalSegmentEnd = false
             seekAtEnd = target >= duration
             lastSeekPoint = point
             lastFailure = null
-            pendingCommitGen = null
+            pendingCommitGen = activeRunGeneration
             pendingOriginalTargetMs = null
             pendingCommittedTargetMs = null
             pendingPreCommitReselect = false
@@ -401,6 +406,7 @@ internal class ActiveManifestHolder {
 
     val seekQuiesced = AtomicBoolean(false)
     val clearQuiesceOnNextFlush = AtomicBoolean(false)
+    val resumeSinkAfterQuiesceFlush = AtomicBoolean(false)
 }
 
 private suspend fun <T> withBoundedTransientRetry(
@@ -529,7 +535,7 @@ internal suspend fun prepareSegmentedCandidate(
             ?: withContext(ioDispatcher) { loadInitAudioInfo(url) }?.also { session.onInitAudioInfo(it) }?.sampleRateHz
             ?: DEFAULT_SEGMENT_SAMPLE_RATE_HZ
         if (!initialTimeline.remeasures) {
-            if (positionMs > 0L) session.applyLegacySeekPosition(positionMs, initialTimeline, rateHz)
+            if (positionMs > 0L) session.applyLegacySeekPosition(positionMs, initialTimeline, rateHz, resetFinalSegmentEnd = true)
             else session.beginInitialRun()
             candidate.setMediaSource(createMediaSource(item), positionMs.coerceAtLeast(0L))
             candidate.prepare()
