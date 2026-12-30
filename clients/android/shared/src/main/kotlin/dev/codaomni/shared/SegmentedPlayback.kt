@@ -1,10 +1,12 @@
-// 本机分段点播代理只接收当前沙盒提交的临时文件，单个预读协程优先响应定位请求。
+// 本机分段点播代理只接收当前沙盒提交的临时文件，统一片时钟、清单标记与 502 错误分类。
 package dev.codaomni.shared
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -13,6 +15,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -21,7 +24,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
-import kotlin.math.ceil
 
 internal val streamTicket = Regex("/api/proxy/stream/[a-f0-9]{32}/index\\.m3u8")
 private val live = ConcurrentHashMap<String, SegmentedPlayback>()
@@ -56,49 +58,66 @@ internal class SegmentedPlayback(
     private var url = ""
     private lateinit var ready: List<CompletableDeferred<File>>
     private lateinit var init: File
-    private lateinit var durations: DoubleArray
+    private lateinit var timeline: SegmentTimeline
     private var clock: FragmentClock? = null
     @Volatile var revision = 0
         private set
     @Volatile private var accessed = System.nanoTime()
 
-    private fun take(row: JSONObject, index: Int?): File {
+    private fun take(row: JSONObject, index: Int?, afterPublish: Boolean = false): File {
         val key = if (index == null) "initPath" else "path"
         val name = if (index == null) "init.mp4" else "seg_$index.m4s"
-        require(row.get(key) == "$id/$name")
-        val file = native?.let {
-            require(!row.has("blob") && !row.has("initBlob"))
-            it.owner.part(id, index, row)
-        } ?: store.takePart(row.getJSONObject(if (index == null) "initBlob" else "blob").getString("url"))
+        if (row.opt(key) != "$id/$name") throw SegmentFailureException(SegmentError.FETCH)
+        val file = try {
+            native?.let {
+                require(!row.has("blob") && !row.has("initBlob"))
+                it.owner.part(id, index, row)
+            } ?: store.takePart(row.getJSONObject(if (index == null) "initBlob" else "blob").getString("url"))
+        } catch (e: Exception) {
+            throw SegmentFailureException(SegmentError.FETCH, e)
+        }
+        fun discardUnowned() {
+            if (native == null) runCatching { file.delete() }
+        }
+        val length = file.length()
+        if (length !in 1L..64L * 1024L * 1024L ||
+            (index != null && row.has("bytes") && runCatching { row.exactInteger("bytes") }.getOrNull() != length)) {
+            discardUnowned()
+            throw SegmentFailureException(SegmentError.FETCH)
+        }
+        val measured = if (index != null) {
+            clock?.let { c ->
+                val estimate = synchronized(timeline) { timeline.partSeconds(index) }
+                    ?: run {
+                        discardUnowned()
+                        throw SegmentFailureException(SegmentError.CLOCK)
+                    }
+                try {
+                    c.measure(file, estimate)
+                } catch (e: FragmentClockException) {
+                    discardUnowned()
+                    throw SegmentFailureException(SegmentError.CLOCK, e)
+                }
+            }
+        } else null
         synchronized(files) {
-            if (closed.get() || (index != null && row.has("bytes") && runCatching { row.exactInteger("bytes") }.getOrNull() != file.length()) ||
-                bytes + file.length() > 512L * 1024 * 1024) {
-                if (native == null) file.delete()
-                error("分段流已关闭或超出配额")
+            if (closed.get() || bytes + length > 512L * 1024 * 1024) {
+                discardUnowned()
+                throw SegmentFailureException(SegmentError.FETCH)
             }
             if (native == null) files.add(file)
-            bytes += file.length()
+            bytes += length
         }
-        if (index != null) clock?.let {
-            val measured = it.measure(file, durations[index])
-            synchronized(durations) {
-                if (abs(measured - durations[index]) > 1e-9) revision++
-                durations[index] = measured
+        if (index != null && measured != null) {
+            synchronized(timeline) {
+                if (timeline.replacePart(index, measured) && afterPublish) revision++
             }
         }
         return file
     }
 
-    private fun playlist() = synchronized(durations) {
-        buildString {
-            append("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n")
-            append("#EXT-X-TARGETDURATION:" + ceil(durations.max()).toInt() + "\n#EXT-X-MEDIA-SEQUENCE:0\n")
-            append("#EXT-X-MAP:URI=\"init.mp4\"\n")
-            durations.forEachIndexed { i, t ->
-                append("#EXTINF:${java.math.BigDecimal.valueOf(t).toPlainString()},\nseg/$i.m4s\n")
-            }
-            append("#EXT-X-ENDLIST\n")
-        }.toByteArray()
+    private fun playlist(): ByteArray = synchronized(timeline) {
+        timeline.toHlsPlaylist().toByteArray()
     }
 
     fun publish(): JSONObject {
@@ -106,30 +125,34 @@ internal class SegmentedPlayback(
             require(validModuleId(module) && streamName.matches(id))
             descriptor.validateStreamMetadata()
             require(descriptor.get("ok") == true && descriptor.getString("format") == "fmp4-hls")
-            require(descriptor.getString("mimeType") == "audio/mp4" && segments.length() in 1..4096)
+            require(descriptor.getString("mimeType") == "audio/mp4" && segments.length() in 1..MAX_SEGMENTS)
             if (!descriptor.has("initBlob")) native = host.native.claim(module, id)
             require(native?.trial != true || descriptor.opt("isTrial") == true)
             init = take(descriptor, null)
-            var sum = 0.0
-            durations = DoubleArray(segments.length())
             clock = FragmentClock.read(init)
-            ready = List(segments.length()) { i ->
+            var sum = 0.0
+            val initialDurations = DoubleArray(segments.length())
+            val rows = Array(segments.length()) { i ->
                 val row = segments.getJSONObject(i)
                 require(row.exactInteger("index") == i.toLong())
                 val t = (row.get("durationSec") as Number).toDouble()
-                require(t > 0 && t <= 600)
+                require(t.isFinite() && t > 0.0 && t <= MAX_SEGMENT_SECONDS)
+                val done = row.get("ready") as Boolean
+                if (!done) require(i > 0 && !row.has("path"))
                 sum += t
-                durations[i] = t
-                CompletableDeferred<File>().also {
-                    if (row.get("ready") as Boolean) it.complete(take(row, i))
-                    else {
-                        require(i > 0 && !row.has("path"))
-                        pending.add(i)
-                    }
-                }
+                initialDurations[i] = t
+                row
             }
             val duration = (descriptor.get("totalDurationSec") as Number).toDouble()
-            require(duration > 0 && abs(duration - sum) <= 0.001)
+            require(duration.isFinite() && duration > 0.0 && abs(duration - sum) <= 0.001)
+            timeline = requireNotNull(SegmentTimeline.fromSeconds(initialDurations, clock != null))
+            ready = List(rows.size) { i ->
+                val row = rows[i]
+                CompletableDeferred<File>().also {
+                    if (row.get("ready") as Boolean) it.complete(take(row, i, afterPublish = false))
+                    else pending.add(i)
+                }
+            }
             server.bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 6)
             url = "http://127.0.0.1:" + server.localPort + prefix + "index.m3u8"
             live[url] = this
@@ -174,10 +197,19 @@ internal class SegmentedPlayback(
             }
             try {
                 val result = fetchWhenAvailable { started -> call("stream_fetch_segment", index, started) }
-                check(result.get("ok") == true)
-                ready[index].complete(take(result, index))
-            } catch (e: Exception) {
+                if (result.opt("ok") != true) throw SegmentFailureException(SegmentError.FETCH)
+                ready[index].complete(take(result, index, afterPublish = true))
+            } catch (e: SegmentFailureException) {
                 ready[index].completeExceptionally(e)
+            } catch (e: TimeoutCancellationException) {
+                ready[index].completeExceptionally(SegmentFailureException(SegmentError.TIMEOUT, e))
+            } catch (e: PluginNativeException) {
+                ready[index].completeExceptionally(SegmentFailureException(SegmentError.fromNativeCode(e.code), e))
+            } catch (e: CancellationException) {
+                ready[index].completeExceptionally(e)
+                throw e
+            } catch (e: Exception) {
+                ready[index].completeExceptionally(SegmentFailureException(SegmentError.FETCH, e))
             }
         }
     }
@@ -204,6 +236,14 @@ internal class SegmentedPlayback(
         } catch (_: java.io.IOException) {
             close()
         }
+    }
+
+    private fun writeError(output: OutputStream, status: Int, text: String, error: SegmentError? = null) {
+        val header = if (error != null) "$SEGMENT_ERROR_HEADER: ${error.headerValue}\r\n" else ""
+        output.write(
+            ("HTTP/1.1 $status $text\r\n${header}Content-Length: 0\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray()
+        )
     }
 
     private suspend fun serve(socket: Socket) {
@@ -233,17 +273,40 @@ internal class SegmentedPlayback(
             }
         }
         require(hostValid)
+        if (closed.get()) {
+            writeError(output, 410, "Gone")
+            return
+        }
         val path = request[1].removePrefix(prefix)
         val file = when (path) {
             "index.m3u8" -> null
             "init.mp4" -> init
             else -> {
-                val i = Regex("seg/([0-9]+)\\.m4s").matchEntire(path)?.groupValues?.get(1)?.toInt() ?: return
-                val part = ready.getOrNull(i) ?: return
+                val i = Regex("seg/([0-9]+)\\.m4s").matchEntire(path)?.groupValues?.get(1)?.toIntOrNull()
+                if (i == null) {
+                    writeError(output, 404, "Not Found")
+                    return
+                }
+                val part = ready.getOrNull(i)
+                if (part == null) {
+                    writeError(output, 404, "Not Found")
+                    return
+                }
                 synchronized(pending) {
                     if (i in pending && !urgent.contains(i)) urgent.addFirst(i)
                 }
-                part.await()
+                try {
+                    part.await()
+                } catch (e: SegmentFailureException) {
+                    writeError(output, 502, "Bad Gateway", e.error)
+                    return
+                } catch (e: CancellationException) {
+                    writeError(output, 410, "Gone")
+                    throw e
+                } catch (_: Exception) {
+                    writeError(output, 502, "Bad Gateway", SegmentError.FETCH)
+                    return
+                }
             }
         }
         accessed = System.nanoTime()
@@ -292,7 +355,7 @@ internal suspend fun fetchWhenAvailable(
         var started = false
         try {
             return withTimeout(timeoutMs) { request { started = true } }
-        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+        } catch (e: TimeoutCancellationException) {
             if (started) throw e
             delay(30)
         }

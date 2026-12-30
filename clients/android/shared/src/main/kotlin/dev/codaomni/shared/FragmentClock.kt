@@ -8,6 +8,11 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import kotlin.math.abs
 
+internal class FragmentClockException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalArgumentException(message, cause)
+
 private fun ByteBuffer.word(pos: Int) = getInt(pos).toLong() and 0xffffffffL
 private fun ByteBuffer.tag(pos: Int) = String(ByteArray(4) { get(pos + it) }, Charsets.US_ASCII)
 
@@ -65,11 +70,13 @@ private fun File.boxes(kind: String): Pair<ByteBuffer, Long> {
 
 internal class FragmentClock private constructor(
     private val track: Long,
-    private val scale: Long,
+    val scale: Long,
     private val ticks: Long,
     private val size: Long,
 ) {
     companion object {
+        fun tolerance(scale: Long): Double = 0.005 + 0.5 / scale.toDouble()
+
         fun read(init: File): FragmentClock? = runCatching {
             fun header(b: ByteBuffer) = b.word(when (b.get(0).toInt()) {
                 0 -> 12
@@ -88,7 +95,8 @@ internal class FragmentClock private constructor(
         }.getOrNull()
     }
 
-    fun measure(file: File, estimate: Double): Double {
+    fun measure(file: File, estimate: Double): Double = try {
+        require(estimate.isFinite() && estimate > 0.0)
         val (moof, bytes) = file.boxes("moof")
         val traf = moof.one("traf")
         val h = traf.one("tfhd")
@@ -110,19 +118,23 @@ internal class FragmentClock private constructor(
         require(f and 0x01000f05.inv() == 0 && count in 1..131072)
         var p = 8 + 4 * (f and 5).countOneBits()
         val step = 4 * (f and 0xf00).countOneBits()
-        require(p + step * count == run.limit())
+        require(p + step.toLong() * count.toLong() == run.limit().toLong())
         var frames = 0L
         var total = 0L
         repeat(count) {
             val dt = if (f and 256 != 0) run.word(p) else duration
             val n = if (f and 512 != 0) run.word(p + 4 * ((f shr 8) and 1)) else length
             require(dt > 0 && n > 0)
-            frames += dt
-            total += n
+            frames = Math.addExact(frames, dt)
+            total = Math.addExact(total, n)
             p += step
         }
         val time = frames.toDouble() / scale
-        require(total == bytes && time <= 600.0 && abs(time - estimate) <= 0.005 + 0.5 / scale)
-        return time
+        require(total == bytes && time > 0.0 && time <= MAX_SEGMENT_SECONDS && abs(time - estimate) <= tolerance(scale))
+        time
+    } catch (e: FragmentClockException) {
+        throw e
+    } catch (e: Exception) {
+        throw FragmentClockException("分片时钟校验失败", e)
     }
 }
