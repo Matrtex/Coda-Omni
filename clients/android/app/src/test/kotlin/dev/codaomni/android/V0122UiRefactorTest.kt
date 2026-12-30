@@ -14,6 +14,8 @@ import dev.codaomni.android.ui.components.DockVisualStyle
 import dev.codaomni.android.ui.components.IndexRadii
 import dev.codaomni.android.ui.components.ThemeWaveController
 import dev.codaomni.android.ui.components.ThemeWaveStage
+import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.platformAccent
 import dev.codaomni.android.ui.components.segmentThumbFill
 import dev.codaomni.android.ui.components.segmentThumbTopHighlight
 import dev.codaomni.android.ui.components.segmentTrackFill
@@ -273,5 +275,11 @@ class V0122UiRefactorTest {
         assertEquals(260, AppPageMotion.PushDurationMs)
         assertEquals(230, AppPageMotion.PopDurationMs)
         assertEquals(120, AppPageMotion.ReducedDurationMs)
+    }
+
+    @Test
+    fun brandMarkUsesUnifiedCoralRedAccentTokens() {
+        assertEquals(Color(0xFFE52240), LiquidGlassSpec.of(true).platformAccent)
+        assertEquals(Color(0xFFFA2D48), LiquidGlassSpec.of(false).platformAccent)
     }
 }

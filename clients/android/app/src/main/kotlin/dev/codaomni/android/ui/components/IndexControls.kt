@@ -61,28 +61,15 @@ internal fun segmentThumbFill(isLight: Boolean): Color =
 internal fun segmentThumbTopHighlight(isLight: Boolean): Color =
     Color.White.copy(alpha = if (isLight) 0.55f else 0.08f)
 
-/** 复用 Coda-Omni 官方自带「02 · 破界飞跃双音」品牌 Logo，克制融入目录与页眉。 */
+/** 复用 Coda-Omni 官方「02 · 破界飞跃双音」纯音乐符号，去底框并统一着色为主题珊瑚红。 */
 @Composable
 internal fun IndexMark(spec: LiquidGlassSpec, size: Dp = 20.dp) {
-    val badgeShape = remember(size) { IosSquircleShape(size * 0.27f) }
-    val bgTop = if (spec.isLight) Color(0xFFF9FAFB) else Color(0xFF1C1C21)
-    val bgBottom = if (spec.isLight) Color(0xFFECECF0) else Color(0xFF0B0C0E)
-    val rim = if (spec.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
-    val resId = if (spec.isLight) R.drawable.ic_coda_brand_mark_light else R.drawable.ic_coda_brand_mark_dark
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(badgeShape)
-            .background(Brush.linearGradient(listOf(bgTop, bgBottom)), badgeShape)
-            .border(0.5.dp, rim, badgeShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            painter = painterResource(resId),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize().padding(size * 0.06f),
-        )
-    }
+    Image(
+        painter = painterResource(R.drawable.ic_coda_brand_mark),
+        contentDescription = null,
+        colorFilter = ColorFilter.tint(spec.platformAccent),
+        modifier = Modifier.size(size),
+    )
 }
 
 /** 唱片目录五项 iOS 设置页风格彩色连续曲率方块色板（上浅下深自然立体微渐变）。 */

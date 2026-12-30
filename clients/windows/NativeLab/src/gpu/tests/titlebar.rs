@@ -1,8 +1,8 @@
-// 用 Direct2D 像素读回核对普通页和舞台的窗口按钮：收起态零描边低饱和三点 + 展开态原版素雅样式。
+// 用 Direct2D 像素读回核对普通页和舞台的窗口按钮：收起态原版中性三微点 + 展开态素雅同心胶囊 + 纯珊瑚红品牌符号。
 use super::create_window;
 use crate::{
     model::{Action, Model},
-    poster::color_math::{compute_relative_luminance, pack_rgb, rgb_u32_to_hsl},
+    poster::color_math::{compute_relative_luminance, lerp_rgb, pack_rgb, rgb_u32_to_hsl},
     shell::Cmd,
     view::Scene,
 };
@@ -15,22 +15,30 @@ fn pixel(bmp: &[u8], x: usize, y: usize) -> u32 {
     pack_rgb(bmp[i + 2], bmp[i + 1], bmp[i])
 }
 
-fn check_muted_dot(index: usize, color: u32) {
-    let [hue, saturation, _] = rgb_u32_to_hsl(color);
-    let matches = match index {
-        0 => (25.0..=50.0).contains(&hue),
-        1 => (135.0..=175.0).contains(&hue),
-        _ => !(15.0..=345.0).contains(&hue),
+fn max_channel_diff(a: u32, b: u32) -> i32 {
+    [16, 8, 0]
+        .into_iter()
+        .map(|shift| (((a >> shift) & 0xff) as i32 - ((b >> shift) & 0xff) as i32).abs())
+        .max()
+        .unwrap_or(0)
+}
+
+fn check_original_idle_dot(index: usize, color: u32, background: u32, light: bool) {
+    let expected = if light {
+        lerp_rgb(background, 0x161822, 0.28)
+    } else {
+        lerp_rgb(background, 0xffffff, 0.34)
     };
+    let diff = max_channel_diff(color, expected);
     assert!(
-        matches && (0.08..=0.32).contains(&saturation),
-        "dot {index} color {color:06x} (h={hue:.1}, s={saturation:.2})"
+        diff <= 14,
+        "dot {index} color {color:06x} differs from restored original {expected:06x} (bg={background:06x}, light={light}, diff={diff})"
     );
 }
 
 #[test]
 #[ignore = "需要 Windows 图形设备和隐藏窗口"]
-fn caption_dots_are_muted_strokeless_and_expanded_buttons_restore_classic_style() -> Result<()> {
+fn caption_dots_restore_original_neutral_style_and_expanded_buttons_keep_concentric_capsules() -> Result<()> {
     let window = create_window()?;
     let mut scene = Scene::new(window.0, WIDTH as u32, 80, 96)?;
     for (stage, light, background, maximized) in [
@@ -67,15 +75,17 @@ fn caption_dots_are_muted_strokeless_and_expanded_buttons_restore_classic_style(
         let idle = draw(&mut m, "idle")?;
         assert!(!m.shell.micro.moving());
         let bg_lum = compute_relative_luminance(background);
+        let mut dot_colors = [0u32; 3];
         for i in 0..3 {
             let cx = WIDTH - 51 + 12 * i;
             let center = pixel(&idle, cx, y);
-            check_muted_dot(i, center);
+            dot_colors[i] = center;
+            check_original_idle_dot(i, center, background, light);
             // 零描边校验：边缘像素亮度应介于中心与背景之间，不能出现比二者都暗的描边环。
             let center_lum = compute_relative_luminance(center);
             let min_lum = center_lum.min(bg_lum);
             let max_lum = center_lum.max(bg_lum);
-            for (rx, ry) in [(cx - 3, y), (cx + 3, y), (cx, y - 3), (cx, y + 3)] {
+            for (rx, ry) in [(cx - 2, y), (cx + 2, y), (cx, y - 2), (cx, y + 2)] {
                 let rim_lum = compute_relative_luminance(pixel(&idle, rx, ry));
                 assert!(
                     rim_lum >= min_lum - 0.02 && rim_lum <= max_lum + 0.02,
@@ -83,6 +93,11 @@ fn caption_dots_are_muted_strokeless_and_expanded_buttons_restore_classic_style(
                 );
             }
         }
+        assert!(
+            max_channel_diff(dot_colors[0], dot_colors[1]) <= 3
+                && max_channel_diff(dot_colors[1], dot_colors[2]) <= 3,
+            "all three idle dots should share identical neutral color: {dot_colors:06x?}"
+        );
 
         m.cursor = (WIDTH as f32 - 12., y as f32);
         m.update_surface_animation(0.3);
@@ -371,5 +386,60 @@ fn disabled_collapsed_row_renders_real_plugin_bitmaps_in_light_and_dark() -> Res
         }
     }
     let _ = std::fs::remove_dir_all(&tmp);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 Windows 图形设备和隐藏窗口"]
+fn small_brand_logo_renders_bare_coral_red_symbol_without_container() -> Result<()> {
+    let window = create_window()?;
+    let width = 320usize;
+    let height = 88usize;
+    let mut scene = Scene::new(window.0, width as u32, height as u32, 96)?;
+    let mut m = Model::new();
+    for (light, bg, expected_red, tag) in [
+        (true, 0xfafafa, 0xe52240u32, "light"),
+        (false, 0x141518, 0xfa2d48u32, "dark"),
+    ] {
+        m.light = light;
+        scene.gpu.set_theme(light);
+        m.hotspots.clear();
+        m.shell.micro.begin();
+        scene.gpu.begin();
+        scene.p.clear(bg, 1.);
+        // 侧栏 24x24 裸符号 + 抬头 16x16 INDEX 符号
+        scene.p.logo(crate::paint::rect(20., 22., 24., 24.), light)?;
+        crate::pages::index::mark(&scene.p, &m, 80., 34., "INDEX")?;
+        let bmp = scene.gpu.finish_and_readback(None, false)?;
+        assert!(!m.shell.micro.moving());
+        if let Some(dir) = std::env::var_os("CODA_QA_FRAMES") {
+            let file = format!("brand-mark-{tag}.bmp");
+            std::fs::write(std::path::PathBuf::from(dir).join(file), &bmp).unwrap();
+        }
+        let px = |x: usize, y: usize| {
+            let i = 54 + 4 * (y * width + x);
+            pack_rgb(bmp[i + 2], bmp[i + 1], bmp[i])
+        };
+        // 四角必须与背景完全一致，杜绝任何方框/圆底/描边容器残留。
+        for (cx, cy) in [(20, 22), (43, 22), (20, 45), (43, 45)] {
+            assert_eq!(
+                px(cx, cy),
+                bg,
+                "brand mark corner ({cx},{cy}) in {tag} should be transparent to bg {bg:06x}"
+            );
+        }
+        let mut coral_hits = 0usize;
+        for py in 22..46 {
+            for px_x in 20..44 {
+                if max_channel_diff(px(px_x, py), expected_red) <= 10 {
+                    coral_hits += 1;
+                }
+            }
+        }
+        assert!(
+            coral_hits >= 40,
+            "expected bare coral red ({expected_red:06x}) music symbol pixels in {tag}, got {coral_hits}"
+        );
+    }
     Ok(())
 }

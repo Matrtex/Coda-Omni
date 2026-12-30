@@ -17,7 +17,7 @@ impl Scene {
         };
         let force_banner = m.online.force_update_banner();
         let has_app_update = m.online.release.has_offer();
-        self.p.logo(rect(20., 16., 30., 30.), light)?;
+        self.p.logo(rect(23., 19., 24., 24.), light)?;
         let title_w = if force_banner.is_some() || updates != 0 || has_app_update {
             92.
         } else {

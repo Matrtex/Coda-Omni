@@ -1,4 +1,5 @@
 // Direct2D 画笔、连续圆角裁切、DirectWrite 字形与逐字高亮。
+mod brand;
 mod contour;
 mod surfaces;
 mod text;
@@ -76,6 +77,7 @@ pub struct Paint {
     pub albums: crate::album::Albums,
     pub(crate) flow: crate::flow::Materials,
     logos: RefCell<HashMap<(bool, bool), ID2D1Bitmap1>>,
+    brand_mark: OnceCell<ID2D1PathGeometry>,
     icons: crate::glyphs::Icons,
     pub local_theme: Option<bool>,
     pub(crate) depth: Depth,
@@ -123,6 +125,7 @@ impl Paint {
                 wave_spots: RefCell::new(Vec::new()),
                 dc: dc.clone(),
                 logos: Default::default(),
+                brand_mark: OnceCell::new(),
                 icons: crate::glyphs::Icons::new(dc)?,
                 albums: Default::default(),
                 flow: Default::default(),
@@ -529,7 +532,7 @@ impl Paint {
 
 impl Paint {
     pub fn logo(&self, r: Rect, light: bool) -> Result<()> {
-        self.brand(r, light, false)
+        brand::draw_mark(&self.dc, &self.brush, &self.brand_mark, r, light)
     }
     pub fn brand(&self, r: Rect, light: bool, full: bool) -> Result<()> {
         use windows::Win32::{Graphics::Imaging::*, System::Com::*};
