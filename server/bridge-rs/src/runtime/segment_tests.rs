@@ -165,3 +165,20 @@ fn rounded_no_index_clock_corrects_seventeen_ms_even_out_of_order() {
     assert!((timeline.durations.iter().sum::<f64>() - 6.401).abs() < 1e-9);
     fs::remove_dir_all(tmp).unwrap();
 }
+
+#[test]
+fn segment_errors_only_expose_fixed_categories() {
+    use failure::{validate, Reject};
+    let timeline = Mutex::new(Timeline { clock: None, durations: vec![1.] });
+    for (code, expected, label) in [
+        ("native-timeout", Reject::Timeout, "timeout"),
+        ("invalid", Reject::Fetch, "fetch"),
+    ] {
+        let reason = validate(Err((code, "private detail".into())), FilePath::new(""), "", 0, &timeline).unwrap_err();
+        assert_eq!(reason, expected);
+        let response = reason.into_response();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(response.headers()["x-coda-segment-error"], label);
+    }
+    assert_eq!(Reject::Clock.into_response().headers()["x-coda-segment-error"], "clock");
+}

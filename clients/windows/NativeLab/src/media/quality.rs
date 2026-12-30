@@ -128,7 +128,9 @@ impl Media {
             return false;
         }
         let now = (self.position * 1000.).round() as u64;
-        if sample.duration_ms != 0 && now >= sample.duration_ms {
+        if sample.duration_ms != 0 && now >= sample.duration_ms
+            && (!next.player.segmented() || next.target.is_some())
+        {
             self.status = FAILED_SWITCH.into();
             return true;
         }

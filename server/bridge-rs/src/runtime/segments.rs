@@ -26,6 +26,8 @@ use tokio::sync::Notify;
 mod tests;
 #[path = "fragment_clock.rs"]
 mod clock;
+#[path = "segment_failure.rs"]
+mod failure;
 use clock::{Clock, Timeline};
 #[path = "stream_work.rs"]
 mod work;
@@ -160,7 +162,7 @@ fn checked(
 struct Queue {
     ready: Vec<bool>,
     urgent: VecDeque<usize>,
-    failed: Vec<bool>,
+    failed: Vec<Option<failure::Reject>>,
     touched: Instant,
     bytes: u64,
 }
@@ -292,7 +294,7 @@ pub(super) async fn publish(
         timeline: Mutex::new(timeline),
         trial: d["isTrial"] == true,
         queue: Mutex::new(Queue {
-            failed: vec![false; ready.len()],
+            failed: vec![None; ready.len()],
             ready,
             urgent: VecDeque::new(),
             touched: Instant::now(),
@@ -374,7 +376,7 @@ impl Stream {
             }
             let (job, remaining) = {
                 let Ok(mut q) = self.queue.lock() else { break };
-                while next < q.ready.len() && (q.ready[next] || q.failed[next]) {
+                while next < q.ready.len() && (q.ready[next] || q.failed[next].is_some()) {
                     next += 1;
                 }
                 let job = q
@@ -395,25 +397,14 @@ impl Stream {
                 if self.cancel.is_cancelled() || self.scope.get().is_some_and(|s| !s.current()) {
                     break;
                 }
-                let size = result.ok().filter(|v| v["ok"] == true).and_then(|v| {
-                    let path =
-                        checked(&self.work.path, &self.id, Some(i), Some(&v["path"])).ok()?;
-                    let bytes = plain(&path, false).ok()?;
-                    if v.get("bytes").is_some_and(|n| n.as_u64() != Some(bytes)) { return None; }
-                    let mut timeline = self.timeline.lock().ok()?;
-                    if let Some(clock) = timeline.clock {
-                        timeline.durations[i] = clock.measure(&path, timeline.durations[i])?;
-                    }
-                    Some(bytes)
-                });
+                let size = failure::validate(result, &self.work.path, &self.id, i, &self.timeline);
                 if let Ok(mut q) = self.queue.lock() {
                     q.bytes += size.unwrap_or_default();
                     if q.bytes > crate::http::media_blob::MAX_SINGLE_BLOB_BYTES {
                         break;
                     }
-                    let ok = size.is_some();
-                    q.ready[i] = ok;
-                    q.failed[i] = !ok;
+                    q.ready[i] = size.is_ok();
+                    q.failed[i] = size.err();
                     q.urgent.retain(|j| *j != i);
                 }
                 self.changed.notify_waiters();
@@ -432,31 +423,31 @@ impl Stream {
         }
     }
 
-    async fn wait(&self, index: Option<usize>) -> Result<(), StatusCode> {
+    async fn wait(&self, index: Option<usize>) -> Result<(), Response> {
         loop {
             let wake = self.changed.notified();
             if self.cancel.is_cancelled() || self.scope.get().is_some_and(|s| !s.current()) {
-                return Err(StatusCode::GONE);
+                return Err(StatusCode::GONE.into_response());
             }
             {
                 let mut q = self
                     .queue
                     .lock()
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
                 if let Some(i) = index {
-                    if *q.ready.get(i).ok_or(StatusCode::NOT_FOUND)? {
+                    if *q.ready.get(i).ok_or_else(|| StatusCode::NOT_FOUND.into_response())? {
                         return Ok(());
                     }
-                    if q.failed[i] {
-                        return Err(StatusCode::BAD_GATEWAY);
+                    if let Some(reason) = q.failed[i] {
+                        return Err(reason.into_response());
                     }
                     if !q.urgent.contains(&i) {
                         q.urgent.push_front(i);
                     }
                 } else if q.ready.iter().all(|b| *b) {
                     return Ok(());
-                } else if q.failed.contains(&true) {
-                    return Err(StatusCode::BAD_GATEWAY);
+                } else if q.failed.iter().any(Option::is_some) {
+                    return Err(StatusCode::BAD_GATEWAY.into_response());
                 }
             }
             wake.await;
@@ -494,7 +485,7 @@ pub(crate) async fn serve(
         if s.trial {
             return Err(StatusCode::FORBIDDEN);
         }
-        s.wait(None).await?;
+        if let Err(response) = s.wait(None).await { return Ok(response); }
         return archive(&s, head);
     }
     let index = if part == "init.mp4" {
@@ -505,7 +496,7 @@ pub(crate) async fn serve(
             .and_then(|x| x.strip_suffix(".m4s"))
             .and_then(|x| x.parse::<usize>().ok())
             .ok_or(StatusCode::NOT_FOUND)?;
-        s.wait(Some(i)).await?;
+        if let Err(response) = s.wait(Some(i)).await { return Ok(response); }
         Some(i)
     };
     let path = checked(&s.work.path, &s.id, index, None).map_err(|_| StatusCode::NOT_FOUND)?;

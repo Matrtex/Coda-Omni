@@ -31,6 +31,20 @@ impl Output {
         Some(Self::Native(player, ticket, deadline))
     }
 
+    pub fn segmented(&self) -> bool {
+        matches!(self, Self::Native(_, Some(ticket), _) if coda_native::segments::base(ticket).is_some())
+    }
+
+    pub fn report_failure(&self, position_ms: u64) {
+        if let Self::Native(player, ..) = self {
+            if let Some(failure) = player.failure() {
+                crate::diag_log::log_error("audio", &failure_line(failure, position_ms));
+                return;
+            }
+        }
+        crate::diag_log::log_error("audio", &format!("stage=Output reason=System position_ms={position_ms}"));
+    }
+
     pub fn owns_stream(&self, url: &str) -> bool {
         coda_native::segments::base(url).is_some() && matches!(self, Self::Native(_, Some(ticket), _) if ticket == url)
     }
@@ -102,6 +116,13 @@ impl Output {
             Self::TimedOut => {}
         }
     }
+}
+
+fn failure_line(failure: coda_native::audio::Failure, position_ms: u64) -> String {
+    format!(
+        "stage={:?} segment={:?} reason={:?} frame_delta={:?} position_ms={position_ms}",
+        failure.stage, failure.segment, failure.reason, failure.frame_delta
+    )
 }
 
 struct SystemShared {
@@ -402,6 +423,44 @@ mod tests {
         let shared = Arc::new(SystemShared::new());
         m.media.player = Some(Output::Windows(SystemPlayer { shared: shared.clone() }));
         (m, shared)
+    }
+
+    #[test]
+    fn failure_log_contains_only_closed_fields() {
+        use coda_native::audio::{Failure, Stage, Reason};
+        let failure = Failure {
+            stage: Stage::Decode,
+            segment: Some(330),
+            reason: Reason::FrameMismatch,
+            frame_delta: Some(-4096),
+        };
+        assert_eq!(failure_line(failure, 451840),
+            "stage=Decode segment=Some(330) reason=FrameMismatch frame_delta=Some(-4096) position_ms=451840");
+    }
+
+    #[test]
+    fn only_failure_arms_countdown_before_reset() {
+        for state in [ENDED, FAILED] {
+            let (mut m, shared) = opening_track();
+            m.media.mode = PlayMode::RepeatAll;
+            shared.position_ms.store(451925, Ordering::Release);
+            shared.duration_ms.store(451925, Ordering::Release);
+            shared.state.store(state, Ordering::Release);
+            if state == ENDED {
+                // 在新曲请求解析之前检查原曲终态，避免将下一曲无来源当作本次播放失败。
+                m.media.poll();
+                assert_eq!(m.media.take_pending_stream(), Some(0));
+                assert!(m.media.take_terminal_failure().is_none());
+            } else {
+                m.tick(0.01);
+            }
+            assert_eq!(m.media.position, 0.);
+            assert_eq!(m.shell.auto_skip.pending.is_some(), state == FAILED);
+            assert_eq!(m.index(), if state == FAILED { 1 } else { 0 });
+            if state == FAILED {
+                assert!(m.shell.toast.contains("4 秒后自动切换下一首"));
+            }
+        }
     }
 
     #[test]

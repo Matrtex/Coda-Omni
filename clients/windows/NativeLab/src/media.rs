@@ -214,6 +214,9 @@ impl Media {
             dirty |= self.duration != duration;
             self.duration = duration;
         }
+        if snapshot.state == FAILED {
+            player.report_failure(snapshot.position_ms);
+        }
         if snapshot.state == READY {
             let position = snapshot.position_ms as f64 / 1000.0;
             if self.position != position {
@@ -281,7 +284,6 @@ impl Media {
         self.status = msg.into();
         if snapshot.state == FAILED {
             self.shuffle_failed();
-            crate::diag_log::log_error("audio", &format!("terminal playback failure: {msg}"));
             self.terminal_failure = Some((self.current, msg.into()));
         }
         self.changed();
@@ -582,7 +584,8 @@ impl Media {
             self.position = self.position.min(self.duration);
         }
         if let Some(player) = self.player.as_mut() {
-            player.seek((self.position * 1000.0).round() as u64);
+            let target = if player.segmented() { seconds.max(0.) } else { self.position };
+            player.seek((target * 1000.0).round() as u64);
             self.position_synced_at = Some(Instant::now());
         }
         self.changed();
