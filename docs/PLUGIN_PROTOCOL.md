@@ -331,7 +331,7 @@ return resolveExistingAudio(song, quality);
 
 Bridge 和 Android 本机对可识别的单音轨 fMP4 逐片核对。通过初始化段的 `mdhd` 获取时间刻度，根据 `trun`、`tfhd` 和 `trex` 的优先级累计采样时长，并核对轨道、样本数量和 `mdat` 长度。按下标替换已到片的估时，乱序完成不会改变其他下标。该测量路径适用于每片单个 `moof/traf/trun` 和单个 `mdat` 的常规 32 位大小盒，采样表所在盒最多 2 MiB。表损坏、截断、零时长或超差时不提交该次测量。无可识别初始化时钟的旧素材继续使用原描述符，应提供准确时长。
 
-`stream_open` 和发布回执的 `totalDurationSec` 是初始快照。`stream_fetch_segment` 无需添加字段。重新读取同一票据的清单可获得更新后的 `EXTINF`（固定保留九位小数），不改变片名、顺序、内容或票据。Rust Bridge 与 Android 本地宿主在启用可识别 fMP4 片时钟校验时均附加可忽略注释 `#CODA-REMEASURE:1`。Windows 看到该注释后在定位前重读清单，Android 在本机测量值改变或使用远端票据时为定位重新准备清单。已加载的 VOD 清单不会自行刷新，旧客户端或旧宿主仍可沿用初始估时；跨未测前缀远跳时，未拉取前缀片保留初始估时，终态仅校对实际消费后缀。
+`stream_open` 和发布回执的 `totalDurationSec` 是初始快照。`stream_fetch_segment` 无需添加字段。重新读取同一票据的清单可获得更新后的 `EXTINF`（固定保留九位小数），不改变片名、顺序、内容或票据。Rust Bridge 与 Android 本地宿主在启用可识别 fMP4 片时钟校验时均附加可忽略注释 `#CODA-REMEASURE:1`。Windows 与 Android 播放器看到该注释后均在定位前刷新清单、探测目标分片并按原目标重选（提交前清单若漂移继续按原目标重选，提交后后台回填不导致进度倒跳）；未带 `#CODA-REMEASURE:1` 的旧清单不执行额外刷新与探测，仍保留旧估时与 `1500 ms` 提前结束防线。跨未测前缀远跳时，未拉取前缀片保留初始估时、不冒充精确，终态仅校对实际消费后缀。
 
 分片拉取或片时钟核验失败时，Rust Bridge 与 Android 本地回环宿主统一返回 `HTTP 502 Bad Gateway`（空响应体），并仅通过固定响应头 `x-coda-segment-error` 暴露封闭错误类别：`fetch`（普通取片/校验失败）、`timeout`（拉片超时）或 `clock`（片时钟损坏、截断、零时长或超出 `5 ms + 0.5 / scale` 容差），绝不透传底层路径、凭据或上游噪声。客户端对缺失或未知响应头值统一按 `fetch` 降级，兼容旧版宿主；需回退协议扩展时可独立撤回客户端或宿主侧适配提交，旧版普通 URL、Blob 及无 `#CODA-REMEASURE:1` 清单路径不受影响。
 

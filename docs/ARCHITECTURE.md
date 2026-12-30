@@ -123,9 +123,11 @@ Coda-Omni 统一定义 `SyncSnapshot`（v1）开放 JSON 快照契约，覆盖�
    - 共享样本唯一真源位于 `core/native/tests/fixtures/timeline.csv`（23 组向量）与 `silent.mp4`，严禁复制到其他模块；各端测试均按相对路径直接读取。
 2. **依赖方向与跨端隔离**
    - **Rust 单向复用**：`server/bridge-rs` 通过路径依赖引入 `coda-native`（`default-features = false`），仅在宿主侧保留 `open_plain` 防链接文件门禁与 Axum `IntoResponse` 响应封装；`clients/windows/NativeLab` 使用 `coda-native` 默认 `playback` 特性复用解码、状态机与输出管线。禁止反向依赖或向 `core/native` 引入平台/网络/插件代码。
-   - **Android Kotlin 离线独立适配**：`clients/android/shared` 通过 `SegmentContract.kt`、`FragmentClock.kt`、`SegmentedPlayback.kt` 与 `StreamAccess.kt` 以纯 Kotlin 与 JVM 标准库离线独立实现同一契约，不耦合 Rust/JNI 工具链，并直接读取共享 23 组 CSV 与 `silent.mp4` 验证本机回环宿主与片时钟。
+   - **Android Kotlin 离线独立适配与 Media3 真实接入**：
+     - `clients/android/shared` 通过 `SegmentContract.kt`、`FragmentClock.kt`、`SegmentedPlayback.kt` 与 `StreamAccess.kt` 以纯 Kotlin 与 JVM 标准库离线独立实现同一契约，不耦合 Rust/JNI 工具链；`StreamResourceException` 不挂载原始底层网络异常以避免票据与回环地址进入日志/异常链，`fetchWhenAvailable` 的队列锁等待可取消且受总等待上限约束。
+     - `clients/android/app` 播放器生产路径通过 `PlaybackCoordinator.kt`（分段流跳播不按过期 `durationMs` 夹逼、切档取消严格传播 `CancellationException`）、`CodaPlaybackService.kt` + `StreamReplacement.kt`（切档候选流复用同一分段定位与就绪校验）、`StreamSourceFactory.kt`（`SegmentLoadErrorPolicy` 对确定性 `502` 不重试、瞬态错误有界重试、传输中断独立归类为 `Fetch/ShortRead`）、`SegmentedForwardingPlayer.kt` / `SegmentedStreamSession.kt` / `SegmentedPlaybackErrors.kt`（按 `#CODA-REMEASURE:1` 提交前按原目标刷新重选、提交后回填不倒跳、`SegmentedAudioSink` 终态后缀帧校验与 IPC 脱敏透传）及 `PlaybackCoordinatorBinding.kt`（结构化 `stage`/`reason`/`frameDelta` 诊断与精准提示）真实消费上述契约。
    - **商业平台与 Hub 边界**：所有商业平台特有协议解析、加解密解码与第三方实现仅存在于外部插件与 Hub 仓库；主仓仅承载通用、平台无关的播放契约与宿主安全边界。
 3. **兼容性、已知边界与回退策略**
-   - **向后兼容**：无可识别 fMP4 初始化时钟的旧素材继续沿用原描述符估算时长、不输出 `#CODA-REMEASURE:1`，客户端保留原有 `1500 ms` 提前结束防线；旧宿主未返回 `x-coda-segment-error` 或返回未知值时，客户端按普通 `Fetch / Rejected` 降级处理；Android `StreamResourceException` 继承 `IOException`，保持 Media3 及既有调用方兼容。
-   - **已知边界**：跳过未测量前缀的远跳（如 `cold_far`）在未拉取前缀片前仍沿用初始估时，后缀校验仅验证实际消费片段；输出设备探活（`output`）仅适用于播放器输出层，不由 Bridge 或本地代理宿主覆盖。
-   - **分步回退**：第二阶段按「`core/native` 纯核心 -> `server/bridge-rs` 适配 -> `clients/android/shared` 适配 -> 文档」拆分独立本地提交，可按提交逆序 `git revert` 逐层回退，亦可保留任一前置阶段而不影响普通 URL / Blob 播放链路。
+   - **向后兼容**：无可识别 fMP4 初始化时钟的旧素材继续沿用原描述符估算时长、不输出 `#CODA-REMEASURE:1`，客户端跳过额外清单刷新与分片探测并保留原有 `1500 ms` 提前结束防线；旧宿主未返回 `x-coda-segment-error` 或返回未知值时，客户端按普通 `Fetch / Rejected` 降级处理；Android `StreamResourceException` 继承 `IOException`，保持 Media3 及既有调用方兼容。
+   - **已知边界**：跳过未测量前缀的远跳（如 `cold_far`）在未拉取前缀片前不冒充精确、沿用初始估时，提交前清单漂移按原目标重选，提交后后台回填不导致已推进进度倒跳，后缀校验仅验证实际消费片段；输出设备探活（`output`）仅适用于播放器输出层，不由 Bridge 或本地代理宿主覆盖；Android JVM 单测在 Robolectric 下用轻量音频渲染器替代缺失的硬件 `MediaCodec`，真机/模拟器 Media3 与 `AudioTrack` 路径由 `SegmentedMedia3IsolatedTest` 独立复跑验证。
+   - **分步回退**：按「`core/native` 纯核心 -> `server/bridge-rs` 适配 -> `clients/android/shared` 宿主与错误边界 -> `clients/android/app` 播放器真实接入 -> 隔离测试与文档」拆分独立本地提交，可按提交逆序 `git revert` 逐层回退，亦可保留任一前置阶段而不影响普通 URL / Blob 播放链路。
