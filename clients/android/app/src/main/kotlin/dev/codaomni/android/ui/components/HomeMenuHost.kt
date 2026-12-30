@@ -211,6 +211,10 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
                 CodaSfIcon(CodaSfGlyph.Close, spec.foregroundInk, 14.dp, contentDescription = "关闭菜单")
             }
         }
+        val useCompactIcons = !sheet && compact
+        val iconBadgeSize = if (useCompactIcons) 24.dp else 26.dp
+        val iconGap = if (useCompactIcons) 11.dp else 12.dp
+        val leadingWidth = iconBadgeSize + iconGap
         listOf("音乐平台与插件", "外观模式", "音质与缓存", "听歌报告", "设置与关于").forEachIndexed { i, label ->
             val value = when (i) {
                 0 -> "${menu.signedIn} 已登录"
@@ -218,7 +222,7 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
                 2 -> menu.quality.ifBlank { "自动最高" }
                 else -> null
             }
-            Spacer(Modifier.fillMaxWidth().padding(start = if (i == 0) 0.dp else 28.dp)
+            Spacer(Modifier.fillMaxWidth().padding(start = if (i == 0) 0.dp else leadingWidth)
                 .height(.5.dp).background(spec.rule))
             Row(frame.fillMaxWidth()
                 .then(if (i == 1) Modifier.onGloballyPositioned { coords ->
@@ -234,8 +238,8 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
                     if (i == 1) turn.toggleTheme(themeRowOrigin) else turn.navigate(i)
                 } else Modifier),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(28.dp).clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
-                    IndexSlotIcon(i, spec)
+                Box(Modifier.width(leadingWidth).clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
+                    IndexSlotIcon(i, spec, compact = useCompactIcons)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
