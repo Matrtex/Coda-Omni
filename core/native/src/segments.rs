@@ -1,6 +1,7 @@
 // 将受控点播清单按序送入同一个非随机访问解码器，定位时从目标片重建并丢弃片内帧。
 use crate::audio::{Controls, Reason, Stage};
 use crate::input::build_agent;
+use crate::timeline::{End, Timeline};
 #[cfg(test)]
 #[path = "segment_tests.rs"]
 mod tests;
@@ -199,12 +200,11 @@ impl Plan {
 pub(crate) struct Segmented {
     plan: Arc<Plan>,
     run: Run,
-    ends: Vec<Duration>,
-    refresh: bool,
+    timeline: Timeline,
 }
 
 // 每次定位只重读同一张回环清单，不追随清单里的资源地址。
-fn boundaries(agent: &Agent, url: &str) -> Result<(Vec<Duration>, bool), Reason> {
+fn boundaries(agent: &Agent, url: &str) -> Result<Timeline, Reason> {
     let manifest = agent
         .get(url)
         .call()
@@ -214,41 +214,34 @@ fn boundaries(agent: &Agent, url: &str) -> Result<(Vec<Duration>, bool), Reason>
         .limit(512 * 1024)
         .read_to_string()
         .map_err(request_reason)?;
-    let mut ends = Vec::new();
-    let mut total = 0.0;
-    for line in manifest.lines() {
-        if let Some(raw) = line.strip_prefix("#EXTINF:") {
-            let t = raw
-                .split(',')
-                .next()
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|v| *v > 0. && *v <= 600.)
-                .ok_or(Reason::InvalidManifest)?;
-            if ends.len() >= 4096 {
-                return Err(Reason::InvalidManifest);
-            }
-            total += t;
-            ends.push(Duration::from_secs_f64(total));
-        }
-    }
-    if ends.is_empty()
-        || !manifest.starts_with("#EXTM3U")
+    if manifest.lines().next() != Some("#EXTM3U")
         || !manifest.lines().any(|s| s == "#EXT-X-ENDLIST")
     {
         return Err(Reason::InvalidManifest);
     }
-    Ok((ends, manifest.lines().any(|s| s == "#CODA-REMEASURE:1")))
-}
-
-fn frames(duration: Duration, rate: u32) -> u64 {
-    (duration.as_secs_f64() * rate as f64).round() as u64
+    let durations = manifest.lines().filter_map(|line| {
+        let raw = line.strip_prefix("#EXTINF:")?;
+        Some(
+            raw.split(',')
+                .next()
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| *v > 0. && *v <= 600.)
+                .and_then(|v| Duration::try_from_secs_f64(v).ok())
+                .unwrap_or_default(),
+        )
+    });
+    Timeline::new(
+        durations,
+        manifest.lines().any(|s| s == "#CODA-REMEASURE:1"),
+    )
+    .map_err(|_| Reason::InvalidManifest)
 }
 
 impl Segmented {
     pub(crate) fn open(url: &str, state: Arc<Controls>) -> Result<Self, ()> {
         let root = base(url).ok_or(())?.to_owned();
         let agent = build_agent();
-        let (ends, refresh) =
+        let timeline =
             boundaries(&agent, url).map_err(|reason| state.record(Stage::Init, reason, None))?;
         let init = agent
             .get(format!("{root}/init.mp4"))
@@ -269,40 +262,29 @@ impl Segmented {
             agent,
             root,
             init: init.into(),
-            count: ends.len(),
+            count: timeline.count(),
         });
         let run = plan.decode(0)?;
         Ok(Self {
             plan,
             run,
-            ends,
-            refresh,
+            timeline,
         })
     }
 
     fn update(&mut self) -> Result<(), ()> {
-        if !self.refresh {
+        if !self.timeline.remeasures() {
             return Ok(());
         }
         let url = format!("{}/index.m3u8", self.plan.root);
         let state = &self.plan.state;
-        let (ends, supported) = boundaries(&self.plan.agent, &url)
+        let updated = boundaries(&self.plan.agent, &url)
             .map_err(|reason| state.record(Stage::Duration, reason, None))?;
-        if !supported || ends.len() != self.plan.count {
-            state.record(Stage::Duration, Reason::InvalidManifest, None);
-            return Err(());
-        }
-        self.ends = ends;
-        state.set_duration_ms(self.total_duration().unwrap().as_millis() as u64);
+        self.timeline
+            .refresh(updated)
+            .map_err(|issue| state.record_issue(issue))?;
+        state.set_duration_ms(self.timeline.duration(self.sample_rate()).as_millis() as u64);
         Ok(())
-    }
-
-    fn start(&self, i: usize) -> Duration {
-        if i == 0 {
-            Duration::ZERO
-        } else {
-            self.ends[i - 1]
-        }
     }
 
     fn verify_end(&mut self) {
@@ -310,36 +292,23 @@ impl Segmented {
         if state.stopped.load(Ordering::Acquire) || state.failure.get().is_some() {
             return;
         }
-        if !self.run.complete.load(Ordering::Acquire) {
-            state.record(Stage::Decode, Reason::Incomplete, None);
+        let complete = self.run.complete.load(Ordering::Acquire);
+        if complete && self.update().is_err() {
             return;
         }
-        if !self.refresh || self.update().is_err() {
-            return;
+        match self.timeline.verify(
+            self.run.first,
+            complete,
+            self.sample_rate(),
+            self.channels(),
+            self.run.samples,
+            self.run.decoder.current_span_len().unwrap_or_default(),
+        ) {
+            Ok(end) => state
+                .measured_end
+                .store(end == End::Measured, Ordering::Release),
+            Err(issue) => state.record_issue(issue),
         }
-        // 跳过的前缀可能仍有估时。只验证本次实际读取的后缀，含定位时丢弃的帧。
-        let span = *self.ends.last().unwrap() - self.start(self.run.first);
-        let expected = frames(span, self.sample_rate().get());
-        let channels = self.channels().get() as u64;
-        let actual = self.run.samples / channels;
-        // 固定包长的音频可能在最后一包补零。只接受恰好填满该包的正偏差，绝不补偿缺帧。
-        let packet = self.run.decoder.current_span_len().unwrap_or_default() as u64 / channels;
-        let padded = packet != 0 && expected.next_multiple_of(packet) == actual;
-        if expected == 0 || (actual != expected && !padded) || self.run.samples % channels != 0 {
-            state.record(
-                Stage::Decode,
-                Reason::FrameMismatch,
-                Some(actual as i64 - expected as i64),
-            );
-            return;
-        }
-        state.measured_end.store(true, Ordering::Release);
-    }
-
-    fn locate(&self, target: Duration) -> usize {
-        self.ends
-            .partition_point(|&end| end <= target)
-            .min(self.ends.len() - 1)
     }
 
     fn seek(&mut self, target: Duration) -> Result<(), ()> {
@@ -347,14 +316,15 @@ impl Segmented {
         self.update()?;
         // 冷定位打开目标片后，它的实测时长才可见。若跨界则重新选片，禁止按旧时长截掉目标。
         for _ in 0..self.plan.count {
-            let i = self.locate(target);
+            let i = self.timeline.locate(target, self.sample_rate()).index;
             let mut run = self.plan.decode(i)?;
             self.update()?;
-            if self.locate(target) != i {
+            let point = self.timeline.locate(target, run.decoder.sample_rate());
+            if point.index != i {
                 continue;
             }
-            let offset = target.min(self.ends[i]) - self.start(i);
-            let skip = frames(offset, run.decoder.sample_rate().get())
+            let skip = point
+                .skip_frames
                 .checked_mul(run.decoder.channels().get() as u64)
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or(())?;
@@ -401,13 +371,7 @@ impl Source for Segmented {
         self.run.decoder.sample_rate()
     }
     fn total_duration(&self) -> Option<Duration> {
-        let end = *self.ends.last()?;
-        let rate = self.sample_rate().get();
-        Some(if self.refresh {
-            Duration::from_secs_f64(frames(end, rate) as f64 / rate as f64)
-        } else {
-            end
-        })
+        Some(self.timeline.duration(self.sample_rate()))
     }
     fn try_seek(&mut self, target: Duration) -> Result<(), SeekError> {
         self.seek(target).map_err(|_| {

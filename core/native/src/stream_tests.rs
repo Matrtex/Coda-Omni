@@ -1,7 +1,8 @@
 // 用自制明文单声道 ALAC 静音片验证回环取片、定位与实际输出终态。
 use super::*;
-use crate::audio::{Failure, Reason, Stage};
+use crate::audio::{Failure, Reason};
 use crate::segments::Segmented;
+use crate::timeline_tests::{cases, Case};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
@@ -18,41 +19,6 @@ fn fragment(index: usize, stride: usize, packets: usize) -> Vec<u8> {
     data[100..104].copy_from_slice(&((8 + 19 * packets) as u32).to_be_bytes());
     data
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fault {
-    None,
-    Missing,
-    Timeout,
-    Clock,
-    ShortRead,
-    FewerFrames,
-    ExtraPacket,
-    Init,
-    Manifest,
-    Output,
-}
-
-#[derive(Clone, Copy)]
-struct Case {
-    rate: u32,
-    count: usize,
-    packets: usize,
-    estimate: f64,
-    tail: usize,
-    known: bool,
-    fault: Fault,
-}
-
-const SHORT: Case = Case {
-    rate: 48000,
-    count: 2,
-    packets: 12,
-    estimate: 1.02,
-    tail: 12,
-    known: false,
-    fault: Fault::None,
-};
 
 fn serve(case: Case) -> (String, JoinHandle<Vec<usize>>) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -79,22 +45,17 @@ fn serve(case: Case) -> (String, JoinHandle<Vec<usize>>) {
                 .unwrap();
             let mut missing = 0;
             let data = match name {
-                "init.mp4" if case.fault == Fault::Init => Vec::new(),
+                "init.mp4" if case.fault == "Init" => Vec::new(),
                 "index.m3u8" => {
                     let mut list = String::from("#EXTM3U\n#CODA-REMEASURE:1\n");
-                    if case.fault == Fault::Manifest && fetched.len() > 1 {
+                    if case.fault == "Manifest" && fetched.len() > 1 {
                         list = String::from("#EXTM3U\n");
                     }
                     for i in 0..case.count {
-                        let packets = if i + 1 == case.count {
-                            case.tail
-                        } else {
-                            case.packets
-                        };
                         let t = if case.known || fetched.contains(&i) {
-                            (packets * 4096) as f64 / case.rate as f64
+                            case.part_frames(i) as f64 / case.rate as f64
                         } else {
-                            case.estimate
+                            case.estimate_ms as f64 / 1000.
                         };
                         list.push_str(&format!("#EXTINF:{t:.9},\nseg/{i}.m4s\n"));
                     }
@@ -111,26 +72,26 @@ fn serve(case: Case) -> (String, JoinHandle<Vec<usize>>) {
                 _ => {
                     let i = name.trim_end_matches(".m4s").parse::<usize>().unwrap();
                     fetched.push(i);
-                    let mut packets = case.packets;
+                    let mut packets = case.frames / 4096;
                     if i + 1 == case.count {
-                        packets = case.tail;
+                        packets = case.tail / 4096;
                         match case.fault {
-                            Fault::Missing | Fault::Clock | Fault::Timeout => {
+                            "Missing" | "Clock" | "Timeout" => {
                                 let header = match case.fault {
-                                    Fault::Clock => "clock",
-                                    Fault::Timeout => "timeout",
+                                    "Clock" => "clock",
+                                    "Timeout" => "timeout",
                                     _ => "private-noise",
                                 };
                                 let _ = write!(socket, "HTTP/1.1 502 Bad Gateway\r\nx-coda-segment-error: {header}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                                 continue;
                             }
-                            Fault::ShortRead => missing = 1,
-                            Fault::FewerFrames => packets -= 1,
-                            Fault::ExtraPacket => packets += 1,
+                            "ShortRead" => missing = 1,
+                            "FewerFrames" => packets -= 1,
+                            "ExtraPacket" => packets += 1,
                             _ => {}
                         }
                     }
-                    fragment(i, case.packets, packets)
+                    fragment(i, case.frames / 4096, packets)
                 }
             };
             let _ = write!(
@@ -146,18 +107,18 @@ fn serve(case: Case) -> (String, JoinHandle<Vec<usize>>) {
     (url, peer)
 }
 
-fn run(case: Case, seek: Option<u64>) -> (Snapshot, Option<Failure>, Vec<usize>) {
+fn run(case: Case, output_rate: u32) -> (Snapshot, Option<Failure>, Vec<usize>) {
     let (url, peer) = serve(case);
     let player = Player::prepare(&url, 1.).unwrap();
-    player.set_paused(seek.is_some());
+    player.set_paused(case.seek.is_some());
     let state = player.shared.clone();
     let worker = thread::spawn(move || {
         let mut backend = MockBackend::new(OutputFormat {
-            sample_rate: case.rate,
+            sample_rate: output_rate,
             channels: 1,
         });
         backend.accelerated = true;
-        if case.fault == Fault::Output {
+        if case.fault == "Output" {
             backend.probes.push_back(Err(BackendError::Fatal));
         }
         let failed = Arc::default();
@@ -173,8 +134,9 @@ fn run(case: Case, seek: Option<u64>) -> (Snapshot, Option<Failure>, Vec<usize>)
             state.finish_failed();
         }
     });
-    if let Some(ms) = seek {
+    if let Some(ms) = case.seek {
         let before = wait_for(&player, |s| s.state == READY);
+        assert_eq!(before.duration_ms, case.initial);
         player.seek(ms);
         wait_for(&player, |_| {
             player.shared.pending_seek() == crate::audio::NO_SEEK || !player.shared.running()
@@ -187,7 +149,18 @@ fn run(case: Case, seek: Option<u64>) -> (Snapshot, Option<Failure>, Vec<usize>)
     worker.join().unwrap();
     let end = player.snapshot();
     #[cfg(debug_assertions)]
-    eprintln!("frames={}", player.shared.rendered_frames());
+    {
+        let frames = player.shared.rendered_frames();
+        eprintln!("frames={frames}");
+        if case.state == "ENDED" && case.rate == output_rate {
+            let suffix = (case.point.index..case.count)
+                .map(|i| case.part_frames(i) as u64)
+                .sum::<u64>();
+            let anchor_ms = case.seek.unwrap_or_default().min(case.duration);
+            let anchor = (anchor_ms * output_rate as u64).div_ceil(1000);
+            assert_eq!(frames - anchor, suffix - case.point.skip_frames);
+        }
+    }
     let failure = player.failure();
     eprintln!("fault={:?} failure={failure:?}", case.fault);
     drop(player);
@@ -196,100 +169,58 @@ fn run(case: Case, seek: Option<u64>) -> (Snapshot, Option<Failure>, Vec<usize>)
     (end, failure, log)
 }
 
-fn play(case: Case, seek: Option<u64>) -> Snapshot {
-    let (end, failure, log) = run(case, seek);
+#[test]
+fn shared_vectors_through_decoder_and_output() {
+    for case in cases() {
+        eprintln!("case={}", case.id);
+        let (end, failure, log) = run(case, case.rate);
+        assert_eq!(
+            (end.duration_ms, end.position_ms),
+            (case.duration, case.position),
+            "{}",
+            case.id
+        );
+        match case.state {
+            "ENDED" => {
+                assert_eq!(end.state, ENDED);
+                assert_eq!(failure, None);
+                if case.seek.is_none() {
+                    assert_eq!(log, (0..case.count).collect::<Vec<_>>());
+                } else {
+                    assert_eq!(log[0], 0);
+                    assert!(log[1..].ends_with(&(case.point.index..case.count).collect::<Vec<_>>()));
+                    if case.id == "cold_far" {
+                        assert_eq!(log, [0, 4]);
+                    }
+                    if case.id == "reselect" {
+                        assert_eq!(log, [0, 1, 2]);
+                    }
+                }
+            }
+            "FAILED" => {
+                assert_eq!(end.state, FAILED);
+                let failure = failure.unwrap();
+                assert_eq!(format!("{:?}", failure.stage), case.stage);
+                assert_eq!(format!("{:?}", failure.reason), case.reason);
+                assert_eq!(failure.frame_delta, case.delta);
+                if !matches!(case.fault, "Init" | "Output") {
+                    assert_eq!(failure.segment, Some(case.count - 1));
+                }
+            }
+            _ => panic!("{}", case.id),
+        }
+    }
+}
+
+#[test]
+fn resampling_does_not_change_source_frame_validation() {
+    let case = cases().find(|c| c.id == "cold_44100").unwrap();
+    let (end, failure, _) = run(case, 48_000);
     assert_eq!(failure, None);
-    if seek.is_none() {
-        assert_eq!(log, (0..case.count).collect::<Vec<_>>());
-    }
-    end
-}
-
-#[test]
-fn long_stream_uses_measured_end() {
-    let case = Case {
-        rate: 48000,
-        count: 331,
-        packets: 16,
-        estimate: 1.37,
-        tail: 16,
-        ..SHORT
-    };
-    let end = play(case, None);
     assert_eq!(
-        (end.state, end.duration_ms, end.position_ms),
-        (ENDED, 451925, 451925)
+        (end.state, end.position_ms, end.duration_ms),
+        (ENDED, case.position, case.duration)
     );
-}
-
-#[test]
-fn seek_past_old_estimate() {
-    let end = play(SHORT, Some(2047));
-    assert_eq!(
-        (end.state, end.duration_ms, end.position_ms),
-        (ENDED, 2048, 2048)
-    );
-}
-
-#[test]
-fn cold_tail_seek_and_known_boundaries() {
-    for known in [false, true] {
-        let case = Case {
-            rate: 44100,
-            estimate: 1.11,
-            known,
-            ..SHORT
-        };
-        let end = play(case, Some(2228));
-        assert_eq!(
-            (end.state, end.duration_ms, end.position_ms),
-            (ENDED, 2229, 2229)
-        );
-        let end = play(SHORT, Some(5000));
-        assert_eq!(
-            (end.state, end.duration_ms, end.position_ms),
-            (ENDED, 2048, 2048)
-        );
-    }
-    let (end, _, log) = run(Case { count: 5, ..SHORT }, Some(4600));
-    assert_eq!(log, [0, 4]);
-    assert_eq!((end.state, end.duration_ms), (ENDED, 5108));
-    let end = play(
-        Case {
-            tail: 1,
-            estimate: 0.09,
-            ..SHORT
-        },
-        None,
-    );
-    assert_eq!((end.state, end.duration_ms), (ENDED, 1109));
-}
-
-#[test]
-fn errors_stay_failed_and_expose_only_closed_reasons() {
-    for (fault, stage, reason) in [
-        (Fault::Missing, Stage::Fetch, Reason::Rejected),
-        (Fault::Timeout, Stage::Fetch, Reason::Timeout),
-        (Fault::Clock, Stage::Duration, Reason::ClockRejected),
-        (Fault::Manifest, Stage::Duration, Reason::InvalidManifest),
-        (Fault::ShortRead, Stage::Fetch, Reason::ShortRead),
-        (Fault::FewerFrames, Stage::Decode, Reason::FrameMismatch),
-        (Fault::ExtraPacket, Stage::Decode, Reason::FrameMismatch),
-        (Fault::Init, Stage::Init, Reason::InvalidLength),
-        (Fault::Output, Stage::Output, Reason::Device),
-    ] {
-        let (end, fail, _) = run(Case { fault, ..SHORT }, None);
-        assert_eq!(end.state, FAILED);
-        let failure = fail.unwrap();
-        assert_eq!((failure.stage, failure.reason), (stage, reason));
-        if !matches!(fault, Fault::Init | Fault::Output) {
-            assert_eq!(failure.segment, Some(1));
-            assert!(end.position_ms >= 1024);
-        }
-        if fault == Fault::FewerFrames {
-            assert_eq!(failure.frame_delta, Some(-4096));
-        }
-    }
 }
 
 #[test]

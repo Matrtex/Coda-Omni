@@ -1,5 +1,6 @@
 // 播放失败仅携带封闭枚举和数值，禁止把底层错误文本或音源标识带到宿主。
 use super::{Controls, Player, FAILED};
+use crate::timeline::{End, Issue};
 use std::sync::atomic::Ordering::Acquire;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,15 +39,27 @@ pub struct Failure {
 }
 
 impl Controls {
+    pub(crate) fn record_issue(&self, issue: Issue) {
+        match issue {
+            Issue::InvalidManifest => self.record(Stage::Duration, Reason::InvalidManifest, None),
+            Issue::Incomplete => self.record(Stage::Decode, Reason::Incomplete, None),
+            Issue::FrameMismatch(delta) => {
+                self.record(Stage::Decode, Reason::FrameMismatch, Some(delta))
+            }
+            Issue::ReadFailed => self.record(Stage::Fetch, Reason::Request, None),
+            Issue::Empty => self.record(Stage::Decode, Reason::Empty, None),
+            Issue::EarlyEnd => self.record(Stage::Duration, Reason::EarlyEnd, None),
+        }
+    }
+
     pub(crate) fn check_end(&self, failed: bool) -> Result<(), ()> {
-        let pos = self.frames_ms();
-        if failed {
-            self.record(Stage::Fetch, Reason::Request, None);
-        } else if pos == 0 {
-            self.record(Stage::Decode, Reason::Empty, None);
-        } else if !self.measured_end.load(Acquire) && pos.saturating_add(1500) < self.duration_ms()
-        {
-            self.record(Stage::Duration, Reason::EarlyEnd, None);
+        let end = if self.measured_end.load(Acquire) {
+            End::Measured
+        } else {
+            End::Estimated
+        };
+        if let Err(issue) = end.after_drain(failed, self.frames_ms(), self.duration_ms()) {
+            self.record_issue(issue);
         }
         if self.failure.get().is_some() {
             Err(())

@@ -10,6 +10,7 @@ mod input;
 #[cfg(feature = "playback")]
 pub mod segments;
 pub mod lyrics;
+pub mod timeline;
 #[cfg(feature = "playback")]
 mod playback;
 #[cfg(all(test, feature = "playback"))]
@@ -18,3 +19,5 @@ mod recovery_tests;
 mod rt;
 #[cfg(all(test, feature = "playback"))]
 mod tests;
+#[cfg(test)]
+mod timeline_tests;
