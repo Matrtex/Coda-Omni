@@ -17,6 +17,7 @@ import dev.codaomni.shared.openStreamResource
 import dev.codaomni.shared.probeStreamSegment
 import dev.codaomni.shared.readInitAudioInfo
 import dev.codaomni.shared.readStreamManifest
+import dev.codaomni.shared.streamResourceAllowed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,10 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
     private var decodedPcmSamples: Long = 0L
     private var sawAudioSinkBuffer: Boolean = false
     private var reachedFinalSegmentEnd: Boolean = false
+    private var segmentCoverageRunGen: Long = -1L
+    private var segmentCoverageIndex: Int = -1
+    private var segmentExpectedTotalBytes: Long = -1L
+    private var segmentContiguousEnd: Long = 0L
     private var seekAtEnd: Boolean = false
     private var seekGeneration: Long = 0L
     private var activeRunGeneration: Long = 0L
@@ -204,11 +209,53 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         }
     }
 
+    fun activeRunGeneration(): Long = synchronized(lock) { activeRunGeneration }
+
+    fun onSegmentBytesConsumed(
+        runGen: Long,
+        manifestUrl: String,
+        index: Int,
+        start: Long,
+        end: Long,
+        totalBytes: Long,
+    ) {
+        if (start < 0L || end <= start || totalBytes <= 0L || end > totalBytes) return
+        synchronized(lock) {
+            if (manifestUrl != this.manifestUrl || runGen != activeRunGeneration) return
+            val count = timeline?.count ?: return
+            if (index != count - 1) return
+            if (segmentCoverageRunGen != runGen || segmentCoverageIndex != index) {
+                segmentCoverageRunGen = runGen
+                segmentCoverageIndex = index
+                segmentExpectedTotalBytes = totalBytes
+                segmentContiguousEnd = 0L
+            } else if (segmentExpectedTotalBytes != totalBytes) {
+                segmentExpectedTotalBytes = -1L
+                segmentContiguousEnd = 0L
+                return
+            }
+            if (start <= segmentContiguousEnd) {
+                if (end > segmentContiguousEnd) segmentContiguousEnd = end
+                val segUri = this.manifestUrl.substringBeforeLast('/') + "/seg/$index.m4s"
+                if (segmentContiguousEnd == totalBytes && streamResourceAllowed(this.manifestUrl, segUri)) {
+                    reachedFinalSegmentEnd = true
+                }
+            }
+        }
+    }
+
     fun onSegmentReadComplete(index: Int) {
         synchronized(lock) {
             val count = timeline?.count ?: return
             if (index == count - 1) reachedFinalSegmentEnd = true
         }
+    }
+
+    private fun resetSegmentCoverageLocked() {
+        segmentCoverageRunGen = -1L
+        segmentCoverageIndex = -1
+        segmentExpectedTotalBytes = -1L
+        segmentContiguousEnd = 0L
     }
 
     fun beginInitialRun(): Long = synchronized(lock) {
@@ -222,6 +269,7 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         observedFullPacketSamples = 0
         firstMediaPtsUs = null
         reachedFinalSegmentEnd = false
+        resetSegmentCoverageLocked()
         seekAtEnd = false
         lastSeekPoint = null
         lastFailure = null
@@ -250,6 +298,7 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         observedFullPacketSamples = 0
         firstMediaPtsUs = null
         reachedFinalSegmentEnd = false
+        resetSegmentCoverageLocked()
         seekAtEnd = requestedTargetMs >= resolved.durationMs
         lastSeekPoint = resolved.point
         lastFailure = null
@@ -283,7 +332,10 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
             observedFullChunkCount = 0
             observedFullPacketSamples = 0
             firstMediaPtsUs = null
-            if (resetFinalSegmentEnd) reachedFinalSegmentEnd = false
+            if (resetFinalSegmentEnd) {
+                reachedFinalSegmentEnd = false
+                resetSegmentCoverageLocked()
+            }
             seekAtEnd = target >= duration
             lastSeekPoint = point
             lastFailure = null

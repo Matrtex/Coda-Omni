@@ -278,9 +278,16 @@ internal object SegmentedPlaybackTestSupport {
         private val onInit: () -> ByteArray,
         private val onSegment: (method: String, index: Int, attempt: Int) -> SegmentResponse,
         private val resolvePayload: ((baseUrl: String, req: JSONObject) -> JSONObject)? = null,
+        private val onSegmentRange: ((method: String, index: Int, attempt: Int, rangeHeader: String?) -> SegmentResponse)? = null,
     ) : AutoCloseable {
         sealed class SegmentResponse {
             data class Ok(val bytes: ByteArray, val truncateBytes: Int = 0) : SegmentResponse()
+            data class Partial(
+                val bytes: ByteArray,
+                val contentRange: String?,
+                val declaredLength: Int = bytes.size,
+                val truncateBytes: Int = 0,
+            ) : SegmentResponse()
             data class Status(val code: Int, val reason: String, val errorHeader: String? = null) : SegmentResponse()
         }
 
@@ -304,6 +311,7 @@ internal object SegmentedPlaybackTestSupport {
             sock.use { s ->
                 val input = s.getInputStream()
                 var contentLength = 0
+                var rangeHeader: String? = null
                 val lineBuf = StringBuilder()
                 var firstLine: String? = null
                 while (true) {
@@ -316,6 +324,8 @@ internal object SegmentedPlaybackTestSupport {
                         else if (line.isEmpty()) break
                         else if (line.startsWith("Content-Length:", ignoreCase = true)) {
                             contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                        } else if (line.startsWith("Range:", ignoreCase = true)) {
+                            rangeHeader = line.substringAfter(':').trim()
                         }
                     } else {
                         lineBuf.append(b.toChar())
@@ -387,7 +397,9 @@ internal object SegmentedPlaybackTestSupport {
                     path.startsWith("/api/proxy/stream/") && path.contains("/seg/") && path.endsWith(".m4s") -> {
                         val index = path.substringAfterLast('/').removeSuffix(".m4s").toInt()
                         val attempt = segmentAttempts.computeIfAbsent(index) { AtomicInteger() }.incrementAndGet()
-                        when (val resp = onSegment(method, index, attempt)) {
+                        val resp = onSegmentRange?.invoke(method, index, attempt, rangeHeader)
+                            ?: onSegment(method, index, attempt)
+                        when (resp) {
                             is SegmentResponse.Status -> {
                                 val hdr = if (resp.errorHeader != null) "$SEGMENT_ERROR_HEADER: ${resp.errorHeader}\r\n" else ""
                                 out.write(
@@ -400,6 +412,18 @@ internal object SegmentedPlaybackTestSupport {
                                 out.write(
                                     ("HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\n" +
                                         "Content-Length: ${resp.bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray(),
+                                )
+                                if (method == "GET") {
+                                    val sendLen = (resp.bytes.size - resp.truncateBytes).coerceAtLeast(0)
+                                    out.write(resp.bytes, 0, sendLen)
+                                }
+                            }
+                            is SegmentResponse.Partial -> {
+                                measured.add(index)
+                                val cr = if (resp.contentRange != null) "Content-Range: ${resp.contentRange}\r\n" else ""
+                                out.write(
+                                    ("HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\n$cr" +
+                                        "Content-Length: ${resp.declaredLength}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray(),
                                 )
                                 if (method == "GET") {
                                     val sendLen = (resp.bytes.size - resp.truncateBytes).coerceAtLeast(0)

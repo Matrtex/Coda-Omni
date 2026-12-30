@@ -260,6 +260,7 @@ internal class SegmentedPlayback(
         val request = line().split(' ')
         require(request.size == 3 && request[0] in listOf("GET", "HEAD") && request[1].startsWith(prefix))
         var hostValid = false
+        var rangeHeader: String? = null
         var count = 0
         while (true) {
             val h = line()
@@ -268,6 +269,9 @@ internal class SegmentedPlayback(
             if (h.startsWith("Host:", true)) {
                 require(!hostValid && h.substringAfter(':').trim() == "127.0.0.1:" + server.localPort)
                 hostValid = true
+            } else if (h.startsWith("Range:", true)) {
+                require(rangeHeader == null)
+                rangeHeader = h.substringAfter(':').trim()
             }
         }
         require(hostValid)
@@ -315,12 +319,36 @@ internal class SegmentedPlayback(
         }
         val manifest = if (file == null) playlist() else null
         val size = file?.length() ?: requireNotNull(manifest).size.toLong()
-        output.write(("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $size\r\n" +
-            "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
-        if (request[0] == "GET") {
-            if (file == null) output.write(manifest) else {
-                java.nio.file.Files.newInputStream(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                    .use { it.copyTo(output) }
+        val rangeStart = if (file != null && request[0] == "GET" && rangeHeader != null) {
+            val match = Regex("bytes=([0-9]+)-").matchEntire(rangeHeader)
+            val start = match?.groupValues?.get(1)?.toLongOrNull()
+            if (start == null || start !in 0L until size) {
+                writeError(output, 416, "Range Not Satisfiable")
+                return
+            }
+            start
+        } else null
+        if (rangeStart != null) {
+            val len = size - rangeStart
+            output.write(("HTTP/1.1 206 Partial Content\r\nContent-Type: $type\r\n" +
+                "Content-Range: bytes $rangeStart-${size - 1}/$size\r\nContent-Length: $len\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
+            java.nio.channels.FileChannel.open(
+                requireNotNull(file).toPath(),
+                java.nio.file.StandardOpenOption.READ,
+                java.nio.file.LinkOption.NOFOLLOW_LINKS,
+            ).use { channel ->
+                channel.position(rangeStart)
+                java.nio.channels.Channels.newInputStream(channel).copyTo(output)
+            }
+        } else {
+            output.write(("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $size\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
+            if (request[0] == "GET") {
+                if (file == null) output.write(manifest) else {
+                    java.nio.file.Files.newInputStream(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        .use { it.copyTo(output) }
+                }
             }
         }
     }
