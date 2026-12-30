@@ -193,7 +193,17 @@ class HomeHeaderAndDrawerTest {
         assertEquals(10.dp, concentricRadius(IndexRadii.GroupCard, 10.dp))
         assertEquals(6.dp, concentricRadius(10.dp, 8.dp))
 
-        rule.onNodeWithText("目录").performClick()
+        // 首页右上角为 40dp 纯圆形单图标液态玻璃按钮，不渲染「目录 / 封面」文字。
+        val orbNode = rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
+        val orbBounds = orbNode.fetchSemanticsNode().boundsInRoot
+        assertEquals(orbBounds.width, orbBounds.height, 1f)
+        assertEquals(40f, orbBounds.width, 1f)
+        rule.onNodeWithText("目录").assertDoesNotExist()
+        rule.onNodeWithText("封面").assertDoesNotExist()
+
+        orbNode.performClick()
+        rule.onNodeWithContentDescription("返回封面").assertIsDisplayed()
+        rule.onNodeWithText("封面").assertDoesNotExist()
         rule.onNodeWithText("音乐平台与插件").assertIsDisplayed()
         rule.onNodeWithText("1 已登录").assertIsDisplayed()
         rule.onNodeWithText("外观模式").assertIsDisplayed()
@@ -234,7 +244,7 @@ class HomeHeaderAndDrawerTest {
                 HomeMenuButton(LiquidGlassSpec.Light, open)
             }
         }
-        rule.onNodeWithText("目录").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("2 已登录").assertIsDisplayed()
         rule.onNodeWithText("无损").assertIsDisplayed()
         rule.onNodeWithText("音质与缓存").performClick()
@@ -255,7 +265,7 @@ class HomeHeaderAndDrawerTest {
             }
         }
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithText("目录").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.mainClock.advanceTimeBy(96)
         rule.runOnUiThread {
             val previous = turn.phase.value
@@ -266,10 +276,15 @@ class HomeHeaderAndDrawerTest {
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
         rule.onNodeWithText("音乐平台与插件").assertDoesNotExist()
-        rule.onNodeWithText("目录").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
+        rule.onNodeWithText("INDEX").assertDoesNotExist()
+        rule.onNodeWithText("目录").assertDoesNotExist()
         rule.onNodeWithText("音乐平台与插件").assertIsDisplayed()
+        val firstRow = rule.onNodeWithText("音乐平台与插件").fetchSemanticsNode().boundsInRoot
+        val lastRow = rule.onNodeWithText("设置与关于").fetchSemanticsNode().boundsInRoot
+        check(firstRow.bottom < lastRow.top)
         rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        rule.onNodeWithText("目录").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
         rule.onNodeWithText("音乐平台与插件").assertDoesNotExist()
     }
 
@@ -296,7 +311,7 @@ class HomeHeaderAndDrawerTest {
         rule.onNodeWithText("1 GB").performClick().assertIsSelected()
         assertEquals(2, cap)
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithText("目录").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.mainClock.advanceTimeBy(80)
         rule.runOnUiThread { check(turn.reduced && turn.phase.value in .3f.. .65f) }
         rule.mainClock.advanceTimeBy(96)
@@ -385,7 +400,7 @@ class HomeHeaderAndDrawerTest {
             }
         }
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithText("目录").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         var last = 0f
         repeat(60) {
             rule.mainClock.advanceTimeBy(16)
@@ -395,7 +410,7 @@ class HomeHeaderAndDrawerTest {
         }
         assertEquals(1f, turn.phase.value, 0.001f)
 
-        rule.onNodeWithText("封面").performClick()
+        rule.onNodeWithContentDescription("返回封面").performClick()
         last = 1f
         repeat(60) {
             rule.mainClock.advanceTimeBy(16)

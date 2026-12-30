@@ -24,7 +24,7 @@ class ProfileLibraryTest {
 
     private fun openProfile() {
         rule.onNodeWithText("我的").performClick()
-        rule.onNodeWithContentDescription("打开导航菜单").assertDoesNotExist()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
         rule.onNodeWithContentDescription("切换深浅主题").assertIsDisplayed()
     }
 

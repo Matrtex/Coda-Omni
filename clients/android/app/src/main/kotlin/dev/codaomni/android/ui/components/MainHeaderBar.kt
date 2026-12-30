@@ -5,7 +5,9 @@ package dev.codaomni.android.ui.components
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.*
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -15,14 +17,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -488,32 +486,37 @@ private fun HeaderPlatformPopover(
 internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
     val turn = LocalTurn.current
     val back = turn?.wantsB == true || turn?.sheet == true
-    Box(
-        Modifier.then(if (turn == null) Modifier else Modifier.focusRequester(turn.trigger))
-            .semantics { contentDescription = if (back) "返回封面" else "打开导航菜单" }
-            .iosTactileClickable(pressedScale = 0.96f, onClick = open)
-            .heightIn(min = 48.dp),
-        contentAlignment = Alignment.Center,
+    val motion = LocalMotion.current
+    LiquidGlassOrbButton(
+        size = 40.dp,
+        isLight = spec.isLight,
+        modifier = Modifier
+            .then(if (turn == null) Modifier else Modifier.focusRequester(turn.trigger))
+            .semantics { contentDescription = if (back) "返回封面" else "打开目录" },
+        onClick = open,
     ) {
-        Row(
-            Modifier.height(36.dp).compactGlass(spec.isLight).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Canvas(Modifier.size(21.dp, 17.dp)) {
-                val ink = spec.foregroundInk
-                val w = 1.45.dp.toPx()
-                drawRoundRect(ink, Offset(4.dp.toPx(), 2.5.dp.toPx()), Size(13.dp.toPx(), 12.dp.toPx()),
-                    CornerRadius(2.6.dp.toPx()), Stroke(w))
-                for (sign in listOf(-1, 1)) {
-                    val x = center.x + sign * 6.dp.toPx()
-                    val y = center.y + sign * 2.5.dp.toPx()
-                    drawArc(ink, if (sign == 1) -108f else 72f, 150f, false,
-                        Offset(x - 3.5.dp.toPx(), center.y - 2.5.dp.toPx()), Size(7.dp.toPx(), 5.dp.toPx()), style = Stroke(w))
-                    drawLine(ink, Offset(x, y), Offset(x + sign * 1.8.dp.toPx(), y - sign * 1.8.dp.toPx()), w)
-                }
+        AnimatedContent(
+            targetState = back,
+            transitionSpec = {
+                val duration = if (motion) 180 else 0
+                (fadeIn(tween(duration)) + scaleIn(initialScale = 0.82f, animationSpec = tween(duration)))
+                    .togetherWith(fadeOut(tween(duration)) + scaleOut(targetScale = 0.82f, animationSpec = tween(duration)))
+            },
+            label = "homeMenuOrbIcon",
+        ) { isBack ->
+            if (isBack) {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Close,
+                    tint = spec.platformAccent,
+                    size = 16.dp,
+                )
+            } else {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Menu,
+                    tint = spec.foregroundInk,
+                    size = 18.dp,
+                )
             }
-            Text(if (back) "封面" else "目录", color = spec.foregroundInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

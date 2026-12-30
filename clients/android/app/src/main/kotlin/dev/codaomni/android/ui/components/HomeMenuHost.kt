@@ -207,15 +207,23 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
     var themeRowOrigin by remember { mutableStateOf(Offset.Unspecified) }
     LaunchedEffect(active) { if (active && !sheet) first.requestFocus() }
     val description = if (active) Modifier.semantics { paneTitle = "管理目录，共五项" } else Modifier.clearAndSetSemantics {}
-    Column(Modifier.fillMaxWidth().then(description).grooves(spec)) {
+    val containerModifier = if (sheet) {
+        Modifier.fillMaxWidth().then(description).grooves(spec)
+    } else {
+        Modifier.fillMaxSize().then(description).grooves(spec)
+            .padding(vertical = if (compact) 10.dp else 14.dp)
+    }
+    Column(containerModifier) {
         val frame = if (sheet) Modifier.heightIn(min = 50.dp) else Modifier.weight(1f)
-        Row(frame.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IndexMark(spec)
-            Text(if (large) "目录" else "INDEX", Modifier.weight(1f).padding(start = 10.dp),
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
-                letterSpacing = .55.sp, color = spec.foregroundInk)
-            if (sheet) LiquidGlassOrbButton(32.dp, { turn.close() }, isLight = spec.isLight, touchSize = 48.dp) {
-                CodaSfIcon(CodaSfGlyph.Close, spec.foregroundInk, 14.dp, contentDescription = "关闭菜单")
+        if (sheet) {
+            Row(frame.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IndexMark(spec)
+                Text(if (large) "目录" else "INDEX", Modifier.weight(1f).padding(start = 10.dp),
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                    letterSpacing = .55.sp, color = spec.foregroundInk)
+                LiquidGlassOrbButton(32.dp, { turn.close() }, isLight = spec.isLight, touchSize = 48.dp) {
+                    CodaSfIcon(CodaSfGlyph.Close, spec.foregroundInk, 14.dp, contentDescription = "关闭菜单")
+                }
             }
         }
         val useCompactIcons = !sheet && compact
@@ -229,8 +237,10 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
                 2 -> menu.quality.ifBlank { "自动最高" }
                 else -> null
             }
-            Spacer(Modifier.fillMaxWidth().padding(start = if (i == 0) 0.dp else leadingWidth)
-                .height(.5.dp).background(spec.rule))
+            if (sheet || i > 0) {
+                Spacer(Modifier.fillMaxWidth().padding(start = if (i == 0) 0.dp else leadingWidth)
+                    .height(.5.dp).background(spec.rule))
+            }
             Row(frame.fillMaxWidth()
                 .then(if (i == 1) Modifier.onGloballyPositioned { coords ->
                     val pos = coords.positionInRoot()
@@ -248,7 +258,7 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
                 Box(Modifier.width(leadingWidth).clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
                     IndexSlotIcon(i, spec, compact = useCompactIcons)
                 }
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         label,
                         fontSize = if (!sheet && compact) 14.sp else 15.sp,

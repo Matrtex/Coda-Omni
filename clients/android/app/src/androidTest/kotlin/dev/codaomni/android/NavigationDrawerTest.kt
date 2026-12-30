@@ -25,12 +25,12 @@ class NavigationDrawerTest {
     @Test
     fun settingsReturnToCurrentTab() {
         dockTab("新发现").performClick()
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("设置与关于").assertIsDisplayed().performClick()
         rule.onNodeWithText("音频缓存").assertIsDisplayed()
         rule.onNodeWithText("外观与播放").assertIsDisplayed()
         rule.onNodeWithContentDescription("返回").performClick()
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
         dockTab("新发现").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
     }
@@ -38,21 +38,21 @@ class NavigationDrawerTest {
     @Test
     fun platformManagerAndReportReturnToSourceTab() {
         dockTab("主页").assertIsSelected()
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         dockTab("主页").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
         rule.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
         dockTab("主页").assertIsSelected()
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
 
         dockTab("新发现").performClick()
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("听歌报告").assertIsDisplayed().performClick()
         dockTab("新发现").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
         rule.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
         dockTab("新发现").assertIsSelected()
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
     }
 }

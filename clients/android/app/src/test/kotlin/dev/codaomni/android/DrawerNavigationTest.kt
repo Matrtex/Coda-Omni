@@ -204,7 +204,7 @@ class DrawerNavigationTest {
         dockTab("主页").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
 
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
@@ -220,7 +220,7 @@ class DrawerNavigationTest {
         assertEquals(ProfileSubpage.NONE, nav.activeSubpage)
         dockTab("主页").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
         rule.onNodeWithText("tab:home").assertIsDisplayed()
     }
 
@@ -230,7 +230,7 @@ class DrawerNavigationTest {
 
         // 从「新发现」打开「音乐平台与插件」，点返回按钮回到「新发现」。
         dockTab("新发现").performClick()
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
@@ -248,7 +248,7 @@ class DrawerNavigationTest {
 
         // 从「搜索」打开「听歌报告」，按系统返回回到「搜索」。
         dockTab("搜索").performClick()
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("听歌报告").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
@@ -266,7 +266,7 @@ class DrawerNavigationTest {
         rule.onNodeWithText("tab:search").assertIsDisplayed()
 
         // 从「搜索」打开「设置与关于」，系统返回直接退回「搜索」。
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("设置与关于").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
@@ -279,14 +279,14 @@ class DrawerNavigationTest {
         pressSystemBack()
         assertEquals(TAB_SEARCH, nav.activeTab)
         dockTab("搜索").assertIsSelected()
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
     }
 
     @Test
     fun tappingDockTabWhileSubpageOpenClosesSubpage() {
         val nav = mountShell(TAB_HOME)
 
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("音乐平台与插件").performClick()
         rule.waitForIdle()
         assertEquals(ProfileSubpage.PLATFORM_MANAGER, nav.activeSubpage)
@@ -295,7 +295,7 @@ class DrawerNavigationTest {
         rule.waitForIdle()
         assertEquals(TAB_HOME, nav.activeTab)
         assertEquals(ProfileSubpage.NONE, nav.activeSubpage)
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
     }
 
     @Test
@@ -303,7 +303,7 @@ class DrawerNavigationTest {
         val nav = mountShell(TAB_PROFILE)
         dockTab("我的").assertIsSelected()
 
-        rule.onNodeWithContentDescription("打开导航菜单").assertDoesNotExist()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
         rule.onNodeWithContentDescription("设置与关于").assertIsDisplayed().performClick()
         rule.waitForIdle()
 

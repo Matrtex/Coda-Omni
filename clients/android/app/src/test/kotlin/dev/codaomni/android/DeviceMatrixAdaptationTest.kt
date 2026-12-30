@@ -228,9 +228,11 @@ class DeviceMatrixAdaptationTest {
             }
         }
 
-        // 1. 360dp 唱片室 B 面五槽翻面无截断、无行重叠
-        rule.onNodeWithText("目录").performClick()
+        // 1. 360dp 唱片室 B 面五槽翻面无标题、无截断、无行重叠
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.waitForIdle()
+        rule.onNodeWithText("INDEX").assertDoesNotExist()
+        rule.onNodeWithText("目录").assertDoesNotExist()
         val slots = listOf("音乐平台与插件", "外观模式", "音质与缓存", "听歌报告", "设置与关于").map { label ->
             val node = rule.onNodeWithText(label)
             val bounds = node.fetchSemanticsNode().boundsInRoot
