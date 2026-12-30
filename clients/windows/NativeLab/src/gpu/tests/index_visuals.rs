@@ -141,9 +141,21 @@ fn index_marker_pixels_and_hover_previews() -> Result<()> {
         m.command(Cmd::DesktopOrb(Preset::Silver, false));
         let mixed = capture(&mut scene, &mut m, "blend")?;
         for preset in Preset::ALL.into_iter().take(6) {
-            let card = bounds(&m, Cmd::DesktopColorPreset(preset));
-            // 整卡边缘及空白处保持原底色，选中只改变环和下方图标。
-            let cx = (card.left + card.right) * 0.5;
+            assert!(!m
+                .hotspots
+                .iter()
+                .any(|(_, a)| *a == Action::Do(Cmd::DesktopColorPreset(preset))));
+            let left_orb = bounds(&m, Cmd::DesktopOrb(preset, false));
+            let right_orb = bounds(&m, Cmd::DesktopOrb(preset, true));
+            let card = crate::paint::rect(
+                left_orb.left - 34.,
+                left_orb.top - 14.,
+                (right_orb.right - left_orb.left) + 68.,
+                110.,
+            );
+            // 鼠标悬停在卡片左侧空白/标题区无命中也无灰底染色。
+            assert_eq!(m.hit(card.left + 8., card.bottom - 12.), None);
+            let cx = (left_orb.left + right_orb.right) * 0.5;
             for y in card.top as usize..card.bottom as usize {
                 for x in card.left as usize..card.right.ceil() as usize {
                     if (x as f32 - cx).abs() > 68.
@@ -236,7 +248,14 @@ fn index_narrow_markers_clear_the_title() -> Result<()> {
         let idle = capture(&mut scene, &mut m, "narrow-idle")?;
         m.command(Cmd::DesktopColorPreset(Preset::Silver));
         let selected = capture(&mut scene, &mut m, "narrow")?;
-        let card = bounds(&m, Cmd::DesktopColorPreset(Preset::Silver));
+        let left_orb = bounds(&m, Cmd::DesktopOrb(Preset::Silver, false));
+        let right_orb = bounds(&m, Cmd::DesktopOrb(Preset::Silver, true));
+        let card = crate::paint::rect(
+            left_orb.left - 30.,
+            left_orb.top - 8.,
+            (right_orb.right - left_orb.left) + 60.,
+            110.,
+        );
         assert!(card.right - card.left < 240.);
         // 最窄布局下，图标下沿与左下角的标题框之间仍留有空隙。
         for y in card.bottom as usize - 28..card.bottom as usize {

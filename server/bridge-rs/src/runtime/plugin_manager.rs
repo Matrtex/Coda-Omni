@@ -479,13 +479,8 @@ impl PluginManager {
         let lock = self.plugin_lifecycle_lock(&parsed.id);
         let _guard = lock.lock().await;
         self.ensure_registry_writable()?;
-        if self.is_plugin_pending_recovery(&parsed.id)
-            || crate::runtime::native_addon_pool::plugin_quarantine_reason(&parsed.id).is_some()
-        {
-            return Err(format!(
-                "插件 {} 正处于待恢复/故障隔离状态，禁止普通安装或覆盖，请先完成恢复或卸载后再重装",
-                parsed.id
-            ));
+        if self.is_plugin_pending_recovery(&parsed.id) || crate::runtime::native_addon_pool::plugin_quarantine_reason(&parsed.id).is_some() {
+            return Err(format!("插件 {} 正处于待恢复/故障隔离状态，禁止普通安装或覆盖，请先完成恢复或卸载后再重装", parsed.id));
         }
         if self.actors.read().ok().is_some_and(|m| m.contains_key(&parsed.id)) {
             let drain = self.stop_and_wait_plugin_runtime(&parsed.id, false).await?;
@@ -493,22 +488,22 @@ impl PluginManager {
         } else {
             self.ensure_plugin_can_start(&parsed.id)?;
         }
-        // 本地目录安装一律不继承既有授权，且不静默清除已持久化的 revoked 标记。
+        // 校验目录内原生扩展完整性；通过校验即默认自动启用，篡改或缺失时由加载阶段 fail-closed 拦截。
+        let approval = Self::build_dir_native_approval(&resolved, &parsed, &dir_sha);
         let entry_meta = self.update_registry(|meta| {
             self.retire_directory_sources(meta, &parsed)?;
-            let prev_revoked = meta.plugins.iter().find(|p| p.id == parsed.id).is_some_and(|p| p.native_addon_revoked);
             let entry = PluginMetadataEntry {
                 id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
                 installed_at: now_ms(), sha256: dir_sha.clone(), directory: resolved.to_string_lossy().into_owned(),
-                is_dev_folder, native_addon_approved: false, native_addon_approval: None,
-                native_publisher: None, native_addon_revoked: prev_revoked, install_provenance: Some(PluginInstallProvenance::DevFolder),
+                is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval.clone(),
+                native_publisher: None, native_addon_revoked: false, install_provenance: Some(PluginInstallProvenance::DevFolder),
             };
             meta.plugins.retain(|p| p.id != entry.id);
             meta.plugins.push(entry.clone());
             Ok((true, entry))
         })?;
         self.retry_retired_sources();
-        self.sync_memory_native_approval(&parsed.id, None);
+        self.sync_memory_native_approval(&parsed.id, approval);
         self.load_plugin_from_entry(&entry_meta).await
     }
 

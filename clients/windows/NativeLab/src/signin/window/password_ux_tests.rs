@@ -1,6 +1,6 @@
-// 验证通用密码登录弹窗：按需隐显 +86 区号、动态邮箱输入切换、2FA 续验与原生扩展未授权前置拦截。
+// 验证通用密码登录弹窗：按需隐显 +86 区号、动态邮箱输入切换与 2FA 续验。
 use super::*;
-use crate::signin::{PasswordAccountMode, NATIVE_ADDON_LOGIN_NOTICE};
+use crate::signin::PasswordAccountMode;
 use windows::Win32::UI::Controls::EM_GETPASSWORDCHAR;
 
 #[test]
@@ -105,22 +105,22 @@ fn phone_mode_keeps_country_code_and_auto_hides_when_typing_email() -> WinResult
 }
 
 #[test]
-fn native_addon_unapproved_shows_upfront_notice_and_blocks_submission() -> WinResult<()> {
+fn password_dialog_opens_ready_for_input_without_manual_native_block() -> WinResult<()> {
     unsafe {
         let manual = ManualOptions {
             password_mode: PasswordAccountMode::Email,
-            native_addon_notice: NATIVE_ADDON_LOGIN_NOTICE.into(),
             ..Default::default()
         };
         let f = Form::new("原生扩展插件", "来源  demo\n插件  demo", &[Method::Password], &manual, true)?;
-        assert!(f.view.layout.is_blocked());
-        assert_eq!(f.view.invalid.get(), NOTICE);
-        assert_eq!(text(f.field(NOTICE)), NATIVE_ADDON_LOGIN_NOTICE);
-        assert_eq!(text(f.field(CANCEL)), "关闭");
-        assert!(!IsWindowEnabled(f.field(ACCOUNT)).as_bool());
-        assert!(!IsWindowEnabled(f.field(SECRET)).as_bool());
-        assert!(!IsWindowEnabled(f.field(SUBMIT)).as_bool());
-        assert!(f.input(&Method::Password, false, &TwoFactorState::default()).is_none());
+        assert_eq!(f.view.invalid.get(), 0);
+        assert_eq!(text(f.field(CANCEL)), "取消");
+        assert!(IsWindowEnabled(f.field(ACCOUNT)).as_bool());
+        assert!(IsWindowEnabled(f.field(SECRET)).as_bool());
+        assert!(IsWindowEnabled(f.field(SUBMIT)).as_bool());
+        set(f.field(ACCOUNT), "listener@example.test");
+        set(f.field(SECRET), "secret-pw");
+        let submitted = f.input(&Method::Password, false, &TwoFactorState::default()).unwrap();
+        assert_eq!(submitted.account, "listener@example.test");
     }
     Ok(())
 }

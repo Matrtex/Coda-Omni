@@ -39,6 +39,24 @@ pub(super) fn row_feedback(p: &Paint, group: Rect, row: Rect, color: u32, opacit
     }
 }
 
+// 计算右侧值下拉/跳转触发器的自适应悬停与命中矩形（实测文本宽 + 图标 + 左右对称 11 DIP 内边距）。
+pub(crate) fn trailing_trigger_rect(
+    right_edge: f32,
+    top: f32,
+    height: f32,
+    text_w: f32,
+    icon_w: f32,
+    pad_x: f32,
+    icon_gap: f32,
+    max_w: f32,
+) -> Rect {
+    let min_w = pad_x * 2. + icon_w;
+    let width = (pad_x + text_w.ceil() + icon_gap + icon_w + pad_x)
+        .min(max_w.max(min_w))
+        .max(min_w);
+    rect(right_edge - width, top, width, height)
+}
+
 // 滑块和悬停共用同一个内轮廓，命中区仍覆盖槽的全高。
 fn segment_tile(track: Rect, width: f32, position: f32) -> Rect {
     rect(
@@ -221,6 +239,50 @@ impl Scene {
         }
         Ok(())
     }
+    pub(crate) fn index_action_width(&self, text: &str) -> f32 {
+        (self.p.measure_width(text, 13.5, Center).ceil() + 22.).max(54.)
+    }
+    /// 绘制右侧自适应悬停的文本+箭头触发器，确保悬停灰块与点击命中区严格紧贴实测内容。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn trailing_value_trigger(
+        &self,
+        m: &mut Model,
+        right_edge: f32,
+        top: f32,
+        height: f32,
+        max_w: f32,
+        text: &str,
+        font_size: f32,
+        icon: &str,
+        cmd: Cmd,
+    ) -> Result<Rect> {
+        const PAD_X: f32 = 11.;
+        const ICON_GAP: f32 = 5.;
+        const ICON_W: f32 = 12.;
+        let text_w = self.p.measure_width(text, font_size, Text);
+        let r = trailing_trigger_rect(
+            right_edge, top, height, text_w, ICON_W, PAD_X, ICON_GAP, max_w,
+        );
+        let a = Action::Do(cmd);
+        m.register(r, a);
+        let (_, hover, press) = m.effect(Kind::Row, a, r);
+        self.p.fill(r, 9., ink(m), hover * 0.04 + press * 0.04);
+        let text_box = Rect {
+            left: r.left + PAD_X,
+            right: (r.right - PAD_X - ICON_W - ICON_GAP).max(r.left + PAD_X + 1.),
+            ..r
+        };
+        right(&self.p, text, text_box, font_size, Text, muted(m))?;
+        self.p.text(
+            icon,
+            rect(r.right - PAD_X - ICON_W, r.top, ICON_W, height),
+            11.,
+            Icon,
+            muted(m),
+            1.,
+        )?;
+        Ok(r)
+    }
     pub(crate) fn index_action(
         &self,
         m: &mut Model,
@@ -380,7 +442,7 @@ pub(crate) fn keyboard(
     }
     let confirm = matches!(
         m.shell.panel,
-        Some(Panel::ClearCache | Panel::Logout(_) | Panel::RemovePlugin(_) | Panel::NativeAddon(_))
+        Some(Panel::ClearCache | Panel::Logout(_) | Panel::RemovePlugin(_))
     );
     if m.shell.panel.is_some() && !confirm {
         return false;
@@ -455,6 +517,7 @@ pub(crate) fn keyboard(
             };
             let target = match cmd {
                 Cmd::DesktopOrb(_, side) if j < 6 => Cmd::DesktopOrb(Preset::ALL[j], side),
+                _ if j < 6 => Cmd::DesktopOrb(Preset::ALL[j], false),
                 _ => Cmd::DesktopColorPreset(Preset::ALL[j]),
             };
             if let Some(i) = entries.iter().position(|e| e.1 == Action::Do(target)) {
@@ -500,4 +563,17 @@ fn all_segment_counts_share_concentric_hover_and_selection_bounds() {
             }
         }
     }
+}
+
+#[test]
+fn trailing_trigger_wraps_content_symmetrically_and_clamps_to_max_width() {
+    let r = trailing_trigger_rect(900., 100., 34., 70., 12., 11., 5., 320.);
+    assert_eq!(r.right, 900.);
+    assert_eq!(r.right - r.left, 11. + 70. + 5. + 12. + 11.);
+    assert_eq!((r.top, r.bottom), (100., 134.));
+    // 短文本不再撑出 206 DIP 过宽灰底
+    assert!(r.right - r.left < 120.);
+    let clamped = trailing_trigger_rect(900., 100., 34., 420., 12., 11., 5., 200.);
+    assert_eq!(clamped.right, 900.);
+    assert_eq!(clamped.right - clamped.left, 200.);
 }

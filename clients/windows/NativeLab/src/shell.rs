@@ -38,7 +38,6 @@ pub enum Panel {
     Add(usize),
     Delete(usize),
     RemovePlugin(usize),
-    NativeAddon(usize),
     Disclaimer,
     AppUpdate,
     Flip,
@@ -164,7 +163,6 @@ pub enum Cmd {
     ToggleAdvanced,
     Install(usize),
     Uninstall(usize),
-    SetNativeAddon(usize, bool),
     Enable(usize),
     Auth(usize),
     LoginMethod(Option<usize>),
@@ -264,7 +262,6 @@ pub struct Shell {
     pub selection: Vec<usize>,
     pub pending_lx_url: bool,
     pub remove_target: Option<(String, bool)>,
-    pub native_addon_target: Option<(String, String, bool)>,
     pub pending_files: std::collections::VecDeque<PathBuf>,
     pub pending_install: Option<String>,
     pub previous_count: usize,
@@ -446,20 +443,13 @@ impl Model {
         }
         if let Panel::RemovePlugin(i) = p {
             self.shell.remove_target = self.online.plugins.get(i).map(|v| (v.id.clone(), v.lx));
-        } else if let Panel::NativeAddon(i) = p {
-            self.shell.native_addon_target = self
-                .online
-                .plugins
-                .get(i)
-                .filter(|v| !v.lx && v.has_native_addon)
-                .map(|v| (v.id.clone(), v.name.clone(), !v.native_addon_approved));
         }
         if self.shell.panel.is_none() && matches!(self.page,Page::Settings|Page::Sources) {
             self.shell.index.restore_focus=self.shell.focus;
         }
         self.shell.panel = Some(p);
         self.shell.leaving = false;
-        self.shell.focus = if self.shell.focus.is_some() && matches!(p,Panel::ClearCache|Panel::Logout(_)|Panel::RemovePlugin(_)|Panel::NativeAddon(_)) {
+        self.shell.focus = if self.shell.focus.is_some() && matches!(p,Panel::ClearCache|Panel::Logout(_)|Panel::RemovePlugin(_)) {
             Some(Action::Do(Cmd::Dismiss))
         } else {
             None

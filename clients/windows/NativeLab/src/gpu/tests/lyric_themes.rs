@@ -26,19 +26,42 @@ fn lyric_theme_cards_render_and_switch_in_both_modes() -> Result<()> {
         });
         scene.frame(&mut m, out.as_deref())?;
         for preset in DesktopLyricsPreset::ALL {
-            let cmd = Action::Do(Cmd::DesktopColorPreset(preset));
-            let r = m
-                .hotspots
-                .iter()
-                .find(|(_, a)| *a == cmd)
-                .expect(preset.label())
-                .0;
-            let (x, y) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
-            assert_eq!(m.hit(x, y), Some(cmd));
-            m.down(x, y);
-            m.up(x, y, false);
-            assert_eq!(m.shell.prefs.desktop_color_preset, preset);
-            scene.frame(&mut m, None)?;
+            if preset == DesktopLyricsPreset::AlbumDynamic {
+                let cmd = Action::Do(Cmd::DesktopColorPreset(preset));
+                let r = m
+                    .hotspots
+                    .iter()
+                    .find(|(_, a)| *a == cmd)
+                    .expect(preset.label())
+                    .0;
+                let (x, y) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+                assert_eq!(m.hit(x, y), Some(cmd));
+                m.down(x, y);
+                m.up(x, y, false);
+                assert_eq!(m.shell.prefs.desktop_color_preset, preset);
+                scene.frame(&mut m, None)?;
+            } else {
+                // 6 张主题卡不再注册整卡点击，仅响应左右双球独立点击。
+                assert!(!m
+                    .hotspots
+                    .iter()
+                    .any(|(_, a)| *a == Action::Do(Cmd::DesktopColorPreset(preset))));
+                for right in [false, true] {
+                    let cmd = Action::Do(Cmd::DesktopOrb(preset, right));
+                    let r = m
+                        .hotspots
+                        .iter()
+                        .find(|(_, a)| *a == cmd)
+                        .expect(preset.label())
+                        .0;
+                    let (x, y) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+                    assert_eq!(m.hit(x, y), Some(cmd));
+                    m.down(x, y);
+                    m.up(x, y, false);
+                    assert_eq!(m.shell.prefs.lyric_pair()[usize::from(right)], preset);
+                    scene.frame(&mut m, None)?;
+                }
+            }
         }
     }
     Ok(())

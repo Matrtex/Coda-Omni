@@ -123,10 +123,10 @@ class PluginMediaAndCryptoTest {
             File(tmpDir, "plugin.json").writeText(
                 """{"coda":1,"id":"native-demo","permissions":["native-addon"],"nativeAddons":{"aarch64-linux-android":{"path":"native/liba.so","sha256":"${"a".repeat(64)}"}}}""",
             )
-            val unapprovedErr = runCatching {
+            val unsupportedErr = runCatching {
                 PluginNativeBridge.handleAsyncOp(basePlugin, "native_invoke_blob", JSONObject().put("method", "transform"))
             }.exceptionOrNull() as? PluginNativeException
-            assertEquals("native-not-approved", unapprovedErr?.code)
+            assertEquals("native-unsupported", unsupportedErr?.code)
         } finally {
             tmpDir.deleteRecursively()
         }

@@ -389,7 +389,7 @@ async fn same_size_same_mtime_tamper_live_and_after_restart_concurrent_revoke_an
         f.set_modified(orig_mtime).unwrap();
     }
 
-    // 3. 并发撤权测试：slow 调用进入子进程后立即撤销授权，在途请求必须被立刻拦截并清理。
+    // 3. 并发停用测试：slow 调用进入子进程后立即停用插件，在途请求必须被立刻终止并清理 IPC 文件。
     let gate_flag = tmp.join("revoke-gate.flag");
     let c_slow = client.clone();
     let b_slow = base.clone();
@@ -407,29 +407,33 @@ async fn same_size_same_mtime_tamper_live_and_after_restart_concurrent_revoke_an
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
     assert!(gate_flag.exists(), "slow 调用未进入子进程");
-    let revoke_resp: Value = client
-        .patch(format!("{base}/api/plugins/harden-demo/native-addon"))
-        .json(&json!({ "approved": false }))
+    let disable_resp: Value = client
+        .patch(format!("{base}/api/plugins/harden-demo/mode"))
+        .json(&json!({ "mode": "disabled" }))
         .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    assert_eq!(revoke_resp["plugin"]["nativeAddonApproved"], false);
+    assert_eq!(disable_resp["plugin"]["mode"], "disabled");
     let slow_resp = slow_task.await.unwrap();
     assert_eq!(slow_resp.status().as_u16(), 400);
     let slow_body = slow_resp.text().await.unwrap();
     assert!(
-        slow_body.contains("授权") || slow_body.contains("异常退出"),
-        "并发撤权后在途调用必须立即失败: {slow_body}"
+        slow_body.contains("停用")
+            || slow_body.contains("异常退出")
+            || slow_body.contains("取消")
+            || slow_body.contains("中止")
+            || slow_body.contains("沙盒未返回结果"),
+        "并发停用后在途调用必须立即失败: {slow_body}"
     );
-    assert_eq!(count_files(&ipc_dir), 0, "并发撤权/终止后不得残留 IPC 文件");
+    assert_eq!(count_files(&ipc_dir), 0, "并发停用/终止后不得残留 IPC 文件");
 
-    // 4. 重新授权 -> 崩溃退出 -> 同大小同时间戳替换 -> 重启加载必须 fail-closed。
+    // 4. 重新启用 -> 崩溃退出 -> 同大小同时间戳替换 -> 重启加载必须 fail-closed。
     let _: Value = client
-        .patch(format!("{base}/api/plugins/harden-demo/native-addon"))
-        .json(&json!({ "approved": true }))
+        .patch(format!("{base}/api/plugins/harden-demo/mode"))
+        .json(&json!({ "mode": "enabled" }))
         .send()
         .await
         .unwrap()

@@ -95,14 +95,9 @@ pub(super) struct Layout {
     pub hint: String,
     pub notice_tall: bool,
     pub password_mode: PasswordAccountMode,
-    pub blocked_notice: String,
 }
 
 impl Layout {
-    pub fn is_blocked(&self) -> bool {
-        !self.blocked_notice.is_empty()
-    }
-
     pub fn new(method: &Method, count: usize, manual: &ManualOptions) -> Self {
         let mut controls = vec![];
         let mut add = |id, label: String, area| controls.push(Control { id, label, area });
@@ -112,11 +107,6 @@ impl Layout {
             manual.password_mode
         } else {
             PasswordAccountMode::Phone
-        };
-        let blocked_notice = if *method == Method::Password {
-            manual.native_addon_notice.trim().to_owned()
-        } else {
-            String::new()
         };
         let (title, icon, confirm, default_hint) = match method {
             Method::Sms => (
@@ -146,8 +136,6 @@ impl Layout {
         };
         let hint = if *method == Method::Manual && !manual.hint.trim().is_empty() {
             manual.hint.trim().to_owned()
-        } else if !blocked_notice.is_empty() {
-            blocked_notice.clone()
         } else {
             default_hint.to_owned()
         };
@@ -229,12 +217,7 @@ impl Layout {
             );
         }
         let btn_y = y + notice_h + 26;
-        let cancel_label = if blocked_notice.is_empty() {
-            "取消"
-        } else {
-            "关闭"
-        };
-        add(CANCEL, cancel_label.into(), [MARGIN, btn_y, 124, 42]);
+        add(CANCEL, "取消".into(), [MARGIN, btn_y, 124, 42]);
         add(
             SUBMIT,
             confirm.into(),
@@ -248,7 +231,6 @@ impl Layout {
             hint,
             notice_tall,
             password_mode,
-            blocked_notice,
         }
     }
 }

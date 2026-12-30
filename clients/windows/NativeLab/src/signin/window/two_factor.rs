@@ -215,15 +215,6 @@ pub(super) fn build_two_factor_panel(layout: &Layout, two_factor: &TwoFactorStat
 }
 
 impl Form {
-    pub(super) unsafe fn apply_blocked_ui(&self) {
-        for id in [COUNTRY, ACCOUNT, SECRET, SUBMIT] {
-            if let Ok(field) = GetDlgItem(Some(self.hwnd), id) {
-                let _ = EnableWindow(field, false);
-            }
-        }
-        self.view.invalid.set(NOTICE);
-    }
-
     pub(super) unsafe fn busy(&self, loading: bool, lock_account: bool) {
         for id in [COUNTRY, ACCOUNT, SECRET, SUBMIT, PASTE, SEND, OPEN_WEB] {
             if let Ok(field) = GetDlgItem(Some(self.hwnd), id) {
@@ -306,10 +297,6 @@ impl Form {
         send_sms: bool,
         two_factor: &TwoFactorState,
     ) -> Option<Input> {
-        if *method == Method::Password && self.view.layout.is_blocked() {
-            self.status(&self.view.layout.blocked_notice, NOTICE);
-            return None;
-        }
         let mut input = if *method == Method::Password && two_factor.is_active() {
             Input {
                 method: Method::Password,

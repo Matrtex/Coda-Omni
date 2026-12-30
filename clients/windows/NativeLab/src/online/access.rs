@@ -6,10 +6,7 @@ use super::{
     transport::escape,
     valid_id, Online, Plugin, Result,
 };
-use crate::signin::{
-    self, active, Choice, ManualOptions, Method, PasswordAccountMode, NATIVE_ADDON_LOGIN_NOTICE,
-    NATIVE_ADDON_TAMPER_NOTICE,
-};
+use crate::signin::{self, active, Choice, ManualOptions, Method, PasswordAccountMode};
 use serde_json::Value;
 use std::path::Path;
 
@@ -69,15 +66,6 @@ fn manual_options(plugin: &Plugin) -> ManualOptions {
         hint: plugin.web_hint.clone(),
         token_label: plugin.web_token_label.clone(),
         password_mode: plugin.password_account_mode(),
-        native_addon_notice: if plugin.password_needs_native_addon_approval() {
-            if !plugin.native_addon_error.is_empty() {
-                NATIVE_ADDON_TAMPER_NOTICE.into()
-            } else {
-                NATIVE_ADDON_LOGIN_NOTICE.into()
-            }
-        } else {
-            String::new()
-        },
         ..Default::default()
     };
     if plugin.login_site().is_some() {
@@ -126,7 +114,6 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     p.web_token_label.clear();
     p.login_label.clear();
     p.password_mode = PasswordAccountMode::Phone;
-    p.password_requires_native_addon = false;
     p.methods.clear();
     if p.lx || !p.enabled {
         return false;
@@ -228,9 +215,6 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
         (None, None) if has_sms => PasswordAccountMode::Phone,
         (None, None) => PasswordAccountMode::Account,
     };
-    p.password_requires_native_addon = a["passwordRequiresNativeAddon"]
-        .as_bool()
-        .unwrap_or_else(|| has_two_step || p.web_hint.contains("原生"));
     if has_sms {
         p.methods.push(Method::Sms);
     }

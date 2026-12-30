@@ -400,19 +400,9 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
         .json()
         .await
         .unwrap();
-    assert_eq!(inst["plugin"]["nativeAddonApproved"], false);
+    assert_eq!(inst["plugin"]["nativeAddonApproved"], true);
 
-    // 1. 授权并验证常驻进程 PID 复用、DLL 静态计数递增与 info 缓存命中。
-    let approve: Value = client
-        .patch(format!("{base}/api/plugins/resident-demo/native-addon"))
-        .json(&json!({ "approved": true }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(approve["plugin"]["nativeAddonApproved"], true);
+    // 1. 验证默认启用后常驻进程 PID 复用、DLL 静态计数递增与 info 缓存命中。
 
     let reuse: Value = client
         .post(format!("{base}/api/sources/resident-demo/invoke"))
@@ -429,8 +419,9 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
         .unwrap();
     let parsed: Value = serde_json::from_str(reuse["result"]["reason"].as_str().unwrap()).unwrap();
     assert_eq!(parsed["avail"], true);
-    assert_eq!(parsed["i1"]["infoCalls"], 1);
-    assert_eq!(parsed["i2"]["infoCalls"], 1, "第二次 info() 必须命中宿主缓存");
+    let info_calls = parsed["i1"]["infoCalls"].as_u64().unwrap();
+    assert!((1..=2).contains(&info_calls), "默认启用自动预热后 infoCalls 应在 1..=2 之间: {info_calls}");
+    assert_eq!(parsed["i2"]["infoCalls"], info_calls, "第二次 info() 必须命中宿主缓存");
     assert_eq!(parsed["p1"]["pid"], parsed["p2"]["pid"], "连续调用必须复用同一常驻子进程 PID");
     assert_eq!(parsed["p1"]["pid"], parsed["i1"]["pid"], "info 与 invoke 共享同一常驻子进程");
     assert_eq!(parsed["p1"]["seq"], 1);

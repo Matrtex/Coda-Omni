@@ -141,7 +141,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 if id == ACCOUNT {
                     v.sync_country_visibility(h);
                 }
-                if !v.layout.is_blocked() && v.invalid.replace(0) != 0 {
+                if v.invalid.replace(0) != 0 {
                     if let Ok(notice) = GetDlgItem(Some(h), NOTICE) {
                         set(notice, &v.layout.hint);
                     }
@@ -305,9 +305,6 @@ impl Form {
             SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
         }
         form.view.resize(hwnd, GetDpiForWindow(hwnd).max(dpi), anchor, true)?;
-        if form.view.layout.is_blocked() {
-            form.apply_blocked_ui();
-        }
         Ok(form)
     }
 
@@ -419,14 +416,10 @@ impl Form {
         recv: mpsc::Receiver<std::result::Result<SubmitOutcome, SubmitError>>,
     ) -> Result<Choice> {
         let method = methods.first().ok_or(FAILED)?;
-        let start = if self.view.layout.is_blocked() {
-            CANCEL
-        } else {
-            match method {
-                Method::Account(..) => LIST,
-                Method::Manual => SECRET,
-                _ => ACCOUNT,
-            }
+        let start = match method {
+            Method::Account(..) => LIST,
+            Method::Manual => SECRET,
+            _ => ACCOUNT,
         };
         let _guard = active::register(source_id, self.hwnd);
         let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);

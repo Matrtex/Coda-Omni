@@ -283,18 +283,6 @@ impl Online {
         });
     }
 
-    pub fn set_native_addon_approved(&mut self, index: usize, approved: bool) {
-        let Some(p) = self.plugins.get(index).filter(|p| !p.lx && p.has_native_addon) else { return };
-        let path = format!("/api/plugins/{}/native-addon", escape(&p.package));
-        let body = json!({ "approved": approved });
-        self.submit(Group::Mutation, move |task| {
-            let root = task.http.json("PATCH", &path, &body)?;
-            if !root["plugin"]["id"].is_string() { return Err("插件服务未确认原生扩展授权状态"); }
-            let msg = if approved { "已启用原生扩展模块授权" } else { "已停用原生扩展模块授权" };
-            task.deliver(move |o| o.mutated(msg))
-        });
-    }
-
     pub fn uninstall(&mut self, index: usize) {
         self.cancel_login();
         let Some(p) = self.plugins.get(index) else {

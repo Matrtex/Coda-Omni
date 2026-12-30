@@ -1,9 +1,6 @@
 // 详情页封面主色融底、常规标题排版与歌手专用艺术字。
 use super::{
-    super::{
-        badges::estimate_text_width,
-        X,
-    },
+    super::X,
     artist_hero::uniform_to_fill_top_src,
     shared::{argb_linear_gradient, Palette, WORKSPACE_LEFT},
 };
@@ -437,7 +434,7 @@ impl Scene {
 
             if has_sub {
                 let sub = spec.subtitle.trim();
-                let sub_w = estimate_text_width(sub, 14.5).min(wordmark_w - 28.);
+                let sub_w = self.p.measure_width(sub, 14.5, Bold).ceil().min(wordmark_w - 28.);
                 let arrow_w = if spec.subtitle_cmd.is_some() { 16. } else { 0. };
                 let link_r = rect(cx - (sub_w + arrow_w + 14.) * 0.5, cy, sub_w + arrow_w + 14., 24.);
                 let hover = self.text_link_hit(m, link_r, spec.subtitle_cmd, tone.is_bright_backdrop);

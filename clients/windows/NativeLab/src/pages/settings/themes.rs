@@ -50,30 +50,37 @@ impl Scene {
             Mono,
             index::muted(m),
         )?;
+        let width = (self.w - X - 36.).max(320.);
         self.p.text(
-            "左球深底 · 右球浅底，点单球可混搭",
-            rect(X + 20., top + 25., 260., 21.),
+            "左球亮字（深底）· 右球深字（浅底），点单球可混搭",
+            rect(X + 20., top + 25., (width - 40.).max(260.), 21.),
             12.,
             Text,
             index::muted(m),
             1.,
         )?;
-        let width = (self.w - X - 36.).max(320.);
         let layout = cards(top + 54., width);
         for (preset, bounds) in DesktopLyricsPreset::ALL.into_iter().zip(layout) {
             if !visible_in_viewport(bounds.top, bounds.bottom, self.h) {
                 continue;
             }
-            let action = Action::Do(Cmd::DesktopColorPreset(preset));
-            let (_, hover, press) = m.effect(Kind::Button, action, bounds);
-            let face = scaled(bounds, 1. - press * 0.012, 0.);
+            let album = preset == DesktopLyricsPreset::AlbumDynamic;
             let fg = ink(m);
             let ring = index::red(m);
             let p = &self.p;
-            p.fill(face, 15., index::paper(m), 1.);
-            p.fill(face, 15., fg, hover * 0.04 + press * 0.04);
-            m.register(bounds, action);
-            let album = preset == DesktopLyricsPreset::AlbumDynamic;
+            // 六张双球主题卡仅响应左右单球点击，整卡/文字空白区无灰底悬停、无手型指针、点击无反应；末行「跟随封面」保持整行交互。
+            let face = if album {
+                let action = Action::Do(Cmd::DesktopColorPreset(preset));
+                let (_, hover, press) = m.effect(Kind::Button, action, bounds);
+                let face = scaled(bounds, 1. - press * 0.012, 0.);
+                p.fill(face, 15., index::paper(m), 1.);
+                p.fill(face, 15., fg, hover * 0.04 + press * 0.04);
+                m.register(bounds, action);
+                face
+            } else {
+                p.fill(bounds, 15., index::paper(m), 1.);
+                bounds
+            };
             let center = if album {
                 face.left + 64.
             } else {

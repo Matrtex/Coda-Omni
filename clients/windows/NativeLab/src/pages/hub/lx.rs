@@ -44,11 +44,18 @@ impl Scene {
                 0.86,
             )?;
         }
+        let js_w = self.index_action_width("本地 JS 导入");
+        let url_w = self.index_action_width("URL 导入");
         let y = top + if narrow { 63. } else { 20. };
-        let x = if narrow { X + 16. } else { X + w - 228. };
+        let (js_x, url_x) = if narrow {
+            (X + 16., X + 16. + js_w + 8.)
+        } else {
+            let ux = X + w - 20. - url_w;
+            (ux - 8. - js_w, ux)
+        };
         self.index_action(
             m,
-            rect(x, y, 104., 30.),
+            rect(js_x, y, js_w, 30.),
             "本地 JS 导入",
             Cmd::LxFile,
             false,
@@ -56,7 +63,7 @@ impl Scene {
         )?;
         self.index_action(
             m,
-            rect(x + 114., y, 100., 30.),
+            rect(url_x, y, url_w, 30.),
             "URL 导入",
             Cmd::Input(Edit::LxUrl),
             false,

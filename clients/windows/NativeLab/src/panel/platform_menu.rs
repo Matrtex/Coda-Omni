@@ -16,62 +16,6 @@ pub(super) fn can_set_primary(m: &Model, i: usize) -> bool {
         .is_some_and(|p| p.enabled && !p.lx && m.online.primary_source_id() != Some(p.id.as_str()))
 }
 
-pub(super) fn has_native_addon_toggle(m: &Model, i: usize) -> bool {
-    m.online
-        .plugins
-        .get(i)
-        .is_some_and(|p| p.enabled && !p.lx && p.has_native_addon && p.native_addon_error.is_empty())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_native_addon_body(
-    p: &Paint,
-    m: &mut Model,
-    i: usize,
-    x: f32,
-    w: f32,
-    t: f32,
-    c: u32,
-) -> Result<()> {
-    let (_, name, next_approved) = m
-        .shell
-        .native_addon_target
-        .clone()
-        .unwrap_or_else(|| (String::new(), "当前插件".into(), true));
-    let lines = if next_approved {
-        [
-            format!("「{name}」包含原生扩展模块，将在独立隔离进程中运行。"),
-            "请确认信任此插件来源后再启用；插件更新或内容变更后将自动重置，需重新授权。".into(),
-        ]
-    } else {
-        [
-            format!("停用后将禁止「{name}」调用原生扩展模块，插件其余功能不受影响。"),
-            "后续可随时在此卡片重新确认启用；插件更新或变更后同样需要重新授权。".into(),
-        ]
-    };
-    p.wrapped(&lines[0], rect(x, t, w, 38.), 13., c, 0.88)?;
-    p.wrapped(&lines[1], rect(x, t + 42., w, 40.), 12., c, 0.68)?;
-    label(
-        p,
-        m,
-        rect(x + w - 196., t + 96., 86., 34.),
-        "取消",
-        Cmd::Dismiss,
-    )?;
-    primary(
-        p,
-        m,
-        rect(x + w - 100., t + 96., 100., 34.),
-        if next_approved {
-            "确认启用"
-        } else {
-            "确认停用"
-        },
-        Cmd::SetNativeAddon(i, next_approved),
-    )?;
-    Ok(())
-}
-
 pub(super) fn anchored(w: f32, h: f32, anchor: Rect, width: f32, height: f32) -> Rect {
     let width = width.min((w - 24.).max(1.));
     let x = (anchor.right - width).clamp(12., (w - width - 12.).max(12.));
@@ -183,7 +127,6 @@ impl Model {
                         | Cmd::RefreshQr(_)
                         | Cmd::SetPrimarySource(_)
                         | Cmd::Enable(_)
-                        | Cmd::Pop(Panel::NativeAddon(_))
                         | Cmd::Pop(Panel::RemovePlugin(_))),
                     ) = *action
                     {
@@ -522,37 +465,17 @@ mod tests {
     }
 
     #[test]
-    fn native_addon_toggle_and_dialog_only_appear_for_declared_plugins() {
+    fn overflow_menu_never_includes_manual_native_addon_toggle() {
         let mut m = Model::new();
-        let mut plain_plugin = crate::online::Plugin::default();
-        plain_plugin.id = "plain".into();
-        plain_plugin.name = "纯脚本插件".into();
-        plain_plugin.enabled = true;
         let mut native_plugin = crate::online::Plugin::default();
         native_plugin.id = "native-pack".into();
         native_plugin.name = "原生扩展插件".into();
         native_plugin.enabled = true;
         native_plugin.has_native_addon = true;
         native_plugin.native_addon_approved = false;
-        m.online.plugins.push(plain_plugin);
         m.online.plugins.push(native_plugin);
 
-        assert!(!has_native_addon_toggle(&m, 0));
-        assert!(has_native_addon_toggle(&m, 1));
-        m.show_panel(Panel::NativeAddon(1));
-        assert_eq!(
-            m.shell.native_addon_target,
-            Some(("native-pack".into(), "原生扩展插件".into(), true))
-        );
-        m.online.plugins[1].native_addon_approved = true;
-        m.show_panel(Panel::NativeAddon(1));
-        assert_eq!(
-            m.shell.native_addon_target,
-            Some(("native-pack".into(), "原生扩展插件".into(), false))
-        );
-
-        // 磁盘哈希校验失败时，不再展示启停开关（引导用户重新安装）。
-        m.online.plugins[1].native_addon_error = "原生扩展校验失败，请重新安装插件".into();
-        assert!(!has_native_addon_toggle(&m, 1));
+        let items = source_items(&m, 0);
+        assert!(items.iter().all(|(label, _)| !label.contains("原生扩展")));
     }
 }

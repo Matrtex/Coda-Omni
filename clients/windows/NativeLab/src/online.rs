@@ -78,7 +78,6 @@ pub struct Plugin {
     pub native_addon_approved: bool,
     pub native_addon_error: String,
     pub(crate) password_mode: crate::signin::PasswordAccountMode,
-    pub(crate) password_requires_native_addon: bool,
     has_library: bool,
     owner: String,
     epoch: String,
@@ -120,7 +119,6 @@ impl Default for Plugin {
             native_addon_approved: false,
             native_addon_error: String::new(),
             password_mode: crate::signin::PasswordAccountMode::Phone,
-            password_requires_native_addon: false,
             has_library: false,
             owner: String::new(),
             epoch: String::new(),
@@ -138,10 +136,6 @@ impl Plugin {
 
     pub(crate) fn password_account_mode(&self) -> crate::signin::PasswordAccountMode {
         self.password_mode
-    }
-
-    pub(crate) fn password_needs_native_addon_approval(&self) -> bool {
-        self.has_native_addon && !self.native_addon_approved && self.password_requires_native_addon
     }
 
     pub fn auth_hint(&self) -> String {

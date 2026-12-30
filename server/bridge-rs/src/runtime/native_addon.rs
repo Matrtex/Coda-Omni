@@ -212,7 +212,7 @@ fn resolve_and_verify_addon(
     if !state.is_native_addon_approved_for(&decl.sha256) {
         return Err((
             "native-not-approved",
-            "插件原生扩展尚未获得用户授权，请先在插件管理中启用授权".to_string(),
+            "插件原生扩展完整性校验未通过或未就绪，请重新安装插件".to_string(),
         ));
     }
     let (canon_addon, actual_sha) =
@@ -220,7 +220,7 @@ fn resolve_and_verify_addon(
     if !state.is_native_addon_approved_for(&actual_sha) {
         return Err((
             "native-not-approved",
-            "插件原生扩展摘要与已授权记录不匹配，请重新授权".to_string(),
+            "插件原生扩展摘要校验不匹配，请重新安装插件".to_string(),
         ));
     }
     Ok((target_key.to_string(), canon_addon, actual_sha))

@@ -392,8 +392,8 @@ fn password_request_and_reply_handle_email_and_two_factor_challenge() {
 }
 
 #[test]
-fn password_mode_and_native_addon_guard_follow_generic_auth_metadata() {
-    use crate::signin::{Input, PasswordAccountMode, NATIVE_ADDON_LOGIN_NOTICE};
+fn password_mode_follows_generic_auth_metadata_without_native_approval_blocking() {
+    use crate::signin::{Input, PasswordAccountMode};
 
     // 1. 声明 sms + password（老国内平台插件，无新字段）保留手机区号模式。
     let mut phone_plugin = plugin();
@@ -424,11 +424,9 @@ fn password_mode_and_native_addon_guard_follow_generic_auth_metadata() {
     ));
     assert_eq!(explicit_account.password_account_mode(), PasswordAccountMode::Account);
 
-    // 4. 声明 native-addon 且未授权时给出前置提示并拦截提交；篡改告警优先提示重装；授权后放行；显式不依赖原生能力则不误拦。
+    // 4. 原生扩展默认启用，登录弹窗不再做手动启用前置拦截，密码提交直接放行。
     email_plugin.has_native_addon = true;
     email_plugin.native_addon_approved = false;
-    assert!(email_plugin.password_needs_native_addon_approval());
-    assert_eq!(manual_options(&email_plugin).native_addon_notice, NATIVE_ADDON_LOGIN_NOTICE);
     let email_input = Input {
         method: Method::Password,
         send_sms: false,
@@ -438,34 +436,5 @@ fn password_mode_and_native_addon_guard_follow_generic_auth_metadata() {
         pending_token: String::new(),
         two_factor_send: None,
     };
-    assert_eq!(request(&email_plugin, &email_input).err(), Some(NATIVE_ADDON_LOGIN_NOTICE));
-
-    email_plugin.native_addon_error = crate::signin::NATIVE_ADDON_TAMPER_NOTICE.into();
-    assert_eq!(
-        manual_options(&email_plugin).native_addon_notice,
-        crate::signin::NATIVE_ADDON_TAMPER_NOTICE
-    );
-    assert_eq!(
-        request(&email_plugin, &email_input).err(),
-        Some(crate::signin::NATIVE_ADDON_TAMPER_NOTICE)
-    );
-    email_plugin.native_addon_error.clear();
-
-    email_plugin.native_addon_approved = true;
-    assert!(!email_plugin.password_needs_native_addon_approval());
-    assert!(manual_options(&email_plugin).native_addon_notice.is_empty());
     assert!(request(&email_plugin, &email_input).is_ok());
-
-    let mut non_native_pwd = plugin();
-    non_native_pwd.has_native_addon = true;
-    non_native_pwd.native_addon_approved = false;
-    assert!(account(
-        &mut non_native_pwd,
-        &summary(json!({
-            "loggedIn": false, "supported": true, "password": true,
-            "passwordRequiresNativeAddon": false
-        }))
-    ));
-    assert!(!non_native_pwd.password_needs_native_addon_approval());
-    assert!(request(&non_native_pwd, &email_input).is_ok());
 }

@@ -74,8 +74,10 @@ impl Scene {
             format_cache_bytes(used_bytes),
             format_cache_bytes(cap)
         );
+        let clear_w = self.index_action_width("清空缓存…");
+        let clear_r = rect(ir - clear_w, y - 15., clear_w, 30.);
         let tw = self.p.measure_width(&value, 13., Mono) + 6.;
-        let width = iw - 224. - tw;
+        let width = (clear_r.left - 14. - tw - (ix + 100.) - 12.).max(0.);
         if width >= 100. && cap > 0 && m.shell.audio_cache.is_some() {
             let start = ix + 100.;
             let point = (used_bytes as f32 / cap as f32).clamp(0., 1.);
@@ -100,14 +102,14 @@ impl Scene {
         index::right(
             &self.p,
             &value,
-            rect(ix + 86., y - 15., iw - 192., 30.),
+            rect(ix + 86., y - 15., (clear_r.left - 14. - (ix + 86.)).max(1.), 30.),
             13.,
             Mono,
             index::muted(m),
         )?;
         self.index_action(
             m,
-            rect(ir - 88., y - 15., 94., 30.),
+            clear_r,
             "清空缓存…",
             Cmd::Pop(Panel::ClearCache),
             false,

@@ -144,34 +144,22 @@ impl Scene {
                 false,
             )?;
         } else if quality {
-            right -= 122.;
-            let r = rect(right, cy - 16., 122., 32.);
-            let a = Action::Do(Cmd::PlatformQuality(i));
-            m.register(r, a);
+            let max_w = (right - x - 120.).max(72.);
+            let r = self.trailing_value_trigger(
+                m,
+                right,
+                cy - 16.,
+                32.,
+                max_w,
+                &level,
+                13.5,
+                "\u{e70d}",
+                Cmd::PlatformQuality(i),
+            )?;
+            right = r.left;
             if picked && m.shell.panel == Some(Panel::PlatformQuality) {
                 m.shell.platform_anchor = Some(r);
             }
-            let (_, h, d) = m.effect(Kind::Row, a, r);
-            self.p.fill(r, 9., c, h * 0.04 + d * 0.04);
-            index::right(
-                &self.p,
-                &level,
-                Rect {
-                    right: r.right - 23.,
-                    ..r
-                },
-                13.5,
-                Text,
-                muted,
-            )?;
-            self.p.text(
-                "\u{e70d}",
-                rect(r.right - 19., r.top, 15., 32.),
-                11.,
-                Icon,
-                muted,
-                1.,
-            )?;
         }
         let tw = right - x - 10.;
         self.p

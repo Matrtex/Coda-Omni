@@ -47,37 +47,25 @@ impl Scene {
             if actual < u32::from(pct) {
                 label = format!("{label} · 当前 {actual}%");
             }
+            let trigger_max_w = (end - (x + 132.)).max(88.);
             for (i, text, cmd, icon) in [
                 (1, label.as_str(), Cmd::Pop(Panel::ScaleMenu), "\u{e70d}"),
                 (2, "按平台设置", Cmd::Go(Page::Sources), "\u{e76c}"),
             ] {
-                let r = rect(end - 200., y + i as f32 * 48. + 6., 206., 36.);
+                let r = self.trailing_value_trigger(
+                    m,
+                    end,
+                    y + i as f32 * 48. + 7.,
+                    34.,
+                    trigger_max_w,
+                    text,
+                    14.,
+                    icon,
+                    cmd,
+                )?;
                 if i == 1 {
                     m.shell.platform_anchor = Some(r);
                 }
-                let a = Action::Do(cmd);
-                m.register(r, a);
-                let (_, hover, press) = m.effect(crate::interactions::Kind::Row, a, r);
-                self.p.fill(r, 10., ink(m), hover * 0.04 + press * 0.04);
-                index::right(
-                    &self.p,
-                    text,
-                    Rect {
-                        right: end - 16.,
-                        ..r
-                    },
-                    14.,
-                    Text,
-                    index::muted(m),
-                )?;
-                self.p.text(
-                    icon,
-                    rect(end - 12., r.top, 14., 36.),
-                    11.,
-                    Icon,
-                    index::muted(m),
-                    1.,
-                )?;
             }
             let (tray, exit) = (m.shell.prefs.tray, m.shell.prefs.exit);
             let sw = (w - 178.).min(336.);

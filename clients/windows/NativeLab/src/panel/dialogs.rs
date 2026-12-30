@@ -270,7 +270,9 @@ pub(super) fn render_quit_body(
     c: u32,
     light: bool,
 ) -> Result<()> {
-    let remember = rect(x, t + 59., (w - 252.).max(68.), 30.);
+    let remember_w = (18. + p.measure_width("记住选择", 11.5, Text).ceil() + 6.)
+        .min((w - 220.).max(68.));
+    let remember = rect(x, t + 59., remember_w, 30.);
     let remember_action = Action::Do(Cmd::RememberClose);
     let (_, hover, press) = m.effect(crate::interactions::Kind::Button, remember_action, remember);
     if hover > 0.001 || press > 0.001 {

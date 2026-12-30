@@ -37,9 +37,10 @@ impl Scene {
         let end = X + w;
         m.shell.platform_anchor = None;
         self.index_title(m, top, "音乐平台")?;
+        let check_w = self.index_action_width("检查更新");
         self.index_action(
             m,
-            rect(end - 86., top + 6., 86., 30.),
+            rect(end - check_w, top + 6., check_w, 30.),
             "检查更新",
             Cmd::Refresh,
             false,
@@ -230,9 +231,10 @@ impl Scene {
                 1.,
             )?;
             if m.online.catalog.is_empty() {
+                let retry_w = self.index_action_width("重试");
                 self.index_action(
                     m,
-                    rect(end - 72., t, 62., 30.),
+                    rect(end - retry_w, t, retry_w, 30.),
                     "重试",
                     Cmd::Refresh,
                     false,
@@ -260,9 +262,10 @@ impl Scene {
             1.,
         )?;
         m.register(r, Action::Library);
+        let import_w = self.index_action_width("导入音频…");
         self.index_action(
             m,
-            rect(end - 100., t + 12., 90., 30.),
+            rect(end - 20. - import_w, t + 12., import_w, 30.),
             "导入音频…",
             Cmd::Files,
             false,
@@ -273,9 +276,11 @@ impl Scene {
 
     fn advanced_section(&mut self, m: &mut Model, mut t: f32, w: f32) -> Result<f32> {
         let c = ink(m);
+        let adv_label = "高级选项 · 洛雪音源与插件导入";
+        let adv_tw = self.p.measure_width(adv_label, 12., Text).ceil();
         self.p.text(
-            "高级选项 · 洛雪音源与插件导入",
-            rect(X + 4., t, 182., 30.),
+            adv_label,
+            rect(X + 4., t, adv_tw + 2., 30.),
             12.,
             Text,
             c,
@@ -287,19 +292,24 @@ impl Scene {
             } else {
                 "\u{e70d}"
             },
-            rect(X + 186., t, 14., 30.),
+            rect(X + 8. + adv_tw, t, 14., 30.),
             10.,
             Icon,
             c,
             0.53,
         )?;
-        m.register(rect(X, t, 220., 30.), Action::Do(Cmd::ToggleAdvanced));
+        m.register(rect(X, t, adv_tw + 26., 30.), Action::Do(Cmd::ToggleAdvanced));
         if m.shell.advanced_sources {
             t += 38.;
             self.p.fill(rect(X, t, w, 64.), 16., index::paper(m), 1.);
+            let import_w = self.index_action_width("导入插件");
+            let config_w = self.index_action_width("配置插件源");
+            let import_x = X + w - 20. - import_w;
+            let config_x = import_x - 8. - config_w;
+            let copy_w = (config_x - (X + 16.) - 12.).max(40.);
             self.p.text(
                 "插件源",
-                rect(X + 16., t + 10., (w - 266.).max(40.), 20.),
+                rect(X + 16., t + 10., copy_w, 20.),
                 13.,
                 Bold,
                 c,
@@ -312,7 +322,7 @@ impl Scene {
             };
             self.p.text(
                 hub,
-                rect(X + 16., t + 32., (w - 266.).max(40.), 20.),
+                rect(X + 16., t + 32., copy_w, 20.),
                 11.5,
                 Text,
                 c,
@@ -320,7 +330,7 @@ impl Scene {
             )?;
             self.index_action(
                 m,
-                rect(X + w - 228., t + 17., 104., 30.),
+                rect(config_x, t + 17., config_w, 30.),
                 "配置插件源",
                 Cmd::Input(Edit::Hub),
                 false,
@@ -328,7 +338,7 @@ impl Scene {
             )?;
             self.index_action(
                 m,
-                rect(X + w - 114., t + 17., 100., 30.),
+                rect(import_x, t + 17., import_w, 30.),
                 "导入插件",
                 Cmd::PluginFile,
                 false,

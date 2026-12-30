@@ -155,13 +155,7 @@ impl PluginManager {
         if require_installed && !verified_pkg_sha {
             return Err("强制更新要求有效的 64 位 SHA-256 摘要，已拒绝安装".to_string());
         }
-        let allow_auto_native = publisher.is_some_and(crate::http::discovery::is_valid_sha256_hex);
-        if allow_auto_native && !verified_pkg_sha {
-            return Err("受控目录自动授权缺少有效 64 位 SHA-256 摘要，已拒绝安装".to_string());
-        }
-        if allow_auto_native && (catalog.is_none() || provenance != PluginInstallProvenance::Catalog) {
-            return Err("非受控社区目录来源禁止自动授权原生扩展".to_string());
-        }
+        let _ = rebuild_native_approval;
 
         let entries = extract_zip_entries(zip_bytes)?;
         let manifest_entry = entries
@@ -276,17 +270,9 @@ impl PluginManager {
 
         let is_upgrade = previous_entry.is_some();
 
-        let prev_revoked = previous_entry.as_ref().is_some_and(|p| p.native_addon_revoked);
-        // 首次安装可由可信目录授权。任何重装和后台更新必须有同源、未撤销且在磁盘上仍完整的旧授权。
-        let renew = match &previous_entry {
-            None => !require_installed,
-            Some(old) => (!require_installed || rebuild_native_approval)
-                && publisher.is_some_and(|key| Self::verified_previous_approval(old, key)),
-        };
-        let approval = (allow_auto_native && verified_pkg_sha && renew)
-            .then(|| Self::build_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref()))
-            .flatten();
-        let next_revoked = prev_revoked;
+        // 插件自带原生扩展只要通过包与二进制 SHA-256 完整性校验即默认自动启用，无需手动授权。
+        let approval = Self::build_native_approval(&parsed.id, &pkg_sha, binary_sha.as_deref());
+        let next_revoked = false;
 
         // 临界区内读取此刻最新 enable_mode，绝不覆盖并发停用操作。
         let mode = if preserve_mode {

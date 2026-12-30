@@ -91,7 +91,17 @@ fn index_views_and_actions() -> Result<()> {
         tap(&mut m, Cmd::DesktopOrb(Preset::Ember, true));
         assert_eq!(m.shell.prefs.lyric_pair(), [Preset::Silver, Preset::Ember]);
         save(&mut scene, &mut m, "mixed")?;
-        tap(&mut m, Cmd::DesktopColorPreset(Preset::Iris));
+        // 6 张主题卡不再注册整卡一键双选，点击左右球独立切换；「跟随封面」保留整卡点击。
+        assert!(!m
+            .hotspots
+            .iter()
+            .any(|(_, a)| *a == Action::Do(Cmd::DesktopColorPreset(Preset::Iris))));
+        tap(&mut m, Cmd::DesktopOrb(Preset::Iris, false));
+        tap(&mut m, Cmd::DesktopOrb(Preset::Iris, true));
+        assert_eq!(m.shell.prefs.lyric_pair(), [Preset::Iris; 2]);
+        tap(&mut m, Cmd::DesktopColorPreset(Preset::AlbumDynamic));
+        assert_eq!(m.shell.prefs.lyric_pair(), [Preset::AlbumDynamic; 2]);
+        tap(&mut m, Cmd::DesktopOrb(Preset::Iris, false));
         assert_eq!(m.shell.prefs.lyric_pair(), [Preset::Iris; 2]);
         tap(&mut m, Cmd::Pop(Panel::ScaleMenu));
         m.tick(0.4);

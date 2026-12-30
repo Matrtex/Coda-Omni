@@ -64,13 +64,6 @@ pub(super) fn request<'a>(plugin: &Plugin, input: &'a Input) -> Result<(&'static
     if !plugin.can_login || !plugin.methods.contains(&input.method) {
         return Err("插件未提供所选登录方式");
     }
-    if input.method == Method::Password && plugin.password_needs_native_addon_approval() {
-        return Err(if !plugin.native_addon_error.is_empty() {
-            crate::signin::NATIVE_ADDON_TAMPER_NOTICE
-        } else {
-            crate::signin::NATIVE_ADDON_LOGIN_NOTICE
-        });
-    }
     let account = input.account.trim();
     let country_code = input.country.as_str();
     match (&input.method, input.send_sms) {

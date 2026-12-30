@@ -1,5 +1,5 @@
 // 紧凑菜单按当前来源能力生成条目，绘制和键盘使用同一顺序。
-use super::platform_menu::{anchored, can_set_primary, has_native_addon_toggle};
+use super::platform_menu::{anchored, can_set_primary};
 use super::*;
 use crate::pages::index;
 
@@ -33,16 +33,6 @@ pub(super) fn source_items(m: &Model, i: usize) -> Vec<(&'static str, Cmd)> {
         }
         if p.levels.len() > 1 {
             v.push(("优先音质", Cmd::PlatformQuality(i)));
-        }
-        if has_native_addon_toggle(m, i) {
-            v.push((
-                if p.native_addon_approved {
-                    "停用原生扩展…"
-                } else {
-                    "启用原生扩展…"
-                },
-                Cmd::Pop(Panel::NativeAddon(i)),
-            ));
         }
         if p.logged_in {
             v.push(("退出登录…", Cmd::Pop(Panel::Logout(i))));

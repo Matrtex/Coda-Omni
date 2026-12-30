@@ -202,12 +202,12 @@ const auth = {
 
 > 状态：**桌面端 `bridge-rs` 已落地 v1（Windows `.dll` / Unix `.so`/`.dylib` 隔离子进程加载）；Android 端保持同一 JS 契约对齐（未开放动态库执行时 `info()` 返回 `null`、`invoke*()` 返回标准错误码）。** 宿主主进程不预置任何插件二进制，也不实现任何商业平台专有算法。
 
-### 5.1 清单声明与原生扩展授权（`plugin.json`）
+### 5.1 清单声明与原生扩展默认启用（`plugin.json`）
 插件如需声明原生扩展模块，须同时满足：
-1. 在 `permissions` 中显式声明 `"native-addon"`（默认关闭，未授权时 `coda.native.info()` 返回 `null`，调用抛出 `native-not-approved`）。
-2. 桌面端 Rust Bridge 按插件 ID、插件包 SHA-256 和原生库 SHA-256 绑定授权。插件列表通过 `hasNativeAddon` 与 `nativeAddonApproved` 返回扩展和授权状态。调用 `PATCH /api/plugins/{id}/native-addon` 时，`{"approved": true}` 表示授权，`{"approved": false}` 表示撤销。
-   - 只有 Rust Bridge 支持原生扩展。初装时须直接获取本机选定的 HTTPS 目录，包与目录同源或属于同一 GitHub 仓库，经包摘要和原生库摘要验证后方可自动授权。社区发现、临时目录、目录镜像、本地 ZIP、普通 URL 和开发目录不能自动授权。
-   - 重装或更新时，只有目录身份一致、旧三元组有效、旧包和原生库仍与磁盘匹配且未撤权时才续授。换源、未知身份、缺失授权或已撤权时，需通过上述接口确认。撤销会同步到待恢复记录。运行时完整性校验失败会拒绝加载，单次拒载不代表授权状态已持久化。Rust Bridge 在加载插件或重新授权时检测到篡改，会尝试撤销授权，注册表写入成功后撤权才会跨重启生效。Windows 上请先重装校验失败的插件，再通过「音乐平台」的「更多」菜单选择「启用原生扩展」。
+1. 在 `permissions` 中显式声明 `"native-addon"`（未声明时 `coda.native.info()` 返回 `null`，调用抛出 `permission-denied`）。
+2. 桌面端 Rust Bridge 在安装、更新与启动加载阶段核验插件包目录与原生动态库的 SHA-256 完整性及相对路径边界后，**默认自动启用**该原生扩展模块，无需用户手动启用或更新后重新授权；历史遗留状态文件在加载校验通过后同样自动生效。
+   - 只有 Rust Bridge 支持原生扩展。插件列表通过 `hasNativeAddon`、`nativeAddonApproved` 与 `nativeAddonError` 返回扩展、可用状态与完整性异常信息；保留 `PATCH /api/plugins/{id}/native-addon` 路由做无害兼容（仅在包与二进制完整性校验通过时返回启用状态，篡改时拒绝）。
+   - 运行时或加载期如检测到磁盘包摘要或原生库 SHA-256 失配、符号链接越界等篡改异常，将严格 fail-closed 拒载并提示重新安装插件。
 3. 在 `nativeAddons` 字段中按目标架构键（如 `x86_64-pc-windows-msvc` / `x86_64-pc-windows-gnu` / `windows-x86_64` / `x86_64-unknown-linux-gnu` / `aarch64-linux-android`）声明相对路径与强制 64 位小写十六进制 SHA-256 摘要：
 
 ```json
@@ -247,7 +247,7 @@ void coda_addon_free(char* ptr);
 
 ### 5.3 JS 侧调用接口（全端对齐）
 ```js
-// 1) 查询当前环境是否已授权且存在匹配的原生扩展（未授权或当前架构无二进制时返回 null）
+// 1) 查询当前环境是否存在完整且匹配的原生扩展（当前架构无二进制或校验未通过时返回 null）
 const info = await coda.native.info();
 
 // 2) 常规 JSON RPC 调用（可选 inputBlobUrl 与 timeoutMs，默认超时 30s，上限 60s）

@@ -1,4 +1,4 @@
-// Android 端 coda.native 契约对齐桥接层：校验清单权限与架构声明，未授权或当前端不支持动态库时返回标准契约结果。
+// Android 端 coda.native 契约对齐桥接层：校验清单权限与架构声明，当前端不支持动态库时返回标准契约结果。
 
 package dev.codaomni.shared
 
@@ -39,13 +39,13 @@ internal object PluginNativeBridge {
             val hasAndroidDecl = addons != null && androidTargetKeys.any { addons.has(it) }
             if (hasAndroidDecl) {
                 throw PluginNativeException(
-                    "native-not-approved",
-                    "Android 端本地沙盒暂未开放插件原生动态库执行授权",
+                    "native-unsupported",
+                    "Android 端本地沙盒暂不支持加载原生扩展动态库",
                 )
             }
             throw PluginNativeException(
                 "native-unsupported",
-                "当前运行环境未启用或未声明匹配的原生扩展模块",
+                "当前运行环境未声明匹配的原生扩展模块",
             )
         }
         else -> null
