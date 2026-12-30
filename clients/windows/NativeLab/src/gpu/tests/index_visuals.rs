@@ -266,3 +266,67 @@ fn index_narrow_markers_clear_the_title() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "需要 Windows 隐藏窗口与 Direct2D"]
+fn index_group_titles_remove_decorative_numbers_and_align_left() -> Result<()> {
+    let win = create_window()?;
+    let mut scene = Scene::new(win.0, 1300, 900, 96)?;
+    let title_x = crate::pages::index::GROUP_TITLE_X as usize;
+    for light in [true, false] {
+        let bg = if light { 250u8 } else { 11u8 };
+        // 验证音乐平台页「已启用」「可用平台」无 01/02 前缀占位，标题直接从 GROUP_TITLE_X 起始且保留右侧统计。
+        let mut hub = sources();
+        hub.light = light;
+        let hub_frame = capture(&mut scene, &mut hub, "item233-sources")?;
+        let width = i32::from_le_bytes(hub_frame[18..22].try_into().unwrap()) as usize;
+        let height = i32::from_le_bytes(hub_frame[22..26].try_into().unwrap()).unsigned_abs() as usize;
+        let top_down = i32::from_le_bytes(hub_frame[22..26].try_into().unwrap()) < 0;
+        let is_ink = |frame: &[u8], x: usize, y: usize| {
+            let row = if top_down { y } else { height - 1 - y };
+            let start = 54 + 4 * (row * width + x);
+            (start..start + 3).any(|j| frame[j].abs_diff(bg) > 40)
+        };
+        let mut heading_ink = 0usize;
+        for y in 92..116 {
+            for x in title_x..(title_x + 22) {
+                if is_ink(&hub_frame, x, y) {
+                    heading_ink += 1;
+                }
+            }
+        }
+        assert!(
+            heading_ink > 30,
+            "音乐平台分区标题应紧贴左侧 GROUP_TITLE_X 绘制（无编号占位），实测 ink={heading_ink}"
+        );
+        // 验证右侧统计「4 SOURCES」仍正常渲染在右缘。
+        let mut stat_ink = 0usize;
+        for y in 92..116 {
+            for x in 1160..1264 {
+                if is_ink(&hub_frame, x, y) {
+                    stat_ink += 1;
+                }
+            }
+        }
+        assert!(stat_ink > 25, "右侧数量统计 4 SOURCES 应保留，实测 ink={stat_ink}");
+
+        // 验证设置页无装饰编号且捕获深浅双主题截图供目检。
+        let mut settings = Model::new();
+        settings.navigate(Page::Settings);
+        settings.light = light;
+        let settings_frame = capture(&mut scene, &mut settings, "item233-settings")?;
+        let mut settings_ink = 0usize;
+        for y in 92..116 {
+            for x in title_x..(title_x + 22) {
+                if is_ink(&settings_frame, x, y) {
+                    settings_ink += 1;
+                }
+            }
+        }
+        assert!(
+            settings_ink > 30,
+            "设置页分区标题应紧贴左侧 GROUP_TITLE_X 绘制（无编号占位），实测 ink={settings_ink}"
+        );
+    }
+    Ok(())
+}

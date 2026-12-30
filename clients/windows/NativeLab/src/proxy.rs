@@ -278,7 +278,7 @@ impl Scene {
         let layout = proxy_card_layout(top, iw, !direct, custom, probes.len());
 
         if top + 24. > 0. && top < self.h {
-            self.group_title(m, top, 4, "网络与代理", "")?;
+            self.group_title(m, top, "网络与代理", "")?;
             let badge = proxy_badge_text(
                 &mode,
                 &address,

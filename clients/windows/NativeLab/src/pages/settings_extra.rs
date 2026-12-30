@@ -38,7 +38,7 @@ impl Scene {
             .as_ref()
             .map_or((0, 0), crate::media::AudioCache::stats);
 
-        self.group_title(m, top, 3, "音频缓存", &format!("{count} TRACKS"))?;
+        self.group_title(m, top, "音频缓存", &format!("{count} TRACKS"))?;
         self.index_toggle(
             m,
             card,
@@ -123,7 +123,7 @@ impl Scene {
         let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
         let ir = ix + iw;
 
-        self.group_title(m, top, 5, "诊断与日志", "")?;
+        self.group_title(m, top, "诊断与日志", "")?;
         let card_top = top + SECTION_HEAD_H;
         let card_h = stacked_card_height(1);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {

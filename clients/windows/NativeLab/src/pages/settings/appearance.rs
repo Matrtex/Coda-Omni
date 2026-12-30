@@ -6,7 +6,7 @@ impl Scene {
     pub(super) fn settings_appearance(&mut self, m: &mut Model, top: f32) -> Result<f32> {
         let w = self.w - X - 36.;
         let (x, end) = (X + PAD_X, X + w - PAD_X);
-        self.group_title(m, top, 1, "外观与播放", "")?;
+        self.group_title(m, top, "外观与播放", "")?;
         let y = top + SECTION_HEAD_H;
         let h = stacked_card_height(4);
         if visible_in_viewport(y, y + h, self.h) {
@@ -81,7 +81,7 @@ impl Scene {
             )?;
         }
         let group = y + h + SECTION_GAP;
-        self.group_title(m, group, 2, "桌面歌词", "THEME")?;
+        self.group_title(m, group, "桌面歌词", "THEME")?;
         let y = group + SECTION_HEAD_H;
         let narrow = w < 510.;
         let h = if narrow { 96. } else { 48. };

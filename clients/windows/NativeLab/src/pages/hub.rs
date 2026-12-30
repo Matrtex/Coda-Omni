@@ -92,10 +92,8 @@ impl Scene {
             t += 58.;
         }
         let count = m.online.active_source_count();
-        let mut group = 1;
         if count > 0 {
-            self.group_title(m, t, group, "已启用", &format!("{count} SOURCES"))?;
-            group += 1;
+            self.group_title(m, t, "已启用", &format!("{count} SOURCES"))?;
             t = self.installed_group(m, t + 31., w, true)?;
             self.p.text(
                 "拖动把手调整播放优先级，首位为主音源。",
@@ -166,7 +164,7 @@ impl Scene {
             .map(|(i, _)| i)
             .collect();
         if !avail.is_empty() {
-            self.group_title(m, t, group, "可用平台", &format!("{} PLUGINS", avail.len()))?;
+            self.group_title(m, t, "可用平台", &format!("{} PLUGINS", avail.len()))?;
             t += 31.;
             self.p.fill(
                 rect(X, t, w, 64. * avail.len() as f32),

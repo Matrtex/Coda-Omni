@@ -145,7 +145,7 @@ impl Scene {
         let badge_a = if m.light { 0.045 } else { 0.086 };
         let inset_a = if m.light { 0.035 } else { 0.07 };
 
-        self.group_title(m, top, 6, "关于与更新", crate::product::VERSION)?;
+        self.group_title(m, top, "关于与更新", crate::product::VERSION)?;
         let card_top = top + SECTION_HEAD_H;
         if !visible_in_viewport(card_top, card_top + ABOUT_CARD_H, self.h) {
             return Ok(card_top + ABOUT_CARD_H + SECTION_GAP);
@@ -278,7 +278,7 @@ impl Scene {
         let w = (self.w - X - 36.).max(320.);
         let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
         let ir = ix + iw;
-        self.group_title(m, top, 7, "更多偏好与窗口行为", "")?;
+        self.group_title(m, top, "更多偏好与窗口行为", "")?;
         let card_top = top + SECTION_HEAD_H;
         let card_h = stacked_card_height(6);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
@@ -362,7 +362,7 @@ impl Scene {
         let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
         let ir = ix + iw;
 
-        self.group_title(m, top, 8, "快捷工具与资料管理", "")?;
+        self.group_title(m, top, "快捷工具与资料管理", "")?;
         let card_top = top + SECTION_HEAD_H;
         let card_h = stacked_card_height(3);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {

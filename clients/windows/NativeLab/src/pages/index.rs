@@ -187,6 +187,8 @@ pub(crate) fn right(p: &Paint, label: &str, r: Rect, size: f32, font: Font, c: u
 pub(crate) fn mark(p: &Paint, m: &Model, x: f32, y: f32, text: &str) -> Result<()> {
     p.text(text, rect(x, y - 10., 136., 20.), 11.5, Semi, red(m), 0.96)
 }
+pub(crate) const GROUP_TITLE_X: f32 = X + 6.;
+
 impl Scene {
     pub(crate) fn index_title(
         &self,
@@ -208,23 +210,14 @@ impl Scene {
         &self,
         m: &Model,
         y: f32,
-        n: u8,
         label: &str,
         stat: &str,
     ) -> Result<()> {
         if y + 28. < 0. || y > self.h {
             return Ok(());
         }
-        self.p.text(
-            &format!("{n:02}"),
-            rect(X + 6., y, 25., 24.),
-            12.,
-            Mono,
-            muted(m),
-            1.,
-        )?;
         self.p
-            .text(label, rect(X + 33., y, 260., 24.), 16., Semi, ink(m), 1.)?;
+            .text(label, rect(GROUP_TITLE_X, y, 280., 24.), 16., Semi, ink(m), 1.)?;
         if !stat.is_empty() && self.w - X > 430. {
             right(
                 &self.p,
@@ -561,6 +554,16 @@ fn all_segment_counts_share_concentric_hover_and_selection_bounds() {
             }
         }
     }
+}
+
+#[test]
+fn group_title_starts_at_left_edge_without_number_prefix_offset() {
+    assert_eq!(GROUP_TITLE_X, X + 6.);
+    let src = include_str!("index.rs")
+        .split("#[test]")
+        .next()
+        .unwrap();
+    assert!(!src.contains("{n:02}"));
 }
 
 #[test]
