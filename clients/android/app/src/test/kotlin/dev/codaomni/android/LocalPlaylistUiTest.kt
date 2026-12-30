@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import dev.codaomni.android.ui.components.*
@@ -58,26 +58,13 @@ class LocalPlaylistLogicTest {
     }
 
     @Test
-    fun coverTokensOverlayRulesAndPrimaryButtonContrastHold() {
+    fun coverTokensAndOverlayRulesHold() {
         assertTrue(LocalPlaylistLayoutTokens.DetailCoverSize in 168.dp..196.dp)
         assertTrue(LocalPlaylistLayoutTokens.DialogCoverSize in 168.dp..196.dp)
 
         assertTrue(shouldShowCoverPickerOverlay(hasCustomCover = false, isEditingCover = false))
         assertFalse(shouldShowCoverPickerOverlay(hasCustomCover = true, isEditingCover = false))
         assertTrue(shouldShowCoverPickerOverlay(hasCustomCover = true, isEditingCover = true))
-
-        val neutralTone = baseTone(analyzeCoverMood(null, true), true)
-        val (neutralBg, neutralFg) = resolveLocalPlaylistPrimaryColors(LiquidGlassSpec.Light, neutralTone)
-        assertEquals(LiquidGlassSpec.Light.platformAccent, neutralBg)
-        assertEquals(Color.White, neutralFg)
-
-        val redBmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color(0xFFE52240).toArgb())
-        }.asImageBitmap()
-        val redTone = baseTone(analyzeCoverMood(redBmp, true), true)
-        val (redBg, redFg) = resolveLocalPlaylistPrimaryColors(LiquidGlassSpec.Light, redTone)
-        assertTrue(computeContrastRatio(redBg, redTone.canvasTop) >= 3.0f)
-        assertTrue(computeContrastRatio(redFg, redBg) >= 4.5f)
     }
 }
 
@@ -150,7 +137,7 @@ class LocalPlaylistUiTest {
     @Test
     fun fullscreenLocalPlaylistSupportsPlayMenuExportInlineReorderAndRemove() {
         val songs = sampleSongs()
-        val playlist = LocalPlaylist("Alpha Mix", songs, id = "pl-alpha")
+        var playlist by mutableStateOf(LocalPlaylist("Alpha Mix", emptyList(), id = "pl-alpha"))
         var playedIndex = -1
         var exported = false
         var edited = false
@@ -186,8 +173,29 @@ class LocalPlaylistUiTest {
         }
 
         rule.onNodeWithText("Alpha Mix").assertIsDisplayed()
+        val play = rule.onNodeWithContentDescription("播放全部")
+        play.assertIsDisplayed().assertIsNotEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        rule.onNodeWithText("播放全部").assertDoesNotExist()
+        play.performTouchInput { click() }
+        assertEquals(-1, playedIndex)
+        rule.runOnIdle { playlist = playlist.copy(songs = songs) }
         rule.onNodeWithText("自建歌单 · 3 首曲目").assertIsDisplayed()
-        rule.onNodeWithText("播放全部").assertIsDisplayed().performClick()
+        play.assertIsEnabled()
+        val glyph = rule.onNodeWithContentDescription("播放全部", useUnmergedTree = true)
+        val rest = glyph.fetchSemanticsNode().boundsInRoot
+        assertEquals(rule.onNodeWithText("Alpha Mix").fetchSemanticsNode().boundsInRoot.center.x, rest.center.x, 1f)
+        rule.mainClock.autoAdvance = false
+        play.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(400)
+        assertTrue(glyph.fetchSemanticsNode().boundsInRoot.width < rest.width)
+        play.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        play.performTouchInput { cancel() }
+        rule.mainClock.autoAdvance = true
+        assertEquals(rest.width, glyph.fetchSemanticsNode().boundsInRoot.width, 0.1f)
+        assertEquals(-1, playedIndex)
+        play.performClick()
         assertEquals(0, playedIndex)
 
         rule.onNodeWithText("夜航星").assertIsDisplayed()
