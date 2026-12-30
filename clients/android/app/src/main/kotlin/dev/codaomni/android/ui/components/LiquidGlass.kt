@@ -195,7 +195,7 @@ fun Modifier.iosLiquidGlass(
             cornerRadius = cornerRadius,
             isLight = isLight,
             elevation = elevation,
-            surfaceAlpha = if (isLight) (0.58f + tintAlpha * 0.24f).coerceIn(0.64f, 0.80f) else (0.44f + tintAlpha * 0.30f).coerceIn(0.48f, 0.72f),
+            surfaceAlpha = if (isLight) (0.18f + tintAlpha * 0.22f).coerceIn(0.20f, 0.38f) else (0.26f + tintAlpha * 0.24f).coerceIn(0.30f, 0.48f),
             pressGlowProvider = pressGlowProvider,
             pressGlow = pressGlow,
             compactControl = compactControl,

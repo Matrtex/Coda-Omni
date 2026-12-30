@@ -23,8 +23,8 @@ internal fun CapsuleLiquidGlassBox(
             .kyantLiquidGlass(
                 cornerRadius = cornerRadius ?: 99.dp,
                 isLight = isLight,
-                elevation = if (isLight) 10.dp else 13.dp,
-                surfaceAlpha = if (isLight) 0.72f else 0.56f,
+                elevation = if (isLight) 8.dp else 12.dp,
+                surfaceAlpha = if (isLight) 0.28f else 0.36f,
             ),
         contentAlignment = Alignment.Center,
         content = content,

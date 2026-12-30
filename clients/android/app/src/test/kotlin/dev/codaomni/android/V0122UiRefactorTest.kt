@@ -299,10 +299,14 @@ class V0122UiRefactorTest {
         val light = LiquidGlassSpec.Light
         assertEquals(Color(0xFF000000), light.foregroundInk)
         assertEquals(Color(0xFF6E6E73), light.subtitleInk)
-        val veil = Ios27GlassOptics.surfaceVeilColor(isLight = true)
-        assertTrue(veil.red >= 0.99f && veil.green >= 0.99f && veil.blue >= 0.99f)
-        assertTrue(veil.alpha in 0.60f..0.80f)
-        val darkVeil = Ios27GlassOptics.surfaceVeilColor(isLight = false)
-        assertTrue(darkVeil.red <= 0.12f && darkVeil.alpha in 0.45f..0.68f)
+        assertTrue(Ios27GlassOptics.DockBlurDp in 5.dp..8.dp)
+        assertTrue(Ios27GlassOptics.MiniPlayerBlurDp in 5.dp..8.dp)
+        val dockVeil = Ios27GlassOptics.dockSurfaceColor(isLight = true)
+        assertTrue(dockVeil.red >= 0.96f && dockVeil.green >= 0.96f && dockVeil.blue >= 0.96f)
+        assertTrue(dockVeil.alpha in 0.20f..0.28f)
+        val miniVeil = Ios27GlassOptics.miniPlayerSurfaceColor(isLight = true)
+        assertTrue(miniVeil.alpha in 0.30f..0.38f)
+        val darkVeil = Ios27GlassOptics.dockSurfaceColor(isLight = false)
+        assertTrue(darkVeil.red <= 0.12f && darkVeil.alpha in 0.28f..0.42f)
     }
 }

@@ -85,10 +85,10 @@ internal val primaryPopoverItems = listOf(
 
 // 悬浮胶囊高度与基础外留白常量，与 MainActivity 页面底部避让保持联动。
 internal val DockCapsuleEmbed = 28.dp
-internal val DockCapsuleHeight = 56.dp
+internal val DockCapsuleHeight = 52.dp
 private val DockNavBaseHeight = 64.dp
 private val DockRowGap = 8.dp
-private val DockOrbMergedSize = 54.dp
+private val DockOrbMergedSize = 52.dp
 private val DockOrbGap = 10.dp
 internal val DockLightAccentRed = Color(0xFFE52240)
 
@@ -369,8 +369,8 @@ internal fun CollapsedNavPopoverOverlay(
                 .kyantLiquidGlass(
                     cornerRadius = 24.dp,
                     isLight = spec.isLight,
-                    elevation = if (spec.isLight) 11.dp else 14.dp,
-                    surfaceAlpha = if (spec.isLight) 0.76f else 0.62f,
+                    elevation = if (spec.isLight) 8.dp else 12.dp,
+                    surfaceColor = Ios27GlassOptics.miniPlayerSurfaceColor(spec.isLight),
                 )
                 .padding(6.dp),
         ) {
@@ -469,8 +469,11 @@ private fun MergedSearchOrbButton(
             .kyantLiquidGlass(
                 cornerRadius = 99.dp,
                 isLight = spec.isLight,
-                elevation = if (spec.isLight) 10.dp else 13.dp,
-                surfaceAlpha = if (spec.isLight) 0.72f else 0.56f,
+                elevation = if (spec.isLight) 8.dp else 12.dp,
+                surfaceColor = Ios27GlassOptics.dockSurfaceColor(spec.isLight),
+                blurDp = Ios27GlassOptics.DockBlurDp,
+                refractionHeight = Ios27GlassOptics.DockRefractionHeightDp,
+                refractionAmount = Ios27GlassOptics.DockRefractionAmountDp,
             )
             .drawWithContent {
                 // 收起态进入搜索时，清晰珊瑚红图标 + 柔和内圆高亮，不强制展开底栏

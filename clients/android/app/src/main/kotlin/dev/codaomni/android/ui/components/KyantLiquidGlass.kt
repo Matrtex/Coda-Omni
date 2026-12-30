@@ -35,54 +35,66 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 /** 仅向顶层悬浮液态玻璃浮层暴露的单一共享 Backdrop 宿主（滚动列表项内恒为 null，彻底规避多采样卡顿）。 */
 internal val LocalKyantBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
-/** iOS 27 亮白与通透黑曜双模式光学配方常数，由底栏、播放胶囊与静态浮层唯一共享。 */
+/** iOS 26/27 Apple Music 清透液态玻璃光学配方常数，由底栏、播放胶囊与静态浮层唯一共享。 */
 internal object Ios27GlassOptics {
-    fun blurDp(isLight: Boolean): Dp = if (isLight) 10.dp else 14.dp
-    fun refractionHeightDp(isLight: Boolean): Dp = if (isLight) 14.dp else 13.dp
-    fun refractionAmountDp(isLight: Boolean): Dp = if (isLight) 20.dp else 18.dp
-    fun surfaceVeilColor(isLight: Boolean, alphaOverride: Float? = null): Color = if (isLight) {
-        Color(0xFFFDFDFF).copy(alpha = (alphaOverride ?: 0.68f).coerceIn(0.56f, 0.84f))
+    val DockBlurDp: Dp = 6.dp
+    val DockRefractionHeightDp: Dp = 20.dp
+    val DockRefractionAmountDp: Dp = 24.dp
+
+    val MiniPlayerBlurDp: Dp = 6.dp
+    val MiniPlayerRefractionHeightDp: Dp = 14.dp
+    val MiniPlayerRefractionAmountDp: Dp = 18.dp
+
+    fun blurDp(isLight: Boolean): Dp = if (isLight) 6.dp else 7.dp
+    fun refractionHeightDp(isLight: Boolean): Dp = if (isLight) 16.dp else 15.dp
+    fun refractionAmountDp(isLight: Boolean): Dp = if (isLight) 20.dp else 19.dp
+
+    fun dockSurfaceColor(isLight: Boolean): Color = if (isLight) {
+        Color(0xFFFAFAFA).copy(alpha = 0.24f)
     } else {
-        Color(0xFF14161E).copy(alpha = (alphaOverride ?: 0.56f).coerceIn(0.42f, 0.78f))
+        Color(0xFF141418).copy(alpha = 0.34f)
+    }
+
+    fun miniPlayerSurfaceColor(isLight: Boolean): Color = if (isLight) {
+        Color(0xFFFFFFFF).copy(alpha = 0.34f)
+    } else {
+        Color(0xFF18181E).copy(alpha = 0.40f)
+    }
+
+    fun surfaceVeilColor(isLight: Boolean, alphaOverride: Float? = null): Color = if (isLight) {
+        Color(0xFFFAFAFA).copy(alpha = (alphaOverride ?: 0.24f).coerceIn(0.16f, 0.45f))
+    } else {
+        Color(0xFF141418).copy(alpha = (alphaOverride ?: 0.34f).coerceIn(0.22f, 0.55f))
     }
 
     fun highlight(isLight: Boolean): Highlight = if (isLight) {
-        Highlight(
-            width = 0.8.dp,
-            blurRadius = 0.45.dp,
-            alpha = 0.94f,
-            style = HighlightStyle.Default(
-                color = Color.White.copy(alpha = 0.96f),
-                angle = 45f,
-                falloff = 1.15f,
-            ),
-        )
+        Highlight.Default
     } else {
         Highlight(
             width = 0.65.dp,
             blurRadius = 0.5.dp,
-            alpha = 0.28f,
+            alpha = 0.32f,
             style = HighlightStyle.Default(
-                color = Color.White.copy(alpha = 0.36f),
+                color = Color.White.copy(alpha = 0.38f),
                 angle = 45f,
-                falloff = 1.35f,
+                falloff = 1.3f,
             ),
         )
     }
 
     fun shadow(isLight: Boolean, elevation: Dp): Shadow {
-        val radius = (elevation * 1.45f).coerceIn(10.dp, 26.dp)
+        val radius = (elevation * 0.65f).coerceIn(4.dp, 10.dp)
         return if (isLight) {
             Shadow(
                 radius = radius,
-                offset = DpOffset(0.dp, 4.5.dp),
-                color = Color.Black.copy(alpha = 0.085f),
+                offset = DpOffset(0.dp, 6.dp),
+                color = Color.Black.copy(alpha = 0.05f),
             )
         } else {
             Shadow(
-                radius = (radius + 4.dp).coerceAtMost(28.dp),
+                radius = (radius + 4.dp).coerceAtMost(16.dp),
                 offset = DpOffset(0.dp, 6.dp),
-                color = Color.Black.copy(alpha = 0.38f),
+                color = Color.Black.copy(alpha = 0.28f),
             )
         }
     }
@@ -95,15 +107,20 @@ internal fun rememberContinuousGlassShape(cornerRadius: Dp) = remember(cornerRad
 }
 
 /**
- * 统一 iOS 27 亮白/黑曜液态玻璃修饰符：
- * - API 31+ 且处于顶层共享 Backdrop 下：走 kyant0/backdrop 的 vibrancy + blur + AGSL lens 实时折射与高光；
+ * 统一 iOS 26/27 清透液态玻璃修饰符：
+ * - API 31+ 且处于顶层共享 Backdrop 下：走 kyant0/backdrop 的 vibrancy + 轻度 blur + AGSL lens 实时折射与 Highlight.Default；
  * - API < 31 / 省电模式 / 列表内部：平滑回落至干净亮白磨砂或通透黑曜渐变，绝不发灰发脏。
  */
 internal fun Modifier.kyantLiquidGlass(
     cornerRadius: Dp = 99.dp,
     isLight: Boolean = false,
-    elevation: Dp = 11.dp,
+    elevation: Dp = 8.dp,
     surfaceAlpha: Float? = null,
+    surfaceColor: Color? = null,
+    blurDp: Dp? = null,
+    refractionHeight: Dp? = null,
+    refractionAmount: Dp? = null,
+    chromaticAberration: Boolean = false,
     pressGlowProvider: (() -> Float)? = null,
     pressGlow: Float = 0f,
     compactControl: Boolean = false,
@@ -113,7 +130,10 @@ internal fun Modifier.kyantLiquidGlass(
     val backdrop = LocalKyantBackdrop.current.takeIf { LocalMotion.current }
 
     if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val veilColor = Ios27GlassOptics.surfaceVeilColor(isLight, surfaceAlpha)
+        val veilColor = surfaceColor ?: Ios27GlassOptics.surfaceVeilColor(isLight, surfaceAlpha)
+        val effectiveBlur = blurDp ?: Ios27GlassOptics.blurDp(isLight)
+        val effectiveRefractionHeight = refractionHeight ?: Ios27GlassOptics.refractionHeightDp(isLight)
+        val effectiveRefractionAmount = refractionAmount ?: Ios27GlassOptics.refractionAmountDp(isLight)
         val highlightSpec = remember(isLight) { Ios27GlassOptics.highlight(isLight) }
         val shadowSpec = remember(isLight, elevation) { Ios27GlassOptics.shadow(isLight, elevation) }
         this.drawBackdrop(
@@ -121,15 +141,15 @@ internal fun Modifier.kyantLiquidGlass(
             shape = { shape },
             effects = {
                 vibrancy()
-                blur(Ios27GlassOptics.blurDp(isLight).toPx())
+                blur(effectiveBlur.toPx())
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val minDim = minOf(size.width, size.height)
-                    val dimScale = (minDim / 54.dp.toPx()).coerceIn(0.45f, 1.05f)
+                    val maxSafe = (minDim * 0.48f).coerceAtLeast(1f)
                     lens(
-                        refractionHeight = Ios27GlassOptics.refractionHeightDp(isLight).toPx() * dimScale,
-                        refractionAmount = Ios27GlassOptics.refractionAmountDp(isLight).toPx() * dimScale,
+                        refractionHeight = effectiveRefractionHeight.toPx().coerceAtMost(maxSafe),
+                        refractionAmount = effectiveRefractionAmount.toPx().coerceAtMost(maxSafe * 1.25f),
                         depthEffect = false,
-                        chromaticAberration = true,
+                        chromaticAberration = chromaticAberration,
                     )
                 }
             },
@@ -138,17 +158,9 @@ internal fun Modifier.kyantLiquidGlass(
             innerShadow = { null },
             onDrawSurface = {
                 drawRect(veilColor)
-                // 浅色顶部清透天光反射，强化 iOS 27 亮白立体玻璃感；深色仅给极轻柔过渡。
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = if (isLight) 0.24f else 0.055f),
-                        0.45f to Color.Transparent,
-                        1f to if (isLight) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f),
-                    ),
-                )
                 val glow = (pressGlowProvider?.invoke() ?: pressGlow).coerceIn(0f, 1f)
                 if (glow > 0.01f) {
-                    drawRect(Color.White.copy(alpha = glow * if (isLight) 0.24f else 0.14f))
+                    drawRect(Color.White.copy(alpha = glow * if (isLight) 0.16f else 0.12f))
                 }
             },
         )

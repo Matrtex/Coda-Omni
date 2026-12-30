@@ -1,6 +1,7 @@
-// 横纵导航共用 iOS 27 亮白液态玻璃、滑动选区透镜、纯黑饱满图标与按压反馈。
+// 横纵导航共用 iOS 26/27 清透液态玻璃、清透选中微光胶囊与按压/拖动真物理色散透镜。
 package dev.codaomni.android.ui.components
 
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -11,6 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -41,7 +45,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,8 +56,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.capsule.ContinuousCapsule
 import kotlin.math.roundToInt
 
 @Composable
@@ -99,6 +107,17 @@ internal fun NavigationLiquidPill(
 
     val interactions = remember { List(allDockItems.size) { MutableInteractionSource() } }
     val pressedStates = interactions.map { it.collectIsPressedAsState() }
+    val anyTabPressed = pressedStates.any { it.value }
+    val interactiveLensState = animateFloatAsState(
+        targetValue = when {
+            dragging -> 1f
+            anyTabPressed -> 0.72f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        visibilityThreshold = 0.002f,
+        label = "dockInteractiveLens",
+    )
     val scaleStates = pressedStates.mapIndexed { idx, pressedState ->
         animateFloatAsState(
             targetValue = if (pressedState.value) 0.95f else 1f,
@@ -127,15 +146,18 @@ internal fun NavigationLiquidPill(
             .kyantLiquidGlass(
                 cornerRadius = 99.dp,
                 isLight = spec.isLight,
-                elevation = if (spec.isLight) 10.dp else 13.dp,
-                surfaceAlpha = if (spec.isLight) 0.70f else 0.56f,
+                elevation = if (spec.isLight) 8.dp else 12.dp,
+                surfaceColor = Ios27GlassOptics.dockSurfaceColor(spec.isLight),
+                blurDp = Ios27GlassOptics.DockBlurDp,
+                refractionHeight = Ios27GlassOptics.DockRefractionHeightDp,
+                refractionAmount = Ios27GlassOptics.DockRefractionAmountDp,
                 pressGlowProvider = {
-                    var maxGlow = if (dragging) 0.35f else 0f
+                    var maxGlow = if (dragging) 0.30f else 0f
                     for (g in glowStates) {
                         val v = g.value
                         if (v > maxGlow) maxGlow = v
                     }
-                    maxGlow * 0.50f
+                    maxGlow * 0.40f
                 },
             ),
         contentAlignment = Alignment.Center,
@@ -179,7 +201,7 @@ internal fun NavigationLiquidPill(
             } else {
                 Modifier
             }
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(dragModifier)
@@ -202,7 +224,7 @@ internal fun NavigationLiquidPill(
                                 val slotCx = left(i.toFloat()) + slotW * 0.5f
                                 val slotCy = top(i.toFloat()) + slotH * 0.5f
                                 val glowRadius = maxOf(slotW * 0.62f, slotH * 0.72f)
-                                val glowColor = Color.White.copy(alpha = glow * if (spec.isLight) 0.42f else 0.16f)
+                                val glowColor = Color.White.copy(alpha = glow * if (spec.isLight) 0.24f else 0.14f)
                                 drawRoundRect(
                                     brush = Brush.radialGradient(
                                         colors = listOf(glowColor, Color.Transparent),
@@ -215,29 +237,64 @@ internal fun NavigationLiquidPill(
                                 )
                             }
                         }
-
-                        // 2. iOS 27 亮白清透选中透镜气泡（浅色通透明亮不发灰，拖动时轻微膨胀形变）
-                        val indicatorPos = indicatorIndexState.value.coerceIn(0f, (slotCount - 1).toFloat())
-                        val activeScale = scaleStates[activeIndex].value
-                        val dragLift = dragLiftState.value
-                        val pillPressScale = (1f - (1f - activeScale) * 0.50f) * (1f + 0.06f * dragLift)
-                        val pillW = (slotW * pillPressScale).coerceAtMost(innerW)
-                        val pillH = (slotH * (1f + 0.04f * dragLift) * (1f - (1f - activeScale) * 0.40f)).coerceAtMost(innerH + 2.dp.toPx())
-                        val pillCx = (left(indicatorPos) + slotW * 0.5f).coerceIn(padHPx + pillW * 0.5f, size.width - padHPx - pillW * 0.5f)
-                        val pillCy = top(indicatorPos) + slotH * 0.5f
-                        val pillTopLeft = Offset(pillCx - pillW * 0.5f, pillCy - pillH * 0.5f)
-                        val pillSize = Size(pillW, pillH)
-                        val pillCorner = CornerRadius(pillH * 0.5f, pillH * 0.5f)
-
-                        drawPlanARecessedCapsule(
-                            topLeft = pillTopLeft,
-                            pillSize = pillSize,
-                            corner = pillCorner,
-                            isLight = spec.isLight,
-                            lifted = dragLift,
-                        )
                     },
             ) {
+                // 2. 选中态清透微光胶囊（静止态 100% 透射底层玻璃色彩；按压/拖动时启用 Kyant0 真物理色散透镜放大）
+                val slotCount = allDockItems.size
+                val innerWidthDp = (maxWidth - innerPadH * 2).coerceAtLeast(1.dp)
+                val innerHeightDp = (maxHeight - innerPadV * 2).coerceAtLeast(1.dp)
+                val slotWidthDp = if (vertical) innerWidthDp else innerWidthDp / slotCount
+                val slotHeightDp = if (vertical) innerHeightDp / slotCount else innerHeightDp
+                val indicatorPos = indicatorIndexState.value.coerceIn(0f, (slotCount - 1).toFloat())
+                val pLens = interactiveLensState.value.coerceIn(0f, 1f)
+                val dragLift = dragLiftState.value.coerceIn(0f, 1f)
+                val activeScale = scaleStates[activeIndex].value
+                val density = LocalDensity.current
+                val pillOffsetX = with(density) { (innerPadH + if (vertical) 0.dp else slotWidthDp * indicatorPos).roundToPx() }
+                val pillOffsetY = with(density) { (innerPadV + if (vertical) slotHeightDp * indicatorPos else 0.dp).roundToPx() }
+                val restTint = if (spec.isLight) Color.Black.copy(alpha = 0.075f) else Color.White.copy(alpha = 0.12f)
+                val kyantBackdrop = LocalKyantBackdrop.current.takeIf { LocalMotion.current }
+                val useInteractiveLens = pLens > 0.01f && kyantBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(pillOffsetX, pillOffsetY) }
+                        .width(slotWidthDp)
+                        .height(slotHeightDp)
+                        .graphicsLayer {
+                            val stretchX = (1f + 0.08f * pLens + 0.04f * dragLift) * (1f - (1f - activeScale) * 0.25f)
+                            val stretchY = (1f + 0.06f * pLens + 0.02f * dragLift) * (1f - (1f - activeScale) * 0.20f)
+                            scaleX = stretchX
+                            scaleY = stretchY
+                        }
+                        .then(
+                            if (useInteractiveLens) {
+                                Modifier.drawBackdrop(
+                                    backdrop = kyantBackdrop,
+                                    shape = { ContinuousCapsule },
+                                    effects = {
+                                        lens(
+                                            refractionHeight = 10f.dp.toPx() * pLens,
+                                            refractionAmount = 14f.dp.toPx() * pLens,
+                                            depthEffect = false,
+                                            chromaticAberration = true,
+                                        )
+                                    },
+                                    highlight = { Highlight.Default.copy(alpha = Highlight.Default.alpha * pLens) },
+                                    shadow = { null },
+                                    innerShadow = { null },
+                                    onDrawSurface = {
+                                        drawRect(restTint.copy(alpha = restTint.alpha * (1f - 0.45f * pLens)))
+                                    },
+                                )
+                            } else {
+                                Modifier
+                                    .clip(ContinuousCapsule)
+                                    .drawBehind { drawRect(restTint) }
+                            },
+                        ),
+                )
+
                 val tabsModifier = Modifier.fillMaxSize()
                     .padding(horizontal = innerPadH, vertical = if (vertical) innerPadV else 0.dp)
                     .selectableGroup()
@@ -360,7 +417,7 @@ internal fun NavigationLiquidPill(
     }
 }
 
-/** iOS 27 亮白/黑曜液态玻璃选中透镜气泡：浅色清透高光不发灰，深色通透有层次。 */
+/** iOS 26/27 极清透选中微光胶囊（底层玻璃折射色彩 100% 穿透，彻底杜绝不透明灰块）。 */
 internal fun DrawScope.drawPlanARecessedCapsule(
     topLeft: Offset,
     pillSize: Size,
@@ -368,59 +425,15 @@ internal fun DrawScope.drawPlanARecessedCapsule(
     isLight: Boolean,
     lifted: Float = 0f,
 ) {
-    val fillBrush = if (isLight) {
-        // 浅色亮白清透透镜：轻柔中性冷白层次 + 饱满高光，彻底告别旧版发黑发脏灰块。
-        val topA = 0.065f + 0.025f * lifted
-        val midA = 0.095f + 0.030f * lifted
-        val botA = 0.055f + 0.020f * lifted
-        Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = topA),
-            0.52f to Color.Black.copy(alpha = midA),
-            1f to Color.Black.copy(alpha = botA),
-            startY = topLeft.y,
-            endY = topLeft.y + pillSize.height,
-        )
+    val fillColor = if (isLight) {
+        Color.Black.copy(alpha = 0.075f + 0.02f * lifted)
     } else {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.16f + 0.06f * lifted),
-            0.55f to Color.White.copy(alpha = 0.11f + 0.04f * lifted),
-            1f to Color.White.copy(alpha = 0.08f + 0.03f * lifted),
-            startY = topLeft.y,
-            endY = topLeft.y + pillSize.height,
-        )
+        Color.White.copy(alpha = 0.12f + 0.03f * lifted)
     }
     drawRoundRect(
-        brush = fillBrush,
+        color = fillColor,
         topLeft = topLeft,
         size = pillSize,
         cornerRadius = corner,
-    )
-
-    // 亮白顶部玻璃高光边（对标真 iOS 27 底部 Tab 选中透镜的清晰液态折光边缘）
-    val strokePx = 0.75.dp.toPx()
-    val inset = strokePx * 0.5f
-    val specularRim = if (isLight) {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.90f),
-            0.46f to Color.White.copy(alpha = 0.25f),
-            1f to Color.White.copy(alpha = 0.55f),
-            startY = topLeft.y,
-            endY = topLeft.y + pillSize.height,
-        )
-    } else {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.24f),
-            0.50f to Color.Transparent,
-            1f to Color.White.copy(alpha = 0.10f),
-            startY = topLeft.y,
-            endY = topLeft.y + pillSize.height,
-        )
-    }
-    drawRoundRect(
-        brush = specularRim,
-        topLeft = Offset(topLeft.x + inset, topLeft.y + inset),
-        size = Size((pillSize.width - strokePx).coerceAtLeast(1f), (pillSize.height - strokePx).coerceAtLeast(1f)),
-        cornerRadius = CornerRadius((corner.x - inset).coerceAtLeast(0f), (corner.y - inset).coerceAtLeast(0f)),
-        style = Stroke(width = strokePx),
     )
 }

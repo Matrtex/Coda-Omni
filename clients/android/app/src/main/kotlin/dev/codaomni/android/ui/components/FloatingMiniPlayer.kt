@@ -144,7 +144,7 @@ fun FloatingMiniPlayer(
         val buttonSize = if (mergedCompact) 36.dp else if (maxWidth < 350.dp) ((maxWidth - 176.dp) / 4).coerceIn(34.dp, 38.dp) else ((maxWidth - 120.dp) / 4).coerceIn(36.dp, 42.dp)
         val extraButtonsAlpha = (1f - merge * 2.5f).coerceIn(0f, 1f)
         val activeRightButtons = if (mergedCompact) 2 else if (emptyCompact) 2 else 4
-        val coverSizeDp = if (mergedCompact) 36.dp else 40.dp
+        val coverSizeDp = if (mergedCompact) 34.dp else 38.dp
         val fullWidthPx = with(density) { maxWidth.toPx() }
         val capsulePx = with(density) { capsuleHeightDp.toPx() }
         val padCollapsedPx = with(density) { 8.dp.toPx() }
@@ -153,7 +153,7 @@ fun FloatingMiniPlayer(
         val controlsSlideMaxPx = with(density) { 8.dp.toPx() }
         val overFollowPx = with(density) { 120.dp.toPx() }
 
-        // 统一 iOS 27 亮白/黑曜液态玻璃胶囊背板（与下排导航栏 100% 同源 kyant0/backdrop + capsule）
+        // 统一 iOS 26/27 清透液态玻璃胶囊背板（与下排导航栏 100% 同源 kyant0/backdrop + capsule）
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -167,8 +167,11 @@ fun FloatingMiniPlayer(
                 .kyantLiquidGlass(
                     cornerRadius = 99.dp,
                     isLight = isLight,
-                    elevation = if (isLight) 10.dp else 13.dp,
-                    surfaceAlpha = if (isLight) 0.72f else 0.56f,
+                    elevation = if (isLight) 8.dp else 12.dp,
+                    surfaceColor = Ios27GlassOptics.miniPlayerSurfaceColor(isLight),
+                    blurDp = Ios27GlassOptics.MiniPlayerBlurDp,
+                    refractionHeight = Ios27GlassOptics.MiniPlayerRefractionHeightDp,
+                    refractionAmount = Ios27GlassOptics.MiniPlayerRefractionAmountDp,
                     pressGlowProvider = { pressGlowState.value },
                 ),
         )
