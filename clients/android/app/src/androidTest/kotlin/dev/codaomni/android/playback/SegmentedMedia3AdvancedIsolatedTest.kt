@@ -393,7 +393,20 @@ class SegmentedMedia3AdvancedIsolatedTest {
                     withTimeout(10_000L) {
                         while (withContext(Dispatchers.Main) { !ctrl.isPlaying }) delay(25)
                     }
-                    scenario.moveToState(Lifecycle.State.CREATED)
+                    // 通过真实 moveTaskToBack(true) 切至后台，避免 ActivityScenario.moveToState(CREATED) 叠加 EmptyActivity 导致 close 等待 45s。
+                    var movedToBack = false
+                    scenario.onActivity { activity -> movedToBack = activity.moveTaskToBack(true) }
+                    assertTrue("前台 Activity 应成功退至后台", movedToBack)
+                    withTimeout(5_000L) {
+                        while (true) {
+                            var stopped = false
+                            scenario.onActivity { activity ->
+                                stopped = activity.lifecycle.currentState == Lifecycle.State.CREATED
+                            }
+                            if (stopped) break
+                            delay(25)
+                        }
+                    }
                     val endPos = withTimeout(10_000L) { ended.await() }
                     assertNull("前台起播转后台不应报错: ${err?.message}", err)
                     assertEquals(1024L, endPos)

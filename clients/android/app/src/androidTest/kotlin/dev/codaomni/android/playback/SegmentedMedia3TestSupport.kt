@@ -360,6 +360,9 @@ internal object SegmentedMedia3TestSupport {
         private val initBytes: ByteArray,
         private val segment: (String, Int) -> Pair<Int, Pair<String?, ByteArray?>>,
         private val resolvePayload: ((baseUrl: String, req: JSONObject) -> JSONObject)? = null,
+        private val onRequest: ((method: String, path: String) -> Unit)? = null,
+        private val playlistForPath: ((path: String, measured: Set<Int>) -> String)? = null,
+        private val segmentForPath: ((method: String, path: String, idx: Int) -> Pair<Int, Pair<String?, ByteArray?>>)? = null,
     ) : AutoCloseable {
         val server = ServerSocket().apply { bind(InetSocketAddress("127.0.0.1", 0)) }
         val baseUrl = "http://127.0.0.1:${server.localPort}"
@@ -412,6 +415,7 @@ internal object SegmentedMedia3TestSupport {
                 val method = parts[0]
                 val path = parts[1]
                 requests.add(Req(method, path))
+                onRequest?.invoke(method, path)
                 val out = s.getOutputStream()
                 fun json(obj: JSONObject) {
                     val b = obj.toString().toByteArray()
@@ -439,7 +443,7 @@ internal object SegmentedMedia3TestSupport {
                         out.write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                     }
                     path.startsWith("/api/proxy/stream/") && path.endsWith("/index.m3u8") -> {
-                        val data = playlist(measured.toSet()).toByteArray()
+                        val data = (playlistForPath?.invoke(path, measured.toSet()) ?: playlist(measured.toSet())).toByteArray()
                         out.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-mpegURL\r\nContent-Length: ${data.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
                         if (method == "GET") out.write(data)
                     }
@@ -449,7 +453,7 @@ internal object SegmentedMedia3TestSupport {
                     }
                     path.contains("/seg/") && path.endsWith(".m4s") -> {
                         val idx = path.substringAfterLast('/').removeSuffix(".m4s").toInt()
-                        val (status, detail) = segment(method, idx)
+                        val (status, detail) = segmentForPath?.invoke(method, path, idx) ?: segment(method, idx)
                         if (status != 200) {
                             val hdr = detail.first?.let { "$SEGMENT_ERROR_HEADER: $it\r\n" }.orEmpty()
                             out.write("HTTP/1.1 $status Bad Gateway\r\n${hdr}Content-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
@@ -507,7 +511,11 @@ internal object SegmentedMedia3TestSupport {
                 MediaController.releaseFuture(future)
             }
             scope.cancel()
-            runCatching { scenario.close() }
+            // 不吞掉 scenario.close() 超时：先确保非销毁态 Activity 及时 finish，再严格校验 close 在 5s 内完成。
+            val closeStartMs = android.os.SystemClock.elapsedRealtime()
+            scenario.close()
+            val closeElapsedMs = android.os.SystemClock.elapsedRealtime() - closeStartMs
+            assertTrue("ActivityScenario.close() 不应阻塞超时: elapsed=${closeElapsedMs}ms", closeElapsedMs < 5_000L)
             tempDir.deleteRecursively()
         }
     }
