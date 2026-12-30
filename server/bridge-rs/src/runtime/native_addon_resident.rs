@@ -255,7 +255,8 @@ fn spawn_resident_process(
             match limited.read_until(b'\n', &mut buf) {
                 Ok(0) => break,
                 Ok(_) => {
-                    let line = String::from_utf8_lossy(&buf);
+                    if !buf.ends_with(b"\n") { break; }
+                    let Ok(line) = std::str::from_utf8(&buf) else { break };
                     let trimmed = line.trim_end_matches(['\r', '\n']);
                     if let Some(payload) = trimmed.strip_prefix(WORKER_RESULT_PREFIX) {
                         if tx.send(payload.to_string()).is_err() {
@@ -510,7 +511,10 @@ pub(super) fn call_resident_worker(
         "workDir": work_dir.map(clean_display_path), "responsePath": clean_display_path(&resp_path),
     }).to_string();
 
-    for attempt in 0..2 {
+    if line.len() as u64 >= super::super::native_addon_worker::MAX_STDIN_BYTES {
+        return Err(("invalid-arg", "原生调用 IPC 超出上限".into()));
+    }
+    {
         let alive = proc_guard.as_mut().is_some_and(|p| {
             p.verified_sha256.eq_ignore_ascii_case(expected_sha256) && matches!(p.child.try_wait(), Ok(None))
         });
@@ -524,12 +528,9 @@ pub(super) fn call_resident_worker(
             *proc_guard = Some(spawn_resident_process(plugin_id, addon_path, expected_sha256, staging_dir, cancel, &mut permit)?);
         }
         let proc = proc_guard.as_mut().unwrap();
-        match send_line(&mut proc.stdin, line.clone(), deadline, &permit, cancel) {
-            Ok(()) => break,
-            Err((code, msg)) => {
-                let err = kill_and_record(&mut proc_guard, &mut permit, code, msg);
-                if attempt == 1 || err.0 != "native-worker-failed" { return Err(err); }
-            }
+        // 管道写失败时请求可能已经送达，不能自动重放。
+        if let Err((code, msg)) = send_line(&mut proc.stdin, line, deadline, &permit, cancel) {
+            return Err(kill_and_record(&mut proc_guard, &mut permit, code, msg));
         }
     }
 
@@ -582,5 +583,6 @@ pub(super) fn call_resident_worker(
     }
     if let Some(ok_val) = envelope.get("ok") { return Ok(ok_val.clone()); }
     let (code, message) = extract_error_from_envelope(&envelope);
+    if code == "invalid-addon-response" { return Err((code, message)); }
     Err(kill_and_record(&mut proc_guard, &mut permit, code, message))
 }

@@ -73,6 +73,8 @@ fn is_concurrent_coda_read(kind: SandboxKind, capability: &str, method: &str) ->
 
 /// 仅在调用方显式断开时触发的单次调用取消令牌；正常返回不会触发取消，杜绝误伤并发调用。
 pub(super) struct CallCancel {
+    pub(super) warming: bool,
+    pub(super) pending: std::sync::Mutex<Option<super::segments::Opened>>,
     cancelled: AtomicBool,
     notify: Notify,
 }
@@ -80,6 +82,8 @@ pub(super) struct CallCancel {
 impl CallCancel {
     pub(super) fn new() -> Self {
         Self {
+            warming: false,
+            pending: Default::default(),
             cancelled: AtomicBool::new(false),
             notify: Notify::new(),
         }
@@ -473,7 +477,9 @@ fn dispatch_command<'js>(
                 });
             }
             let is_high = is_high_priority_read(&capability, &method);
-            let cancel = Arc::new(CallCancel::new());
+            let mut token = CallCancel::new();
+            token.warming = capability == "playback.audio@1" && method == "prefetchTrack";
+            let cancel = Arc::new(token);
             drain_ctx_jobs(ctx);
             let start_res: Result<Promise<'js>, String> = {
                 let _guard = CallContextGuard::enter(CallContext { cancel: Some(cancel.clone()), cookies });

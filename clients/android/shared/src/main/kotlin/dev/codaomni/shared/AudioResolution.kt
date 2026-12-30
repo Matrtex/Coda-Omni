@@ -53,7 +53,12 @@ internal fun parseAudioResponse(
 ): ResolvedAudioModel {
     val audio = root.optJSONObject("audio") ?: root
     val proxied = audio.optCleanString("proxiedUrl")
+    val segmented = audio.opt("format") == "fmp4-hls"
     val url = when {
+        segmented && bridgeUrl != null -> remoteManifest(bridgeUrl, audio.opt("proxiedUrl") as? String ?: "")
+            ?: return audioFailure(sourceName)
+        segmented -> (audio.opt("url") as? String)?.takeIf { localStreamRegistered(it, sourceId) }
+            ?: return audioFailure(sourceName)
         bridgeUrl != null && proxied.startsWith("/") -> bridgeUrl + proxied
         bridgeUrl != null && proxied.startsWith("http") -> proxied
         else -> audio.optCleanString("url")
@@ -66,7 +71,8 @@ internal fun parseAudioResponse(
             .ifBlank { if (status >= 500) "network_error" else "" }
         return audioFailure(sourceName, code, root.optCleanString("message", root.optCleanString("error")), loggedIn)
     }
-    val headers = buildMap {
+    if (!segmented && isStreamRoute(url)) return audioFailure(sourceName)
+    val headers = if (segmented) emptyMap() else buildMap {
         for (obj in listOf(root, audio)) {
             val h = obj.optJSONObject("headers") ?: continue
             for (key in h.keys()) h.optCleanStringOrNull(key)?.let { put(key, it) }

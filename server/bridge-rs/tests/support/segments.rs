@@ -5,7 +5,8 @@ pub const AUDIO: &[u8] = include_bytes!("../../../../core/test/fixtures/segments
 
 pub const STUB: &str = r##"
 fn stream(op:&str,req:&str,root:&Path)->String {
-    let dir=root.join("test_stream");
+    let id = if req.contains("candidate") { "candidate" } else if req.contains("unpublished") { "unpublished" } else { "test_stream" };
+    let dir=root.join(id);
     let bytes=include_bytes!("segments.mp4");
     let cuts=[0,729,6932,13242,19565,25970,26257];
     match op {
@@ -13,7 +14,7 @@ fn stream(op:&str,req:&str,root:&Path)->String {
             fs::create_dir(&dir).unwrap();
             fs::write(dir.join("init.mp4"),&bytes[..cuts[1]]).unwrap();
             fs::write(dir.join("seg_0.m4s"),&bytes[cuts[1]..cuts[2]]).unwrap();
-            r#"{"ok":true,"streamId":"test_stream","format":"fmp4-hls","mimeType":"audio/mp4","sampleRateHz":48000,"actualQuality":"test","totalDurationSec":4.021333335,"initPath":"test_stream/init.mp4","segments":[{"index":0,"durationSec":1.002666667,"ready":true,"path":"test_stream/seg_0.m4s"},{"index":1,"durationSec":1.002666667,"ready":false},{"index":2,"durationSec":1.002666667,"ready":false},{"index":3,"durationSec":1.002666667,"ready":false},{"index":4,"durationSec":0.010666667,"ready":false}]}"#.into()
+            r#"{"ok":true,"streamId":"test_stream","format":"fmp4-hls","mimeType":"audio/mp4","sampleRateHz":48000,"actualQuality":"test","totalDurationSec":4.021333335,"initPath":"test_stream/init.mp4","segments":[{"index":0,"durationSec":1.002666667,"ready":true,"path":"test_stream/seg_0.m4s"},{"index":1,"durationSec":1.002666667,"ready":false},{"index":2,"durationSec":1.002666667,"ready":false},{"index":3,"durationSec":1.002666667,"ready":false},{"index":4,"durationSec":0.010666667,"ready":false}]}"#.replace("test_stream",id)
         }
         "stream_fetch_segment"=>{
             let i=(1..5).find(|i|req.contains(&format!("\"index\":{i}"))).unwrap();
@@ -22,7 +23,7 @@ fn stream(op:&str,req:&str,root:&Path)->String {
             fs::write(dir.join("order"),order).unwrap();
             if i==1 {std::thread::sleep(Duration::from_millis(650));}
             fs::write(dir.join(format!("seg_{i}.m4s")),&bytes[cuts[i+1]..cuts[i+2]]).unwrap();
-            format!(r#"{{"ok":true,"path":"test_stream/seg_{i}.m4s","bytes":{}}}"#,cuts[i+2]-cuts[i+1])
+            format!(r#"{{"ok":true,"path":"test_stream/seg_{i}.m4s","bytes":{}}}"#,cuts[i+2]-cuts[i+1]).replace("test_stream",id)
         }
         _=>{
             fs::write(root.join("closed"),b"yes").unwrap();
@@ -42,10 +43,7 @@ pub async fn exercise(client: &reqwest::Client, base: &str, data: &Path) {
         .unwrap();
     assert_eq!(warm.status(), 200);
     assert_eq!(warm.json::<Value>().await.unwrap()["prefetched"], false);
-    let root = data
-        .join("media-blobs/native-work")
-        .join(coda_bridge::runtime::zip_util::sha256_hex(b"resident-demo"));
-    let dir = root.join("test_stream");
+    let parent = data.join("media-blobs/streams");
     for cancel in [false, true] {
         let response = client
             .post(format!("{base}/api/playback/resolve"))
@@ -57,6 +55,9 @@ pub async fn exercise(client: &reqwest::Client, base: &str, data: &Path) {
             .await
             .unwrap();
         assert_eq!(response["status"], "playable", "{response}");
+        let root = std::fs::read_dir(&parent).unwrap().flatten().map(|f| f.path())
+            .find(|p| p.join("test_stream").exists()).unwrap();
+        let dir = root.join("test_stream");
         let audio = &response["audio"];
         assert_eq!(audio["sampleRateHz"], 48000);
         assert!(audio.get("initPath").is_none());
@@ -116,17 +117,39 @@ pub async fn exercise(client: &reqwest::Client, base: &str, data: &Path) {
                 AUDIO
             );
             assert_eq!(std::fs::read_to_string(dir.join("order")).unwrap(), "1324");
+            let warm = client.post(format!("{base}/api/playback/prefetch")).json(&req)
+                .send().await.unwrap().json::<Value>().await.unwrap();
+            assert_eq!(warm["prefetched"], false);
+            let mut other = req.clone();
+            other["song"]["id"] = json!("unpublished");
+            let _ = client.post(format!("{base}/api/playback/resolve")).json(&other)
+                .send().await.unwrap().bytes().await.unwrap();
+            other["song"]["id"] = json!("candidate");
+            let replacement = client.post(format!("{base}/api/playback/resolve")).json(&other)
+                .send().await.unwrap().json::<Value>().await.unwrap();
+            let candidate = format!("{base}{}", replacement["audio"]["proxiedUrl"].as_str().unwrap());
+            assert_ne!(url, candidate);
+            assert_eq!(replacement["status"], "trial_only");
+            let archive = candidate.replace("index.m3u8", "archive.mp4");
+            assert_eq!(client.get(&archive).send().await.unwrap().status(), 403);
+            assert_eq!(client.get(&candidate).send().await.unwrap().status(), 200);
+            assert_eq!(client.delete(&candidate).send().await.unwrap().status(), 204);
+            assert_eq!(client.get(&url).send().await.unwrap().status(), 200);
+            tokio::time::timeout(Duration::from_secs(4), async {
+                while std::fs::read_dir(&parent).unwrap().count() != 1 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap();
         }
         assert_eq!(client.delete(&url).send().await.unwrap().status(), 204);
         assert_eq!(get("seg/0.m4s").await.unwrap().status(), 404);
         tokio::time::timeout(Duration::from_secs(3), async {
-            while dir.exists() {
+            while root.exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .unwrap();
-        assert!(root.join("closed").is_file());
-        std::fs::remove_file(root.join("closed")).unwrap();
+        assert!(!root.exists());
     }
 }

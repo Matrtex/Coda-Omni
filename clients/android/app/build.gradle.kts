@@ -27,9 +27,11 @@ android {
         targetSdk = 35
         versionCode = 21
         versionName = "0.1.21"
+        buildConfigField("boolean", "SEGMENT_TIMING", (project.findProperty("segmentTiming") == "true").toString())
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     testOptions.unitTests {
         isIncludeAndroidResources = true

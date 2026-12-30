@@ -43,7 +43,7 @@ internal class NativeServiceClient(private val context: Context) : NativeTranspo
     }
 
     override suspend fun send(module: NativeModule, method: String, params: JSONObject): JSONObject {
-        val payload = params.toString().toByteArray()
+        val payload = params.toString().encodeToByteArray(throwOnInvalidSequence = true)
         require(payload.size <= MAX_RPC)
         val conn = connection ?: Connection().also {
             check(context.bindService(Intent(context, NativeAddonService::class.java), it, Context.BIND_AUTO_CREATE))
@@ -52,6 +52,8 @@ internal class NativeServiceClient(private val context: Context) : NativeTranspo
         try {
             val service = conn.ready.await()
             check(service.isBinderAlive)
+            // 服务仍在写文件时保留工作区，直到事务返回或进程退出。
+            NativeWorkspace.retain(module.work)
             return suspendCancellableCoroutine { continuation ->
                 val token = UUID.randomUUID().toString()
                 continuation.invokeOnCancellation {
@@ -66,7 +68,10 @@ internal class NativeServiceClient(private val context: Context) : NativeTranspo
                     }
                 }
                 Dispatchers.IO.dispatch(EmptyCoroutineContext) {
-                    if (!continuation.isActive) return@dispatch
+                    if (!continuation.isActive) {
+                        NativeWorkspace.finish(module.work)
+                        return@dispatch
+                    }
                     val data = Parcel.obtain()
                     val reply = Parcel.obtain()
                     try {
@@ -78,16 +83,17 @@ internal class NativeServiceClient(private val context: Context) : NativeTranspo
                             data.writeString(method)
                             data.writeByteArray(payload)
                             check(service.transact(CALL, data, reply, 0))
-                            JSONObject(requireNotNull(reply.createByteArray()).toString(Charsets.UTF_8))
+                            JSONObject(requireNotNull(reply.createByteArray()).rpcText())
                         })
                     } finally {
+                        NativeWorkspace.finish(module.work)
                         reply.recycle()
                         data.recycle()
                     }
                 }
             }
         } catch (e: Exception) {
-            disconnect()
+            if (e !is kotlinx.coroutines.CancellationException) disconnect()
             throw e
         }
     }

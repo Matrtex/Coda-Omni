@@ -346,9 +346,18 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
           id: 'resident-demo',
           capabilities: {
             'playback.audio@1': {
+              async prefetchTrack() {
+                await coda.native.call('core', 'slow_cancel_call', {});
+                return true;
+              },
               async getAudioSource(song, q) {
-                if (song.id === 'segmented') {
+                if (song.id === 'unpublished') {
+                  await coda.native.call('core', 'stream_open', {song, quality: q});
+                  return { unavailable:true, reason:'failed' };
+                }
+                if (song.id === 'segmented' || song.id === 'candidate') {
                   const d = await coda.native.call('core', 'stream_open', {song, quality: q});
+                  if (song.id === 'candidate') d.isTrial = true;
                   return await coda.media.publishSegmentedStream(d, 'core');
                 }
                 if (song.id === 'reuse') {
@@ -433,8 +442,9 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
     assert_eq!(parsed["i2"]["infoCalls"], info_calls, "第二次 info() 必须命中宿主缓存");
     assert_eq!(parsed["p1"]["pid"], parsed["p2"]["pid"], "连续调用必须复用同一常驻子进程 PID");
     assert_eq!(parsed["p1"]["pid"], parsed["i1"]["pid"], "info 与 invoke 共享同一常驻子进程");
-    assert_eq!(parsed["p1"]["seq"], 1);
-    assert_eq!(parsed["p2"]["seq"], 2);
+    // isAvailable 先经三符号 ABI 调用一次 info，之后两次 ping 不得重放。
+    assert_eq!(parsed["p1"]["seq"], 2);
+    assert_eq!(parsed["p2"]["seq"], 3);
 
     // 2. 验证 3 符号 coda_plugin_call + publishLocalFile 零 Base64 直写与 Range 206 流式播放。
     let play_local: Value = client

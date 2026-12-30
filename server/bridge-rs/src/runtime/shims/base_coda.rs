@@ -379,7 +379,7 @@ pub const CODA_SHIM_JS: &str = r#"
       native: {
         isAvailable: function (m) { return rpc.asyncCall('native_is_available', { moduleId: m || null }); },
         info: function () { return rpc.asyncCall('native_info', {}); },
-        call: function (m, op, params, o) { var opts = o || {}; return rpc.asyncCall('native_call', { moduleId: String(m || ''), method: String(op || ''), params: params === undefined ? {} : params, timeoutMs: opts.timeoutMs || null }); },
+        call: function (m, op, params, o) { var opts = o || {}; return rpc.asyncCall('native_call', { moduleId: m, method: op, params: params === undefined ? {} : params, timeoutMs: opts.timeoutMs || null }); },
         invoke: function (method, params, o) {
           var opts = o || {};
           return rpc.asyncCall('native_invoke', {

@@ -70,7 +70,7 @@ fn continuous_decode_and_random_seek() {
         .unwrap()
         .collect();
     let begin = Instant::now();
-    let mut source = Segmented::open(&url, Arc::default(), Arc::default()).unwrap();
+    let mut source = Segmented::open(&url, Arc::default(), Arc::default(), #[cfg(debug_assertions)] None).unwrap();
     assert_eq!(source.total_duration().unwrap().as_millis(), 4021);
     let mut pcm: Vec<_> = source.by_ref().take(1024).collect();
     eprintln!("首包解码 {:?}", begin.elapsed());

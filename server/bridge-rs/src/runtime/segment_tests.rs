@@ -15,6 +15,14 @@ fn reject_escape_or_replaced_parts() {
         {"index":0,"durationSec":12.5,"ready":true,"path":"demo/seg_0.m4s"}
     ]});
     assert!(playlist(&d, &root, "demo").is_ok());
+    for field in ["bitDepth", "bitrateKbps", "sampleRateHz", "isTrial"] {
+        let mut bad = d.clone();
+        bad[field] = json!("1");
+        assert!(playlist(&bad, &root, "demo").is_err());
+    }
+    let mut drift = d.clone();
+    drift["totalDurationSec"] = json!(12.5011);
+    assert!(playlist(&drift, &root, "demo").is_err());
     d["segments"][0]["index"] = json!(1);
     assert!(playlist(&d, &root, "demo").is_err());
     for path in [
@@ -47,5 +55,28 @@ fn reject_escape_or_replaced_parts() {
         return;
     }
     assert!(checked(&root, "demo", Some(0), None).is_err());
+    fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
+fn restart_keeps_live_and_unowned_streams() {
+    use crate::http::media_blob::MediaBlobStore;
+    let temp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let store = MediaBlobStore::new(&temp).unwrap();
+    let parent = store.stream_root().unwrap();
+    let active = Workspace::new(parent.clone()).unwrap();
+    let unknown = parent.join("a".repeat(32));
+    let stale = parent.join("b".repeat(32));
+    fs::create_dir(&unknown).unwrap();
+    fs::create_dir(&stale).unwrap();
+    fs::write(stale.join(".coda-owner"), "b".repeat(32)).unwrap();
+    let _other = MediaBlobStore::new(&temp).unwrap();
+    assert!(active.path.exists() && unknown.exists() && !stale.exists());
+    let path = active.path.clone();
+    let reading = active.clone();
+    drop(active);
+    assert!(path.exists());
+    drop(reading);
+    assert!(!path.exists());
     fs::remove_dir_all(temp).unwrap();
 }

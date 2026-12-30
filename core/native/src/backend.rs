@@ -201,9 +201,18 @@ fn output<T: SizedSample + FromSample<f32>>(
     device
         .build_output_stream(
             config,
-            move |data: &mut [T], _| {
+            move |data: &mut [T], _info| {
                 rt_guard.promote_once();
+                #[cfg(debug_assertions)]
+                let before = state.rendered_frames();
                 render(data, channels, &mut rx, &state, &mut local_reset_gen);
+                #[cfg(debug_assertions)]
+                if before < state.rendered_frames() && local_reset_gen == 0 {
+                    if let Some(t) = &state.trace {
+                        let time = _info.timestamp();
+                        t.submitted(time.playback.duration_since(time.callback));
+                    }
+                }
             },
             move |err| errors.record(err.kind()),
             None,

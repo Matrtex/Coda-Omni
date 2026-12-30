@@ -31,7 +31,19 @@ internal class NativeAbi(file: File) : AutoCloseable {
 
     @Synchronized
     fun call(work: File, method: String, request: String): String {
-        if (method.isEmpty()) return "{}"
+        require(request.encodeToByteArray(throwOnInvalidSequence = true).size in 1..MAX_RPC)
+        if (method.isEmpty()) {
+            val info = JSONObject(call(work, "info", "{}"))
+            val methods = info.optJSONArray("methods")
+            require(!info.has("methods") || methods != null)
+            if (methods != null) {
+                val declared = (0 until methods.length()).map { methods.get(it) }
+                require(declared.containsAll(listOf("stream_open", "stream_fetch_segment", "stream_close")))
+            } else {
+                require((info.opt("ok") == false && info.opt("code") == "unsupported_op" && info.opt("message") is String) || info.opt("ok") == true)
+            }
+            return """{"ok":true}"""
+        }
         val width = Native.POINTER_SIZE.toLong()
         return Memory(3 * width).use { out ->
             out.clear()
@@ -40,11 +52,9 @@ internal class NativeAbi(file: File) : AutoCloseable {
             val pointer = out.getPointer(0) ?: error("空回执")
             try {
                 fun size(offset: Long) = if (width == 8L) out.getLong(offset) else out.getInt(offset).toLong()
-                val length = size(width)
-                require(length in 1..MAX_RPC.toLong() && length <= size(2 * width))
-                val raw = pointer.getByteArray(0, length.toInt()).toString(Charsets.UTF_8)
-                val value = JSONObject(raw)
-                require(rc == 0 || !value.getBoolean("ok"))
+                val length = rpcLength(size(width), size(2 * width))
+                val raw = pointer.getByteArray(0, length).rpcText()
+                validateReply(method, rc, JSONObject(raw))
                 raw
             } finally {
                 free.invokeVoid(arrayOf(out))
@@ -56,7 +66,8 @@ internal class NativeAbi(file: File) : AutoCloseable {
 }
 
 internal class NativeAddonService : Service() {
-    private val running = ConcurrentHashMap.newKeySet<String>()
+    private val running = ConcurrentHashMap<String, String>()
+    private val active = ConcurrentHashMap.newKeySet<String>()
     private val modules = mutableMapOf<Pair<String, String>, NativeAbi>()
 
     @Synchronized
@@ -84,10 +95,10 @@ internal class NativeAddonService : Service() {
             val token = requireNotNull(data.readString())
             if (code == ABORT) {
                 // 同步原生调用无法由协程中断，只有该调用仍卡住时才回收专用进程。
-                if (running.contains(token)) Process.killProcess(Process.myPid())
+                val owner = running[token]
+                if (owner != null && active.none { it != owner }) Process.killProcess(Process.myPid())
                 return true
             }
-            check(running.add(token))
             try {
                 val result = runCatching {
                     val root = File(filesDir.canonicalFile, "coda-plugins").checkedNode(true)
@@ -97,8 +108,13 @@ internal class NativeAddonService : Service() {
                     require(work.parentFile == root && work.name.startsWith(".native-"))
                     require(lib.toPath().startsWith(root.toPath()) && lib.name.endsWith(".so"))
                     val method = requireNotNull(data.readString())
-                    val json = requireNotNull(data.createByteArray()).toString(Charsets.UTF_8)
-                    load(NativeModule(lib, sha, work)).call(work, method, json).toByteArray()
+                    val json = requireNotNull(data.createByteArray()).rpcText()
+                    require(method.isEmpty() || method.matches(Regex("[A-Za-z0-9_.-]{1,128}")))
+                    check(running.putIfAbsent(token, work.path) == null)
+                    val raw = load(NativeModule(lib, sha, work)).call(work, method, json)
+                    if (method == "stream_open" && JSONObject(raw).opt("ok") == true) active.add(work.path)
+                    if (method == "stream_close") active.remove(work.path)
+                    raw.toByteArray()
                 }
                 reply?.writeByteArray(result.getOrNull())
             } finally {

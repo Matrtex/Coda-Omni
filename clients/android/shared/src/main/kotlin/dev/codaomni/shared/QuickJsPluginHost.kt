@@ -61,6 +61,7 @@ internal class QuickJsPluginHost(
     fun checkCurrent() = check(!invalidated) { "音源已停用或会话已变更" }
 
     // QuickJS 在自己的协程中执行宿主回调，不能依赖回调继承调用方的 Job。
+    @Volatile private var warming = false
     @Volatile private var mediaRequest: Job? = null
     @Volatile private var qjs: QuickJs? = null
     private val sources = linkedMapOf<String, RegisteredSourceMeta>()
@@ -145,11 +146,15 @@ internal class QuickJsPluginHost(
                 // 保持沙盒独占直到旧 Promise 处理完取消，登录和写操作不随媒体任务中断。
                 withContext(NonCancellable + Dispatchers.IO) {
                     caller.ensureActive()
-                    if (capability == "playback.audio@1" && method in setOf("getAudioSource", "resolve")) mediaStore.closeStreams()
+                    warming = capability == "playback.audio@1" && method == "prefetchTrack"
                     mediaRequest = signal
                     evalAsyncJson(runtime, expr, "${plugin.id}_invoke.js")
                 }
             } finally {
+                warming = false
+                if (capability == "playback.audio@1" && method in setOf("getAudioSource", "resolve")) {
+                    withContext(NonCancellable) { native.discardUnpublished() }
+                }
                 mediaRequest = null
                 signal?.complete()
                 caller.ensureActive()
@@ -161,15 +166,6 @@ internal class QuickJsPluginHost(
             val ok = parsed.opt("ok")
             if (ok === JSONObject.NULL) null else ok
         }
-    }
-
-    private fun isMediaRead(capability: String, method: String): Boolean = when (capability) {
-        "search@1" -> true
-        "recommendations@1", "recommend@1", "explore@1" -> method in setOf("getRecommendations", "getHome", "getRecommend", "getHotKeywords")
-        "lyrics@1" -> method == "getLyrics"
-        "playback.audio@1" -> method in setOf("getTrackQualities", "getAudioSource", "resolve", "prefetchTrack", "stream_fetch_segment")
-        "coda.comments@1", "comments@1" -> method == "getComments" || method == "getSongComments"
-        else -> false
     }
 
     suspend fun inspectAuth(sourceId: String): JSONObject {
@@ -316,6 +312,10 @@ internal class QuickJsPluginHost(
         try {
             signal?.ensureActive()
             val p = if (payloadStr.isBlank()) JSONObject() else JSONObject(payloadStr)
+            if (warming && (op.startsWith("native_") || op == "media_stream_publish")) {
+                if (op == "native_is_available") return@withContext """{"ok":false}"""
+                throw PluginNativeException("unsupported_op", "预热不能占用播放原生进程")
+            }
             val res: Any = when (op) {
                 "sleep" -> {
                     val ms = p.optLong("ms", 0L).coerceIn(0L, 30_000L)

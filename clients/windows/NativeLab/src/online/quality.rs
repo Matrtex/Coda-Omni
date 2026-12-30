@@ -1,5 +1,5 @@
 // 平台能力与单曲动态音质解析、30 秒缓存、播放优先与切换失败保护。
-use super::{engine::Group, string, valid_id, Online, Playback, Result, Song};
+use super::{engine::Group, string, valid_id, Online, Playback, Song};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -179,42 +179,7 @@ fn selectable_ids(options: &[QualityOption], supports_switch: bool) -> Vec<Strin
         .collect()
 }
 
-fn is_preview(root: &Value) -> bool {
-    root["status"] == "trial_only"
-        || root["audio"]["isTrial"] == true
-        || root["audio"]["isPreview"] == true
-        || root["isPreview"] == true
-}
-
-pub(super) fn ticket(root: &Value, port: u16, source: &str, quality: &str) -> Result<String> {
-    let audio = &root["audio"];
-    if root["sourceId"] != source
-        || !matches!(root["status"].as_str(), Some("playable" | "trial_only"))
-    {
-        return Err("该音乐源暂时无法播放");
-    }
-    let returned = string(&audio["quality"]);
-    if !quality.is_empty() && is_preview(root) {
-        return Err("所选档位仅返回试听，已保留当前播放");
-    }
-    if !quality.is_empty() && returned != quality.trim() {
-        return Err("当前曲目暂不支持所选音质");
-    }
-    let path = audio["proxiedUrl"].as_str().unwrap_or_default();
-    let candidate = format!("http://127.0.0.1:{port}{path}");
-    if coda_native::segments::base(&candidate).is_some() { return Ok(candidate); }
-    let code = path
-        .strip_prefix("/api/proxy/audio?ticket=")
-        .unwrap_or_default();
-    if code.len() != 32
-        || !code
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-    {
-        return Err("无效的本机播放票据");
-    }
-    Ok(format!("http://127.0.0.1:{port}{path}"))
-}
+use super::playback_ticket::{is_preview, ticket, Pending};
 
 impl Online {
     pub fn take_quality_error(&mut self) -> Option<String> { self.quality_state.take_error() }
@@ -257,7 +222,7 @@ impl Online {
     pub fn resolve_song(&mut self, song: Song, quality: &str, switching: bool) {
         if switching {
             self.cancel(Group::Playback);
-            self.playback = None;
+            self.discard_pending();
             self.quality_state.error = None;
         } else {
             self.cancel_playback();
@@ -289,6 +254,7 @@ impl Online {
         let payload = song.request();
         let lyrics_request = payload.clone();
         self.status = if switching { "正在切换音质…" } else { "" }.into();
+        let account = self.cache_source(&song.source);
         let submitted = self.submit(Group::Playback, move |task| {
             coda_native::audio::Player::prime_output();
             let automatic = requested.is_empty();
@@ -327,6 +293,7 @@ impl Online {
                     return Ok(());
                 }
             };
+            let mut pending = Pending::new(&root, task.http.port);
             let url = match ticket(
                 &root,
                 task.http.port,
@@ -373,13 +340,16 @@ impl Online {
             .unwrap_or_default();
             let key_for_audio = active_key.clone();
             task.deliver(move |o| {
-                if o.quality_state.song_key != key_for_audio {
+                if o.quality_state.song_key != key_for_audio || o.cache_source(&song.source) != account {
                     return;
                 }
                 let mut song = song;
                 if song.cover.is_empty() && !resolved_cover.is_empty() {
                     song.cover = resolved_cover;
                 }
+                o.discard_pending();
+                o.archive_scope = pending.0.clone().zip(account);
+                pending.accept();
                 o.playback = Some(Playback {
                     song,
                     url,
@@ -557,12 +527,13 @@ impl Online {
     pub fn cancel_playback(&mut self) {
         self.prefetch(None);
         self.warm_queue = None;
+        self.archive_scope = None;
         self.cancel(Group::Playback);
         self.cancel(Group::Lyrics);
         self.cancel(Group::Comments);
         self.cancel(Group::Qualities);
         self.playing_source.clear();
-        self.playback = None;
+        self.discard_pending();
         self.resolved = false;
         self.lyrics = None;
         self.comments.clear();

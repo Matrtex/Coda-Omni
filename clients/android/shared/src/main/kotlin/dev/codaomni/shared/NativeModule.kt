@@ -74,7 +74,7 @@ internal class NativeModule(val library: File, val sha: String, val work: File) 
         require(row.get(if (index == null) "initPath" else "path") == "$id/$name")
         val file = File(stream(id).checkedNode(true), name).checkedNode()
         require(file.length() in 1..64L * 1024 * 1024)
-        if (row.has("bytes")) require(row.getLong("bytes") == file.length())
+        if (row.has("bytes")) require(row.exactInteger("bytes") == file.length())
         return file
     }
 
@@ -94,7 +94,7 @@ internal class NativeModule(val library: File, val sha: String, val work: File) 
             val bytes = resolvePath("plugin.json").checkedBytes()
             val entry = resolvePath(plugin.entry).digest()
             require(DirectHttp.sha256Hex(bytes) + entry == plugin.nativeFingerprint)
-            val manifest = JSONObject(bytes.toString(Charsets.UTF_8))
+            val manifest = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
             require(manifest.getString("id") == plugin.id)
             val permissions = manifest.getJSONArray("permissions")
             require((0 until permissions.length()).any { permissions.optString(it) == "native-addon" })
@@ -104,7 +104,7 @@ internal class NativeModule(val library: File, val sha: String, val work: File) 
             require(library.name.endsWith(".so"))
             val sha = spec.getString("sha256")
             require(sha.matches(Regex("[a-f0-9]{64}")) && library.digest() == sha)
-            val work = Files.createTempDirectory(root.toPath(), ".native-${plugin.id}-").toFile().checkedNode(true)
+            val work = NativeWorkspace.create(root)
             return NativeModule(library, sha, work)
         }
     }

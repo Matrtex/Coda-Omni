@@ -168,6 +168,7 @@ class PlaybackCoordinator(
     }
 
     private fun startTrackInternal(song: SongModel, manual: Boolean = true) {
+        SegmentTiming.begin()
         cancelSkip(manual)
         PlayedAudioCache.cancel()
         currentSong = song
@@ -240,48 +241,54 @@ class PlaybackCoordinator(
         val epoch = PlayedAudioCache.epoch
         val version = bridge.playbackGeneration.value
         val local = song.localUri?.takeIf { it.isNotBlank() }
-        val resolved = if (local == null) {
-            val result = bridge.resolveAudioFull(
-                song = song,
-                quality = localStore?.loadPreferredQuality(song.sourceId).orEmpty(),
-                allowQualityDowngrade = true,
-                allowCrossSourceFallback = false,
-            )
+        var candidate: String? = null
+        try {
+            val resolved = if (local == null) {
+                val result = bridge.resolveAudioFull(
+                    song = song,
+                    quality = localStore?.loadPreferredQuality(song.sourceId).orEmpty(),
+                    allowQualityDowngrade = true,
+                    allowCrossSourceFallback = false,
+                )
+                candidate = result?.url
+                currentCoroutineContext().ensureActive()
+                if (version != bridge.playbackGeneration.value) return false
+                if (result == null || result.unavailable || result.url.isBlank()) {
+                    LocalDiagnostics.record(DiagnosticEvent.UNAVAILABLE, remote, started)
+                    failPlayback(result?.unavailableMessage ?: "当前原平台暂不可播放该曲目")
+                    return false
+                }
+                LocalDiagnostics.record(if (result.isTrial) DiagnosticEvent.TRIAL else DiagnosticEvent.RESOLVE, remote, started)
+                result
+            } else null
+            val ctrl = ensureMediaController()
             currentCoroutineContext().ensureActive()
-            if (version != bridge.playbackGeneration.value) return false
-            if (result == null || result.unavailable || result.url.isBlank()) {
-                LocalDiagnostics.record(DiagnosticEvent.UNAVAILABLE, remote, started)
-                failPlayback(result?.unavailableMessage ?: "当前原平台暂不可播放该曲目")
+            if (local == null && version != bridge.playbackGeneration.value) return false
+            if (ctrl == null) {
+                failPlayback("播放器连接失败，请稍后重试")
                 return false
             }
-            LocalDiagnostics.record(if (result.isTrial) DiagnosticEvent.TRIAL else DiagnosticEvent.RESOLVE, remote, started)
-            result
-        } else null
-        val ctrl = ensureMediaController()
-        currentCoroutineContext().ensureActive()
-        if (local == null && version != bridge.playbackGeneration.value) return false
-        if (ctrl == null) {
-            failPlayback("播放器连接失败，请稍后重试")
-            return false
+            val url = local ?: requireNotNull(resolved).url
+            if (local == null && (epoch != PlayedAudioCache.epoch || remote != bridge.remoteBridgeOnline)) return false
+            val token = resolved?.let { cacheToken(remote, epoch, song, it) }
+            val item = buildMediaItem(song, Uri.parse(url), artworkBytes, resolved?.mimeType, token)
+            OemPlaybackBridge.currentAudioHeaders = resolved?.headers.orEmpty()
+            resolvedQualityLabel = resolved?.qualityLabel ?: "本地原声"
+            resolvedQualityId = resolved?.qualityId.orEmpty()
+            currentActualQualityId = resolved?.actualQualityId.orEmpty()
+            qualityInfo = resolved?.catalog
+            qualitySourceName = resolved?.sourceName.orEmpty()
+            currentAudioUrl = url
+            if (resolved?.isTrial == true) showToast("当前曲目仅支持原平台试听片段")
+            OemPlaybackBridge.lastPlayedItem = item
+            ctrl.setMediaItem(item)
+            ctrl.prepare()
+            ctrl.play()
+            timing.sessionStartedMs = System.currentTimeMillis()
+            return true
+        } finally {
+            if (candidate != currentAudioUrl) bridge.releaseStream(candidate)
         }
-        val url = local ?: requireNotNull(resolved).url
-        if (local == null && (epoch != PlayedAudioCache.epoch || remote != bridge.remoteBridgeOnline)) return false
-        val token = resolved?.let { cacheToken(remote, epoch, song, it) }
-        val item = buildMediaItem(song, Uri.parse(url), artworkBytes, resolved?.mimeType, token)
-        OemPlaybackBridge.currentAudioHeaders = resolved?.headers.orEmpty()
-        resolvedQualityLabel = resolved?.qualityLabel ?: "本地原声"
-        resolvedQualityId = resolved?.qualityId.orEmpty()
-        currentActualQualityId = resolved?.actualQualityId.orEmpty()
-        qualityInfo = resolved?.catalog
-        qualitySourceName = resolved?.sourceName.orEmpty()
-        currentAudioUrl = url
-        if (resolved?.isTrial == true) showToast("当前曲目仅支持原平台试听片段")
-        OemPlaybackBridge.lastPlayedItem = item
-        ctrl.setMediaItem(item)
-        ctrl.prepare()
-        ctrl.play()
-        timing.sessionStartedMs = System.currentTimeMillis()
-        return true
     }
 
     private fun cacheToken(remote: Boolean, epoch: String, song: SongModel, audio: dev.codaomni.shared.ResolvedAudioModel): String? {
@@ -364,35 +371,37 @@ class PlaybackCoordinator(
                 epoch == PlayedAudioCache.epoch && remote == bridge.remoteBridgeOnline
             if (!current()) return@launch
             val audio = bridge.resolveAudioFull(song, matched.id, allowQualityDowngrade = false)
-            if (!current()) return@launch
-            if (audio == null || audio.unavailable || audio.url.isBlank()) {
-                showToast(audio?.unavailableMessage ?: "暂不支持 ${matched.label}，保持原音质")
-                return@launch
-            }
-            audio.qualitySwitchIssue(matched)?.let { showToast(it); return@launch }
-            val same = currentAudioUrl == audio.url && OemPlaybackBridge.currentAudioHeaders == audio.headers &&
-                mediaController?.playbackState == Player.STATE_READY
-            if (!same) {
-                val token = cacheToken(remote, epoch, song, audio)
-                val item = buildMediaItem(song, Uri.parse(audio.url), artworkBytes, audio.mimeType, token)
-                val switched = runCatching { OemPlaybackBridge.switchStream?.invoke(item, audio.headers, ::current) }.getOrNull()
+            try {
                 if (!current()) return@launch
-                if (switched != true) {
-                    if (audio.url != currentAudioUrl) bridge.releaseStream(audio.url)
-                    bridge.discardAudio(song)
-                    showToast("切换失败，保持原音质")
+                if (audio == null || audio.unavailable || audio.url.isBlank()) {
+                    showToast(audio?.unavailableMessage ?: "暂不支持 ${matched.label}，保持原音质")
                     return@launch
                 }
-                OemPlaybackBridge.lastPlayedItem = item
-                OemPlaybackBridge.currentAudioHeaders = audio.headers
-                currentAudioUrl = audio.url
+                audio.qualitySwitchIssue(matched)?.let { showToast(it); return@launch }
+                val same = currentAudioUrl == audio.url && OemPlaybackBridge.currentAudioHeaders == audio.headers &&
+                    mediaController?.playbackState == Player.STATE_READY
+                if (!same) {
+                    val token = cacheToken(remote, epoch, song, audio)
+                    val item = buildMediaItem(song, Uri.parse(audio.url), artworkBytes, audio.mimeType, token)
+                    val switched = runCatching { OemPlaybackBridge.switchStream?.invoke(item, audio.headers, ::current) }.getOrNull()
+                    if (switched != true) {
+                        bridge.discardAudio(song)
+                        showToast("切换失败，保持原音质")
+                        return@launch
+                    }
+                    OemPlaybackBridge.lastPlayedItem = item
+                    OemPlaybackBridge.currentAudioHeaders = audio.headers
+                    currentAudioUrl = audio.url
+                }
+                resolvedQualityId = matched.id
+                currentActualQualityId = audio.actualQualityId
+                resolvedQualityLabel = audio.qualityLabel
+                localStore?.savePreferredQuality(song.sourceId, matched.id)
+                cancelSkip()
+                showToast(if (same) "当前已是 $qualityLabel 流" else "已切换至 $qualityLabel")
+            } finally {
+                if (audio?.url != currentAudioUrl) bridge.releaseStream(audio?.url)
             }
-            resolvedQualityId = matched.id
-            currentActualQualityId = audio.actualQualityId
-            resolvedQualityLabel = audio.qualityLabel
-            localStore?.savePreferredQuality(song.sourceId, matched.id)
-            cancelSkip()
-            showToast(if (same) "当前已是 $qualityLabel 流" else "已切换至 $qualityLabel")
         }
     }
 

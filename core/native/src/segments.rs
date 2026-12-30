@@ -3,6 +3,9 @@ use crate::input::build_agent;
 #[cfg(test)]
 #[path = "segment_tests.rs"]
 mod tests;
+#[cfg(debug_assertions)]
+#[path = "segment_timing.rs"]
+pub mod timing;
 use rodio::{source::SeekError, Decoder, Source};
 use std::{
     io::{self, Cursor, Read, Seek, SeekFrom},
@@ -41,6 +44,8 @@ pub fn release(url: &str) {
 }
 
 struct Plan {
+    #[cfg(debug_assertions)]
+    trace: Option<Arc<timing::Trace>>,
     agent: Agent,
     root: String,
     init: Arc<[u8]>,
@@ -76,6 +81,10 @@ impl Parts {
             }
             let body = self.body.get_mut().map_err(|_| io::ErrorKind::BrokenPipe)?;
             let n = body.read(dst)?;
+            #[cfg(debug_assertions)]
+            if n > 0 && self.next == 1 {
+                if let Some(t) = &self.plan.trace { t.stamp(&t.part); }
+            }
             if n > 0 || self.next >= self.plan.ends.len() {
                 return Ok(n);
             }
@@ -133,6 +142,7 @@ impl Segmented {
         url: &str,
         failed: Arc<AtomicBool>,
         stopped: Arc<AtomicBool>,
+        #[cfg(debug_assertions)] trace: Option<Arc<timing::Trace>>,
     ) -> Result<Self, ()> {
         let root = base(url).ok_or(())?.to_owned();
         let agent = build_agent();
@@ -174,10 +184,12 @@ impl Segmented {
             .map_err(|_| ())?
             .into_body()
             .with_config()
-            .limit(4 * 1024 * 1024)
+            .limit(64 * 1024 * 1024)
             .read_to_vec()
             .map_err(|_| ())?;
         let plan = Arc::new(Plan {
+            #[cfg(debug_assertions)]
+            trace,
             agent,
             root,
             init: init.into(),
@@ -193,7 +205,12 @@ impl Segmented {
 impl Iterator for Segmented {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        self.decoder.next()
+        let sample = self.decoder.next();
+        #[cfg(debug_assertions)]
+        if sample.is_some() {
+            if let Some(t) = &self.plan.trace { t.stamp(&t.decoded); }
+        }
+        sample
     }
 }
 

@@ -27,6 +27,7 @@ mod quality;
 mod release;
 mod results;
 mod session;
+mod playback_ticket;
 mod snapshot;
 mod transport;
 mod updates;
@@ -521,6 +522,7 @@ pub struct Online {
     flow_cover_probed: std::collections::HashSet<String>,
     flow_cover_resolved: Vec<(String, Vec<String>)>,
     playback: Option<Playback>,
+    archive_scope: Option<(String, String)>,
     lyrics: Option<String>,
     resolved: bool,
     keyword: String,

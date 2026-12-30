@@ -59,6 +59,8 @@ fn muted_segmented_device_playback() {
         }
     });
     // 模拟控制面与首片到达前 150 毫秒的真实解析窗口，独立记录收到票据后的延迟。
+    #[cfg(debug_assertions)]
+    coda_native::segments::timing::begin();
     Player::prime_output();
     thread::sleep(Duration::from_millis(150));
     let start = Instant::now();

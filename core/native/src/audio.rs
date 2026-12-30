@@ -48,6 +48,8 @@ impl Drop for WorkerGuard {
 
 pub(crate) struct Controls {
     pub(crate) stopped: Arc<AtomicBool>,
+    #[cfg(debug_assertions)]
+    pub(crate) trace: Option<Arc<crate::segments::timing::Trace>>,
     pub(crate) stream_url: Option<String>,
     paused: AtomicBool,
     gain: AtomicU32,
@@ -68,6 +70,8 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             stopped: Arc::default(),
+            #[cfg(debug_assertions)]
+            trace: None,
             stream_url: None,
             paused: AtomicBool::new(false),
             gain: AtomicU32::new(0),
@@ -107,6 +111,9 @@ impl Controls {
     pub(crate) fn set_duration_ms(&self, ms: u64) {
         self.duration_ms.store(ms, Release);
     }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn rendered_frames(&self) -> u64 { self.frames.load(Acquire) }
 
     pub(crate) fn callback_count(&self) -> u64 {
         self.callbacks.load(Relaxed)
@@ -235,6 +242,8 @@ impl Player {
         let player = Self {
             pending: Some(Arc::from(source)),
             shared: Arc::new(Controls {
+                #[cfg(debug_assertions)]
+                trace: crate::segments::base(source).and_then(|_| crate::segments::timing::take()),
                 stream_url: crate::segments::base(source).map(|_| source.to_owned()),
                 ..Controls::default()
             }),
@@ -436,7 +445,7 @@ fn play(source: &str, state: &Arc<Controls>) -> Result<(), ()> {
     let failed = Arc::new(AtomicBool::default());
     if state.stream_url.is_some() {
         return play_with_backend(&mut backend, state, failed.clone(), RecoveryConfig::default(), || {
-            crate::segments::Segmented::open(source, failed, state.stopped.clone())
+            crate::segments::Segmented::open(source, failed, state.stopped.clone(), #[cfg(debug_assertions)] state.trace.clone())
         });
     }
     play_with_backend(

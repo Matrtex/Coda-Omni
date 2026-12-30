@@ -31,6 +31,10 @@ impl Output {
         Some(Self::Native(player, ticket, deadline))
     }
 
+    pub fn owns_stream(&self, url: &str) -> bool {
+        coda_native::segments::base(url).is_some() && matches!(self, Self::Native(_, Some(ticket), _) if ticket == url)
+    }
+
     pub fn fallback(self, path: &Path) -> Option<Self> {
         let Self::Native(_, ticket, _) = self else {
             return None;

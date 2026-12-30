@@ -215,3 +215,32 @@ impl MediaBlobStore {
         }
     }
 }
+
+// 只回收带宿主标记且能取得独占锁的旧流，禁止清空其他实例的工作目录。
+pub(super) fn prepare_root(root: &std::path::Path) -> Result<(), String> {
+    ensure_private_dir(root)?;
+    let streams = root.join("streams");
+    ensure_private_dir(&streams)?;
+    for entry in fs::read_dir(&streams).map_err(|e| e.to_string())?.flatten() {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())) else { continue };
+        let dir = entry.path();
+        if dir.canonicalize().ok() != streams.canonicalize().ok().map(|s| s.join(id)) { continue; }
+        let marker = dir.join(".coda-owner");
+        if !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.len() == 32) { continue; }
+        let Ok(file) = fs::File::options().read(true).write(true).open(&marker) else { continue };
+        if fs::read_to_string(&marker).as_deref().ok() == Some(id) && file.try_lock().is_ok() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+    Ok(())
+}
+
+impl MediaBlobStore {
+    pub(crate) fn stream_root(&self) -> Result<PathBuf, String> {
+        let dir = self.root_dir.join("streams");
+        ensure_private_dir(&self.root_dir)?;
+        ensure_private_dir(&dir)?;
+        dir.canonicalize().map_err(|e| e.to_string())
+    }
+}

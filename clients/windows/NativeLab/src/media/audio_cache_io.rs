@@ -118,6 +118,10 @@ pub(super) fn download_ticket_atomic(
             }
         }
     }
+    if archive.is_some() && (content_length.is_none() || chunked ||
+        !content_type.split(';').next()?.trim().eq_ignore_ascii_case("audio/mp4")) {
+        return None;
+    }
     if content_length.is_some_and(|n| n == 0 || n > limit) {
         return None;
     }

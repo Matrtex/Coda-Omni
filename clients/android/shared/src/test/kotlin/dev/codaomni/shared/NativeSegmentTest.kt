@@ -33,6 +33,7 @@ class NativeSegmentTest {
         val script = """
             module.exports.activate = function(coda) {
               coda.sources.register({id:'demo',capabilities:{'playback.audio@1':{
+                async prefetchTrack() { return await coda.native.isAvailable("core"); },
                 async getAudioSource(song,quality) {
                   function resolveExistingAudio() { return {url:'fallback'}; }
                   $snippet
@@ -98,7 +99,7 @@ class NativeSegmentTest {
                 assertArrayEquals(audio.copyOfRange(19565, 25970), URL("$root/seg/3.m4s").readBytes())
                 assertTrue(File(subdir, "order").readText().startsWith("13"))
                 assertTrue(releaseLocalStream(url))
-                withTimeout(3000) { while (subdir.exists() || !File(channel.root, "closed").exists()) delay(10) }
+                withTimeout(3000) { while (channel.root.exists()) delay(10) }
             } finally {
                 host.close()
             }
@@ -140,6 +141,8 @@ class NativeSegmentTest {
                 assertTrue(runCatching { bridge.claim("core", "demo") }.isFailure)
                 val url = open(host).getString("url")
                 withTimeout(2000) { channel.started.await() }
+                assertEquals(false, withTimeout(1500) { host.invoke("demo", "playback.audio@1", "prefetchTrack") })
+                assertFalse(channel.closed.isCompleted)
                 assertTrue(runCatching { bridge.claim("wrong", "demo") }.isFailure)
                 assertTrue(runCatching { bridge.claim("core", "demo") }.isFailure)
                 assertTrue(releaseLocalStream(url))

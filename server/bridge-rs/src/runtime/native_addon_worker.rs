@@ -2,6 +2,8 @@
 
 #[path = "native_addon_dynlib.rs"]
 mod dynlib;
+#[path = "native_reply.rs"]
+mod reply;
 
 use crate::runtime::zip_util::sha256_hex;
 use serde::Deserialize;
@@ -15,7 +17,7 @@ pub const WORKER_ARG: &str = "--native-addon-worker";
 pub const WORKER_RESIDENT_ARG: &str = "--resident";
 pub const WORKER_RESULT_PREFIX: &str = "CODA_NATIVE_RESULT_V1:";
 pub const SUPPORTED_ABI_VERSION: u32 = 1;
-const MAX_STDIN_BYTES: u64 = 16 * 1024 * 1024;
+pub(super) const MAX_STDIN_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_ADDON_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const INLINE_STDOUT_THRESHOLD: usize = 256 * 1024;
 
@@ -154,12 +156,6 @@ struct OwnedCString {
     free_fn: FreeFn,
 }
 
-impl OwnedCString {
-    fn to_string_lossy(&self) -> String {
-        unsafe { CStr::from_ptr(self.ptr).to_string_lossy().into_owned() }
-    }
-}
-
 impl Drop for OwnedCString {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
@@ -173,7 +169,8 @@ fn read_owned_c_str(ptr: *mut c_char, free_fn: FreeFn) -> Result<String, (&'stat
         return Err(("native-null-result", "原生扩展返回空指针".to_string()));
     }
     let guard = OwnedCString { ptr, free_fn };
-    Ok(guard.to_string_lossy())
+    unsafe { CStr::from_ptr(guard.ptr) }.to_str().map(str::to_owned)
+        .map_err(|_| ("invalid-addon-response", "原生响应不是 UTF-8".into()))
 }
 
 fn normalize_load_path(raw: &str) -> PathBuf {
@@ -314,20 +311,9 @@ impl LoadedAddon {
                 &mut buf,
             )
         };
-        let raw_bytes = if !buf.data.is_null() && buf.len > 0 {
-            let slice = unsafe { std::slice::from_raw_parts(buf.data, buf.len) };
-            let copied = slice.to_vec();
-            unsafe { (syms.free_fn)(&mut buf) };
-            copied
-        } else {
-            if !buf.data.is_null() {
-                unsafe { (syms.free_fn)(&mut buf) };
-            }
-            return Err(("native-null-result", "原生扩展返回空缓冲区".to_string()));
-        };
-        let parsed: Value = serde_json::from_slice(&raw_bytes)
-            .map_err(|e| ("invalid-addon-response", format!("原生扩展返回非法 JSON: {e}")))?;
-        Ok((rc, parsed))
+        let result = reply::read(op, rc, &buf);
+        if !buf.data.is_null() { unsafe { (syms.free_fn)(&mut buf) }; }
+        result.map(|v| (rc, v))
     }
 
     fn call_addon_invoke(&self, method: &str, req_json: &str) -> Value {
@@ -376,6 +362,11 @@ impl LoadedAddon {
 
     fn execute(&self, req: &WorkerRequest) -> Value {
         match req.action.as_str() {
+            "probe_call" => {
+                let available = self.call_plugin_abi("info", "{}", req.work_dir.as_deref())
+                    .is_ok_and(|(rc, v)| reply::available(rc, &v));
+                json!({"ok":available})
+            }
             "info" => {
                 if let Some(syms) = &self.addon {
                     let raw = match read_owned_c_str(unsafe { (syms.info_fn)() }, syms.free_fn) {
@@ -401,12 +392,16 @@ impl LoadedAddon {
             "plugin_call" => {
                 let method = req.method.as_deref().unwrap_or("");
                 let req_json = req.req_json.as_deref().unwrap_or("{}");
+                let stream = reply::stream_method(method);
+                if stream && self.plugin_call.is_none() {
+                    return json!({"ok":{"ok":false,"code":"unsupported_op","message":"模块不支持分段接口"}});
+                }
                 if self.plugin_call.is_some() {
                     match self.call_plugin_abi(method, req_json, req.work_dir.as_deref()) {
                         Ok((rc, parsed)) => {
                             let unsupported = rc != 0
                                 && parsed.get("code").and_then(Value::as_str) == Some("unsupported_op");
-                            if unsupported && self.addon.is_some() {
+                            if !stream && unsupported && self.addon.is_some() {
                                 return self.call_addon_invoke(method, req_json);
                             }
                             return json!({ "ok": parsed });
@@ -474,6 +469,10 @@ fn emit_resident_reply(id: u64, mut resp: Value, response_path: Option<&str>) {
     }
     let serialized = serde_json::to_string(&resp)
         .unwrap_or_else(|_| format!(r#"{{"id":{id},"error":{{"code":"worker-io","message":"序列化响应失败"}}}}"#));
+    if serialized.len() as u64 > MAX_STDIN_BYTES {
+        emit_result(&json!({"id":id,"error":{"code":"worker-protocol","message":"原生回执超过上限"}}));
+        return;
+    }
     if serialized.len() > INLINE_STDOUT_THRESHOLD {
         if let Some(path) = response_path.filter(|s| !s.trim().is_empty()) {
             match write_response_file_exclusive(path, serialized.as_bytes()) {
@@ -499,6 +498,7 @@ fn run_resident_worker() -> i32 {
     let mut init_line = String::new();
     match reader.by_ref().take(MAX_STDIN_BYTES).read_line(&mut init_line) {
         Ok(0) => return 0,
+        Ok(_) if !init_line.ends_with('\n') => return 1,
         Ok(_) => {}
         Err(e) => {
             emit_result(&json!({ "ready": false, "error": { "code": "worker-io", "message": format!("读取初始化消息失败: {e}") } }));
@@ -533,8 +533,8 @@ fn run_resident_worker() -> i32 {
         let mut line = String::new();
         match reader.by_ref().take(MAX_STDIN_BYTES).read_line(&mut line) {
             Ok(0) => break,
-            Ok(_) => {}
-            Err(_) => break,
+            Ok(_) if line.ends_with('\n') => {}
+            _ => break,
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -566,10 +566,14 @@ pub fn run_worker_from_stdio() -> i32 {
         return run_resident_worker();
     }
     let mut raw = Vec::new();
-    if let Err(e) = io::stdin().take(MAX_STDIN_BYTES).read_to_end(&mut raw) {
+    if let Err(e) = io::stdin().take(MAX_STDIN_BYTES + 1).read_to_end(&mut raw) {
         emit_result(&json!({
             "error": { "code": "worker-io", "message": format!("读取 worker 请求失败: {e}") }
         }));
+        return 1;
+    }
+    if raw.len() as u64 > MAX_STDIN_BYTES {
+        emit_result(&json!({"error":{"code":"worker-protocol","message":"原生请求超过上限"}}));
         return 1;
     }
     let req: WorkerRequest = match serde_json::from_slice(&raw) {

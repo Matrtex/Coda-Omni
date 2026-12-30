@@ -239,11 +239,12 @@ fn validate_method_name(method: &str) -> Result<&str, (&'static str, String)> {
     Ok(trimmed)
 }
 
-/// 轻量探测当前插件原生扩展是否已声明、已授权且文件完整（零子进程冷启开销）。
+/// 在隔离进程核验真实三符号能力，旧四符号模块仍可通过原来的 invoke 调用。
 pub(super) async fn handle_native_is_available(
-    state: Arc<SandboxState>,
+    state: Arc<SandboxState>, args: Value, cancel: Option<Arc<CallCancel>>,
 ) -> Result<Value, (&'static str, String)> {
-    Ok(Value::Bool(resolve_and_verify_addon(&state, true).is_ok()))
+    let ok = handle_native_call(state, args, cancel, None, true).await;
+    Ok(Value::Bool(matches!(ok, Ok(Value::Bool(true)))))
 }
 
 /// 查询当前插件可用且已授权的原生扩展信息；未声明、未授权或当前架构无二进制时返回 null。
@@ -321,10 +322,14 @@ pub(super) async fn handle_native_call(
     state: Arc<SandboxState>,
     args: Value,
     cancel: Option<Arc<CallCancel>>,
+    workspace: Option<Arc<super::segments::Workspace>>,
+    probe: bool,
 ) -> Result<Value, (&'static str, String)> {
     let (_target_key, addon_path, actual_sha) = resolve_and_verify_addon(&state, true)?;
-    let method = validate_method_name(args.get("method").and_then(Value::as_str).unwrap_or(""))?
-        .to_string();
+    super::segments::module_id(&args)?;
+    let method = if probe { "info" } else {
+        validate_method_name(args["method"].as_str().unwrap_or(""))?
+    }.to_owned();
     let timeout_ms = args
         .get("timeoutMs")
         .and_then(Value::as_u64)
@@ -343,11 +348,14 @@ pub(super) async fn handle_native_call(
     req_obj.remove("inputPath");
     req_obj.remove("outputPath");
     req_obj.remove("workDir");
+    req_obj.remove("work_dir");
 
-    let work_dir = match state.media_blobs.as_ref() {
+    let work_dir = if let Some(work) = &workspace {
+        Some(work.path.clone())
+    } else { match state.media_blobs.as_ref() {
         Some(store) => Some(store.native_work_dir(&state.plugin_id).map_err(|e| ("media", e))?),
         None => None,
-    };
+    }};
     let ipc_dir = resolve_private_ipc_dir(&state)?;
     let staged_dir = resolve_private_staged_dir(&state)?;
     let req_json = serde_json::to_string(&Value::Object(req_obj))
@@ -357,13 +365,14 @@ pub(super) async fn handle_native_call(
     let plugin_id = state.plugin_id.clone();
     let state_check = state.clone();
     tokio::task::spawn_blocking(move || {
+        let _workspace = workspace;
         let check = || state_check.is_native_addon_approved_for(&actual_sha);
         call_resident_worker(
             permit,
             &plugin_id,
             &addon_path,
             &actual_sha,
-            "plugin_call",
+            if probe { "probe_call" } else { "plugin_call" },
             Some(&method),
             Some(&req_json),
             work_dir.as_deref(),
@@ -371,7 +380,7 @@ pub(super) async fn handle_native_call(
             &staged_dir,
             timeout_ms,
             false,
-            cancel.as_deref(),
+            if probe { None } else { cancel.as_deref() },
             &check,
         )
     })

@@ -257,6 +257,7 @@ class BridgeApiClient(
 
     fun releaseStream(url: String?) {
         if (url == null || !url.endsWith("/index.m3u8") || releaseLocalStream(url)) return
+        if (!forgetRemoteManifest(url)) return
         val endpoint = normalizedBase
         val path = url.removePrefix(endpoint)
         if (endpoint.isBlank() || !streamTicket.matches(path)) return
@@ -272,52 +273,71 @@ class BridgeApiClient(
         quality: String = "",
         allowQualityDowngrade: Boolean = true,
         allowCrossSourceFallback: Boolean = false,
-    ): ResolvedAudioModel? = withContext(Dispatchers.IO) {
-        val cache = pluginEngine.playbackCache
-        val version = playbackGeneration.value
-        val automatic = allowQualityDowngrade
-        val alternate = automatic && allowCrossSourceFallback
-        val resolved = try {
-            if (remoteBridgeOnline) {
-                // 远程票据由 Bridge 按会话缓存，每次请求都需校验服务端授权代次。
-                val body = JSONObject()
-                    .put("song", songToJson(song))
-                    .put("preferHighestAvailable", automatic && quality.isBlank())
-                    .put("allowQualityDowngrade", automatic)
-                    .put("allowCrossSourceFallback", alternate)
-                if (quality.isNotBlank()) body.put("quality", quality)
-                val (code, root) = requestMedia("/api/playback/resolve", body, acceptErrorBody = true)
-                if (code == 409) cache.invalidate()
+    ): ResolvedAudioModel? {
+        var candidate: String? = null
+        return try {
+            withContext(Dispatchers.IO) {
+                val cache = pluginEngine.playbackCache
+                val version = playbackGeneration.value
+                val automatic = allowQualityDowngrade
+                val alternate = automatic && allowCrossSourceFallback
+                val resolved = try {
+                    if (remoteBridgeOnline) {
+                        // 远程票据由 Bridge 按会话缓存，每次请求都需校验服务端授权代次。
+                        val body = JSONObject()
+                            .put("song", songToJson(song))
+                            .put("preferHighestAvailable", automatic && quality.isBlank())
+                            .put("allowQualityDowngrade", automatic)
+                            .put("allowCrossSourceFallback", alternate)
+                        if (quality.isNotBlank()) body.put("quality", quality)
+                        val endpoint = normalizedBase
+                        val (code, root) = requestMedia("/api/playback/resolve", body, acceptErrorBody = true)
+                        if (code == 409) cache.invalidate()
+                        cache.check(version)
+                        val source = if (alternate) root.optCleanString("sourceId", song.sourceId) else song.sourceId
+                        val audio = parseAudioResponse(root, source, root.optCleanString("sourceName", source), quality,
+                            remoteAccounts[source]?.loggedIn == true, endpoint, code)
+                        if (!audio.unavailable && isStreamRoute(audio.url) && !registerRemoteManifest(audio.url) {
+                                remoteBridgeOnline && normalizedBase == endpoint && playbackGeneration.value == version
+                            }) return@withContext audioFailure(source)
+                        when {
+                            audio.unavailable -> audio
+                            !automatic && audio.qualityId != quality -> {
+                                releaseStream(audio.url)
+                                audioFailure(source, "quality_unsupported")
+                            }
+                            else -> validateResolvedAudioStream(audio, song.durationMs) ?: audioFailure(source, "network_error")
+                        }
+                    } else {
+                        val hit = if (!alternate) cache.stream(song, quality, automatic) else null
+                        val scope = pluginEngine.audioScope(song.sourceId)
+                        hit ?: pluginEngine.resolveAudio(song, quality, alternate, automatic)?.let { audio ->
+                            val sameAccount = !alternate && scope == pluginEngine.audioScope(song.sourceId)
+                            audio.copy(cacheAccountScope = scope.takeIf { sameAccount }.orEmpty())
+                        }?.also {
+                            if (!alternate) cache.saveStream(version, song, quality, automatic, it)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    audioFailure(song.sourceId, "network_error")
+                }
+                candidate = resolved?.url
                 cache.check(version)
-                val source = if (alternate) root.optCleanString("sourceId", song.sourceId) else song.sourceId
-                val audio = parseAudioResponse(root, source, root.optCleanString("sourceName", source), quality,
-                    remoteAccounts[source]?.loggedIn == true, normalizedBase, code)
-                when {
-                    audio.unavailable -> audio
-                    !automatic && audio.qualityId != quality -> audioFailure(source, "quality_unsupported")
-                    else -> validateResolvedAudioStream(audio, song.durationMs) ?: audioFailure(source, "network_error")
-                }
-            } else {
-                val hit = if (!alternate) cache.stream(song, quality, automatic) else null
-                val scope = pluginEngine.audioScope(song.sourceId)
-                hit ?: pluginEngine.resolveAudio(song, quality, alternate, automatic)?.let { audio ->
-                    val sameAccount = !alternate && scope == pluginEngine.audioScope(song.sourceId)
-                    audio.copy(cacheAccountScope = scope.takeIf { sameAccount }.orEmpty())
-                }?.also {
-                    if (!alternate) cache.saveStream(version, song, quality, automatic, it)
-                }
+                resolved
             }
         } catch (e: CancellationException) {
+            releaseStream(candidate)
             throw e
-        } catch (_: Exception) {
-            audioFailure(song.sourceId, "network_error")
         }
-        cache.check(version)
-        resolved
     }
 
     suspend fun resolveAudio(song: SongModel, quality: String = ""): Pair<String, String>? =
-        resolveAudioFull(song, quality)?.takeUnless { it.unavailable }?.let { it.url to it.qualityLabel }
+        resolveAudioFull(song, quality)?.takeUnless { it.unavailable }?.let {
+            // 仅返回地址的旧播放器无法对 HLS 子请求逐项授权。
+            if (isStreamRoute(it.url)) { releaseStream(it.url); null } else it.url to it.qualityLabel
+        }
 
     suspend fun loadLyricPayload(song: SongModel): LyricPayload = withContext(Dispatchers.IO) {
         if (!remoteBridgeOnline) return@withContext pluginEngine.loadLyricPayload(song)
@@ -494,7 +514,7 @@ class BridgeApiClient(
         if (changingAccount) pluginEngine.playbackCache.invalidate()
         val conn = (URL("$endpoint$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            if (expectedBaseUrl != null) instanceFollowRedirects = false
+            if (expectedBaseUrl != null || path.startsWith("/api/playback/")) instanceFollowRedirects = false
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             if (jsonBody != null) {

@@ -15,6 +15,8 @@ impl Model {
         let Some(i) = self.media.take_pending_stream() else {
             return;
         };
+        #[cfg(debug_assertions)]
+        coda_native::segments::timing::begin();
         let Some(song) = self.shell.streams.get(&i).cloned() else {
             self.media.stream_failed("音乐来源暂不可用，请稍后重试");
             return;

@@ -47,9 +47,10 @@ internal class PluginMediaStore(
     fun publish(host: QuickJsPluginHost, args: JSONObject): JSONObject = synchronized(streams) {
         host.checkCurrent()
         val d = args.getJSONObject("descriptor")
-        val stream = SegmentedPlayback(host, this, host.plugin.sourceId, args.getString("moduleId"), d)
+        val stream = SegmentedPlayback(host, this, host.plugin.sourceId, args.get("moduleId") as String, d)
+        require(streams.size < 8 && stream.id !in streams)
         val receipt = stream.publish()
-        streams.put(host.plugin.sourceId, stream)?.close()
+        streams[stream.id] = stream
         receipt
     }
 

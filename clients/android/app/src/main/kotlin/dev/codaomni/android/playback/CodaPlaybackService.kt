@@ -116,7 +116,7 @@ class CodaPlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        fun sourceFactory(headers: Map<String, String>? = null): DefaultMediaSourceFactory {
+        fun sourceFactory(headers: Map<String, String>? = null): StreamSourceFactory {
             val base = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(10_000)
@@ -130,15 +130,15 @@ class CodaPlaybackService : MediaLibraryService() {
                 }
                 PlayedAudioSource(ds)
             }
-            return DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+            return StreamSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
         }
 
-        fun createPlayer() = ExoPlayer.Builder(this)
+        fun createPlayer() = ExoPlayer.Builder(this, timingRenderers(this))
             .setMediaSourceFactory(sourceFactory())
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
+            .build().also { SegmentTiming.observe(it) }
 
         val sessionListeners = CopyOnWriteArrayList<Player.Listener>()
 
@@ -289,8 +289,8 @@ class CodaPlaybackService : MediaLibraryService() {
                     session.setPlayer(next)
                     exoPlayer = candidate
                     compatPlayer = next
-                    original.release()
-                    candidate.playWhenReady = resume
+                    runCatching { original.release() }
+                    runCatching { candidate.playWhenReady = resume }
                 },
             )
         }

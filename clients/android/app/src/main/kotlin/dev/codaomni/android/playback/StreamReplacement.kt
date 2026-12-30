@@ -62,7 +62,7 @@ internal suspend fun prepareReplacement(
     var committed = false
     var first = true
     try {
-        return withTimeoutOrNull(15_000L) {
+        withTimeoutOrNull(15_000L) {
             replaceWhenReady(
                 current = { current() && original.playbackState != Player.STATE_ENDED },
                 position = { original.currentPosition.coerceAtLeast(0) },
@@ -80,7 +80,8 @@ internal suspend fun prepareReplacement(
                     committed = true
                 },
             )
-        } == true
+        }
+        return committed
     } finally {
         if (!committed) candidate.release()
     }

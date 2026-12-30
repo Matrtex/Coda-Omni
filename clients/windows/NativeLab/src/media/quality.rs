@@ -47,6 +47,7 @@ impl Media {
         is_preview: bool,
         lx: bool,
     ) {
+        if self.player.as_ref().is_some_and(|out| out.owns_stream(url)) { return; }
         self.cancel_quality();
         if self.player.is_none()
             || !self.queue.contains(&self.current)
@@ -56,6 +57,7 @@ impl Media {
             return;
         }
         let Some(player) = valid_ticket(url).then(|| Output::open(url)).flatten() else {
+            coda_native::segments::release(url);
             self.status = FAILED_SWITCH.into();
             return;
         };
@@ -151,8 +153,14 @@ impl Media {
             self.quality_switch = Some(next);
             return false;
         }
-        // 暂停时严格定位，播放时若偏差在 350ms 内保留已预热缓冲，超限时仅做一次最终对齐。
-        if !self.playing {
+        // 分段候选必须有真实定位后的采样，不能用最后一次尚未完成的 seek 作为交接凭据。
+        if coda_native::segments::base(&next.url).is_some() {
+            if sample.position_ms.abs_diff(now) > 350 {
+                self.status = FAILED_SWITCH.into();
+                return true;
+            }
+            next.player.set_paused(!self.playing);
+        } else if !self.playing {
             next.player.set_paused(true);
             next.player.seek(now);
         } else if sample.position_ms.abs_diff(now) > 350 {
@@ -162,9 +170,12 @@ impl Media {
             self.status = FAILED_SWITCH.into();
             return true;
         }
-        self.player.take();
         next.player.set_volume(self.volume());
-        self.player = Some(next.player);
+        let previous = self.player.replace(next.player);
+        if let Some(stream) = self.streams.get_mut(&self.current) {
+            stream.url = next.url.clone().into();
+        }
+        drop(previous);
         if sample.duration_ms > 0 {
             self.duration = sample.duration_ms as f64 / 1000.;
         }

@@ -24,6 +24,9 @@ use tokio::sync::Notify;
 #[cfg(test)]
 #[path = "segment_tests.rs"]
 mod tests;
+#[path = "stream_work.rs"]
+mod work;
+pub(super) use work::{dispatch, module_id, Opened, Workspace};
 
 const IDLE: Duration = Duration::from_secs(300);
 const PREFIX: &str = "/api/proxy/stream/";
@@ -56,8 +59,13 @@ impl Streams {
         self.by_url(owner, url).is_some()
     }
     pub(crate) fn bind(&self, owner: &str, url: &str, scope: Scope) -> bool {
-        self.by_url(owner, url)
-            .is_some_and(|s| s.scope.set(scope).is_ok())
+        self.by_url(owner, url).is_some_and(|s| {
+            if s.scope.set(scope).is_err() {
+                return false;
+            }
+            s.changed.notify_one();
+            true
+        })
     }
     pub(crate) fn authorized(&self, req: &Request<Body>) -> bool {
         let Some((ticket, part)) = req
@@ -157,10 +165,11 @@ struct Stream {
     state: Arc<SandboxState>,
     scope: OnceLock<Scope>,
     cancel: Arc<CallCancel>,
-    root: PathBuf,
+    work: Arc<Workspace>,
     id: String,
     module: String,
     manifest: String,
+    trial: bool,
     queue: Mutex<Queue>,
     changed: Notify,
 }
@@ -173,6 +182,22 @@ fn playlist(d: &Value, root: &FilePath, id: &str) -> Result<(String, Vec<bool>),
         .as_array()
         .filter(|r| (1..=4096).contains(&r.len()))
         .ok_or_else(invalid)?;
+    for field in ["quality", "actualQuality", "codec"] {
+        if d.get(field).is_some_and(|v| !v.is_string()) {
+            return Err(invalid());
+        }
+    }
+    for field in ["sampleRateHz", "bitDepth"] {
+        if d.get(field).is_some_and(|v| v.as_u64().unwrap_or(0) == 0) {
+            return Err(invalid());
+        }
+    }
+    if d.get("bitrateKbps")
+        .is_some_and(|v| v.as_f64().unwrap_or(0.) <= 0.)
+        || d.get("isTrial").is_some_and(|v| !v.is_boolean())
+    {
+        return Err(invalid());
+    }
     checked(root, id, None, Some(&d["initPath"]))?;
     let mut ready = Vec::new();
     let mut body = String::new();
@@ -202,21 +227,30 @@ fn playlist(d: &Value, root: &FilePath, id: &str) -> Result<(String, Vec<bool>),
     Ok((format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"init.mp4\"\n{body}#EXT-X-ENDLIST\n",longest.ceil()),ready))
 }
 
-pub(super) async fn publish(state: Arc<SandboxState>, args: Value) -> Result<Value, Error> {
+pub(super) async fn publish(
+    state: Arc<SandboxState>,
+    args: Value,
+    cancel: Option<Arc<CallCancel>>,
+) -> Result<Value, Error> {
     native_addon::resolve_and_verify_addon(&state, true)?;
     let store = state.media_blobs.as_ref().ok_or_else(invalid)?;
-    let root = store
-        .native_work_dir(&state.plugin_id)
-        .map_err(|_| invalid())?
-        .canonicalize()
-        .map_err(|_| invalid())?;
+    let token = cancel.ok_or_else(invalid)?;
     let d = &args["descriptor"];
     let id = d["streamId"].as_str().ok_or_else(invalid)?.to_owned();
-    let module = args["moduleId"]
-        .as_str()
-        .filter(|s| !s.is_empty() && s.len() <= 128)
-        .ok_or_else(invalid)?
-        .to_owned();
+    let module = module_id(&args)?.to_owned();
+    let workspace = {
+        let pending = token.pending.lock().map_err(|_| invalid())?;
+        let opened = pending.as_ref().ok_or_else(invalid)?;
+        if opened.id != id
+            || opened.module != module
+            || !Arc::ptr_eq(&opened.state, &state)
+            || opened.trial && d["isTrial"] != true
+        {
+            return Err(invalid());
+        }
+        opened.work.clone()
+    };
+    let root = workspace.path.clone();
     let (manifest, ready) = playlist(d, &root, &id)?;
     let mut bytes = plain(&checked(&root, &id, None, None)?, false)?;
     for (index, done) in ready.iter().enumerate() {
@@ -247,10 +281,11 @@ pub(super) async fn publish(state: Arc<SandboxState>, args: Value) -> Result<Val
         state: state.clone(),
         scope: OnceLock::new(),
         cancel: Arc::new(CallCancel::new()),
-        root,
+        work: workspace,
         id,
         module,
         manifest,
+        trial: d["isTrial"] == true,
         queue: Mutex::new(Queue {
             failed: vec![false; ready.len()],
             ready,
@@ -270,6 +305,16 @@ pub(super) async fn publish(state: Arc<SandboxState>, args: Value) -> Result<Val
         {
             return Err(invalid());
         }
+        let mut opened = token
+            .pending
+            .lock()
+            .map_err(|_| invalid())?
+            .take()
+            .ok_or_else(invalid)?;
+        if !Arc::ptr_eq(&s.work, &opened.work) || token.is_cancelled() {
+            return Err(invalid());
+        }
+        opened.transferred = true;
         map.insert(ticket.clone(), Arc::downgrade(&s));
     }
     state
@@ -298,11 +343,24 @@ impl Stream {
         native_addon::handle_native_call(
             self.state.clone(),
             args,
-            index.map(|_| self.cancel.clone()),
+            None,
+            Some(self.work.clone()),
+            false,
         )
         .await
     }
     async fn run(self: Arc<Self>, ticket: String) {
+        // 发布和会话绑定之间不提前拉片，未交付的候选及时撤销。
+        if self.scope.get().is_none() {
+            tokio::select! {
+                _ = self.cancel.cancelled() => {},
+                _ = self.changed.notified() => {},
+                _ = tokio::time::sleep(Duration::from_secs(15)) => {}
+            }
+            if self.scope.get().is_none() {
+                self.cancel.trigger();
+            }
+        }
         let mut next = 0;
         loop {
             let wake = self.changed.notified();
@@ -326,7 +384,8 @@ impl Stream {
             if let Some(i) = job {
                 let result = self.call(Some(i)).await;
                 let size = result.ok().filter(|v| v["ok"] == true).and_then(|v| {
-                    let path = checked(&self.root, &self.id, Some(i), Some(&v["path"])).ok()?;
+                    let path =
+                        checked(&self.work.path, &self.id, Some(i), Some(&v["path"])).ok()?;
                     let bytes = plain(&path, false).ok()?;
                     v.get("bytes")
                         .is_none_or(|n| n.as_u64() == Some(bytes))
@@ -351,9 +410,6 @@ impl Stream {
         self.cancel.trigger();
         self.changed.notify_waiters();
         let _ = self.call(None).await;
-        if let Ok(dir) = directory(&self.root, &self.id) {
-            let _ = tokio::fs::remove_dir_all(dir).await;
-        }
         if let Some(store) = &self.state.media_blobs {
             if let Ok(mut map) = store.streams.tickets.lock() {
                 map.remove(&ticket);
@@ -420,6 +476,9 @@ pub(crate) async fn serve(
             .into_response());
     }
     if part == "archive.mp4" {
+        if s.trial {
+            return Err(StatusCode::FORBIDDEN);
+        }
         s.wait(None).await?;
         return archive(&s, head);
     }
@@ -434,7 +493,7 @@ pub(crate) async fn serve(
         s.wait(Some(i)).await?;
         Some(i)
     };
-    let path = checked(&s.root, &s.id, index, None).map_err(|_| StatusCode::NOT_FOUND)?;
+    let path = checked(&s.work.path, &s.id, index, None).map_err(|_| StatusCode::NOT_FOUND)?;
     Ok(serve_blob_response(&path, "audio/mp4", &headers, head).await)
 }
 
@@ -448,13 +507,16 @@ fn archive(s: &Stream, head: bool) -> Result<Response, StatusCode> {
     let mut paths = VecDeque::new();
     let mut len = 0;
     for index in std::iter::once(None).chain((0..count).map(Some)) {
-        let path = checked(&s.root, &s.id, index, None).map_err(|_| StatusCode::GONE)?;
+        let path = checked(&s.work.path, &s.id, index, None).map_err(|_| StatusCode::GONE)?;
         len += plain(&path, false).map_err(|_| StatusCode::GONE)?;
+        if len > crate::http::media_blob::MAX_SINGLE_BLOB_BYTES {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
         paths.push_back(index);
     }
     let state = (
         paths,
-        s.root.clone(),
+        s.work.clone(),
         s.id.clone(),
         s.cancel.clone(),
         s.scope.get().cloned(),
@@ -466,7 +528,7 @@ fn archive(s: &Stream, head: bool) -> Result<Response, StatusCode> {
         if state.3.is_cancelled() || !state.4.as_ref().is_some_and(Scope::current) {
             return Err(std::io::ErrorKind::ConnectionAborted.into());
         }
-        let path = checked(&state.1, &state.2, index, None)
+        let path = checked(&state.1.path, &state.2, index, None)
             .map_err(|_| std::io::ErrorKind::PermissionDenied)?;
         let bytes = tokio::fs::read(path).await?;
         Ok(Some((bytes, state)))
@@ -512,6 +574,6 @@ pub(crate) async fn prefetch(
         "prefetchTrack",
         std::slice::from_ref(&req),
     );
-    let ok = matches!(tokio::time::timeout(Duration::from_millis(1500),call).await,Ok(Ok(v)) if v != false && v["unavailable"] != true);
+    let ok = matches!(tokio::time::timeout(Duration::from_millis(1500),call).await,Ok(Ok(v)) if v == true || v.is_null());
     Json(json!({"prefetched":ok}))
 }

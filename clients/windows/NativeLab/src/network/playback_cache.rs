@@ -36,7 +36,9 @@ impl Model {
         if !self.shell.prefs.audio_cache_enabled {
             return false;
         }
-        let Some((cache_key, quality, path)) = cache.lookup(&song.source, &song.id, preferred) else {
+        let scoped = self.online.cache_source(&song.source)
+            .and_then(|scope| cache.lookup(&scope, &song.id, preferred));
+        let Some((cache_key, quality, path)) = scoped.or_else(|| cache.lookup(&song.source, &song.id, preferred)) else {
             return false;
         };
         let actual_quality = cache.lookup_actual_quality(&cache_key);
@@ -106,9 +108,9 @@ impl Model {
                 self.shell.pending_cache.take()
             {
                 if idx == self.index() {
-                    if let Some(cache) = &self.shell.audio_cache {
+                    if let (Some(cache), Some(scope)) = (&self.shell.audio_cache, self.online.download_source(&source, &url)) {
                         cache.schedule_download(
-                            &source,
+                            &scope,
                             &id,
                             &quality,
                             &actual_quality,
@@ -153,8 +155,9 @@ impl Model {
                 .map(|(_, s)| s)
                 .or_else(|| self.shell.streams.get(&active));
             if let (Some(cache), Some(song)) = (&self.shell.audio_cache, song) {
+                let Some(scope) = self.online.download_source(&song.source, &url) else { return; };
                 cache.schedule_download(
-                    &song.source,
+                    &scope,
                     &song.id,
                     &quality,
                     &actual_quality,

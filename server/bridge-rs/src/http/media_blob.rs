@@ -153,10 +153,7 @@ impl MediaBlobStore {
         staging_ttl: Duration,
     ) -> Result<Self, String> {
         let root_dir = data_dir.join("media-blobs");
-        if root_dir.exists() {
-            let _ = fs::remove_dir_all(&root_dir);
-        }
-        fs::create_dir_all(&root_dir).map_err(|e| format!("初始化音频 Blob 目录失败: {e}"))?;
+        local_work::prepare_root(&root_dir)?;
         Ok(Self {
             streams: Default::default(),
             root_dir,

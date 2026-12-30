@@ -26,16 +26,19 @@ import kotlin.math.ceil
 internal val streamTicket = Regex("/api/proxy/stream/[a-f0-9]{32}/index\\.m3u8")
 private val live = ConcurrentHashMap<String, SegmentedPlayback>()
 
+internal fun localStreamRegistered(url: String, source: String? = null): Boolean =
+    live[url]?.let { source == null || it.source == source } == true
+
 fun releaseLocalStream(url: String) = live.remove(url)?.close() != null
 
 internal class SegmentedPlayback(
     private val host: QuickJsPluginHost,
     private val store: PluginMediaStore,
-    private val source: String,
+    val source: String,
     private val module: String,
     private val descriptor: JSONObject,
 ) {
-    private val id = descriptor.getString("streamId")
+    val id = descriptor.get("streamId") as String
     private val segments = descriptor.getJSONArray("segments")
     private val files = mutableSetOf<File>()
     private var native: PluginNativeBridge.Stream? = null
@@ -57,13 +60,14 @@ internal class SegmentedPlayback(
     private fun take(row: JSONObject, index: Int?): File {
         val key = if (index == null) "initPath" else "path"
         val name = if (index == null) "init.mp4" else "seg_$index.m4s"
-        require(row.getString(key) == "$id/$name")
+        require(row.get(key) == "$id/$name")
         val file = native?.let {
             require(!row.has("blob") && !row.has("initBlob"))
             it.owner.part(id, index, row)
         } ?: store.takePart(row.getJSONObject(if (index == null) "initBlob" else "blob").getString("url"))
         synchronized(files) {
-            if (closed.get() || bytes + file.length() > 512L * 1024 * 1024) {
+            if (closed.get() || (index != null && row.has("bytes") && runCatching { row.exactInteger("bytes") }.getOrNull() != file.length()) ||
+                bytes + file.length() > 512L * 1024 * 1024) {
                 if (native == null) file.delete()
                 error("分段流已关闭或超出配额")
             }
@@ -75,31 +79,33 @@ internal class SegmentedPlayback(
 
     fun publish(): JSONObject {
         try {
-            require(module.length in 1..128 && id.matches(Regex("[A-Za-z0-9_-]{1,96}")))
-            require(descriptor.getBoolean("ok") && descriptor.getString("format") == "fmp4-hls")
+            require(validModuleId(module) && streamName.matches(id))
+            descriptor.validateStreamMetadata()
+            require(descriptor.get("ok") == true && descriptor.getString("format") == "fmp4-hls")
             require(descriptor.getString("mimeType") == "audio/mp4" && segments.length() in 1..4096)
             if (!descriptor.has("initBlob")) native = host.native.claim(module, id)
+            require(native?.trial != true || descriptor.opt("isTrial") == true)
             init = take(descriptor, null)
             var sum = 0.0
             var longest = 0.0
             val body = StringBuilder()
             ready = List(segments.length()) { i ->
                 val row = segments.getJSONObject(i)
-                require(row.getInt("index") == i)
-                val t = row.getDouble("durationSec")
+                require(row.exactInteger("index") == i.toLong())
+                val t = (row.get("durationSec") as Number).toDouble()
                 require(t > 0 && t <= 600)
                 sum += t
                 longest = maxOf(longest, t)
-                body.append("#EXTINF:$t,\nseg/$i.m4s\n")
+                body.append("#EXTINF:${java.math.BigDecimal.valueOf(t).toPlainString()},\nseg/$i.m4s\n")
                 CompletableDeferred<File>().also {
-                    if (row.getBoolean("ready")) it.complete(take(row, i))
+                    if (row.get("ready") as Boolean) it.complete(take(row, i))
                     else {
                         require(i > 0 && !row.has("path"))
                         pending.add(i)
                     }
                 }
             }
-            val duration = descriptor.getDouble("totalDurationSec")
+            val duration = (descriptor.get("totalDurationSec") as Number).toDouble()
             require(duration > 0 && abs(duration - sum) <= 0.001)
             manifest = ("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n" +
                 "#EXT-X-TARGETDURATION:" + ceil(longest).toInt() + "\n#EXT-X-MEDIA-SEQUENCE:0\n" +
@@ -148,7 +154,7 @@ internal class SegmentedPlayback(
             }
             try {
                 val result = withTimeout(15_000L) { call("stream_fetch_segment", index) }
-                check(result.getBoolean("ok"))
+                check(result.get("ok") == true)
                 ready[index].complete(take(result, index))
             } catch (e: Exception) {
                 ready[index].completeExceptionally(e)
@@ -245,6 +251,7 @@ internal class SegmentedPlayback(
         runCatching { server.close() }
         sockets.forEach { runCatching { it.close() } }
         CoroutineScope(Dispatchers.IO).launch {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.join()
             synchronized(files) {
                 files.forEach { it.delete() }
                 files.clear()

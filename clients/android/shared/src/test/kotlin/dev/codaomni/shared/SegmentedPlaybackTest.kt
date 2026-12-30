@@ -91,12 +91,17 @@ class SegmentedPlaybackTest {
             assertArrayEquals(part(1), URL("$root/seg/0.m4s").readBytes())
             assertArrayEquals(part(4), URL("$root/seg/3.m4s").readBytes())
             assertTrue(status().getJSONArray("order").toString().startsWith("[1,3"))
+            val candidate = open("candidate")
+            assertTrue(URL(url).readText().contains("#EXTM3U"))
+            assertTrue(URL(candidate).readText().contains("#EXTM3U"))
+            client.releaseStream(candidate)
+            assertTrue(URL(url).readText().contains("#EXTM3U"))
             client.releaseStream(url)
-            withTimeout(2000) { while (status().getInt("closed") < 1) delay(20) }
+            withTimeout(2000) { while (status().getInt("closed") < 2) delay(20) }
             val next = open("cancel")
             delay(100)
             client.releaseStream(next)
-            withTimeout(2000) { while (status().getInt("closed") < 2) delay(20) }
+            withTimeout(2000) { while (status().getInt("closed") < 3) delay(20) }
             assertTrue(dir.walk().none { it.extension == "m4a" })
         } finally {
             host.close()

@@ -243,6 +243,8 @@ impl<S: Source, B: OutputBackend> Session<S, B> {
                 if self.output.is_none() {
                     self.pending_rewind = false;
                 }
+            } else if self.state.stream_url.is_some() {
+                return Err(());
             }
             self.state.finish_seek(target);
             return Ok(());
@@ -280,6 +282,8 @@ impl<S: Source, B: OutputBackend> Session<S, B> {
                 false,
             );
             self.exhausted = false;
+        } else if self.state.stream_url.is_some() {
+            return Err(());
         }
         self.state.finish_seek(target);
         Ok(())
