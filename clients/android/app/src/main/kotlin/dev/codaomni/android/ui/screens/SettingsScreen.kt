@@ -208,7 +208,7 @@ fun SettingsScreen(
                 ) {
         if (currentSection.isEmpty()) {
             MediaSettings(spec)
-            SettingsSectionGroup(3, "系统与更新", spec) {
+            SettingsSectionGroup("系统与更新", spec) {
                 SettingsActionRow("系统权限", "通知与后台播放", spec) { section = "系统权限" }
                 SettingsGroupDivider(spec)
                 SettingsActionRow("关于与更新", if (hasUpdate) "v$latestVersion 可用" else "检查更新", spec) {
@@ -228,7 +228,7 @@ fun SettingsScreen(
         }
 
         if (currentSection == "系统权限") {
-            SettingsSectionGroup(1, title = "播放与后台", spec = spec) {
+            SettingsSectionGroup(title = "播放与后台", spec = spec) {
                 SettingsActionRow(
                     label = "当前音频输出",
                     value = audioOut,
@@ -258,7 +258,7 @@ fun SettingsScreen(
 
             return@Column
         }
-        SettingsSectionGroup(1, title = "更新与数据", spec = spec) {
+        SettingsSectionGroup(title = "更新与数据", spec = spec) {
             SettingsActionRow(
                 label = "检查软件更新",
                 value = when {
@@ -351,7 +351,7 @@ fun SettingsScreen(
             )
         }
 
-        SettingsSectionGroup(2, title = "关于", spec = spec) {
+        SettingsSectionGroup(title = "关于", spec = spec) {
             SettingsActionRow(label = "系统环境", value = "${oemProfile.romName} · $abiText", spec = spec, showChevron = false, onClick = null)
             SettingsGroupDivider(spec)
             SettingsActionRow(label = "开源许可", value = "PolyForm Noncommercial", spec = spec, showChevron = false, onClick = null)
@@ -385,14 +385,13 @@ internal fun SettingsGroupDivider(spec: LiquidGlassSpec) {
 
 @Composable
 internal fun SettingsSectionGroup(
-    number: Int,
     title: String,
     spec: LiquidGlassSpec,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val groupShape = IosSquircleShape(IndexRadii.GroupCard)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        IndexHeading(number, title, spec)
+        IndexHeading(title, spec)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

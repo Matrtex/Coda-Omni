@@ -2,6 +2,7 @@
 package dev.codaomni.android
 
 import dev.codaomni.android.ui.components.PaneAlertDialog
+import dev.codaomni.android.ui.components.CodaSfGlyph
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -105,26 +106,38 @@ internal fun SongActions(actions: LibraryActions, exportSong: (SongModel) -> Uni
         val local = library.local.any { it.songKey == song.songKey }
         val cloud = song.songKey in library.cloudKeys
         val account = actions.platforms().firstOrNull { it.sourceId == song.sourceId && it.enabled && it.loggedIn }
-        PaneAlertDialog(onDismissRequest = { store.actions = null }, title = { Text(song.title, maxLines = 2) },
-            text = {
-                Column {
-                    TextButton(onClick = {
-                        store.actions = null
-                        store.notify(if (library.toggle(song)) "已加入本机收藏" else "已取消本机收藏")
-                    }) { Text(if (local) "取消本机收藏" else "加入本机收藏") }
-                    if (account != null && account.sourceId in library.failures) {
-                        Text("请先重试该平台的喜欢列表同步，再操作云端红心。", fontSize = 12.sp)
-                    } else if (account != null && account.hasLibrary && account.supportsSetLiked) {
-                        TextButton(enabled = !actions.writing && !library.syncing && account.sourceId !in library.failures,
-                            onClick = { store.actions = null; actions.cloud(song, account) }) {
-                            Text(if (cloud) "取消云端红心 · ${account.name}" else "加入云端红心 · ${account.name}")
-                        }
-                    } else if (song.sourceId != "local") {
-                        Text(if (account == null) "登录对应平台后可检查云端红心权限" else "此来源未声明云端红心写入能力", fontSize = 12.sp)
-                    }
-                    TextButton(onClick = { store.actions = null; store.adding = song }) { Text("加入自建歌单") }
-                    TextButton(onClick = { store.actions = null; exportSong(song) }) { Text("导出单曲 JSON") }
+        val canWrite = account != null && account.hasLibrary && account.supportsSetLiked
+        val hint = when {
+            account != null && account.sourceId in library.failures -> "请先重试该平台的喜欢列表同步，再操作云端红心。"
+            canWrite || song.sourceId == "local" -> null
+            account == null -> "登录对应平台后可检查云端红心权限"
+            else -> "此来源未声明云端红心写入能力"
+        }
+        val dismiss = { store.actions = null }
+        SongActionPanel(song.title, hint, dismiss) {
+            SongActionRow(if (local) "取消本机收藏" else "加入本机收藏",
+                if (local) CodaSfGlyph.StarFill else CodaSfGlyph.StarOutline) {
+                dismiss()
+                store.notify(if (library.toggle(song)) "已加入本机收藏" else "已取消本机收藏")
+            }
+            if (account != null && canWrite && account.sourceId !in library.failures) {
+                SongActionRow(
+                    if (cloud) "取消云端红心 · ${account.name}" else "加入云端红心 · ${account.name}",
+                    if (cloud) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline,
+                    enabled = !actions.writing && !library.syncing,
+                ) {
+                    dismiss()
+                    actions.cloud(song, account)
                 }
-            }, confirmButton = { TextButton(onClick = { store.actions = null }) { Text("关闭") } })
+            }
+            SongActionRow("加入自建歌单", CodaSfGlyph.PlaylistAdd) {
+                dismiss()
+                store.adding = song
+            }
+            SongActionRow("导出单曲 JSON", CodaSfGlyph.Share) {
+                dismiss()
+                exportSong(song)
+            }
+        }
     }
 }

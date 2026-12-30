@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.screens.neutralOn
 import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -37,13 +38,19 @@ internal data class NowPlayingAccentPalette(
     val subtitleAccent: Color,
     val iconTint: Color,
     val iconActiveTint: Color,
-    val scrubberFill: Color,
+    val deckInk: Color,
     val dissolveMid: Color,
     val dissolveBottom: Color,
 )
 
 /** 按当前歌曲封面主色生成柔和文字点缀色与进度条微染（仅作用于文字/图标点缀，玻璃材质严格由全局统一光学引擎负责）。 */
 internal fun deriveNowPlayingPalette(fluidColors: FluidColors): NowPlayingAccentPalette {
+    // 控件落在下方光团与护字幕之上，用合成后的近似底色选取黑白前景。
+    val level = fluidColors.luminance.coerceIn(0f, 1f)
+    val (_, mid, bottom) = computeBackdropScrimStops(level >= 0.62f)
+    val shade = lerp(mid, bottom, .42f)
+    val base = lerp(Color(level, level, level), fluidColors.quaternary, .28f)
+    val deckInk = neutralOn(lerp(base, shade.copy(alpha = 1f), shade.alpha))
     val brightAccent = lerp(fluidColors.accent, Color.White, 0.46f)
     val subtitleTint = lerp(fluidColors.accent, Color.White, 0.64f).copy(alpha = 0.86f)
     val dissolveMid = lerp(fluidColors.primary, Color(0xFF0E1017), 0.36f)
@@ -54,7 +61,7 @@ internal fun deriveNowPlayingPalette(fluidColors: FluidColors): NowPlayingAccent
         subtitleAccent = subtitleTint,
         iconTint = iconTint,
         iconActiveTint = brightAccent,
-        scrubberFill = lerp(Color.White, fluidColors.accent, 0.24f).copy(alpha = 0.94f),
+        deckInk = deckInk,
         dissolveMid = dissolveMid,
         dissolveBottom = dissolveBottom,
     )

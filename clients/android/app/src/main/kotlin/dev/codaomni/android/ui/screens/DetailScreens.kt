@@ -75,7 +75,7 @@ fun AlbumDetailScreen(
     val albumKey = detail?.let { "${it.sourceId}:${it.id.ifBlank { displayTitle }}" } ?: displayTitle
     val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
     val tracks = detail?.tracks.orEmpty()
-    val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title, 360, referer)
+    val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title, 180, referer)
     val albumTone = rememberDetailTonePalette(coverBmp, isLight)
     var infoExpanded by remember(albumKey) { mutableStateOf(false) }
 
@@ -91,23 +91,18 @@ fun AlbumDetailScreen(
     AdaptiveDetailLayout(
         state = listState,
         tone = albumTone,
+        fullBleedCover = false,
         summary = detail?.description.orEmpty().ifBlank { metaLine },
         expanded = infoExpanded,
         onExpand = { infoExpanded = true },
         hero = {
-            CinematicDetailHero(
+            AlbumHero(
                 title = displayTitle,
-                coverBmp = coverBmp,
-                placeholderGlyph = CodaSfGlyph.MusicNote,
+                image = coverBmp,
                 tone = albumTone,
                 canPlay = tracks.isNotEmpty(),
                 infoExpanded = infoExpanded,
-                rightOrbGlyph = CodaSfGlyph.PlaylistAdd,
-                rightOrbDescription = "加入播放队列",
-                rightOrbEnabled = tracks.isNotEmpty(),
-                infoDescription = "专辑介绍",
-                playDescription = "播放专辑",
-                subtitleText = artistName,
+                subtitle = artistName,
                 subtitleClickable = if (artistName.isNotBlank()) {
                     { onOpenArtist(detail?.sourceId.orEmpty(), detail?.artistId.orEmpty(), artistName) }
                 } else {
@@ -178,6 +173,7 @@ fun AlbumDetailScreen(
                         onOpenArtist = { onOpenArtist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim()) },
                         showDivider = idx + 1 < tracks.size,
                         contrastOverride = albumTone.contrast,
+                        albumActions = true,
                     )
                 }
             }

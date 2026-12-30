@@ -1,6 +1,7 @@
-// 唱片室展开标题与音源筛选，目录和收折标题共享翻面状态。
+// 唱片室展开标题与音源筛选，展开和收折时显示同一主音源头像。
 package dev.codaomni.android.ui.components
 
+import dev.codaomni.shared.PlatformAccountModel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -85,7 +86,7 @@ internal fun ExpandedHomeHeader(
     layout: HomeLayout, spec: LiquidGlassSpec, collapse: Float,
     options: List<HeaderPlatformOption>, selected: HeaderPlatformOption,
     onSelect: (String) -> Unit, onOpenLocal: (() -> Unit)?, onExpand: () -> Unit,
-    anchor: Modifier, onOpenDrawer: () -> Unit, onTitle: () -> Unit,
+    anchor: Modifier, homeAccount: PlatformAccountModel?, onTitle: () -> Unit,
 ) {
     val quick = layout == HomeLayout.F
     val vinyl = layout == HomeLayout.G
@@ -99,8 +100,8 @@ internal fun ExpandedHomeHeader(
                     .iosTactileClickable(pressedScale = 0.99f, onClick = onTitle),
                     fontSize = minOf(34f - 13f * collapse, 36f / LocalDensity.current.fontScale).sp,
                     fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.75).sp, color = spec.foregroundInk, maxLines = 1)
-                HomeMenuButton(spec, onOpenDrawer)
             }
+            HomeAvatar(spec, homeAccount)
         }
         if (!quick) Column(Modifier.height(46.dp * (1f - collapse)).graphicsLayer { alpha = 1f - collapse }) {
             if (vinyl) {

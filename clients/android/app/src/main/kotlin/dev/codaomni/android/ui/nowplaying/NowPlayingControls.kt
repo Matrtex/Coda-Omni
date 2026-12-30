@@ -295,7 +295,7 @@ internal fun FluidThinScrubber(
     var isPressing by remember { mutableStateOf(false) }
 
     val trackHeight by animateDpAsState(
-        targetValue = if (isPressing) 8.dp else 4.5.dp,
+        targetValue = if (isPressing) 10.dp else 6.5.dp,
         animationSpec = spring(dampingRatio = 0.70f, stiffness = 460f),
         label = "scrubberHeight",
     )
@@ -361,9 +361,8 @@ internal fun FluidThinScrubber(
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(safeFrac.coerceIn(0.015f, 1f))
+                    .fillMaxWidth(safeFrac)
                     .fillMaxHeight()
-                    .clip(IosSquircleShape(99.dp))
                     .background(trackFillColor),
             )
         }

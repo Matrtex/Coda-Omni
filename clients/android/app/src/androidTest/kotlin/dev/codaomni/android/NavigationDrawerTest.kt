@@ -38,15 +38,16 @@ class NavigationDrawerTest {
     @Test
     fun platformManagerAndReportReturnToSourceTab() {
         dockTab("主页").assertIsSelected()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
+        dockTab("新发现").performClick()
         rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
-        dockTab("主页").assertIsSelected()
+        dockTab("新发现").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
         rule.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
-        dockTab("主页").assertIsSelected()
+        dockTab("新发现").assertIsSelected()
         rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
 
-        dockTab("新发现").performClick()
         rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("听歌报告").assertIsDisplayed().performClick()
         dockTab("新发现").assertIsSelected()

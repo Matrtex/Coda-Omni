@@ -2,12 +2,12 @@
 
 package dev.codaomni.android.ui.components
 
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.*
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -131,6 +131,7 @@ fun MainHeaderBar(
     inlineContent: (@Composable () -> Unit)? = null,
     onOpenLocal: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
+    homeAccount: PlatformAccountModel? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val compact = LocalPane.current.landscape
@@ -191,7 +192,7 @@ fun MainHeaderBar(
                     layout, spec, clampedCollapse, platformOptions, activePlatform,
                     onSelect = { platformMenuOpen = false; onSelectSource(it) },
                     anchor = anchor, onOpenLocal = onOpenLocal, onExpand = { platformMenuOpen = !platformMenuOpen },
-                    onOpenDrawer = { platformMenuOpen = false; onOpenDrawer() },
+                    homeAccount = homeAccount,
                     onTitle = { onTitleClick?.invoke() },
                 )
             } else Row(
@@ -274,7 +275,8 @@ fun MainHeaderBar(
                         ) {
                             CodaIcon(CodaIconKind.Settings, tint = spec.foregroundInk, size = 21.dp)
                         }
-                    } else HomeMenuButton(spec) {
+                    } else if (isHomeCollapsible) HomeAvatar(spec, homeAccount)
+                    else HomeMenuButton(spec) {
                         platformMenuOpen = false
                         onOpenDrawer()
                     }
@@ -492,8 +494,6 @@ private fun HeaderPlatformPopover(
 
 @Composable
 internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
-    val turn = LocalTurn.current
-    val back = turn?.wantsB == true || turn?.sheet == true
     val motion = LocalMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -505,8 +505,7 @@ internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
     Box(
         modifier = Modifier
             .size(44.dp)
-            .then(if (turn == null) Modifier else Modifier.focusRequester(turn.trigger))
-            .semantics { contentDescription = if (back) "返回封面" else "打开目录" }
+            .semantics { contentDescription = "打开目录" }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -516,27 +515,25 @@ internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
             .graphicsLayer { alpha = pressAlpha },
         contentAlignment = Alignment.Center,
     ) {
-        AnimatedContent(
-            targetState = back,
-            transitionSpec = {
-                val duration = if (motion) 180 else 0
-                (fadeIn(tween(duration)) + scaleIn(initialScale = 0.82f, animationSpec = tween(duration)))
-                    .togetherWith(fadeOut(tween(duration)) + scaleOut(targetScale = 0.82f, animationSpec = tween(duration)))
-            },
-            label = "homeMenuBareIcon",
-        ) { isBack ->
-            if (isBack) {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.Close,
-                    tint = spec.platformAccent,
-                    size = 22.dp,
-                )
+        CodaSfIcon(CodaSfGlyph.Menu, spec.foregroundInk, 24.dp)
+    }
+}
+
+// 平台列表已按用户优先级排序。首个启用的平台未登录时，不借用其他平台的头像。
+internal fun homeAvatarAccount(accounts: List<PlatformAccountModel>) =
+    accounts.firstOrNull { it.enabled }?.takeIf { it.loggedIn && it.sessionError.isNullOrBlank() && !it.avatarUrl.isNullOrBlank() }
+
+@Composable
+internal fun HomeAvatar(spec: LiquidGlassSpec, account: PlatformAccountModel?) {
+    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+        key(account?.sourceId, account?.accountId) {
+            val avatar = rememberCachedArtwork(account?.avatarUrl, "header-avatar-${account?.sourceId}", 48)
+            if (avatar != null) {
+                Image(avatar, "主音源头像", Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
             } else {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.Menu,
-                    tint = spec.foregroundInk,
-                    size = 24.dp,
-                )
+                Box(Modifier.size(34.dp).semantics { contentDescription = "默认头像" }, contentAlignment = Alignment.Center) {
+                    CodaIcon(CodaIconKind.Platforms, tint = spec.indexMuted, size = 24.dp)
+                }
             }
         }
     }

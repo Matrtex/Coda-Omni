@@ -157,9 +157,22 @@ class DeviceMatrixAdaptationTest {
     }
 
     @Test
+    fun primaryAvatarDoesNotFallThroughOnLogoutOrMissingImage() {
+        val first = samplePlatforms.first().copy(avatarUrl = "file:///demo-a.png")
+        val next = samplePlatforms.last().copy(loggedIn = true, avatarUrl = "file:///demo-b.png")
+        assertEquals(first, homeAvatarAccount(listOf(first, next)))
+        assertEquals(next, homeAvatarAccount(listOf(next, first)))
+        assertEquals(next, homeAvatarAccount(listOf(first.copy(enabled = false), next)))
+        assertEquals(null, homeAvatarAccount(listOf(first.copy(loggedIn = false), next)))
+        assertEquals(null, homeAvatarAccount(listOf(first.copy(avatarUrl = ""), next)))
+        assertEquals(null, homeAvatarAccount(listOf(first.copy(sessionError = "expired"), next)))
+        assertEquals(null, homeAvatarAccount(emptyList()))
+    }
+
+    @Test
     fun compact360dpPhoneCoversAllKeyScreensWithoutOverflowOrOverlap() {
         PlayedAudioCache.initialize(RuntimeEnvironment.getApplication())
-        var stage by mutableStateOf("home_bside")
+        var stage by mutableStateOf("home_avatar")
         val art = solidArtwork()
         val lyrics = List(12) { LyricLineModel(it * 2000L, (it + 1) * 2000L, "第 ${it + 1} 句测试歌词") }
         val localPlaylist = LocalPlaylist("深夜自建歌单", sampleSongs, id = "lp-360")
@@ -184,14 +197,8 @@ class DeviceMatrixAdaptationTest {
                 Box(Modifier.size(360.dp, 780.dp).testTag("viewport")) {
                     WindowContent(emptyList(), WindowInsets(0)) {
                         when (stage) {
-                            "home_bside" -> HomeMenuHost(spec, null, HomeMenu(signedIn = 1, quality = "无损"), {}, motion = false) { open, _ ->
-                                val turn = LocalTurn.current!!
-                                SideEffect { turn.candidate = "album" }
-                                Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-                                    HomeMenuButton(spec, open)
-                                    RecordSleeve(art, 268.dp, spec, turn)
-                                }
-                            }
+                            "home_avatar" -> MainHeaderBar("home", false, true, {}, {}, onOpenDrawer = { error("首页不应打开目录") },
+                                homeAccount = homeAvatarAccount(samplePlatforms))
                             "dock" -> Box(Modifier.fillMaxSize()) {
                                 LiquidGlassDock(true, "home", {}, Modifier.align(Alignment.BottomCenter), spec, WindowInsets(0)) {
                                     FloatingMiniPlayer(sampleSongs.first(), art, true, expanded = true,
@@ -228,20 +235,9 @@ class DeviceMatrixAdaptationTest {
             }
         }
 
-        // 1. 360dp 唱片室 B 面五槽翻面无标题、无截断、无行重叠
-        rule.onNodeWithContentDescription("打开目录").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("INDEX").assertDoesNotExist()
-        rule.onNodeWithText("目录").assertDoesNotExist()
-        val slots = listOf("音乐平台与插件", "外观模式", "音质与缓存", "听歌报告", "设置与关于").map { label ->
-            val node = rule.onNodeWithText(label)
-            val bounds = node.fetchSemanticsNode().boundsInRoot
-            assertTrue("B 面槽位 [$label] bounds=$bounds", bounds.width > 0f && bounds.height > 0f)
-            node.assertIsDisplayed()
-            bounds
-        }
-        assertTrue("B 面五槽应严格留在 360dp 视口内", slots.all { it.left >= 0f && it.right <= 360f })
-        assertTrue("B 面五槽不应垂直挤压重叠", slots.zipWithNext().all { (a, b) -> a.bottom <= b.top + 1f })
+        // 1. 360dp 首页仅显示头像，不提供目录入口。
+        rule.onNodeWithContentDescription("默认头像").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
 
         // 2. 360dp 底部悬浮播放胶囊 + 导航栏无挤压重叠
         rule.runOnIdle { stage = "dock" }

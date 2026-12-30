@@ -72,7 +72,7 @@ internal fun IndexMark(spec: LiquidGlassSpec, size: Dp = 20.dp) {
     )
 }
 
-/** 唱片目录五项正统 Apple Music / SF Symbols 裸图标规格（无底框、居中对齐槽）。 */
+/** 目录弹层图标规格。 */
 internal object IndexSlotIconSpec {
     val SlotSize = 24.dp
     val CompactSlotSize = 22.dp
@@ -81,12 +81,12 @@ internal object IndexSlotIconSpec {
     const val StrokeRatio = 0.088f
 }
 
-/** 唱片目录五项正统 Apple Music / SF Symbols 无底框图标。 */
+/** 目录弹层的五个入口图标。 */
 @Composable
-internal fun IndexSlotIcon(slot: Int, spec: LiquidGlassSpec, sheet: Boolean, compact: Boolean = false) {
+internal fun IndexSlotIcon(slot: Int, spec: LiquidGlassSpec, compact: Boolean = false) {
     val slotSize = if (compact) IndexSlotIconSpec.CompactSlotSize else IndexSlotIconSpec.SlotSize
     val glyphSize = if (compact) IndexSlotIconSpec.CompactGlyphSize else IndexSlotIconSpec.GlyphSize
-    val tint = if (sheet) spec.platformAccent else spec.foregroundInk
+    val tint = spec.platformAccent
     Box(
         modifier = Modifier.size(slotSize),
         contentAlignment = Alignment.Center,
@@ -264,13 +264,8 @@ internal fun Modifier.grooves(spec: LiquidGlassSpec) = drawBehind {
 }
 
 @Composable
-internal fun IndexHeading(number: Int?, title: String, spec: LiquidGlassSpec, count: String = "") {
+internal fun IndexHeading(title: String, spec: LiquidGlassSpec, count: String = "") {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (number != null) {
-            Text(number.toString().padStart(2, '0'), Modifier.clearAndSetSemantics {}, fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp, letterSpacing = .6.sp, color = spec.indexMuted)
-            Spacer(Modifier.width(10.dp))
-        }
         Text(title, Modifier.weight(1f), color = spec.foregroundInk,
             fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (count.isNotEmpty() && LocalDensity.current.fontScale <= 1.2f)

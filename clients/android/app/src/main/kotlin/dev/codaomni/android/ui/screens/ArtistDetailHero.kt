@@ -457,36 +457,47 @@ private fun HeroActionOrbsRow(
             }
         }
 
-        val playInteraction = remember { MutableInteractionSource() }
-        val playPressed by playInteraction.collectIsPressedAsState()
-        val playScale by animateFloatAsState(
-            targetValue = if (playPressed) 0.92f else 1f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            label = "heroPlayScale",
-        )
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .graphicsLayer(scaleX = playScale, scaleY = playScale)
-                .shadow(16.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.42f))
-                .clip(CircleShape)
-                .background(tone.primaryButtonBg.copy(alpha = if (canPlay) 1f else 0.56f))
-                .clickable(
-                    interactionSource = playInteraction,
-                    indication = null,
-                    enabled = canPlay,
-                    onClick = onPlayAll,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            CodaSfIcon(glyph = CodaSfGlyph.Play, tint = tone.primaryButtonFg, size = 23.dp, contentDescription = playDescription)
-        }
+        HeroPlayButton(tone, canPlay, playDescription, onPlayAll)
 
         LiquidGlassOrbButton(size = 42.dp, isLight = canvasLight, onClick = { if (rightOrbEnabled) onRightOrbClick() }) {
             Box(Modifier.size(34.dp).background(tone.canvasTop, CircleShape))
             val effectiveTint = sideTint.copy(alpha = if (rightOrbEnabled) 1f else 0.44f)
             CodaSfIcon(glyph = rightOrbGlyph, tint = effectiveTint, size = 16.dp, contentDescription = rightOrbDescription)
         }
+    }
+}
+
+@Composable
+internal fun HeroPlayButton(
+    tone: ArtistTonePalette,
+    canPlay: Boolean,
+    playDescription: String,
+    onPlayAll: () -> Unit,
+    iconSize: androidx.compose.ui.unit.Dp = 23.dp,
+) {
+    val playInteraction = remember { MutableInteractionSource() }
+    val playPressed by playInteraction.collectIsPressedAsState()
+    val playScale by animateFloatAsState(
+        targetValue = if (playPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "heroPlayScale",
+    )
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .graphicsLayer(scaleX = playScale, scaleY = playScale)
+            .shadow(16.dp, CircleShape, clip = false, spotColor = Color.Black.copy(alpha = 0.42f))
+            .clip(CircleShape)
+            .background(tone.primaryButtonBg.copy(alpha = if (canPlay) 1f else 0.56f))
+            .clickable(
+                interactionSource = playInteraction,
+                indication = null,
+                enabled = canPlay,
+                onClick = onPlayAll,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = tone.primaryButtonFg, size = iconSize, contentDescription = playDescription)
     }
 }
 

@@ -66,6 +66,7 @@ internal fun detailDescription(text: String): String = detailEntity.replace(text
 internal fun rememberImmersivePortraitState(
     listState: LazyListState,
     tone: ArtistTonePalette,
+    fullBleedCover: Boolean = true,
 ): Pair<Boolean, Boolean> {
     val setImmersiveHero = LocalImmersiveHeroSetter.current
     val bars = WindowInsets.statusBars
@@ -82,7 +83,7 @@ internal fun rememberImmersivePortraitState(
     }
     val portraitIsLight = if (layout.image > 0) tone.contrast.isBrightBackdrop
         else tone.portraitTopLuminance >= AdaptiveContrast.BRIGHT_BACKDROP_THRESHOLD
-    val portrait = !dev.codaomni.android.LocalPane.current.splitDetail && showingCover
+    val portrait = fullBleedCover && !dev.codaomni.android.LocalPane.current.splitDetail && showingCover
     val canvasIsLight = tone.contrast.isBrightBackdrop
     DisposableEffect(setImmersiveHero, portrait, portraitIsLight, canvasIsLight) {
         val mode = when {

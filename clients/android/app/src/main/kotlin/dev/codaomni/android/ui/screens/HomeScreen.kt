@@ -140,7 +140,6 @@ fun HomeScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = homeListState,
-            userScrollEnabled = dev.codaomni.android.ui.components.LocalTurn.current?.locked != true,
             modifier = Modifier.fillMaxSize(),
             contentPadding = scrollPadding,
             verticalArrangement = Arrangement.spacedBy(0.dp),

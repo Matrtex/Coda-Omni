@@ -402,6 +402,7 @@ fun TrackItemRow(
     sourceBadge: PlatformAccountModel? = null,
     showSourceBadge: Boolean = false,
     contrastOverride: AdaptiveContrastPalette? = null,
+    albumActions: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val inkPrimary = contrastOverride?.inkPrimary ?: spec.foregroundInk
@@ -526,7 +527,9 @@ fun TrackItemRow(
                     }
                 }
             }
-            if (onEnqueueNext != null) {
+            if (onEnqueueNext != null && albumActions) {
+                AlbumAction(CodaSfGlyph.PlaylistAdd, "下一首播放", inkPrimary, onEnqueueNext, compact = true)
+            } else if (onEnqueueNext != null) {
                 LiquidGlassOrbButton(30.dp, onEnqueueNext, isLight = isLight, touchSize = 40.dp) {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.PlaylistAdd,
@@ -539,16 +542,15 @@ fun TrackItemRow(
             val actions = dev.codaomni.android.LocalActions.current
             if (actions != null) {
                 val liked = song.songKey in actions.library.cloudKeys
-                LiquidGlassOrbButton(
-                    size = 30.dp, isLight = isLight,
-                    onClick = { actions.store.actions = song },
+                val glyph = if (liked) CodaSfGlyph.HeartFill else CodaSfGlyph.More
+                val open = { actions.store.actions = song }
+                if (albumActions) {
+                    AlbumAction(glyph, "曲目操作", inkPrimary, open, compact = true)
+                } else LiquidGlassOrbButton(
+                    size = 30.dp, isLight = isLight, onClick = open,
                     touchSize = 40.dp, modifier = Modifier.semantics { contentDescription = "曲目操作" },
                 ) {
-                    CodaSfIcon(
-                        glyph = if (liked) CodaSfGlyph.HeartFill else CodaSfGlyph.More,
-                        tint = if (liked) IOS27_ACCENT_RED else inkSecondary,
-                        size = 16.dp,
-                    )
+                    CodaSfIcon(glyph, if (liked) IOS27_ACCENT_RED else inkSecondary, 16.dp)
                 }
             }
         }

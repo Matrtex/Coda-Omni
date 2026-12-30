@@ -225,7 +225,7 @@ internal fun CodaOmniAndroidApp(
     }
     val importLocalAudio = rememberAudioImport(playback) { rows, folder -> localStore.importAudio(rows, localTracks, folder) }
     val recentTracks by remember(playback) { derivedStateOf { playback.records.map { it.song }.distinctBy { it.songKey } } }
-    val openPlatformManager = { actions.store.closePlaylist(); navigation.stack.clear(); navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) }
+    val openPlatformManager = { actions.store.closePlaylist(); navigation.closeDetails(); navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) }
     BackHandler(!nowPlayingOpen && !queueSheetOpen && !navState.hasSubpage && activeTab != TAB_HOME) { navState.handleBack() }
     LaunchedEffect(activeTab, navState.activeSubpage, isLight, immersiveHeroActive, refreshNonce, authPlatforms.size, feedState.homeBundle.tracks.size) { backdropHost.notifyChanged() }
     LaunchedEffect(dockMerge.merged, miniPlayerExpanded, nowPlayingOpen, queueSheetOpen) {
@@ -237,7 +237,7 @@ internal fun CodaOmniAndroidApp(
     fun goTo(tab: String) {
         collection.value = null
         actions.store.closePlaylist()
-        navigation.stack.clear()
+        navigation.closeDetails()
         navPopoverOpen = false
         navState.selectTab(tab)
     }
@@ -269,8 +269,7 @@ internal fun CodaOmniAndroidApp(
             themeImmediate = ::applyThemeImmediate,
             available = feedState.hubCatalog.items.takeIf { it.isNotEmpty() }?.count { !it.installed }),
         home = homeRoot, foreground = foreground, motion = !eco,
-        atTop = { homeListState.firstVisibleItemIndex == 0 && homeListState.firstVisibleItemScrollOffset < 16 },
-        onNavigate = { destination -> actions.store.closePlaylist(); navigation.stack.clear(); navState.openSubpage(destination) },
+        onNavigate = { destination -> actions.store.closePlaylist(); navigation.closeDetails(); navState.openSubpage(destination) },
     ) { openDrawer, drawerVisible ->
         // 菜单打开时暂停底层页面动画，浮层从静止页面取景。
         val pageGlass = foreground && !eco && !nowPlayingOpen && !queueSheetOpen
@@ -301,6 +300,7 @@ internal fun CodaOmniAndroidApp(
                 onOpenPlatformManager = { navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) },
                 onOpenSettings = { navState.openSubpage(ProfileSubpage.SETTINGS) },
                 onOpenDrawer = openDrawer,
+                homeAccount = homeAvatarAccount(authPlatforms),
                 onOpenLocal = { navState.openSubpage(ProfileSubpage.LOCAL) },
                 onToggleTheme = { toggleThemeWithWave(!isDarkTheme, themeBtnCenter) },
                 modifier = if (inlineHeader) Modifier else pageFrame,
@@ -559,7 +559,7 @@ internal fun CodaOmniAndroidApp(
                             isLight = isLight,
                             onDismissQueue = { queueSheetOpen = false },
                             onDismissNowPlaying = { nowPlayingOpen = false },
-                            onGoHome = { actions.store.closePlaylist(); navigation.stack.clear(); navState.selectTab(TAB_HOME) },
+                            onGoHome = { actions.store.closePlaylist(); navigation.closeDetails(); navState.selectTab(TAB_HOME) },
                         )
                     }
                     CenterLiquidToast(
