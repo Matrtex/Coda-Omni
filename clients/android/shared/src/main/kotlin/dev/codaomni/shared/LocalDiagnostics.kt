@@ -18,6 +18,9 @@ object LocalDiagnostics {
         started: Long = System.nanoTime(),
         cursor: Int? = null,
         version: String? = null,
+        stage: PlaybackStage? = null,
+        reason: PlaybackReason? = null,
+        deltaFrames: Long? = null,
     ) {
         val elapsed = ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(0)
         val route = if (bridge) "bridge" else "direct"
@@ -25,6 +28,9 @@ object LocalDiagnostics {
             append("${System.currentTimeMillis()} $route $event durationMs=$elapsed")
             if (event == DiagnosticEvent.PLUGIN) append(" version=${version?.takeIf(safeVersion::matches) ?: "unknown"}")
             cursor?.takeIf { it in 0..1_000_000 }?.let { append(" cursor=$it") }
+            stage?.let { append(" stage=${it.name}") }
+            reason?.let { append(" reason=${it.name}") }
+            deltaFrames?.let { append(" frameDelta=$it") }
         }
         if (records.size == 240) records.removeFirst()
         records.addLast(line)

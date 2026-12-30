@@ -1,7 +1,9 @@
 // 用本机 QuickJS 插件和真实五片合成信号回归清单、定位、预热、切歌取消与清理。
 package dev.codaomni.shared
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -114,24 +116,58 @@ class SegmentedPlaybackTest {
     }
 
     @Test
-    fun onlyQueuedFetchMayRetry() = runBlocking {
+    fun onlyQueuedFetchMayRetryAndWaitIsBoundedAndCancellable() = runBlocking {
         var attempts = 0
-        val result = fetchWhenAvailable(50) { started ->
+        val result = fetchWhenAvailable(timeoutMs = 50, maxWaitMs = 200, retryDelayMs = 10) { started ->
             if (++attempts == 1) kotlinx.coroutines.awaitCancellation()
             started()
             JSONObject().put("ok", true)
         }
         assertTrue(result.getBoolean("ok"))
         assertEquals(2, attempts)
+
         val failure = runCatching {
-            fetchWhenAvailable(50) { started ->
+            fetchWhenAvailable(timeoutMs = 50, maxWaitMs = 200, retryDelayMs = 10) { started ->
                 started()
                 attempts++
                 kotlinx.coroutines.awaitCancellation()
             }
         }
-        assertTrue(failure.isFailure)
+        assertTrue(failure.exceptionOrNull() is SegmentFailureException)
+        assertEquals(SegmentError.TIMEOUT, (failure.exceptionOrNull() as SegmentFailureException).error)
         assertEquals(3, attempts)
+
+        // 锁持续阻塞且从未 started 时，必须在总上限内退出，不能无限循环。
+        var blockedAttempts = 0
+        val startedNs = System.nanoTime()
+        val capped = runCatching {
+            fetchWhenAvailable(timeoutMs = 30, maxWaitMs = 90, retryDelayMs = 10) {
+                blockedAttempts++
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+        assertTrue(capped.exceptionOrNull() is SegmentFailureException)
+        assertEquals(SegmentError.TIMEOUT, (capped.exceptionOrNull() as SegmentFailureException).error)
+        assertTrue("总等待应命中上限而非单次立即失败: attempts=$blockedAttempts", blockedAttempts >= 2)
+        assertTrue("总等待应受上限约束: elapsedMs=$elapsedMs", elapsedMs < 1_000L)
+
+        // 外部取消必须立刻传播 CancellationException。
+        var cancelledProp = false
+        val job = launch {
+            try {
+                fetchWhenAvailable(timeoutMs = 5_000, maxWaitMs = 10_000, retryDelayMs = 10) {
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            } catch (e: CancellationException) {
+                cancelledProp = true
+                throw e
+            }
+        }
+        delay(30)
+        job.cancel()
+        job.join()
+        assertTrue(cancelledProp)
     }
 
     @Test
@@ -162,10 +198,11 @@ class SegmentedPlaybackTest {
             assertTrue(status().getJSONArray("order").toString().startsWith("[1,3"))
             assertArrayEquals(part(5), URL("$root/seg/4.m4s").readBytes())
             assertArrayEquals(part(3), URL("$root/seg/2.m4s").readBytes())
-            val corrected = URL(url).readText().lines().filter { it.startsWith("#EXTINF:") }
+            val updatedManifest = URL(url).readText()
+            assertTrue(updatedManifest.contains(REMEASURE_TAG))
+            val corrected = updatedManifest.lines().filter { it.startsWith("#EXTINF:") }
                 .map { it.substringAfter(':').substringBefore(',').toDouble() }
             assertEquals(4.021333333, corrected.sum(), 1e-8)
-            assertEquals(4, localStreamRevision(url))
             val candidate = open("candidate")
             assertTrue(URL(url).readText().contains("#EXTM3U"))
             assertTrue(URL(candidate).readText().contains("#EXTM3U"))

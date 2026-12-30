@@ -64,8 +64,7 @@ enum class SegmentError(val headerValue: String) {
 
 class SegmentFailureException(
     val error: SegmentError,
-    cause: Throwable? = null,
-) : RuntimeException(error.headerValue, cause)
+) : RuntimeException(error.headerValue)
 
 fun classifyHttpStatus(status: Int, headerValue: String?): Pair<PlaybackStage, PlaybackReason> {
     val tagged = SegmentError.fromHeader(headerValue)
@@ -133,9 +132,21 @@ class SegmentTimeline private constructor(
     val count: Int get() = ends.size
     val remeasures: Boolean get() = remeasure
 
-    fun partNanos(index: Int): Long? = parts.getOrNull(index)
-
     fun partSeconds(index: Int): Double? = parts.getOrNull(index)?.let { it.toDouble() / NANOS_PER_SEC }
+
+    fun rawDurationMs(): Long = endNanos() / 1_000_000L
+
+    fun startMs(index: Int, rateHz: Int): Long {
+        require(rateHz > 0)
+        require(index in parts.indices) { "分片下标越界" }
+        val start = startNanos(index)
+        val totalNanos = if (remeasure) {
+            Math.round(nanosToFrames(start, rateHz).toDouble() / rateHz.toDouble() * NANOS_PER_SEC)
+        } else {
+            start
+        }
+        return totalNanos / 1_000_000L
+    }
 
     private fun startNanos(index: Int): Long = if (index == 0) 0L else ends[index - 1]
     private fun endNanos(): Long = ends[ends.lastIndex]

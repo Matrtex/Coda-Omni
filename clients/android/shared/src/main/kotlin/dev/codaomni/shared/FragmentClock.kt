@@ -10,8 +10,7 @@ import kotlin.math.abs
 
 internal class FragmentClockException(
     message: String,
-    cause: Throwable? = null,
-) : IllegalArgumentException(message, cause)
+) : IllegalArgumentException(message)
 
 private fun ByteBuffer.word(pos: Int) = getInt(pos).toLong() and 0xffffffffL
 private fun ByteBuffer.tag(pos: Int) = String(ByteArray(4) { get(pos + it) }, Charsets.US_ASCII)
@@ -68,6 +67,36 @@ private fun File.boxes(kind: String): Pair<ByteBuffer, Long> {
     }
 }
 
+private fun ByteArray.boxes(kind: String): Pair<ByteBuffer, Long> {
+    var pos = 0
+    var data: Long? = null
+    var body: ByteBuffer? = null
+    val length = size
+    val view = ByteBuffer.wrap(this)
+    repeat(128) {
+        if (pos == length) return requireNotNull(body) to (data ?: 0L)
+        require(length - pos >= 8)
+        val size = view.word(pos)
+        require(size in 8L..(length - pos).toLong())
+        val sizeInt = size.toInt()
+        when (view.tag(pos + 4)) {
+            kind -> {
+                require(sizeInt <= 2 * 1024 * 1024 && body == null)
+                val slice = view.duplicate()
+                slice.position(pos + 8)
+                slice.limit(pos + sizeInt)
+                body = slice.slice()
+            }
+            "mdat" -> {
+                require(data == null)
+                data = size - 8
+            }
+        }
+        pos += sizeInt
+    }
+    error("分片盒数超限")
+}
+
 internal class FragmentClock private constructor(
     private val track: Long,
     val scale: Long,
@@ -77,13 +106,12 @@ internal class FragmentClock private constructor(
     companion object {
         fun tolerance(scale: Long): Double = 0.005 + 0.5 / scale.toDouble()
 
-        fun read(init: File): FragmentClock? = runCatching {
+        private fun parseMoov(moov: ByteBuffer): FragmentClock {
             fun header(b: ByteBuffer) = b.word(when (b.get(0).toInt()) {
                 0 -> 12
                 1 -> 20
                 else -> error("未知时间版本")
             })
-            val moov = init.boxes("moov").first
             val trak = moov.one("trak")
             val mdia = trak.one("mdia")
             require(mdia.one("hdlr").tag(8) == "soun")
@@ -91,7 +119,16 @@ internal class FragmentClock private constructor(
             val track = header(trak.one("tkhd"))
             val trex = moov.one("mvex").one("trex")
             require(scale > 0 && track > 0 && trex.word(4) == track)
-            FragmentClock(track, scale, trex.word(12), trex.word(16))
+            return FragmentClock(track, scale, trex.word(12), trex.word(16))
+        }
+
+        fun read(init: File): FragmentClock? = runCatching {
+            parseMoov(init.boxes("moov").first)
+        }.getOrNull()
+
+        fun readSampleRate(initBytes: ByteArray): Int? = runCatching {
+            val scale = parseMoov(initBytes.boxes("moov").first).scale
+            scale.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt()
         }.getOrNull()
     }
 
@@ -134,7 +171,9 @@ internal class FragmentClock private constructor(
         time
     } catch (e: FragmentClockException) {
         throw e
-    } catch (e: Exception) {
-        throw FragmentClockException("分片时钟校验失败", e)
+    } catch (_: Exception) {
+        throw FragmentClockException("分片时钟校验失败")
     }
 }
+
+fun readInitSampleRate(initBytes: ByteArray): Int? = FragmentClock.readSampleRate(initBytes)

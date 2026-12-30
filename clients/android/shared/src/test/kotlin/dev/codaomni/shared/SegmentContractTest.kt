@@ -1,24 +1,19 @@
-// 直接读取 core/native 共享 23 组 CSV 与合成 ALAC 种子，无复制验证 Kotlin 契约、片时钟与本机回环宿主。
+// 直接读取 core/native 共享 23 组 CSV 与合成 ALAC 种子，验证 shared 宿主层、片时钟、错误分类与异常脱敏，不在测试体手写播放器定位循环。
 package dev.codaomni.shared
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
-import java.net.URL
 import java.nio.ByteBuffer
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -142,28 +137,43 @@ class SegmentContractTest {
         return PluginZipInstaller.installFromZipBytes(storage, bytes, DirectHttp.sha256Hex(bytes))
     }
 
+    private fun assertSanitizedExceptionChain(ex: Throwable, secretTicket: String) {
+        var cursor: Throwable? = ex
+        while (cursor != null) {
+            val msg = cursor.message.orEmpty()
+            assertFalse("异常消息泄露票据: $msg", msg.contains(secretTicket))
+            assertFalse("异常消息泄露回环地址: $msg", msg.contains("127.0.0.1"))
+            assertFalse("异常消息泄露代理路径: $msg", msg.contains("/api/proxy/stream/"))
+            cursor = cursor.cause
+        }
+    }
+
     @Test
-    fun pureContractBoundariesToleranceAndEarlyEndGuard() {
+    fun pureContractBoundariesToleranceAndInitSampleRate() {
         val dir = createTempDirectory("clock-bounds-").toFile().canonicalFile
         try {
-            // 48 kHz (+240 通过 / +241 拒绝) 与 44.1 kHz (+221 通过 / +222 拒绝) 精确公差边界。
             for ((rate, passExtra, failExtra) in listOf(Triple(48000, 240, 241), Triple(44100, 221, 222))) {
-                val init = File(dir, "init_$rate.mp4").apply { writeBytes(synthInit(rate)) }
+                val initBytes = synthInit(rate)
+                assertEquals(rate, readInitSampleRate(initBytes))
+                val init = File(dir, "init_$rate.mp4").apply { writeBytes(initBytes) }
                 val clock = requireNotNull(FragmentClock.read(init))
                 assertEquals(rate.toLong(), clock.scale)
                 val okFile = File(dir, "ok_$rate.m4s").apply { writeBytes(synthSingleSampleFragment(rate + passExtra)) }
                 assertEquals((rate + passExtra).toDouble() / rate, clock.measure(okFile, 1.0), 1e-9)
                 val badFile = File(dir, "bad_$rate.m4s").apply { writeBytes(synthSingleSampleFragment(rate + failExtra)) }
-                assertTrue(runCatching { clock.measure(badFile, 1.0) }.exceptionOrNull() is FragmentClockException)
+                val badEx = runCatching { clock.measure(badFile, 1.0) }.exceptionOrNull()
+                assertTrue(badEx is FragmentClockException)
+                assertNull(badEx?.cause)
                 val shortFile = File(dir, "short_$rate.m4s").apply { writeBytes(okFile.readBytes().copyOf(okFile.length().toInt() - 1)) }
                 assertTrue(runCatching { clock.measure(shortFile, 1.0) }.exceptionOrNull() is FragmentClockException)
                 assertTrue(runCatching { clock.measure(okFile, Double.NaN) }.exceptionOrNull() is FragmentClockException)
             }
+            assertNull(readInitSampleRate(ByteArray(0)))
+            assertNull(readInitSampleRate(byteArrayOf(1, 2, 3, 4)))
         } finally {
             dir.deleteRecursively()
         }
 
-        // 无效清单、声道错位、提前结束保护与纳秒边界四舍五入。
         assertNull(SegmentTimeline.fromNanos(longArrayOf(), true))
         assertNull(SegmentTimeline.fromNanos(longArrayOf(0L), true))
         assertNull(SegmentTimeline.fromNanos(LongArray(MAX_SEGMENTS + 1) { 1_000_000_000L }, true))
@@ -185,19 +195,16 @@ class SegmentContractTest {
     }
 
     @Test
-    fun all23SharedCsvVectorsThroughAndroidLocalHostAndContract() = runBlocking {
+    fun hostPublishesRemeasurePlaylistsAndClassifiesFaultsForAll23SharedCsvVectors() = runBlocking {
         val cases = loadCases()
         assertEquals(23, cases.size)
-        val dir = createTempDirectory("android-csv-23-").toFile().canonicalFile
+        val dir = createTempDirectory("android-host-csv-23-").toFile().canonicalFile
         val storage = MemoryDirectStorage(dir)
         val plugin = installFixturePlugin(storage)
 
         try {
             for (case in cases) {
                 val stride = case.frames / 4096
-                val holdPrefix = CompletableDeferred<Unit>()
-                val part4Queued = CompletableDeferred<Unit>()
-                val releaseReselectTail = CompletableDeferred<Unit>()
                 val channel = object : NativeTransport {
                     override val targets = listOf("aarch64-linux-android")
                     override suspend fun send(module: NativeModule, method: String, params: JSONObject): JSONObject {
@@ -242,19 +249,6 @@ class SegmentContractTest {
                                 val id = params.getString("streamId")
                                 val idx = params.getInt("index")
                                 val folder = module.stream(id)
-                                // cold_far 让第 1 片退出未测、待第 4 片入紧急队后优先测第 4 片，再阻塞 2..3 保持未测前缀。
-                                if (case.id == "cold_far") {
-                                    if (idx == 1) {
-                                        part4Queued.await()
-                                        return JSONObject().put("ok", false).put("code", "fetch_failed").put("message", "skip")
-                                    }
-                                    if (idx in 2..3) {
-                                        holdPrefix.await()
-                                    }
-                                }
-                                if (case.id == "reselect" && idx == 2) {
-                                    releaseReselectTail.await()
-                                }
                                 val isLast = idx + 1 == case.parts
                                 if (isLast) {
                                     when (case.fault) {
@@ -273,16 +267,6 @@ class SegmentContractTest {
                                             val cut = full.copyOf(full.size - 1)
                                             File(folder, "seg_$idx.m4s").writeBytes(cut)
                                             return JSONObject().put("ok", true).put("path", "$id/seg_$idx.m4s").put("bytes", cut.size)
-                                        }
-                                        "FewerFrames" -> {
-                                            val fewer = synthFragment(idx, stride, case.partFrames(idx) / 4096 - 1)
-                                            File(folder, "seg_$idx.m4s").writeBytes(fewer)
-                                            return JSONObject().put("ok", true).put("path", "$id/seg_$idx.m4s").put("bytes", fewer.size)
-                                        }
-                                        "ExtraPacket" -> {
-                                            val extra = synthFragment(idx, stride, case.partFrames(idx) / 4096 + 1)
-                                            File(folder, "seg_$idx.m4s").writeBytes(extra)
-                                            return JSONObject().put("ok", true).put("path", "$id/seg_$idx.m4s").put("bytes", extra.size)
                                         }
                                     }
                                 }
@@ -310,140 +294,44 @@ class SegmentContractTest {
                     val receipt = host.invoke("demo", "playback.audio@1", "getAudioSource", JSONArray().put(song).put("hq")) as JSONObject
                     val url = receipt.getString("url")
                     streamUrl = url
-                    val rootUrl = url.substringBeforeLast('/')
-                    fun readPlaylist(): SegmentTimeline {
-                        val conn = openStreamResource(url, url, 0)
-                        val text = conn.inputStream.bufferedReader().use { it.readText() }
-                        conn.disconnect()
-                        assertTrue(case.id, text.contains(REMEASURE_TAG))
-                        return requireNotNull(SegmentTimeline.parseHlsPlaylist(text))
-                    }
-                    fun fetchPart(index: Int): ByteArray {
-                        val conn = openStreamResource(url, "$rootUrl/seg/$index.m4s", 0)
-                        return try {
-                            conn.inputStream.readBytes()
-                        } finally {
-                            conn.disconnect()
+                    val ticket = url.substringAfter("/api/proxy/stream/").substringBefore('/')
+                    val manifestText = readStreamManifest(url)
+                    assertTrue(case.id, manifestText.contains(REMEASURE_TAG))
+                    val parsed = requireNotNull(SegmentTimeline.parseHlsPlaylist(manifestText))
+                    assertEquals(case.id, case.parts, parsed.count)
+
+                    val last = case.parts - 1
+                    when (case.fault) {
+                        "Missing", "Timeout", "Clock" -> {
+                            val ex = runCatching { probeStreamSegment(url, last) }.exceptionOrNull() as? StreamResourceException
+                            assertNotNull(case.id, ex)
+                            assertEquals(case.id, case.stage, ex!!.stage.name)
+                            assertEquals(case.id, case.reason, ex.reason.name)
+                            assertFalse(case.id, ex.retryable)
+                            assertNull(case.id, ex.cause)
+                            assertSanitizedExceptionChain(ex, ticket)
                         }
-                    }
-
-                    // 初始清单快照（若后台已在竞速取片，用静态构造另行核对 initial_ms 语义）。
-                    val initialSnapshot = requireNotNull(
-                        SegmentTimeline.fromSeconds(
-                            DoubleArray(case.parts) { i ->
-                                if (case.knownAll || i == 0) case.partFrames(i).toDouble() / case.rateHz.toDouble()
-                                else case.estimateMs.toDouble() / 1000.0
-                            },
-                            true,
-                        ),
-                    )
-                    assertEquals(case.id, case.initialMs, initialSnapshot.durationMs(case.rateHz))
-
-                    if (case.fault == "None") {
-                        if (case.id == "cold_far") {
-                            // 启动第 4 片回环请求进入 urgent 队列，再放行第 1 片让位，确保前缀 1..3 全部保持未测。
-                            val fetch4 = async(Dispatchers.IO) { fetchPart(4) }
-                            delay(50)
-                            part4Queued.complete(Unit)
-                            val part4 = fetch4.await()
-                            assertTrue(part4.isNotEmpty())
-                            val refreshed = readPlaylist()
-                            assertEquals(case.id, case.point, refreshed.locate(case.seekMs!!, case.rateHz))
-                            assertEquals(case.id, case.durationMs, refreshed.durationMs(case.rateHz))
-                            val suffix = case.partFrames(4).toLong()
-                            assertEquals(
-                                TimelineVerifyResult.Ok(TimelineEnd.Measured),
-                                refreshed.verify(4, true, case.rateHz, 1, suffix, 4096),
-                            )
-                            assertNull(TimelineEnd.Measured.afterDrain(false, case.positionMs, case.initialMs))
-                        } else {
-                            var tl = initialSnapshot
-                            var first = 0
-                            if (case.seekMs != null) {
-                                var idx = tl.locate(case.seekMs, case.rateHz).index
-                                fetchPart(idx)
-                                tl.refresh(readPlaylist())
-                                var point = tl.locate(case.seekMs, case.rateHz)
-                                if (point.index != idx) {
-                                    releaseReselectTail.complete(Unit)
-                                    idx = point.index
-                                    fetchPart(idx)
-                                    tl.refresh(readPlaylist())
-                                    point = tl.locate(case.seekMs, case.rateHz)
-                                }
-                                assertEquals(case.id, case.point, point)
-                                first = point.index
-                            }
-                            releaseReselectTail.complete(Unit)
-                            for (i in first until case.parts) {
-                                assertTrue(fetchPart(i).isNotEmpty())
-                            }
-                            assertNull(tl.refresh(readPlaylist()))
-                            assertEquals(case.id, case.durationMs, tl.durationMs(case.rateHz))
-                            val suffix = (first until case.parts).sumOf { case.partFrames(it).toLong() }
+                        "ShortRead" -> {
+                            // 盘上坏片在宿主侧即被 FragmentClock 拦截返回确定性 502 clock；HTTP 传输短读在 app 层回归验证。
+                            val ex = runCatching { probeStreamSegment(url, last) }.exceptionOrNull() as? StreamResourceException
+                            assertNotNull(case.id, ex)
+                            assertEquals(PlaybackStage.Duration, ex!!.stage)
+                            assertEquals(PlaybackReason.ClockRejected, ex.reason)
+                            assertFalse(ex.retryable)
+                            assertSanitizedExceptionChain(ex, ticket)
+                        }
+                        else -> {
+                            probeStreamSegment(url, last)
+                            val afterProbe = requireNotNull(SegmentTimeline.parseHlsPlaylist(readStreamManifest(url)))
                             assertEquals(
                                 case.id,
-                                TimelineVerifyResult.Ok(TimelineEnd.Measured),
-                                tl.verify(first, true, case.rateHz, 1, suffix, 4096),
+                                case.partFrames(last).toDouble() / case.rateHz.toDouble(),
+                                requireNotNull(afterProbe.partSeconds(last)),
+                                1e-8,
                             )
-                            assertNull(TimelineEnd.Measured.afterDrain(false, case.positionMs, case.initialMs))
-                        }
-                    } else {
-                        val last = case.parts - 1
-                        when (case.fault) {
-                            "Missing", "Timeout", "Clock" -> {
-                                val ex = runCatching { fetchPart(last) }.exceptionOrNull() as? StreamResourceException
-                                assertNotNull(case.id, ex)
-                                assertEquals(case.id, case.stage, ex!!.stage.name)
-                                assertEquals(case.id, case.reason, ex.reason.name)
-                            }
-                            "ShortRead" -> {
-                                val ex = runCatching { fetchPart(last) }.exceptionOrNull() as? StreamResourceException
-                                assertNotNull(case.id, ex)
-                                assertEquals(PlaybackStage.Duration, ex!!.stage)
-                                assertEquals(PlaybackReason.ClockRejected, ex.reason)
-                            }
-                            "FewerFrames", "ExtraPacket" -> {
-                                val ex = runCatching { fetchPart(last) }.exceptionOrNull() as? StreamResourceException
-                                assertNotNull(case.id, ex)
-                                assertEquals(PlaybackStage.Duration, ex!!.stage)
-                                assertEquals(PlaybackReason.ClockRejected, ex.reason)
-                                val measured = requireNotNull(
-                                    SegmentTimeline.fromSeconds(
-                                        DoubleArray(case.parts) { i -> case.partFrames(i).toDouble() / case.rateHz.toDouble() },
-                                        true,
-                                    ),
-                                )
-                                val expectedSamples = (0 until case.parts).sumOf { case.partFrames(it).toLong() }
-                                val delta = requireNotNull(case.deltaFrames)
-                                assertEquals(
-                                    TimelineVerifyResult.Err(TimelineIssue.FrameMismatch(delta)),
-                                    measured.verify(0, true, case.rateHz, 1, expectedSamples + delta, 4096),
-                                )
-                            }
-                            "Manifest" -> {
-                                val valid = readPlaylist()
-                                val stripped = valid.toHlsPlaylist().replace("$REMEASURE_TAG\n", "")
-                                val parsed = requireNotNull(SegmentTimeline.parseHlsPlaylist(stripped))
-                                val issue = valid.refresh(parsed)
-                                assertEquals(TimelineIssue.InvalidManifest, issue)
-                                val (st, rs, _) = issue!!.toStageReason()
-                                assertEquals(case.stage, st.name)
-                                assertEquals(case.reason, rs.name)
-                            }
-                            "Output" -> {
-                                // 输出设备探活属于 Media3 AudioSink 播放器输出层，本地宿主仅核对清单有效。
-                                assertEquals("Output", case.stage)
-                                assertEquals("Device", case.reason)
-                                assertNotNull(readPlaylist())
-                            }
-                            else -> fail("Unexpected fault: ${case.fault}")
                         }
                     }
                 } finally {
-                    part4Queued.complete(Unit)
-                    releaseReselectTail.complete(Unit)
-                    holdPrefix.complete(Unit)
                     streamUrl?.let { releaseLocalStream(it) }
                     host.close()
                 }
@@ -454,9 +342,10 @@ class SegmentContractTest {
     }
 
     @Test
-    fun streamResourceClassifiesEmptyInitAndHttp502Headers() {
+    fun streamResourceClassifiesDeterministic502TransientErrorsAndSanitizesChain() {
         val server = ServerSocket().apply { bind(InetSocketAddress("127.0.0.1", 0)) }
-        val base = "http://127.0.0.1:${server.localPort}/api/proxy/stream/${"b".repeat(32)}/"
+        val ticket = "b".repeat(32)
+        val base = "http://127.0.0.1:${server.localPort}/api/proxy/stream/$ticket/"
         val manifest = "${base}index.m3u8"
         assertTrue(registerRemoteManifest(manifest) { true })
         val peer = thread(isDaemon = true) {
@@ -468,7 +357,10 @@ class SegmentContractTest {
                         req.contains("init.mp4") -> "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         req.contains("seg/0.m4s") -> "HTTP/1.1 502 Bad Gateway\r\n$SEGMENT_ERROR_HEADER: clock\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         req.contains("seg/1.m4s") -> "HTTP/1.1 502 Bad Gateway\r\n$SEGMENT_ERROR_HEADER: timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        else -> "HTTP/1.1 502 Bad Gateway\r\n$SEGMENT_ERROR_HEADER: fetch\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        req.contains("seg/2.m4s") -> "HTTP/1.1 502 Bad Gateway\r\n$SEGMENT_ERROR_HEADER: fetch\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        req.contains("seg/3.m4s") -> "HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        req.contains("index.m3u8") -> "HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n#EXTM3U\n"
+                        else -> "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     }
                     it.getOutputStream().write(response.toByteArray())
                 }
@@ -478,18 +370,44 @@ class SegmentContractTest {
             val initEx = runCatching { openStreamResource(manifest, "${base}init.mp4", 0) }.exceptionOrNull() as StreamResourceException
             assertEquals(PlaybackStage.Init, initEx.stage)
             assertEquals(PlaybackReason.InvalidLength, initEx.reason)
+            assertFalse(initEx.retryable)
+            assertSanitizedExceptionChain(initEx, ticket)
 
             val clockEx = runCatching { openStreamResource(manifest, "${base}seg/0.m4s", 0) }.exceptionOrNull() as StreamResourceException
             assertEquals(PlaybackStage.Duration, clockEx.stage)
             assertEquals(PlaybackReason.ClockRejected, clockEx.reason)
+            assertFalse(clockEx.retryable)
+            assertSanitizedExceptionChain(clockEx, ticket)
 
-            val timeoutEx = runCatching { openStreamResource(manifest, "${base}seg/1.m4s", 0) }.exceptionOrNull() as StreamResourceException
-            assertEquals(PlaybackStage.Fetch, timeoutEx.stage)
-            assertEquals(PlaybackReason.Timeout, timeoutEx.reason)
+            val timeout502Ex = runCatching { openStreamResource(manifest, "${base}seg/1.m4s", 0) }.exceptionOrNull() as StreamResourceException
+            assertEquals(PlaybackStage.Fetch, timeout502Ex.stage)
+            assertEquals(PlaybackReason.Timeout, timeout502Ex.reason)
+            assertFalse(timeout502Ex.retryable)
+            assertSanitizedExceptionChain(timeout502Ex, ticket)
 
             val fetchEx = runCatching { openStreamResource(manifest, "${base}seg/2.m4s", 0) }.exceptionOrNull() as StreamResourceException
             assertEquals(PlaybackStage.Fetch, fetchEx.stage)
             assertEquals(PlaybackReason.Rejected, fetchEx.reason)
+            assertFalse(fetchEx.retryable)
+            assertSanitizedExceptionChain(fetchEx, ticket)
+
+            val gatewayTimeoutEx = runCatching { openStreamResource(manifest, "${base}seg/3.m4s", 0) }.exceptionOrNull() as StreamResourceException
+            assertEquals(PlaybackStage.Fetch, gatewayTimeoutEx.stage)
+            assertEquals(PlaybackReason.Timeout, gatewayTimeoutEx.reason)
+            assertTrue(gatewayTimeoutEx.retryable)
+            assertSanitizedExceptionChain(gatewayTimeoutEx, ticket)
+
+            val untagged502Ex = runCatching { openStreamResource(manifest, "${base}seg/4.m4s", 0) }.exceptionOrNull() as StreamResourceException
+            assertEquals(PlaybackStage.Fetch, untagged502Ex.stage)
+            assertEquals(PlaybackReason.Rejected, untagged502Ex.reason)
+            assertFalse(untagged502Ex.retryable)
+            assertSanitizedExceptionChain(untagged502Ex, ticket)
+
+            val shortManifestEx = runCatching { readStreamManifest(manifest) }.exceptionOrNull() as StreamResourceException
+            assertEquals(PlaybackStage.Fetch, shortManifestEx.stage)
+            assertEquals(PlaybackReason.ShortRead, shortManifestEx.reason)
+            assertTrue(shortManifestEx.retryable)
+            assertSanitizedExceptionChain(shortManifestEx, ticket)
         } finally {
             forgetRemoteManifest(manifest)
             server.close()

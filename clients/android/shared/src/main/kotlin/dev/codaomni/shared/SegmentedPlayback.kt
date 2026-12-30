@@ -8,7 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -27,8 +29,6 @@ import kotlin.math.abs
 
 internal val streamTicket = Regex("/api/proxy/stream/[a-f0-9]{32}/index\\.m3u8")
 private val live = ConcurrentHashMap<String, SegmentedPlayback>()
-
-fun localStreamRevision(url: String): Int? = live[url]?.revision
 
 internal fun localStreamRegistered(url: String, source: String? = null): Boolean =
     live[url]?.let { source == null || it.source == source } == true
@@ -60,11 +60,9 @@ internal class SegmentedPlayback(
     private lateinit var init: File
     private lateinit var timeline: SegmentTimeline
     private var clock: FragmentClock? = null
-    @Volatile var revision = 0
-        private set
     @Volatile private var accessed = System.nanoTime()
 
-    private fun take(row: JSONObject, index: Int?, afterPublish: Boolean = false): File {
+    private fun take(row: JSONObject, index: Int?): File {
         val key = if (index == null) "initPath" else "path"
         val name = if (index == null) "init.mp4" else "seg_$index.m4s"
         if (row.opt(key) != "$id/$name") throw SegmentFailureException(SegmentError.FETCH)
@@ -73,8 +71,8 @@ internal class SegmentedPlayback(
                 require(!row.has("blob") && !row.has("initBlob"))
                 it.owner.part(id, index, row)
             } ?: store.takePart(row.getJSONObject(if (index == null) "initBlob" else "blob").getString("url"))
-        } catch (e: Exception) {
-            throw SegmentFailureException(SegmentError.FETCH, e)
+        } catch (_: Exception) {
+            throw SegmentFailureException(SegmentError.FETCH)
         }
         fun discardUnowned() {
             if (native == null) runCatching { file.delete() }
@@ -94,9 +92,9 @@ internal class SegmentedPlayback(
                     }
                 try {
                     c.measure(file, estimate)
-                } catch (e: FragmentClockException) {
+                } catch (_: FragmentClockException) {
                     discardUnowned()
-                    throw SegmentFailureException(SegmentError.CLOCK, e)
+                    throw SegmentFailureException(SegmentError.CLOCK)
                 }
             }
         } else null
@@ -110,7 +108,7 @@ internal class SegmentedPlayback(
         }
         if (index != null && measured != null) {
             synchronized(timeline) {
-                if (timeline.replacePart(index, measured) && afterPublish) revision++
+                timeline.replacePart(index, measured)
             }
         }
         return file
@@ -149,7 +147,7 @@ internal class SegmentedPlayback(
             ready = List(rows.size) { i ->
                 val row = rows[i]
                 CompletableDeferred<File>().also {
-                    if (row.get("ready") as Boolean) it.complete(take(row, i, afterPublish = false))
+                    if (row.get("ready") as Boolean) it.complete(take(row, i))
                     else pending.add(i)
                 }
             }
@@ -198,18 +196,18 @@ internal class SegmentedPlayback(
             try {
                 val result = fetchWhenAvailable { started -> call("stream_fetch_segment", index, started) }
                 if (result.opt("ok") != true) throw SegmentFailureException(SegmentError.FETCH)
-                ready[index].complete(take(result, index, afterPublish = true))
+                ready[index].complete(take(result, index))
             } catch (e: SegmentFailureException) {
                 ready[index].completeExceptionally(e)
-            } catch (e: TimeoutCancellationException) {
-                ready[index].completeExceptionally(SegmentFailureException(SegmentError.TIMEOUT, e))
+            } catch (_: TimeoutCancellationException) {
+                ready[index].completeExceptionally(SegmentFailureException(SegmentError.TIMEOUT))
             } catch (e: PluginNativeException) {
-                ready[index].completeExceptionally(SegmentFailureException(SegmentError.fromNativeCode(e.code), e))
+                ready[index].completeExceptionally(SegmentFailureException(SegmentError.fromNativeCode(e.code)))
             } catch (e: CancellationException) {
                 ready[index].completeExceptionally(e)
                 throw e
-            } catch (e: Exception) {
-                ready[index].completeExceptionally(SegmentFailureException(SegmentError.FETCH, e))
+            } catch (_: Exception) {
+                ready[index].completeExceptionally(SegmentFailureException(SegmentError.FETCH))
             }
         }
     }
@@ -346,18 +344,30 @@ internal class SegmentedPlayback(
     }
 }
 
-// 仅重排尚未进入宿主的请求，已发给插件的调用超时后不能自动重放。
+internal const val DEFAULT_QUEUE_WAIT_CAP_MS = 30_000L
+
+// 仅重排尚未进入宿主的请求，已发给插件的调用超时后不能自动重放；锁等待可取消且受总上限约束。
 internal suspend fun fetchWhenAvailable(
     timeoutMs: Long = 15_000L,
+    maxWaitMs: Long = minOf(timeoutMs * 3L, DEFAULT_QUEUE_WAIT_CAP_MS).coerceAtLeast(timeoutMs),
+    retryDelayMs: Long = 30L,
     request: suspend (() -> Unit) -> JSONObject,
 ): JSONObject {
+    require(timeoutMs > 0L && maxWaitMs > 0L && retryDelayMs >= 0L)
+    val deadlineNs = System.nanoTime() + maxWaitMs * 1_000_000L
     while (true) {
+        currentCoroutineContext().ensureActive()
+        val remainingMs = (deadlineNs - System.nanoTime()) / 1_000_000L
+        if (remainingMs <= 0L) throw SegmentFailureException(SegmentError.TIMEOUT)
         var started = false
         try {
-            return withTimeout(timeoutMs) { request { started = true } }
-        } catch (e: TimeoutCancellationException) {
-            if (started) throw e
-            delay(30)
+            return withTimeout(minOf(timeoutMs, remainingMs)) { request { started = true } }
+        } catch (_: TimeoutCancellationException) {
+            if (started) throw SegmentFailureException(SegmentError.TIMEOUT)
+            currentCoroutineContext().ensureActive()
+            val leftAfterMs = (deadlineNs - System.nanoTime()) / 1_000_000L
+            if (leftAfterMs <= 0L) throw SegmentFailureException(SegmentError.TIMEOUT)
+            delay(minOf(retryDelayMs, leftAfterMs))
         }
     }
 }
