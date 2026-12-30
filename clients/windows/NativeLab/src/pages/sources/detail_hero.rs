@@ -22,6 +22,7 @@ use windows::{
 use windows_numerics::Vector2;
 
 /// 判断当前页面是否启用全出血通顶详情页 Hero 与封面主色无缝融底。
+/// 仅在线/本地歌手页使用沉浸通顶 Hero；专辑与歌单详情页保持 v0.1.21 左图右文经典排版。
 pub(crate) fn is_immersive_detail_page(m: &Model) -> bool {
     match m.page {
         Page::Remote => {
@@ -29,9 +30,9 @@ pub(crate) fn is_immersive_detail_page(m: &Model) -> bool {
                 && m.shell
                     .detail
                     .as_ref()
-                    .is_some_and(|d| matches!(d.kind.as_str(), "artist" | "album" | "playlist" | "liked"))
+                    .is_some_and(|d| d.kind == "artist")
         }
-        Page::Artist(_) | Page::Album(_) | Page::Playlist(_) => true,
+        Page::Artist(_) => true,
         _ => false,
     }
 }
@@ -67,7 +68,8 @@ pub(super) fn hero_bottom_fade_stops_for_color(bg_rgb: u32, bright: bool) -> [(f
     }
 }
 
-/// 专辑/歌单等方图封面 Hero 的来源描述（支持远程封面、本地音轨封面与歌单自选图片封面）。
+/// 详情方图封面 Hero 的来源描述。
+#[allow(dead_code)]
 pub(in crate::pages) enum DetailCoverSource<'a> {
     None,
     AlbumKey(usize),

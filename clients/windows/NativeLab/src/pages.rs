@@ -194,7 +194,6 @@ impl Scene {
             }
             Page::Favorites | Page::Playlist(_) => Some(self.library_page(m, y)?),
             Page::Artist(_) => Some(self.local_detail_page(m, y, true)?),
-            Page::Album(_) => Some(self.local_detail_page(m, y, false)?),
             Page::Remote if matches!(kind, Some("playlist" | "liked")) => {
                 Some(self.library_page(m, y)?)
             }

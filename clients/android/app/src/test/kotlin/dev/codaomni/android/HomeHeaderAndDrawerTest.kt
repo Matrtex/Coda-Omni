@@ -334,4 +334,76 @@ class HomeHeaderAndDrawerTest {
         check(rowReveal(.8f, 0) > rowReveal(.8f, 4))
         assertEquals(1f, rowReveal(1f, 4), .001f)
     }
+
+    @Test
+    fun sleeveFlipShadowAndSpringAreContinuousWithoutOvershootOrEndpointJump() {
+        // 1. 阻尼比必须无过冲且收尾阈值精细，避免终点回弹与阶跃抽搐。
+        check(SleeveFlipSpring.dampingRatio >= 1f)
+        check(SleeveFlipVisibilityThreshold <= 0.0005f)
+        assertEquals(0f, sleeveAngle(-0.05f), 0.0001f)
+        assertEquals(0f, sleeveAngle(0f), 0.0001f)
+        assertEquals(90f, sleeveAngle(0.5f), 0.0001f)
+        assertEquals(180f, sleeveAngle(1f), 0.0001f)
+        assertEquals(180f, sleeveAngle(1.05f), 0.0001f)
+
+        // 2. 深浅双模式下 0°/180° 落影完全对称，0°→90°→180° 逐帧连续无跳变，减动效模式全程恒定。
+        for (isLight in listOf(true, false)) {
+            val start = sleeveShadowMetrics(0f, isLight, reduced = false)
+            val end = sleeveShadowMetrics(1f, isLight, reduced = false)
+            assertEquals(start, end)
+            assertEquals(0f, start.liftAlpha, 0.0001f)
+            check(start.contactAlpha > 0f && start.ambientAlpha > 0f)
+
+            var prev = start
+            for (step in 1..200) {
+                val q = step / 200f
+                val cur = sleeveShadowMetrics(q, isLight, reduced = false)
+                check(cur.scaleX >= 0.025f && cur.scaleY >= 1f)
+                check(kotlin.math.abs(cur.contactAlpha - prev.contactAlpha) < 0.02f)
+                check(kotlin.math.abs(cur.ambientAlpha - prev.ambientAlpha) < 0.02f)
+                check(kotlin.math.abs(cur.liftAlpha - prev.liftAlpha) < 0.02f)
+                check(kotlin.math.abs(cur.ambientDyDp - prev.ambientDyDp) < 0.2f)
+                prev = cur
+            }
+            val reducedStart = sleeveShadowMetrics(0f, isLight, reduced = true)
+            val reducedMid = sleeveShadowMetrics(0.5f, isLight, reduced = true)
+            val reducedEnd = sleeveShadowMetrics(1f, isLight, reduced = true)
+            assertEquals(reducedStart, reducedMid)
+            assertEquals(reducedStart, reducedEnd)
+        }
+
+        // 3. 完整翻面与翻回过程中相位严格单调无过冲（0→1 永不 >1，1→0 永不 <0）。
+        lateinit var turn: SleeveTurn
+        rule.setContent {
+            HomeMenuHost(LiquidGlassSpec.Light, null, HomeMenu(), {}) { open, _ ->
+                turn = LocalTurn.current!!
+                androidx.compose.runtime.SideEffect { turn.candidate = "album" }
+                Column {
+                    HomeMenuButton(LiquidGlassSpec.Light, open)
+                    RecordSleeve(androidx.compose.ui.graphics.ImageBitmap(8, 8), 310.dp, LiquidGlassSpec.Light, turn)
+                }
+            }
+        }
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("目录").performClick()
+        var last = 0f
+        repeat(60) {
+            rule.mainClock.advanceTimeBy(16)
+            val cur = turn.phase.value
+            check(cur >= last - 0.0001f && cur <= 1.0001f) { "forward flip overshoot/jitter: prev=$last cur=$cur" }
+            last = cur
+        }
+        assertEquals(1f, turn.phase.value, 0.001f)
+
+        rule.onNodeWithText("封面").performClick()
+        last = 1f
+        repeat(60) {
+            rule.mainClock.advanceTimeBy(16)
+            val cur = turn.phase.value
+            check(cur <= last + 0.0001f && cur >= -0.0001f) { "reverse flip overshoot/jitter: prev=$last cur=$cur" }
+            last = cur
+        }
+        assertEquals(0f, turn.phase.value, 0.001f)
+        rule.mainClock.autoAdvance = true
+    }
 }

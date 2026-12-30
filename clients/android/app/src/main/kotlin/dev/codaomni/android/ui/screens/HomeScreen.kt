@@ -73,9 +73,9 @@ internal fun homeHeaderCollapseProgress(
     return (firstVisibleItemScrollOffsetPx.toFloat() / collapseRangePx).coerceIn(0f, 1f)
 }
 
-// 首页横向列表一直延伸到安全区末端。只有非横滚行需要固定的尾侧边距。
+// 首页横向列表一直延伸到安全区末端。非横滚行统一保留两侧标准边距。
 private fun LazyListScope.insetItem(key: String, content: @Composable () -> Unit) {
-    item(key = key, contentType = key) { Box(Modifier.padding(end = HomeGutter)) { content() } }
+    item(key = key, contentType = key) { Box(Modifier.padding(horizontal = HomeGutter)) { content() } }
 }
 
 @Composable
@@ -141,7 +141,7 @@ fun HomeScreen(
         LazyColumn(
             state = homeListState,
             userScrollEnabled = dev.codaomni.android.ui.components.LocalTurn.current?.locked != true,
-            modifier = Modifier.fillMaxSize().padding(start = HomeGutter),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = scrollPadding,
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
@@ -154,9 +154,10 @@ fun HomeScreen(
                         onOpenAll = openPlaylists,
                         onOpenAlbums = { openedSection = HomeCollectionSection.ALBUMS },
                         onNavigate = onNavigate,
+                        fullBleed = true,
                     )
                     if (feedState.homeRefreshing) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp, end = HomeGutter)
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(start = HomeGutter, top = 12.dp, end = HomeGutter)
                             .height(2.dp), color = spec.foregroundInk, trackColor = spec.surfaceCardBg)
                     }
                 }
@@ -199,7 +200,7 @@ fun HomeScreen(
                 if (visibleTracks.isNotEmpty()) {
                     item(key = "editorial-section", contentType = "editorial-section") {
                         Column(
-                            modifier = Modifier.padding(bottom = HomeSectionGap),
+                            modifier = Modifier.padding(start = HomeGutter, bottom = HomeSectionGap),
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
                         ) {
                             HomeSectionHeader(
@@ -228,7 +229,7 @@ fun HomeScreen(
 
                 if (layout != HomeLayout.E || recent.isNotEmpty()) {
                     item(key = "my-playlists", contentType = "my-playlists") {
-                        Box(Modifier.padding(bottom = HomeSectionGap)) {
+                        Box(Modifier.padding(start = HomeGutter, bottom = HomeSectionGap)) {
                             MagazinePlaylists(feedState, userPlaylists, activePlaylistKey, isPlaying, spec,
                                 onOpenAll = openPlaylists, onNavigate = onNavigate)
                         }
@@ -238,7 +239,7 @@ fun HomeScreen(
                 if (recommendedPlaylists.isNotEmpty()) {
                     item(key = "recommended-playlists-section", contentType = "recommended-playlists-section") {
                         Column(
-                            modifier = Modifier.padding(bottom = HomeSectionGap),
+                            modifier = Modifier.padding(start = HomeGutter, bottom = HomeSectionGap),
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
                         ) {
                             HomeSectionHeader(
@@ -265,7 +266,7 @@ fun HomeScreen(
                 if (bundle.albums.isNotEmpty() && layout != HomeLayout.F) {
                     item(key = "albums-section", contentType = "albums-section") {
                         Column(
-                            modifier = Modifier.padding(bottom = HomeSectionGap),
+                            modifier = Modifier.padding(start = HomeGutter, bottom = HomeSectionGap),
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
                         ) {
                             HomeSectionHeader(
@@ -291,7 +292,7 @@ fun HomeScreen(
                     item(key = "discovery-section", contentType = "discovery-section") {
                         val discoveryTracks = if (visibleTracks.size > 4) visibleTracks.drop(4) else visibleTracks
                         Column(
-                            modifier = Modifier.padding(bottom = HomeSectionGap),
+                            modifier = Modifier.padding(start = HomeGutter, bottom = HomeSectionGap),
                             verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
                         ) {
                             HomeSectionHeader(
@@ -332,7 +333,7 @@ fun HomeScreen(
                     }
 
                     adaptiveRows(previewPicks, twoColumns, key = { idx, song -> "pick-${song.songKey}-$idx" }) { idx, song ->
-                        Box(Modifier.padding(end = HomeGutter)) {
+                        Box(Modifier.padding(start = if (!twoColumns || idx % 2 == 0) HomeGutter else 0.dp, end = HomeGutter)) {
                             TrackItemRow(
                                 song = song,
                                 isActive = activeSongKey == song.songKey,

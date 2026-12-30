@@ -42,8 +42,15 @@ internal data class HomeMenu(
 internal val LocalHomeMenu = compositionLocalOf { HomeMenu() }
 internal val LocalTurn = compositionLocalOf<SleeveTurn?> { null }
 
+internal const val SleeveFlipVisibilityThreshold = 0.0002f
+internal val SleeveFlipSpring: SpringSpec<Float> = spring(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 200f,
+    visibilityThreshold = SleeveFlipVisibilityThreshold,
+)
+
 internal class SleeveTurn(private val scope: CoroutineScope) {
-    val phase = Animatable(0f, visibilityThreshold = .0025f)
+    val phase = Animatable(0f, visibilityThreshold = SleeveFlipVisibilityThreshold)
     val trigger = FocusRequester()
     var wantsB by mutableStateOf(false)
         private set
@@ -90,7 +97,7 @@ internal class SleeveTurn(private val scope: CoroutineScope) {
             val goal = if (back) 1f else 0f
             if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) phase.snapTo(goal)
             else if (reduced) phase.animateTo(goal, tween(140, easing = LinearEasing))
-            else phase.animateTo(goal, spring(.84f, 170f, .0025f), velocity)
+            else phase.animateTo(goal, SleeveFlipSpring, velocity)
             if (!back) bound = null
         }
     }
@@ -234,9 +241,9 @@ internal fun RecordIndex(spec: LiquidGlassSpec, turn: SleeveTurn, sheet: Boolean
                     alpha = e
                     translationY = 4.dp.toPx() * (1 - e)
                 }.then(if (i == 0) Modifier.focusRequester(first) else Modifier)
-                .then(if (active) Modifier.iosTactileClickable(role = Role.Button) {
+                .iosTactileClickable(enabled = active, role = Role.Button) {
                     if (i == 1) turn.toggleTheme(themeRowOrigin) else turn.navigate(i)
-                } else Modifier),
+                },
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(leadingWidth).clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
                     IndexSlotIcon(i, spec, compact = useCompactIcons)

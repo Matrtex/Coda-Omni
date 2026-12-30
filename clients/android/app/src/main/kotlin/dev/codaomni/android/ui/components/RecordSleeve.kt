@@ -1,10 +1,12 @@
-// 黑胶保持静止，只旋转封套。两面共享轴心与投影，侧边交接不依赖播放时间。
+// 黑胶保持静止，只旋转封套。两面共享同一连续曲率落影与稳定图层拓扑，翻转全程与收尾零抽搐、零硬切。
 package dev.codaomni.android.ui.components
 
+import android.graphics.BlurMaskFilter
+import android.graphics.Matrix
+import android.os.Build
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
@@ -26,16 +28,123 @@ internal fun matteSleeveBackground(isLight: Boolean): Color =
 internal fun matteSleeveBorder(isLight: Boolean): Color =
     if (isLight) MatteSleeveLightBorder else MatteSleeveDarkBorder
 
-internal fun sleeveAngle(q: Float) = 180f * q.coerceIn(-.015f, 1.015f)
+internal fun sleeveAngle(q: Float): Float = 180f * q.coerceIn(0f, 1f)
+
 internal fun sleeveSide(q: Float, width: Float): Int {
     val angle = sleeveAngle(q)
     return when {
-        angle == 90f || width * abs(cos(angle * PI / 180)) < 1 -> 0
+        angle == 90f || width * abs(cos(angle * PI / 180.0)) < 1.0 -> 0
         angle < 90f -> -1
         else -> 1
     }
 }
-private fun lift(q: Float) = sin(PI * q.coerceIn(0f, 1f)).toFloat().let { it * it }
+
+internal fun sleeveLift(q: Float): Float {
+    val clamped = q.coerceIn(0f, 1f)
+    if (clamped <= 0f || clamped >= 1f) return 0f
+    val s = sin(PI * clamped).toFloat()
+    return s * s
+}
+
+internal data class SleeveShadowMetrics(
+    val scaleX: Float,
+    val scaleY: Float,
+    val contactDyDp: Float,
+    val contactAlpha: Float,
+    val ambientDyDp: Float,
+    val ambientAlpha: Float,
+    val liftDyDp: Float,
+    val liftAlpha: Float,
+)
+
+/** 连续计算封套在不同翻转相位下的落影几何与透明度，确保 0°→90°→180°→0° 全程 C¹ 平滑无阶跃。 */
+internal fun sleeveShadowMetrics(q: Float, isLight: Boolean, reduced: Boolean): SleeveShadowMetrics {
+    val clamped = q.coerceIn(0f, 1f)
+    val u = if (reduced) 0f else sleeveLift(clamped)
+    val cosAbs = if (reduced) 1f else abs(cos(sleeveAngle(clamped) * PI / 180.0)).toFloat()
+    val scaleY = 1f + 0.018f * u
+    val scaleX = maxOf(0.025f, cosAbs) * scaleY
+    val contactBase = if (isLight) 0.085f else 0.22f
+    val ambientBase = if (isLight) 0.135f else 0.34f
+    val liftBase = if (isLight) 0.085f else 0.20f
+    return SleeveShadowMetrics(
+        scaleX = scaleX,
+        scaleY = scaleY,
+        contactDyDp = 1.5f + 1.5f * u,
+        contactAlpha = contactBase * (1f - 0.65f * u) * (0.25f + 0.75f * cosAbs),
+        ambientDyDp = 4.5f + 3.5f * u,
+        ambientAlpha = ambientBase * (1f - 0.25f * u) * (0.35f + 0.65f * cosAbs),
+        liftDyDp = 8.0f + 4.0f * u,
+        liftAlpha = liftBase * u * (0.45f + 0.55f * cosAbs),
+    )
+}
+
+/** 绘制严格贴合 IosSquircleShape 连续曲率轮廓的柔和多层落影，避免硬件 shadowElevation 在 3D rotationY 下的透视畸变与硬裁切。 */
+@Composable
+internal fun SleeveShadowCanvas(
+    shape: IosSquircleShape,
+    isLight: Boolean,
+    reduced: Boolean,
+    phaseProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    Spacer(modifier.drawWithCache {
+        val basePath = android.graphics.Path().apply {
+            when (val outline = shape.createOutline(size, layoutDirection, this@drawWithCache)) {
+                is Outline.Generic -> set(outline.path.asAndroidPath())
+                is Outline.Rounded -> {
+                    val rr = outline.roundRect
+                    addRoundRect(
+                        rr.left, rr.top, rr.right, rr.bottom,
+                        rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y,
+                        android.graphics.Path.Direction.CW,
+                    )
+                }
+                is Outline.Rectangle -> addRect(
+                    outline.rect.left, outline.rect.top, outline.rect.right, outline.rect.bottom,
+                    android.graphics.Path.Direction.CW,
+                )
+            }
+        }
+        val transformedPath = android.graphics.Path()
+        val matrix = Matrix()
+        val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        fun makePaint(blurDp: Dp): android.graphics.Paint =
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL
+                if (supportsBlur) {
+                    maskFilter = BlurMaskFilter(blurDp.toPx().coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+                }
+            }
+        val contactPaint = makePaint(4.dp)
+        val ambientPaint = makePaint(11.dp)
+        val liftPaint = makePaint(18.dp)
+        val fallbackScale = if (supportsBlur) 1f else 0.32f
+
+        onDrawBehind {
+            val metrics = sleeveShadowMetrics(phaseProvider(), isLight, reduced)
+            val canvas = drawContext.canvas.nativeCanvas
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+
+            fun drawLayer(paint: android.graphics.Paint, alpha: Float, dyDp: Float, insetPx: Float) {
+                val effectiveAlpha = alpha * fallbackScale
+                if (effectiveAlpha <= 0.0005f) return
+                val insetScaleX = ((size.width - insetPx * 2f) / size.width.coerceAtLeast(1f)).coerceAtLeast(0.5f)
+                val insetScaleY = ((size.height - insetPx * 2f) / size.height.coerceAtLeast(1f)).coerceAtLeast(0.5f)
+                matrix.setScale(metrics.scaleX * insetScaleX, metrics.scaleY * insetScaleY, cx, cy)
+                matrix.postTranslate(0f, dyDp.dp.toPx())
+                basePath.transform(matrix, transformedPath)
+                paint.color = Color.Black.copy(alpha = effectiveAlpha).toArgb()
+                canvas.drawPath(transformedPath, paint)
+            }
+
+            drawLayer(liftPaint, metrics.liftAlpha, metrics.liftDyDp, 1.5.dp.toPx())
+            drawLayer(ambientPaint, metrics.ambientAlpha, metrics.ambientDyDp, 1.dp.toPx())
+            drawLayer(contactPaint, metrics.contactAlpha, metrics.contactDyDp, 0.5.dp.toPx())
+        }
+    })
+}
 
 @Composable
 internal fun RecordSleeve(art: ImageBitmap, side: Dp, spec: LiquidGlassSpec, turn: SleeveTurn) {
@@ -44,20 +153,13 @@ internal fun RecordSleeve(art: ImageBitmap, side: Dp, spec: LiquidGlassSpec, tur
     val reduced = turn.reduced
     val phase = turn.phase
     Box(Modifier.size(side)) {
-        if (effects && !reduced) Canvas(Modifier.matchParentSize().drawWithCache {
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            onDrawBehind {
-                val q = phase.value
-                val u = lift(q)
-                if (u < .001f) return@onDrawBehind
-                val half = center.x * abs(cos(sleeveAngle(q) * PI / 180)).toFloat()
-                val offset = (4 + 4 * u).dp.toPx()
-                paint.setShadowLayer((8 + 6 * u).dp.toPx(), 0f, offset, Color.Black.copy(.08f * u).toArgb())
-                paint.color = Color.Black.copy(.08f * u).toArgb()
-                drawContext.canvas.nativeCanvas.drawRoundRect(center.x - half, 0f, center.x + half, size.height,
-                    SleeveCornerRadius.toPx(), SleeveCornerRadius.toPx(), paint)
-            }
-        }) {}
+        SleeveShadowCanvas(
+            shape = shape,
+            isLight = spec.isLight,
+            reduced = reduced,
+            phaseProvider = { phase.value },
+            modifier = Modifier.matchParentSize(),
+        )
         for (back in listOf(false, true)) {
             Box(Modifier.matchParentSize().graphicsLayer {
                 val q = phase.value
@@ -65,28 +167,32 @@ internal fun RecordSleeve(art: ImageBitmap, side: Dp, spec: LiquidGlassSpec, tur
                 alpha = if (reduced) {
                     if (back) q.coerceIn(0f, 1f) else 1f
                 } else if (face == (if (back) 1 else -1)) 1f else 0f
-                val u = if (reduced) 0f else lift(q)
+                val u = if (reduced) 0f else sleeveLift(q)
                 cameraDistance = maxOf(1f, size.width * 6f)
                 transformOrigin = TransformOrigin.Center
                 rotationY = if (reduced) 0f else sleeveAngle(q) - (if (back) 180f else 0f)
-                scaleX = 1 + .018f * u
+                scaleX = 1f + 0.018f * u
                 scaleY = scaleX
                 translationY = -4.dp.toPx() * u
-                shadowElevation = if (reduced && back || alpha == 0f) 0f else (5 + 7 * u).dp.toPx()
+                shadowElevation = 0f
+                compositingStrategy = CompositingStrategy.Auto
                 this.shape = shape
                 clip = true
             }.drawWithContent {
                 drawContent()
                 if (!effects || reduced) return@drawWithContent
                 val p = phase.value.coerceIn(0f, 1f)
-                val u = lift(p)
+                val u = sleeveLift(p)
                 if (u < .001f) return@drawWithContent
                 val x = size.width * (-.12f + 1.24f * p)
                 val half = .11f * size.width
                 val highlight = Color.White.copy((if (spec.isLight) .1f else .06f) * u)
                 rotate(12f, Offset(x, center.y)) {
-                    drawRect(Brush.horizontalGradient(listOf(Color.Transparent, highlight, Color.Transparent), x-half, x+half),
-                        Offset(x-half, -center.y), androidx.compose.ui.geometry.Size(half*2, size.height*2))
+                    drawRect(
+                        Brush.horizontalGradient(listOf(Color.Transparent, highlight, Color.Transparent), x - half, x + half),
+                        Offset(x - half, -center.y),
+                        androidx.compose.ui.geometry.Size(half * 2, size.height * 2),
+                    )
                 }
             }) {
                 if (!back) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

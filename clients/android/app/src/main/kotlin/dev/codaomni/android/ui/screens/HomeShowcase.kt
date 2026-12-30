@@ -19,8 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -70,6 +68,7 @@ internal fun HomeShowcase(
     onOpenAll: () -> Unit,
     onOpenAlbums: () -> Unit,
     onNavigate: (ProfileSubpage) -> Unit,
+    fullBleed: Boolean = false,
 ) {
     val details = feed.details
     fun tracks(rows: List<SongModel>) = trackPicks(rows, activeSongKey, isPlaying) { onPlay(rows, it) }
@@ -99,35 +98,57 @@ internal fun HomeShowcase(
     val split = pane.pageWidth >= 600.dp && (pane.landscape || pane.height >= 420.dp)
     val vinyl = records.ifEmpty { listOf(welcome) }
     val pager = key(layout, feed.homeSourceId) { rememberPagerState { vinyl.size } }
+    val startInset = if (fullBleed) HomeGutter else 0.dp
     val primary: @Composable () -> Unit = {
         when (layout) {
             HomeLayout.E -> {
                 val stories = (picks + albums + lists).ifEmpty { history }.sortedBy { it.cover.isNullOrBlank() }
-                StoryGallery(stories.distinctBy { it.id }.ifEmpty { listOf(welcome) }, spec, feed.homeSourceId)
+                Box(Modifier.padding(start = startInset)) {
+                    StoryGallery(stories.distinctBy { it.id }.ifEmpty { listOf(welcome) }, spec, feed.homeSourceId)
+                }
             }
-            HomeLayout.F -> QuickGrid((lists + history + picks + albums + shortcuts()).distinctBy { it.id }.take(6), spec)
-            HomeLayout.G -> VinylGallery(vinyl, pager, spec)
+            HomeLayout.F -> Box(Modifier.padding(start = startInset)) {
+                QuickGrid((lists + history + picks + albums + shortcuts()).distinctBy { it.id }.take(6), spec)
+            }
+            HomeLayout.G -> VinylGallery(
+                records = vinyl,
+                pager = pager,
+                spec = spec,
+                horizontalBleed = if (split) 14.dp else if (fullBleed) HomeGutter else 12.dp,
+            )
         }
     }
     val secondary: @Composable () -> Unit = {
+        val secondaryInset = if (split) 0.dp else startInset
         when {
             layout == HomeLayout.E && history.isNotEmpty() ->
-                CoverShelf("最近播放", history, spec, large = false) { onNavigate(ProfileSubpage.RECENT) }
+                Box(Modifier.padding(start = secondaryInset)) {
+                    CoverShelf("最近播放", history, spec, large = false) { onNavigate(ProfileSubpage.RECENT) }
+                }
             layout == HomeLayout.E ->
-                MagazinePlaylists(feed, playlists, activePlaylistKey, isPlaying, spec, onOpenAll, onNavigate)
+                Box(Modifier.padding(start = secondaryInset)) {
+                    MagazinePlaylists(feed, playlists, activePlaylistKey, isPlaying, spec, onOpenAll, onNavigate)
+                }
             layout == HomeLayout.F && records.isNotEmpty() ->
-                CoverShelf(if (albums.isNotEmpty()) "新碟上架" else "为你精选", records, spec, large = true,
-                    openAll = onOpenAlbums.takeIf { albums.isNotEmpty() })
+                Box(Modifier.padding(start = secondaryInset)) {
+                    CoverShelf(if (albums.isNotEmpty()) "新碟上架" else "为你精选", records, spec, large = true,
+                        openAll = onOpenAlbums.takeIf { albums.isNotEmpty() })
+                }
             layout == HomeLayout.G && records.size > 1 -> {
                 val others = records.filterIndexed { index, _ -> index != pager.settledPage }
-                RecordList(if (albums.isNotEmpty()) "新到唱片" else "为你精选", others.take(4), spec)
+                Box(Modifier.padding(start = secondaryInset)) {
+                    RecordList(if (albums.isNotEmpty()) "新到唱片" else "为你精选", others.take(4), spec)
+                }
             }
         }
     }
     key(layout, feed.homeSourceId) {
         if (split) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(HomeGutter)) {
-                Box(Modifier.weight(1f).clipToBounds()) { primary() }
+            Row(
+                Modifier.fillMaxWidth().padding(start = if (layout == HomeLayout.G && fullBleed) HomeGutter - 14.dp else startInset),
+                horizontalArrangement = Arrangement.spacedBy(HomeGutter),
+            ) {
+                Box(Modifier.weight(1f)) { primary() }
                 Box(Modifier.weight(1f)) { secondary() }
             }
         } else Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -269,18 +290,31 @@ private fun PickLabel(item: HomePick, spec: LiquidGlassSpec, large: Boolean) {
 }
 
 @Composable
-private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: LiquidGlassSpec) {
+private fun VinylGallery(
+    records: List<HomePick>,
+    pager: PagerState,
+    spec: LiquidGlassSpec,
+    horizontalBleed: Dp = HomeGutter,
+) {
     val pane = LocalPane.current
     val turn = LocalTurn.current
     val locked = turn?.locked == true
+    val restingShape = remember { IosSquircleShape(SleeveCornerRadius) }
     if (turn != null) {
         SideEffect { turn.scrolling = pager.isScrollInProgress }
         DisposableEffect(turn, pager) {
             onDispose { turn.scrolling = false; turn.candidate = null }
         }
     }
-    HorizontalPager(pager, Modifier.fillMaxWidth().padding(end = HomeGutter), pageSpacing = 16.dp,
-        key = { records[it].id }, userScrollEnabled = !locked) { index ->
+    // 使用水平 contentPadding 为封套四边留足阴影扩散空间，避免 HorizontalPager 裁切左缘或翻面落影。
+    HorizontalPager(
+        state = pager,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = horizontalBleed),
+        pageSpacing = horizontalBleed + 8.dp,
+        key = { records[it].id },
+        userScrollEnabled = !locked,
+    ) { index ->
         val item = records[index]
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val side = if (pane.landscape) minOf(maxWidth * 0.84f, (pane.height - 222.dp).coerceIn(145.dp, 288.dp))
@@ -291,8 +325,7 @@ private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: Liqui
             if (current && turn != null) {
                 SideEffect { turn.candidate = item.id.takeIf { fits && art != null } }
             }
-            Column(Modifier.fillMaxWidth().then(if (locked) Modifier else
-                Modifier.iosTactileClickable(pressedScale = 0.985f, onClick = item.open))) {
+            Column(Modifier.fillMaxWidth().iosTactileClickable(enabled = !locked, pressedScale = 0.985f, onClick = item.open)) {
                 Box(Modifier.width(side / 0.84f).height(side)) {
                     // 将固定的 88 圈唱纹合成一层，横划时只移动这一层。
                     Canvas(Modifier.align(Alignment.CenterEnd).size(side * 0.97f).graphicsLayer {
@@ -310,9 +343,18 @@ private fun VinylGallery(records: List<HomePick>, pager: PagerState, spec: Liqui
                         drawCircle(Color(0xFF424245), r, style = Stroke(1.dp.toPx()))
                     }
                     if (current && fits && turn != null && art != null) RecordSleeve(art, side, spec, turn)
-                    else Box(Modifier.size(side).shadow(5.dp, IosSquircleShape(SleeveCornerRadius))) {
-                        if (art == null) RecordArtwork(index)
-                        else Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Box(Modifier.size(side)) {
+                        SleeveShadowCanvas(
+                            shape = restingShape,
+                            isLight = spec.isLight,
+                            reduced = true,
+                            phaseProvider = { 0f },
+                            modifier = Modifier.matchParentSize(),
+                        )
+                        Box(Modifier.matchParentSize().clip(restingShape)) {
+                            if (art == null) RecordArtwork(index)
+                            else Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        }
                     }
                 }
                 Spacer(Modifier.height(14.dp))

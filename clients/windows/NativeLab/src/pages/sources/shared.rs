@@ -368,7 +368,6 @@ impl Scene {
     }
 
     /// 绘制详情页头图等高清封面，始终保持原图分辨率。
-    #[allow(dead_code)]
     pub(super) fn draw_cover_or_placeholder_full(
         &self,
         m: &mut Model,
