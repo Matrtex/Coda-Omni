@@ -38,3 +38,10 @@ internal fun rpcLength(length: Long, capacity: Long): Int {
     require(length in 1..MAX_RPC.toLong() && capacity in length..MAX_RPC.toLong())
     return length.toInt()
 }
+
+internal fun JSONObject.supportsSegments(): Boolean {
+    if (has("ok") && opt("ok") != true) return false
+    val methods = optJSONArray("methods") ?: return false
+    val declared = (0 until methods.length()).map { methods.get(it) }
+    return declared.containsAll(listOf("stream_open", "stream_fetch_segment", "stream_close"))
+}

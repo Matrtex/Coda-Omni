@@ -3,5 +3,11 @@
     <application>
         <service android:name="dev.codaomni.shared.NativeAddonService"
             android:exported="false" android:process=":coda_native" />
+        <service android:name="dev.codaomni.shared.StreamServiceA"
+            android:exported="false" android:process=":coda_stream_a" />
+        <service android:name="dev.codaomni.shared.StreamServiceB"
+            android:exported="false" android:process=":coda_stream_b" />
+        <service android:name="dev.codaomni.shared.StreamServiceC"
+            android:exported="false" android:process=":coda_stream_c" />
     </application>
 </manifest>

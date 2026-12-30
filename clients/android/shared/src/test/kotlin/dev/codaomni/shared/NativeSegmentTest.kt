@@ -3,6 +3,7 @@ package dev.codaomni.shared
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -108,6 +109,88 @@ class NativeSegmentTest {
     }
 
     @Test
+    fun abortBeforeCallDuringCallAndAfterLateSuccess() {
+        val requests = NativeRequests()
+        var kills = 0
+        fun abort() = requests.abort("candidate") { kills++ }
+        requests.reserve("candidate")
+        abort()
+        assertFalse(requests.begin("candidate"))
+        assertEquals(0, kills)
+        requests.reserve("candidate")
+        assertTrue(requests.begin("candidate"))
+        abort()
+        assertEquals(1, kills)
+        requests.opened("candidate", "work")
+        requests.finish("candidate")
+        abort()
+        assertEquals(2, kills)
+        requests.closed("work")
+        requests.reserve("next")
+        assertTrue(requests.begin("next"))
+        abort()
+        assertEquals(2, kills)
+    }
+
+    @Test
+    fun stalledCandidateNeverBlocksCurrentAndLateSuccessIsClosed() = runBlocking<Unit> {
+        val dir = createTempDirectory("native-stall-").toFile()
+        val store = MemoryDirectStorage(dir)
+        val plugin = install(store, "fixture".toByteArray())
+        val started = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Unit>()
+        val lateClosed = CompletableDeferred<Unit>()
+        val channel = object : NativeTransport {
+            override val targets = listOf("aarch64-linux-android")
+            override suspend fun send(module: NativeModule, method: String, params: JSONObject): JSONObject {
+                if (method == "stream_open") {
+                    if (params.getString("quality") == "late") {
+                        started.complete(Unit)
+                        withContext(kotlinx.coroutines.NonCancellable) { done.await() }
+                    }
+                    return JSONObject().put("ok", true).put("streamId", params.getString("quality"))
+                }
+                if (method == "stream_close" && params.getString("streamId") == "late") lateClosed.complete(Unit)
+                return JSONObject().put("ok", true)
+            }
+            override fun close() = Unit
+        }
+        val bridge = PluginNativeBridge(plugin, store, channel)
+        suspend fun openStream(name: String) = bridge.dispatch("native_call",
+            JSONObject("""{"moduleId":"core","method":"stream_open","params":{"song":{},"quality":"$name"}}"""), null)
+        try {
+            openStream("old")
+            val current = bridge.claim("core", "old")
+            val candidate = async { runCatching { openStream("late") } }
+            withTimeout(2000) { started.await() }
+            try {
+                assertTrue(withTimeout(500) { current.fetch(1) }.getBoolean("ok"))
+                val queued = JSONObject("""{"moduleId":"core","method":"control","timeoutMs":25}""")
+                val error = runCatching { bridge.dispatch("native_call", queued, null) }.exceptionOrNull()
+                assertEquals("native-queue-timeout", (error as PluginNativeException).code)
+            } finally {
+                candidate.cancel()
+                done.complete(Unit)
+            }
+            candidate.join()
+            withTimeout(2000) { lateClosed.await() }
+            assertTrue(current.fetch(2).getBoolean("ok"))
+            val retry = JSONObject("""{"moduleId":"core","method":"control"}""")
+            assertTrue((bridge.dispatch("native_call", retry, null) as JSONObject).getBoolean("ok"))
+            assertEquals(false, bridge.dispatch("native_is_available", retry, null))
+            for (id in listOf(1, "..", "a/b", "a".repeat(97))) {
+                val request = JSONObject("""{"moduleId":"core","method":"stream_close"}""")
+                    .put("params", JSONObject().put("streamId", id))
+                assertTrue(runCatching { bridge.dispatch("native_call", request, null) }.isFailure)
+            }
+        } finally {
+            done.complete(Unit)
+            bridge.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun verifyBindingAndCancelPendingFetch() = runBlocking {
         val dir = createTempDirectory("native-claim-").toFile()
         try {
@@ -119,6 +202,7 @@ class NativeSegmentTest {
                 val closed = CompletableDeferred<Unit>()
                 override suspend fun send(module: NativeModule, method: String, params: JSONObject): JSONObject {
                     when (method) {
+                        "info" -> return JSONObject("""{"methods":["stream_open","stream_fetch_segment","stream_close"]}""")
                         "stream_open" -> {
                             val folder = module.stream("demo").apply { mkdir() }
                             File(folder, "init.mp4").writeBytes(audio.copyOfRange(0, 729))

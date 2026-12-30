@@ -6,7 +6,7 @@ mod pool;
 mod verify;
 
 pub use pool::{shutdown_plugin_worker, shutdown_plugin_worker_checked};
-pub(crate) use pool::confirm_exits;
+pub(crate) use pool::{confirm_exits, release_stream};
 
 use crate::runtime::host_ops::SandboxState;
 use crate::runtime::js_runtime::CallCancel;
@@ -350,12 +350,10 @@ pub(super) async fn handle_native_call(
     req_obj.remove("workDir");
     req_obj.remove("work_dir");
 
-    let work_dir = if let Some(work) = &workspace {
-        Some(work.path.clone())
-    } else { match state.media_blobs.as_ref() {
-        Some(store) => Some(store.native_work_dir(&state.plugin_id).map_err(|e| ("media", e))?),
-        None => None,
-    }};
+    let legacy = if workspace.is_none() {
+        state.media_blobs.as_ref().map(|store| store.native_work_dir(&state.plugin_id))
+            .transpose().map_err(|e| ("media", e))?
+    } else { None };
     let ipc_dir = resolve_private_ipc_dir(&state)?;
     let staged_dir = resolve_private_staged_dir(&state)?;
     let req_json = serde_json::to_string(&Value::Object(req_obj))
@@ -365,7 +363,7 @@ pub(super) async fn handle_native_call(
     let plugin_id = state.plugin_id.clone();
     let state_check = state.clone();
     tokio::task::spawn_blocking(move || {
-        let _workspace = workspace;
+        let work_dir = workspace.as_ref().map(|w| &w.path).or_else(|| legacy.as_ref().map(|w| &w.path));
         let check = || state_check.is_native_addon_approved_for(&actual_sha);
         call_resident_worker(
             permit,
@@ -375,7 +373,7 @@ pub(super) async fn handle_native_call(
             if probe { "probe_call" } else { "plugin_call" },
             Some(&method),
             Some(&req_json),
-            work_dir.as_deref(),
+            work_dir.map(PathBuf::as_path),
             &ipc_dir,
             &staged_dir,
             timeout_ms,

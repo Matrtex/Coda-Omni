@@ -117,6 +117,7 @@ data class PluginRepoEntryModel(
     val required: Boolean = false,
     val forceUpdate: Boolean = false,
     val belowMinVersion: Boolean = false,
+    val nativeVariant: Boolean = false,
 )
 
 data class BootstrapCatalogModel(

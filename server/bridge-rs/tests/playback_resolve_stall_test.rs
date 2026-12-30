@@ -126,6 +126,7 @@ pub unsafe extern "C" fn coda_plugin_call(
     let pid = std::process::id();
     let seq = CALL_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
     let body = match op.as_ref() {
+        "info" => r#"{"ok":true,"methods":["stream_open","stream_fetch_segment","stream_close"]}"#.to_string(),
         "stream_open" | "stream_fetch_segment" | "stream_close" => stream(&op, &req, Path::new(&work_dir)),
         "resolve_local" => {
             let name = format!("track-{seq}.m4a");
@@ -351,6 +352,12 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
                 return true;
               },
               async getAudioSource(song, q) {
+                if (song.id === 'stall_candidate') {
+                  try {
+                    await coda.native.call('core', 'stream_open', {song, quality:q}, {timeoutMs:1000});
+                    return {unavailable:true, reason:'unexpected-success'};
+                  } catch (e) { return {unavailable:true, reason:'timeout'}; }
+                }
                 if (song.id === 'unpublished') {
                   await coda.native.call('core', 'stream_open', {song, quality: q});
                   return { unavailable:true, reason:'failed' };

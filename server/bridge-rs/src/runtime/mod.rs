@@ -13,6 +13,7 @@ pub mod lx_manager;
 pub mod native_addon;
 pub mod native_addon_pool;
 pub mod native_addon_worker;
+pub(crate) mod owned_dir;
 pub mod plugin_manager;
 pub(crate) mod segments;
 pub mod shims;

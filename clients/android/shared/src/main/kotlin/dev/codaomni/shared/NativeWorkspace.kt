@@ -15,28 +15,35 @@ internal object NativeWorkspace {
     private val pattern = Regex("\\.native-[0-9a-f]{32}")
 
     private fun marker(dir: File) = File(dir, ".coda-owner")
-    private fun valid(dir: File): Boolean {
+    private fun valid(dir: File, channel: FileChannel): Boolean {
         if (!pattern.matches(dir.name)) return false
         val file = marker(dir.checkedNode(true)).checkedNode()
-        return file.length() == dir.name.length.toLong() && file.readText() == dir.name
+        val expected = dir.name.toByteArray()
+        if (file.length() != expected.size.toLong() || channel.size() != file.length()) return false
+        val bytes = java.nio.ByteBuffer.allocate(expected.size)
+        return channel.read(bytes, 0) == expected.size && expected.contentEquals(bytes.array())
+    }
+
+    @Synchronized
+    fun sweep(root: File) {
+        root.checkedNode(true)
+        root.listFiles()?.filter { pattern.matches(it.name) && it !in owned }?.forEach { dir ->
+            runCatching {
+                val path = marker(dir.checkedNode(true)).checkedNode().toPath()
+                FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                    val lock = channel.tryLock() ?: return@use
+                    lock.use { if (valid(dir, channel)) removeNativeTree(dir) }
+                }
+            }
+        }
     }
 
     @Synchronized
     fun create(root: File): File {
-        root.checkedNode(true)
-        root.listFiles()?.filter { pattern.matches(it.name) && it !in owned }?.forEach { dir ->
-            runCatching {
-                if (valid(dir)) {
-                    FileChannel.open(marker(dir).toPath(), StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
-                        val lock = channel.tryLock() ?: return@use
-                        lock.use { removeNativeTree(dir) }
-                    }
-                }
-            }
-        }
+        sweep(root)
         val name = ".native-" + UUID.randomUUID().toString().replace("-", "")
         val dir = Files.createDirectory(File(root, name).toPath()).toFile().checkedNode(true)
-        val channel = FileChannel.open(marker(dir).toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        val channel = FileChannel.open(marker(dir).toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)
         try {
             check(channel.tryLock() != null)
             channel.write(java.nio.ByteBuffer.wrap(name.toByteArray()))
@@ -70,7 +77,6 @@ internal object NativeWorkspace {
             return
         }
         val channel = owned.remove(dir) ?: return
-        channel.close()
-        if (valid(dir)) removeNativeTree(dir)
+        channel.use { if (valid(dir, it)) removeNativeTree(dir) }
     }
 }

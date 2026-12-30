@@ -343,7 +343,7 @@ impl Stream {
         native_addon::handle_native_call(
             self.state.clone(),
             args,
-            None,
+            index.map(|_| self.cancel.clone()),
             Some(self.work.clone()),
             false,
         )
@@ -383,6 +383,13 @@ impl Stream {
             }
             if let Some(i) = job {
                 let result = self.call(Some(i)).await;
+                if matches!(result, Err(("native-queue-timeout", _))) {
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                    continue;
+                }
+                if self.cancel.is_cancelled() || self.scope.get().is_some_and(|s| !s.current()) {
+                    break;
+                }
                 let size = result.ok().filter(|v| v["ok"] == true).and_then(|v| {
                     let path =
                         checked(&self.work.path, &self.id, Some(i), Some(&v["path"])).ok()?;
@@ -420,7 +427,7 @@ impl Stream {
     async fn wait(&self, index: Option<usize>) -> Result<(), StatusCode> {
         loop {
             let wake = self.changed.notified();
-            if self.cancel.is_cancelled() {
+            if self.cancel.is_cancelled() || self.scope.get().is_some_and(|s| !s.current()) {
                 return Err(StatusCode::GONE);
             }
             {

@@ -38,7 +38,7 @@ impl Model {
         }
         let scoped = self.online.cache_source(&song.source)
             .and_then(|scope| cache.lookup(&scope, &song.id, preferred));
-        let Some((cache_key, quality, path)) = scoped.or_else(|| cache.lookup(&song.source, &song.id, preferred)) else {
+        let Some((cache_key, quality, path)) = scoped else {
             return false;
         };
         let actual_quality = cache.lookup_actual_quality(&cache_key);

@@ -3,12 +3,14 @@ package dev.codaomni.shared
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -22,28 +24,29 @@ internal class PluginNativeBridge(
     private val slot = Mutex()
     private var module: NativeModule? = null
     private val streams = ConcurrentHashMap<String, Stream>()
-    private var closed = false
+    @Volatile private var closed = false
 
-    inner class Stream(val ref: String, val id: String, val owner: NativeModule, val trial: Boolean) {
+    inner class Stream(val ref: String, val id: String, val owner: NativeModule, val trial: Boolean, val channel: NativeTransport) {
+        private val streamLock = Mutex()
         val claimed = AtomicBoolean()
-        suspend fun fetch(index: Int): JSONObject = slot.withLock {
+        suspend fun fetch(index: Int, started: (() -> Unit)? = null): JSONObject = streamLock.withLock {
+            started?.invoke()
             check(streams[id] === this && !closed)
             owner.work.checkedNode(true)
             owner.verify()
-            requireNotNull(transport).send(owner, "stream_fetch_segment", JSONObject().put("streamId", id).put("index", index))
+            channel.send(owner, "stream_fetch_segment", JSONObject().put("streamId", id).put("index", index))
         }
 
-        suspend fun close() = slot.withLock { dispose() }
-
-        suspend fun dispose() {
-            if (!streams.remove(id, this)) return
+        suspend fun close() = streamLock.withLock {
+            if (!streams.remove(id, this)) return@withLock
             try {
                 withTimeout(2000) {
                     owner.work.checkedNode(true)
                     owner.verify()
-                    transport?.send(owner, "stream_close", JSONObject().put("streamId", id))
+                    channel.send(owner, "stream_close", JSONObject().put("streamId", id))
                 }
             } finally {
+                if (channel !== transport) channel.close()
                 runCatching { NativeWorkspace.release(owner.work) }
             }
         }
@@ -61,20 +64,23 @@ internal class PluginNativeBridge(
 
     suspend fun close() = slot.withLock {
         closed = true
-        streams.values.toList().forEach { runCatching { it.dispose() } }
+        streams.values.toList().forEach { runCatching { it.close() } }
         transport?.close()
         module?.let { runCatching { NativeWorkspace.release(it.work) } }
         module = null
     }
 
     suspend fun dispatch(op: String, args: JSONObject, signal: Job?): Any? {
-        if (op != "native_is_available" && op != "native_call") return handleAsyncOp(plugin, op, args)
+        if (op != "native_is_available" && op != "native_call") return null
         val probe = op == "native_is_available"
         val ref = args.opt("moduleId") as? String ?: ""
         val method = if (probe) "" else args.opt("method") as? String ?: ""
         val params = args.optJSONObject("params") ?: JSONObject()
         listOf("inputPath", "outputPath", "workDir", "work_dir").forEach { params.remove(it) }
+        var entered = false
+        var opened: Stream? = null
         suspend fun invoke(): Any = slot.withLock {
+            entered = true
             check(!closed)
             require(validModuleId(ref))
             require(probe || !args.has("params") || args.opt("params") is JSONObject)
@@ -86,14 +92,16 @@ internal class PluginNativeBridge(
                 .also { module = it }
             binding.work.checkedNode(true)
             if (probe) {
-                return@withLock channel.send(binding, "", JSONObject()).opt("ok") == true
+                return@withLock channel.send(binding, "info", JSONObject()).supportsSegments()
             }
             require(method.matches(Regex("[A-Za-z0-9_.-]{1,128}")))
             if (method == "stream_close") {
-                val old = streams[params.getString("streamId")]
+                val id = params.opt("streamId") as? String
+                require(id != null && streamName.matches(id))
+                val old = streams[id]
                 if (old != null) {
                     require(old.ref == ref && !old.claimed.get())
-                    old.dispose()
+                    old.close()
                 }
                 return@withLock JSONObject().put("ok", true)
             }
@@ -101,18 +109,26 @@ internal class PluginNativeBridge(
             require(method != "stream_fetch_segment")
             if (method != "stream_open") return@withLock channel.send(binding, method, params)
             require(params.opt("song") is JSONObject && params.opt("quality") is String && streams.size < 8)
-            val owner = NativeModule(binding.library, binding.sha, NativeWorkspace.create(requireNotNull(binding.work.parentFile)))
-            var retained = false
+            val work = NativeWorkspace.create(requireNotNull(binding.work.parentFile))
+            val owner = NativeModule(binding.library, binding.sha, work)
+            var dedicated: NativeTransport? = null
             try {
-                val result = channel.send(owner, method, params)
+                val child = channel.forStream().also { dedicated = it }
+                val result = child.send(owner, method, params)
                 if (result.opt("ok") == true) {
                     val id = result.get("streamId") as String
-                    require(streamName.matches(id) && streams.putIfAbsent(id, Stream(ref, id, owner, result.opt("isTrial") == true)) == null)
-                    retained = true
+                    val stream = Stream(ref, id, owner, result.opt("isTrial") == true, child)
+                    require(streamName.matches(id) && streams.putIfAbsent(id, stream) == null)
+                    opened = stream
+                    currentCoroutineContext().ensureActive()
+                    signal?.ensureActive()
                 }
                 result
             } finally {
-                if (!retained) runCatching { NativeWorkspace.release(owner.work) }
+                if (opened == null) {
+                    if (dedicated !== channel) dedicated?.close()
+                    runCatching { NativeWorkspace.release(work) }
+                }
             }
         }
         return try {
@@ -125,43 +141,18 @@ internal class PluginNativeBridge(
                 }
             }
         } catch (e: Exception) {
+            opened?.let { withContext(NonCancellable) { runCatching { it.close() } } }
             if (signal?.isCancelled == true) throw CancellationException("原生请求已取消")
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             when {
                 probe -> false
                 e is PluginNativeException -> throw e
                 e is IllegalArgumentException -> throw PluginNativeException("invalid-arg", "原生调用参数无效")
+                !entered && e is kotlinx.coroutines.TimeoutCancellationException ->
+                    throw PluginNativeException("native-queue-timeout", "等待原生调用槽超时")
                 e is kotlinx.coroutines.TimeoutCancellationException -> throw PluginNativeException("native-timeout", "原生调用超时")
                 else -> throw PluginNativeException("native-error", "原生模块调用失败")
             }
-        }
-    }
-
-    companion object {
-        fun handleAsyncOp(plugin: InstalledLocalPlugin, op: String, p: JSONObject): Any? = when (op) {
-            "native_info" -> JSONObject.NULL
-            "native_invoke", "native_invoke_blob" -> {
-                val manifest = readManifest(plugin)
-                val perms = manifest?.optJSONArray("permissions")
-                val hasPerm = perms != null && (0 until perms.length()).any {
-                    perms.optString(it).equals("native-addon", ignoreCase = false)
-                }
-                if (!hasPerm) {
-                    throw PluginNativeException("permission-denied", "插件未声明 native-addon 权限")
-                }
-                val method = p.optString("method").trim()
-                if (method.isEmpty()) {
-                    throw PluginNativeException("invalid-arg", "缺少原生扩展方法名")
-                }
-                throw PluginNativeException("native-unsupported", "当前端仅支持 coda.native.call 接口")
-            }
-            else -> null
-        }
-
-        private fun readManifest(plugin: InstalledLocalPlugin): JSONObject? {
-            val file = File(plugin.dirPath, "plugin.json")
-            if (!file.isFile) return null
-            return runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull()
         }
     }
 }

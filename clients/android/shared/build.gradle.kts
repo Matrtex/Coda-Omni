@@ -7,6 +7,12 @@ plugins {
 
 android {
     namespace = "dev.codaomni.shared"
+    if (project.findProperty("nativeAcceptance") == "true") {
+        sourceSets.getByName("debug") {
+            java.srcDir("src/acceptance/kotlin")
+            manifest.srcFile("src/acceptance/AndroidManifest.xml")
+        }
+    }
     compileSdk = 36
     defaultConfig {
         minSdk = 26

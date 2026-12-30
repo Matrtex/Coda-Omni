@@ -408,27 +408,6 @@ internal object PluginShimJs {
         isAvailable: function (m) { return rpc.asyncCall('native_is_available', { moduleId: m || null }); },
         call: function (m, op, params, o) {
           return rpc.asyncCall('native_call', {moduleId: m, method: op, params: params === undefined ? {} : params, timeoutMs: (o || {}).timeoutMs || 15000});
-        },
-        info: function () { return rpc.asyncCall('native_info', {}); },
-        invoke: function (method, params, o) {
-          var opts = o || {};
-          return rpc.asyncCall('native_invoke', {
-            method: String(method || ''),
-            params: params === undefined ? {} : params,
-            inputBlobUrl: opts.inputBlobUrl || null,
-            timeoutMs: opts.timeoutMs || null
-          });
-        },
-        invokeToBlob: function (method, params, o) {
-          var opts = o || {};
-          return rpc.asyncCall('native_invoke_blob', {
-            method: String(method || ''),
-            params: params === undefined ? {} : params,
-            mimeType: opts.mimeType || null,
-            ext: opts.ext || null,
-            inputBlobUrl: opts.inputBlobUrl || null,
-            timeoutMs: opts.timeoutMs || null
-          });
         }
       },
       codec: {

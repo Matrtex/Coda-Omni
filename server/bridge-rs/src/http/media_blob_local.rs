@@ -5,19 +5,13 @@ use super::{
     READY_TTL,
 };
 use crate::domain::models::now_ms;
-use crate::runtime::zip_util::sha256_hex;
+use crate::runtime::owned_dir::OwnedDir;
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 const MIN_PUBLISH_TTL: Duration = Duration::from_secs(60);
 const MAX_PUBLISH_TTL: Duration = Duration::from_secs(60 * 60);
-
-fn plugin_work_dir_path(root_dir: &std::path::Path, plugin_id: &str) -> PathBuf {
-    root_dir
-        .join("native-work")
-        .join(sha256_hex(plugin_id.as_bytes()))
-}
 
 fn validate_relative_filename(raw: &str) -> Result<&str, String> {
     let trimmed = raw.trim();
@@ -33,34 +27,6 @@ fn validate_relative_filename(raw: &str) -> Result<&str, String> {
         return Err("无效的本地音频相对文件名".to_string());
     }
     Ok(trimmed)
-}
-
-fn sweep_stale_work_files(dir: &std::path::Path, max_age: Duration) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let now = SystemTime::now();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            let _ = fs::remove_file(&path);
-            continue;
-        }
-        if !meta.is_file() {
-            continue;
-        }
-        if meta
-            .modified()
-            .ok()
-            .and_then(|m| now.duration_since(m).ok())
-            .is_some_and(|age| age >= max_age)
-        {
-            let _ = fs::remove_file(&path);
-        }
-    }
 }
 
 /// 创建受限私有目录（Unix 0o700，并禁止目录为符号链接），供原生扩展工作文件与 IPC 响应复用。
@@ -100,11 +66,10 @@ fn ensure_private_dir(dir: &std::path::Path) -> Result<(), String> {
 }
 
 impl MediaBlobStore {
-    /// 获取或创建桥接进程私有的大响应 IPC 隔离目录（禁止使用全局共享临时目录），并自动清理超龄残留文件。
+    /// 获取或创建桥接进程私有的大响应 IPC 隔离目录（禁止使用全局共享临时目录），响应文件由调用方按请求回收。
     pub fn native_ipc_dir(&self) -> Result<PathBuf, String> {
         let dir = self.root_dir.join("native-ipc");
         ensure_private_dir(&dir)?;
-        sweep_stale_work_files(&dir, self.staging_ttl);
         Ok(dir)
     }
 
@@ -112,16 +77,22 @@ impl MediaBlobStore {
     pub fn native_staged_dir(&self) -> Result<PathBuf, String> {
         let dir = self.root_dir.join("native-staged");
         ensure_private_dir(&dir)?;
-        sweep_stale_work_files(&dir, self.staging_ttl);
         Ok(dir)
     }
 
-    /// 获取或创建当前插件专属的原生扩展隔离工作目录，并顺带清理超龄未发布临时文件。
-    pub fn native_work_dir(&self, plugin_id: &str) -> Result<PathBuf, String> {
-        ensure_private_dir(&self.root_dir.join("native-work"))?;
-        let dir = plugin_work_dir_path(&self.root_dir, plugin_id);
-        ensure_private_dir(&dir)?;
-        sweep_stale_work_files(&dir, self.staging_ttl);
+    /// 旧接口仍按插件复用目录；卸载只释放本实例取得的租约，等最后一个调用退出。
+    pub(crate) fn native_work_dir(&self, plugin_id: &str) -> Result<std::sync::Arc<OwnedDir>, String> {
+        let root = self.root_dir.join("native-work");
+        ensure_private_dir(&root)?;
+        let mut dirs = self.work.lock().map_err(|_| "工作区锁异常")?;
+        if let Some(dir) = dirs.get(plugin_id) {
+            if dir.path.canonicalize().ok().as_ref() != Some(&dir.path) {
+                return Err("工作区路径已变更".into());
+            }
+            return Ok(dir.clone());
+        }
+        let dir = std::sync::Arc::new(OwnedDir::new(&root)?);
+        dirs.insert(plugin_id.into(), dir.clone());
         Ok(dir)
     }
 
@@ -134,7 +105,8 @@ impl MediaBlobStore {
         ttl_ms: Option<u64>,
     ) -> Result<(FinishedBlob, i64), String> {
         let rel = validate_relative_filename(relative_path)?;
-        let work_dir = plugin_work_dir_path(&self.root_dir, plugin_id);
+        let lease = self.native_work_dir(plugin_id)?;
+        let work_dir = &lease.path;
         let canon_work =
             fs::canonicalize(&work_dir).map_err(|_| "原生扩展工作目录不存在".to_string())?;
         let candidate = work_dir.join(rel);
@@ -209,29 +181,16 @@ impl MediaBlobStore {
     }
 
     pub(super) fn purge_native_work_dir(&self, plugin_id: &str) {
-        let dir = plugin_work_dir_path(&self.root_dir, plugin_id);
-        if dir.exists() {
-            let _ = fs::remove_dir_all(&dir);
-        }
+        if let Ok(mut map) = self.work.lock() { map.remove(plugin_id); }
     }
 }
 
-// 只回收带宿主标记且能取得独占锁的旧流，禁止清空其他实例的工作目录。
 pub(super) fn prepare_root(root: &std::path::Path) -> Result<(), String> {
     ensure_private_dir(root)?;
-    let streams = root.join("streams");
-    ensure_private_dir(&streams)?;
-    for entry in fs::read_dir(&streams).map_err(|e| e.to_string())?.flatten() {
-        let name = entry.file_name();
-        let Some(id) = name.to_str().filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())) else { continue };
-        let dir = entry.path();
-        if dir.canonicalize().ok() != streams.canonicalize().ok().map(|s| s.join(id)) { continue; }
-        let marker = dir.join(".coda-owner");
-        if !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.len() == 32) { continue; }
-        let Ok(file) = fs::File::options().read(true).write(true).open(&marker) else { continue };
-        if fs::read_to_string(&marker).as_deref().ok() == Some(id) && file.try_lock().is_ok() {
-            let _ = fs::remove_dir_all(&dir);
-        }
+    for name in ["streams", "native-work", "native-staged"] {
+        let dir = root.join(name);
+        ensure_private_dir(&dir)?;
+        OwnedDir::sweep(&dir)?;
     }
     Ok(())
 }

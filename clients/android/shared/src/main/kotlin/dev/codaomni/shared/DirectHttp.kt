@@ -30,6 +30,7 @@ interface DirectStorage {
     fun putString(key: String, value: String)
     fun remove(key: String)
     fun getPluginsDir(): File? = null
+    fun nativeAbi(): String? = nativeServiceContext()?.let { processAbi() }
     fun nativeServiceContext(): android.content.Context? = null
     fun commitPluginIndex(value: String) {
         putString(PluginInstallJournal.INDEX, value)

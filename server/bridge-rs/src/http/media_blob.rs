@@ -54,6 +54,7 @@ struct BlobStoreInner {
 }
 
 pub struct MediaBlobStore {
+    work: Mutex<HashMap<String, std::sync::Arc<crate::runtime::owned_dir::OwnedDir>>>,
     pub(crate) streams: crate::runtime::segments::Streams,
     root_dir: PathBuf,
     max_single_bytes: u64,
@@ -155,6 +156,7 @@ impl MediaBlobStore {
         let root_dir = data_dir.join("media-blobs");
         local_work::prepare_root(&root_dir)?;
         Ok(Self {
+            work: Default::default(),
             streams: Default::default(),
             root_dir,
             max_single_bytes,

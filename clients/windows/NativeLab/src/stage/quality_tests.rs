@@ -243,6 +243,9 @@ fn stage_handles_downgrade_trial_conflict_unknown_actual_single_failure_cache_an
         assert_eq!(timer_for_loop(false, None, &m), MainTimer::Loading50);
     }
     // 模拟切档预解码完成并经 update_online 正式消费，验证音质切换、缓存原子落盘与连续静息帧停绘。
+    m.online.plugins[0].logged_in = false;
+    let scope = m.online.cache_source("demo-apple").unwrap();
+    m.online.bind_cache_scope(&ticket, Some(scope.clone()));
     m.media.inject_switched_quality_for_test("alac", "aac-256", false, &ticket, false);
     assert!(m.update_online());
     assert!(!m.media.has_pending_quality_switch());
@@ -250,10 +253,12 @@ fn stage_handles_downgrade_trial_conflict_unknown_actual_single_failure_cache_an
     assert_eq!(m.online.current_actual_quality_id, "aac-256");
     assert_eq!(quality_trigger_width(&m, id, true, true).0, "演示音频源 · 高质量");
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline && cache.lookup("demo-apple", "200", "").is_none() {
+    while std::time::Instant::now() < deadline && cache.lookup(&scope, "200", "").is_none() {
         std::thread::sleep(Duration::from_millis(15));
     }
-    let (hit_key, hit_q, _) = cache.lookup("demo-apple", "200", "").expect("切档成功应同步写入磁盘缓存");
+    let (hit_key, hit_q, _) = cache.lookup(&scope, "200", "").expect("切档成功应同步写入磁盘缓存");
+    assert!(cache.lookup("demo-apple", "200", "").is_none());
+    m.online.plugins[0].logged_in = true;
     assert_eq!(hit_q, "alac");
     assert_eq!(cache.lookup_actual_quality(&hit_key), "aac-256");
 

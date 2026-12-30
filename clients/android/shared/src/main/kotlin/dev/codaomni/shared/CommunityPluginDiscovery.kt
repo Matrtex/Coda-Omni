@@ -26,7 +26,7 @@ internal object CommunityPluginDiscovery {
 
     fun isValidSha256Hex(raw: String?): Boolean {
         val s = raw?.trim().orEmpty()
-        return s.length == 64 && s.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
+        return s.length == 64 && s.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
     }
 
     fun isValidPluginId(id: String): Boolean {
@@ -384,6 +384,7 @@ internal object CommunityPluginDiscovery {
                     .put("authBadges", JSONArray(it.authBadges))
                     .put("url", it.url)
                     .put("sha256", it.sha256 ?: "")
+                    .put("nativeVariant", it.nativeVariant)
                     .put("minVersion", it.minVersion)
                     .put("required", it.required)
                     .put("forceUpdate", it.forceUpdate)
@@ -391,6 +392,8 @@ internal object CommunityPluginDiscovery {
             )
         }
         val payload = JSONObject()
+            .put("processAbi", storage.nativeAbi().orEmpty())
+            .put("variantError", model.error)
             .put("fetchedAt", model.fetchedAt)
             .put("catalogName", model.catalogName)
             .put("plugins", arr)
@@ -405,6 +408,7 @@ internal object CommunityPluginDiscovery {
             (url.isEmpty() && apiOverride.isNotEmpty() && isLoopbackUrl(apiOverride))
         return runCatching {
             val root = JSONObject(raw)
+            if (root.opt("processAbi") != storage.nativeAbi().orEmpty()) return null
             val fetchedAt = root.optLong("fetchedAt", 0L)
             val fresh = System.currentTimeMillis() - fetchedAt in 0 until CACHE_TTL_MS
             val name = root.optString("catalogName", "社区扩展目录")
@@ -445,6 +449,7 @@ internal object CommunityPluginDiscovery {
                             authBadges = badges,
                             url = itemUrl,
                             sha256 = sha,
+                            nativeVariant = o.getBoolean("nativeVariant"),
                             order = o.optInt("order", 100),
                             minVersion = o.optString("minVersion", "").trim(),
                             required = o.optBoolean("required", false),
@@ -457,6 +462,7 @@ internal object CommunityPluginDiscovery {
                 configured = url.isNotEmpty() || items.isNotEmpty(),
                 repoUrl = url,
                 fetchedAt = fetchedAt,
+                error = root.optCleanStringOrNull("variantError"),
                 catalogName = name,
                 items = items,
                 discoveryMode = if (url.isEmpty()) "community" else "custom",
@@ -470,7 +476,9 @@ internal object CommunityPluginDiscovery {
         val installedMap = PluginZipInstaller.loadInstalledPlugins(storage).associateBy { it.id }
         val updated = model.items.map { item ->
             val inst = installedMap[item.id]
-            val upd = !model.stale && inst != null && PluginZipInstaller.compareSemver(item.version, inst.version) > 0
+            val upd = !model.stale && inst != null &&
+                (PluginZipInstaller.compareSemver(item.version, inst.version) > 0 ||
+                    inst.needsRepair(item.version, item.nativeVariant, storage.nativeAbi()))
             val belowMin = !model.stale && inst != null && item.minVersion.isNotEmpty() &&
                 PluginZipInstaller.compareSemver(item.minVersion, inst.version) > 0
             val forceUpd = upd || belowMin

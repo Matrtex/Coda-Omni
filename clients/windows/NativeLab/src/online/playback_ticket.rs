@@ -49,10 +49,11 @@ impl Online {
         Some(format!("account-{digest}"))
     }
 
+    pub(crate) fn bind_cache_scope(&mut self, url: &str, scope: Option<String>) {
+        self.archive_scope = scope.map(|s| (url.to_owned(), s));
+    }
+
     pub(crate) fn download_source(&self, source: &str, url: &str) -> Option<String> {
-        if coda_native::segments::base(url).is_none() {
-            return Some(source.to_owned());
-        }
         let (ticket, scope) = self.archive_scope.as_ref()?;
         (url == ticket && self.cache_source(source).as_ref() == Some(scope)).then(|| scope.clone())
     }
@@ -119,8 +120,16 @@ mod tests {
         assert!(!scope.contains("alpha"));
         online.archive_scope = Some((ticket.into(), scope.clone()));
         assert_eq!(online.download_source("demo", ticket), Some(scope));
+        let ordinary = "http://127.0.0.1:1234/api/proxy/audio?ticket=0123456789abcdef0123456789abcdef";
+        assert!(online.download_source("demo", ordinary).is_none());
+        online.archive_scope = Some((ordinary.into(), online.cache_source("demo").unwrap()));
+        assert_ne!(online.download_source("demo", ordinary).as_deref(), Some("demo"));
         online.plugins[0].owner = "beta".into();
+        assert!(online.download_source("demo", ordinary).is_none());
         assert!(online.download_source("demo", ticket).is_none());
+        online.plugins[0].owner = "alpha".into();
+        online.plugins[0].epoch = "2".into();
+        assert!(online.download_source("demo", ordinary).is_none());
         online.plugins[0].owner.clear();
         assert!(online.cache_source("demo").is_none());
     }

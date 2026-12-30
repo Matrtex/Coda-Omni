@@ -29,6 +29,7 @@ static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
 
 struct ResidentProcess {
     child: ChildGuard,
+    _stage: crate::runtime::owned_dir::OwnedDir,
     stdin: Option<ChildStdin>,
     rx: mpsc::Receiver<String>,
     stderr_buf: Arc<Mutex<Vec<u8>>>,
@@ -39,7 +40,9 @@ struct ResidentProcess {
 impl ResidentProcess {
     fn kill_and_reap(&mut self) -> Result<(), String> {
         self.stdin = None;
-        self.child.stop()
+        let result = self.child.stop();
+        if result.is_err() { self._stage.keep = true; }
+        result
     }
 
     fn fail(&mut self, error: (&'static str, String)) -> (&'static str, String) {
@@ -64,56 +67,11 @@ fn kill_and_record(
     (code, msg)
 }
 
-struct WorkerSlot {
-    plugin_id: String,
-    process: Mutex<Option<ResidentProcess>>,
-    foreground: AtomicU64,
-}
-
-// 不在持有进程锁时等另一条请求。每片交还槽位后，已排队的前台操作先取锁。
-struct Foreground<'a>(&'a AtomicU64);
-
-impl Drop for Foreground<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-#[derive(Default)]
-struct PoolState {
-    slots: Mutex<HashMap<PathBuf, Arc<WorkerSlot>>>,
-}
-
-fn pool() -> &'static PoolState {
-    static POOL: OnceLock<PoolState> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let _ = std::thread::Builder::new()
-            .name("coda-addon-reaper".to_string())
-            .spawn(|| loop {
-                std::thread::sleep(REAPER_INTERVAL);
-                reap_idle_workers();
-            });
-        PoolState::default()
-    })
-}
-
-fn reap_idle_workers() {
-    let entries: Vec<Arc<WorkerSlot>> = pool()
-        .slots
-        .lock()
-        .map(|m| m.values().cloned().collect())
-        .unwrap_or_default();
-    for slot in entries {
-        if let Ok(mut guard) = slot.process.try_lock() {
-            if guard
-                .as_ref()
-                .is_some_and(|p| p.last_used.elapsed() >= RESIDENT_IDLE_TTL)
-            {
-                *guard = None;
-            }
-        }
-    }
-}
+#[path = "native_slots.rs"]
+mod slots;
+pub(super) use slots::{has_live_worker_for, kill_worker_by_path};
+pub(crate) use slots::release_stream;
+pub use slots::{shutdown_plugin_worker, shutdown_plugin_worker_checked};
 
 struct TempFileGuard(PathBuf);
 
@@ -134,64 +92,6 @@ fn resolve_worker_executable() -> Result<PathBuf, (&'static str, String)> {
         .map_err(|e| ("internal", format!("无法定位原生扩展 worker 可执行文件: {e}")))
 }
 
-pub(super) fn has_live_worker_for(canon_addon: &Path, expected_sha: &str) -> bool {
-    let slot = pool().slots.lock().ok().and_then(|m| m.get(canon_addon).cloned());
-    let Some(slot) = slot else {
-        return false;
-    };
-    let Ok(mut guard) = slot.process.try_lock() else {
-        return false;
-    };
-    guard.as_mut().is_some_and(|p| {
-        p.verified_sha256.eq_ignore_ascii_case(expected_sha)
-            && matches!(p.child.try_wait(), Ok(None))
-    })
-}
-
-fn stop_slot(slot: &WorkerSlot) -> Result<(), String> {
-    // 撤权时在途调用每个轮询周期都会观察授权表并退出，给它有限的时间归还进程槽。
-    let deadline = Instant::now() + Duration::from_millis(850);
-    let mut proc = loop {
-        match slot.process.try_lock() {
-            Ok(guard) => break guard,
-            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
-            Err(_) if Instant::now() >= deadline => return Err("原生扩展进程仍在使用".into()),
-            Err(_) => std::thread::sleep(POLL_STEP),
-        }
-    };
-    if let Some(mut p) = proc.take() {
-        p.kill_and_reap()?;
-    }
-    Ok(())
-}
-
-pub(super) fn kill_worker_by_path(path: &Path) -> Result<(), String> {
-    let slot = pool().slots.lock().map_err(|_| "进程池锁失败")?.get(path).cloned();
-    if let Some(slot) = slot {
-        stop_slot(&slot)?;
-        confirm_exits(&slot.plugin_id)?;
-    }
-    Ok(())
-}
-
-pub fn shutdown_plugin_worker_checked(plugin_id: &str) -> Result<(), String> {
-    clear_plugin_cache(plugin_id);
-    confirm_exits(plugin_id)?;
-    let mut map = pool().slots.lock().map_err(|_| "进程池锁失败")?;
-    let mut errors = Vec::new();
-    for slot in map.values().filter(|s| s.plugin_id == plugin_id) {
-        if let Err(e) = stop_slot(slot) { errors.push(e); }
-    }
-    if !errors.is_empty() { return Err(errors.join("，")); }
-    map.retain(|_, s| s.plugin_id != plugin_id || Arc::strong_count(s) > 1);
-    confirm_exits(plugin_id)
-}
-
-/// 终止并清理指定插件名下的所有常驻原生扩展子进程及摘要/信息缓存（用于卸载、停用、重装与撤销授权）。
-pub fn shutdown_plugin_worker(plugin_id: &str) {
-    let _ = shutdown_plugin_worker_checked(plugin_id);
-}
-
 fn spawn_resident_process(
     plugin_id: &str,
     addon_path: &Path,
@@ -199,6 +99,7 @@ fn spawn_resident_process(
     staging_dir: &Path,
     cancel: Option<&CallCancel>,
     permit: &mut NativeWorkerPermit,
+    request_deadline: Instant,
 ) -> Result<ResidentProcess, (&'static str, String)> {
     // 每次首次加载或重启子进程前，必须对实际待加载文件重算完整 SHA-256 与系统文件身份。
     verify_exact_path_sha256(plugin_id, addon_path, expected_sha256)?;
@@ -287,14 +188,16 @@ fn spawn_resident_process(
         })?;
     }
 
+    let stage = crate::runtime::owned_dir::OwnedDir::new(staging_dir).map_err(|e| ("io-error", e))?;
     let init_line = json!({
         "addonPath": clean_display_path(addon_path),
         "expectedSha256": expected_sha256,
-        "stagingDir": clean_display_path(staging_dir),
+        "stagingDir": clean_display_path(&stage.path),
     })
     .to_string();
     let mut proc = ResidentProcess {
         child,
+        _stage: stage,
         stdin: Some(stdin),
         rx,
         stderr_buf,
@@ -302,7 +205,7 @@ fn spawn_resident_process(
         last_used: Instant::now(),
     };
 
-    let deadline = Instant::now() + BOOT_TIMEOUT;
+    let deadline = request_deadline.min(Instant::now() + BOOT_TIMEOUT);
     if let Err(e) = send_line(&mut proc.stdin, init_line, deadline, permit, cancel) {
         return Err(proc.fail(e));
     }
@@ -385,19 +288,6 @@ fn extract_error_from_envelope(envelope: &Value) -> (&'static str, String) {
     (err_code, err_msg)
 }
 
-fn get_or_create_slot(plugin_id: &str, addon_path: &Path) -> Arc<WorkerSlot> {
-    let mut map = pool().slots.lock().unwrap_or_else(|e| e.into_inner());
-    map.entry(addon_path.to_path_buf())
-        .or_insert_with(|| {
-            Arc::new(WorkerSlot {
-                plugin_id: plugin_id.to_string(),
-                process: Mutex::new(None),
-                foreground: AtomicU64::new(0),
-            })
-        })
-        .clone()
-}
-
 fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -466,11 +356,8 @@ pub(super) fn call_resident_worker(
     if permit.is_cancelled() { return Err(("native-reloading", "插件正在更新或停用，已中止原生扩展调用".to_string())); }
     if cancel.is_some_and(CallCancel::is_cancelled) { return Err(("cancelled", "当前曲目请求已取消".to_string())); }
     if !is_approved() { return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string())); }
-    let slot = get_or_create_slot(plugin_id, addon_path);
-    let foreground = (method != Some("stream_fetch_segment")).then(|| {
-        slot.foreground.fetch_add(1, Ordering::AcqRel);
-        Foreground(&slot.foreground)
-    });
+    let stream = action == "plugin_call" && matches!(method, Some("stream_open" | "stream_fetch_segment" | "stream_close"));
+    let slot = slots::acquire(plugin_id, addon_path, work_dir.filter(|_| stream), method)?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let req_id = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
     let resp_path = ipc_dir.join(format!("resp-{}.json", uuid::Uuid::new_v4().simple()));
@@ -481,11 +368,7 @@ pub(super) fn call_resident_worker(
         if cancel.is_some_and(CallCancel::is_cancelled) { return Err(("cancelled", "当前曲目请求已取消".to_string())); }
         if !is_approved() { return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string())); }
         if Instant::now() >= deadline {
-            return Err(("native-timeout", format!("原生扩展隔离执行超时（>{timeout_ms}ms），等待槽位超时")));
-        }
-        if foreground.is_none() && slot.foreground.load(Ordering::Acquire) > 0 {
-            std::thread::sleep(POLL_STEP);
-            continue;
+            return Err(("native-queue-timeout", format!("原生扩展等待槽位超时（>{timeout_ms}ms）")));
         }
         match slot.process.try_lock() {
             Ok(g) => break g,
@@ -519,13 +402,16 @@ pub(super) fn call_resident_worker(
             p.verified_sha256.eq_ignore_ascii_case(expected_sha256) && matches!(p.child.try_wait(), Ok(None))
         });
         if !alive {
+            if stream && method != Some("stream_open") {
+                return Err(("invalid-stream", "分段进程已退出".into()));
+            }
             if let Some(mut old) = proc_guard.take() {
                 old.kill_and_reap().map_err(|e| ("native-worker-unreaped", e))?;
             }
             confirm_exits(plugin_id).map_err(|e| ("native-worker-unreaped", e))?;
             if permit.is_cancelled() { return Err(("native-reloading", "插件正在更新或停用，已中止原生扩展调用".to_string())); }
             if !is_approved() { return Err(("native-not-approved", "插件原生扩展授权已撤销".to_string())); }
-            *proc_guard = Some(spawn_resident_process(plugin_id, addon_path, expected_sha256, staging_dir, cancel, &mut permit)?);
+            *proc_guard = Some(spawn_resident_process(plugin_id, addon_path, expected_sha256, staging_dir, cancel, &mut permit, deadline)?);
         }
         let proc = proc_guard.as_mut().unwrap();
         // 管道写失败时请求可能已经送达，不能自动重放。
@@ -580,6 +466,10 @@ pub(super) fn call_resident_worker(
 
     if !is_approved() {
         return Err(kill_and_record(&mut proc_guard, &mut permit, "native-not-approved", "插件原生扩展授权已撤销".to_string()));
+    }
+    if stream && (Instant::now() >= deadline || cancel.is_some_and(CallCancel::is_cancelled)) {
+        let code = if cancel.is_some_and(CallCancel::is_cancelled) { "cancelled" } else { "native-timeout" };
+        return Err(kill_and_record(&mut proc_guard, &mut permit, code, "分段调用已过期".into()));
     }
     if let Some(ok_val) = envelope.get("ok") { return Ok(ok_val.clone()); }
     let (code, message) = extract_error_from_envelope(&envelope);

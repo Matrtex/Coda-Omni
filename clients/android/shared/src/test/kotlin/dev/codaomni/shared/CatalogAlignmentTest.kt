@@ -78,6 +78,17 @@ class CatalogAlignmentTest {
     fun close() = stopServer()
 
     @Test
+    fun missingAndroidVariantMustNotSelectBase() {
+        reply = catalog
+        assertEquals("$base/duo", engine.setBootstrapConfig(base).items.single().url)
+        reply = """{"plugins":[{"id":"duo","url":"/duo","sha256":"$duoSha",
+            "variants":{"desktop":{"url":"other","sha256":"$duoSha"}}}]}"""
+        val result = engine.setBootstrapConfig(base)
+        assertTrue(result.items.none { it.url == "$base/duo" })
+        assertTrue(engine.fetchBootstrap().items.isEmpty())
+    }
+
+    @Test
     fun customCatalogUsesLastGoodDataOnlyOnFailure() = runBlocking {
         engine.installPluginZipBytes(dualPackage())
         val bad = engine.setBootstrapConfig(base)

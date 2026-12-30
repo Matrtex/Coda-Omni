@@ -100,7 +100,16 @@ class StreamAccessTest {
         stale.resolve(".coda-owner").writeText(stale.name)
         val other = root.resolve(".native-" + "b".repeat(32)).apply { mkdir() }
         other.resolve(".coda-owner").writeText("unowned")
+        val busy = root.resolve(".native-" + "a".repeat(32)).apply { mkdir() }
+        val file = busy.resolve(".coda-owner").apply { writeText(busy.name) }
+        java.io.RandomAccessFile(file, "rw").use {
+            it.channel.lock().use {
+                NativeWorkspace.sweep(root)
+                assertTrue(busy.exists())
+            }
+        }
         val next = NativeWorkspace.create(root)
+        assertFalse(busy.exists())
         try {
             NativeWorkspace.retain(active)
             NativeWorkspace.release(active)

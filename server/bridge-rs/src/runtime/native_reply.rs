@@ -30,20 +30,15 @@ pub(super) fn read(op: &str, rc: i32, buf: &PluginBuffer) -> Result<Value, (&'st
     Ok(value)
 }
 
-// 显式清单须完整。协议也允许同包脚本预知能力，通过 stream_open 再协商。
+// 旧模块的通用成功回执或 ops 列表不能证明支持分段。
 pub(super) fn available(rc: i32, info: &Value) -> bool {
-    if rc != 0 {
-        return info["ok"] == false
-            && info["code"] == "unsupported_op"
-            && info["message"].is_string();
-    }
-    match info.get("methods") {
-        Some(Value::Array(items)) => ["stream_open", "stream_fetch_segment", "stream_close"]
-            .iter()
-            .all(|m| items.iter().any(|v| v == m)),
-        None => info["ok"] == true,
-        _ => false,
-    }
+    rc == 0
+        && info.get("ok").is_none_or(|ok| ok == true)
+        && info["methods"].as_array().is_some_and(|items| {
+            ["stream_open", "stream_fetch_segment", "stream_close"]
+                .iter()
+                .all(|m| items.iter().any(|v| v == m))
+        })
 }
 
 #[cfg(test)]
@@ -56,7 +51,9 @@ mod tests {
         assert!(!available(0, &json!({})));
         assert!(!available(0, &json!({"ok":true,"methods":[]})));
         assert!(!available(0, &json!({"methods":["stream_open"]})));
-        assert!(available(
+        assert!(!available(0, &json!({"ok":true,"ops":["stream_open"]})));
+        assert!(!available(0, &json!({"ok":true})));
+        assert!(!available(
             1,
             &json!({"ok":false,"code":"unsupported_op","message":"unknown"})
         ));

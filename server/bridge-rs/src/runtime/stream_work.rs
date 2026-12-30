@@ -1,41 +1,25 @@
 // 打开调用独占工作区。发布前归本次 JS 调用，发布后归票据，最后一个在途引用释放后回收。
 use super::*;
-use std::io::Write;
+use crate::runtime::owned_dir::OwnedDir;
 
-pub(crate) struct Workspace {
-    pub(crate) path: PathBuf,
-    marker: fs::File,
+pub(crate) struct Workspace(OwnedDir);
+
+impl std::ops::Deref for Workspace {
+    type Target = OwnedDir;
+    fn deref(&self) -> &OwnedDir {
+        &self.0
+    }
 }
 
 impl Workspace {
     pub(super) fn new(root: PathBuf) -> Result<Arc<Self>, Error> {
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        let path = root.join(&id);
-        fs::create_dir(&path).map_err(|_| invalid())?;
-        let mut marker = fs::File::create_new(path.join(".coda-owner")).map_err(|_| invalid())?;
-        marker.try_lock().map_err(|_| invalid())?;
-        marker.write_all(id.as_bytes()).map_err(|_| invalid())?;
-        Ok(Arc::new(Self { path, marker }))
+        Ok(Arc::new(Self(OwnedDir::new(&root).map_err(|_| invalid())?)))
     }
 }
 
 impl Drop for Workspace {
     fn drop(&mut self) {
-        let _ = self.marker.unlock();
-        if self.path.canonicalize().ok().as_ref() == Some(&self.path)
-            && self
-                .path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|id| {
-                    fs::read_to_string(self.path.join(".coda-owner"))
-                        .ok()
-                        .as_deref()
-                        == Some(id)
-                })
-        {
-            let _ = fs::remove_dir_all(&self.path);
-        }
+        self.0.keep = native_addon::release_stream(&self.path).is_err();
     }
 }
 
@@ -88,6 +72,18 @@ pub(crate) fn module_id(args: &Value) -> Result<&str, Error> {
         .ok_or(("invalid-arg", "原生模块标识无效".into()))
 }
 
+fn stream_id(value: &Value) -> Result<&str, Error> {
+    value
+        .as_str()
+        .filter(|id| {
+            (1..=96).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+        .ok_or_else(invalid)
+}
+
 pub(crate) async fn dispatch(
     state: Arc<SandboxState>,
     args: Value,
@@ -107,6 +103,7 @@ pub(crate) async fn dispatch(
     let token = cancel.ok_or_else(invalid)?;
     let params = &args["params"];
     if method == "stream_close" {
+        stream_id(&params["streamId"])?;
         let opened = {
             let mut pending = token.pending.lock().map_err(|_| invalid())?;
             if pending
@@ -131,11 +128,24 @@ pub(crate) async fn dispatch(
     }
     let store = state.media_blobs.as_ref().ok_or_else(invalid)?;
     let work = Workspace::new(store.stream_root().map_err(|_| invalid())?)?;
-    let result =
-        native_addon::handle_native_call(state.clone(), args, None, Some(work.clone()), false)
-            .await?;
+    let result = native_addon::handle_native_call(
+        state.clone(),
+        args,
+        Some(token.clone()),
+        Some(work.clone()),
+        false,
+    )
+    .await?;
     if result["ok"] == true {
-        let id = result["streamId"].as_str().ok_or_else(invalid)?.to_owned();
+        let id = stream_id(&result["streamId"])?.to_owned();
+        let opened = Opened {
+            state: state.clone(),
+            id: id.clone(),
+            module,
+            work: work.clone(),
+            transferred: false,
+            trial: result["isTrial"] == true,
+        };
         directory(&work.path, &id)?;
         if store
             .streams
@@ -149,17 +159,10 @@ pub(crate) async fn dispatch(
             return Err(invalid());
         }
         let mut pending = token.pending.lock().map_err(|_| invalid())?;
-        if pending.is_some() {
+        if pending.is_some() || token.is_cancelled() {
             return Err(invalid());
         }
-        *pending = Some(Opened {
-            state,
-            id,
-            module,
-            work,
-            transferred: false,
-            trial: result["isTrial"] == true,
-        });
+        *pending = Some(opened);
     }
     Ok(result)
 }
@@ -170,6 +173,15 @@ mod tests {
 
     #[test]
     fn module_identifiers_are_strict() {
+        for id in [
+            json!(null),
+            json!(12),
+            json!(".."),
+            json!("a/b"),
+            json!("x".repeat(97)),
+        ] {
+            assert!(stream_id(&id).is_err());
+        }
         for bad in [
             json!(".."),
             json!("x/y"),

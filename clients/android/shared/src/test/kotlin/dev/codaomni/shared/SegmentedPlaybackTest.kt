@@ -66,6 +66,27 @@ class SegmentedPlaybackTest {
     }
 
     @Test
+    fun onlyQueuedFetchMayRetry() = runBlocking {
+        var attempts = 0
+        val result = fetchWhenAvailable(50) { started ->
+            if (++attempts == 1) kotlinx.coroutines.awaitCancellation()
+            started()
+            JSONObject().put("ok", true)
+        }
+        assertTrue(result.getBoolean("ok"))
+        assertEquals(2, attempts)
+        val failure = runCatching {
+            fetchWhenAvailable(50) { started ->
+                started()
+                attempts++
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        assertTrue(failure.isFailure)
+        assertEquals(3, attempts)
+    }
+
+    @Test
     fun realLoopbackAndCancellation() = runBlocking {
         val dir = createTempDirectory("segments-").toFile()
         val client = BridgeApiClient(storage = MemoryDirectStorage(dir))
@@ -103,6 +124,11 @@ class SegmentedPlaybackTest {
             client.releaseStream(next)
             withTimeout(2000) { while (status().getInt("closed") < 3) delay(20) }
             assertTrue(dir.walk().none { it.extension == "m4a" })
+            val logoutStream = open("cancel")
+            delay(100)
+            withTimeout(2000) { engine.logout("demo") }
+            assertTrue(!localStreamRegistered(logoutStream))
+            assertTrue(runCatching { URL(logoutStream).readText() }.isFailure)
         } finally {
             host.close()
             dir.deleteRecursively()

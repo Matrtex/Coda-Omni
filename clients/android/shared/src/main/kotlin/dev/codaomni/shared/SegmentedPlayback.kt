@@ -135,14 +135,14 @@ internal class SegmentedPlayback(
         }
     }
 
-    private suspend fun call(method: String, index: Int? = null): JSONObject {
+    private suspend fun call(method: String, index: Int? = null, started: (() -> Unit)? = null): JSONObject {
         native?.let {
-            if (index != null) return it.fetch(index)
+            if (index != null) return it.fetch(index, started)
             it.close()
             return JSONObject().put("ok", true)
         }
         val req = JSONObject().put("streamId", id).put("index", index).put("moduleId", module)
-        return host.invoke(source, "playback.audio@1", method, JSONArray().put(req)) as JSONObject
+        return host.invoke(source, "playback.audio@1", method, JSONArray().put(req), started) as JSONObject
     }
 
     private suspend fun fetch() {
@@ -153,7 +153,7 @@ internal class SegmentedPlayback(
                 i
             }
             try {
-                val result = withTimeout(15_000L) { call("stream_fetch_segment", index) }
+                val result = fetchWhenAvailable { started -> call("stream_fetch_segment", index, started) }
                 check(result.get("ok") == true)
                 ready[index].complete(take(result, index))
             } catch (e: Exception) {
@@ -258,6 +258,22 @@ internal class SegmentedPlayback(
             }
             if (native != null) runCatching { native?.close() }
             else if (descriptor.has("initBlob")) runCatching { withTimeout(2000L) { call("stream_close") } }
+        }
+    }
+}
+
+// 仅重排尚未进入宿主的请求，已发给插件的调用超时后不能自动重放。
+internal suspend fun fetchWhenAvailable(
+    timeoutMs: Long = 15_000L,
+    request: suspend (() -> Unit) -> JSONObject,
+): JSONObject {
+    while (true) {
+        var started = false
+        try {
+            return withTimeout(timeoutMs) { request { started = true } }
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            if (started) throw e
+            delay(30)
         }
     }
 }

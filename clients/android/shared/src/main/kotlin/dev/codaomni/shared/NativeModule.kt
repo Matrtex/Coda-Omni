@@ -118,5 +118,6 @@ internal class NativeModule(val library: File, val sha: String, val work: File) 
 
 internal interface NativeTransport : AutoCloseable {
     val targets: List<String>
+    fun forStream(): NativeTransport = this
     suspend fun send(module: NativeModule, method: String, params: JSONObject): JSONObject
 }

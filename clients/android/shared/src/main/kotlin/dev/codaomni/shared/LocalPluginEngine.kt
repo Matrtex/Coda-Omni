@@ -102,7 +102,8 @@ class LocalPluginEngine(
                     sha256 = item.sha256,
                     expectedId = item.id,
                     expectedVersion = item.version,
-                    requireUpgrade = item.installed && !force,
+                    requireUpgrade = item.installed && (!force || item.nativeVariant),
+                    nativeVariant = item.nativeVariant,
                 )
                 installed.add(rec.id)
             }.onFailure { err ->
@@ -118,6 +119,7 @@ class LocalPluginEngine(
         expectedId: String? = null,
         expectedVersion: String? = null,
         requireUpgrade: Boolean = false,
+        nativeVariant: Boolean = false,
         progress: ((Long, Long) -> Unit)? = null,
     ): InstalledLocalPlugin {
         gate.requireReady(storage)
@@ -129,6 +131,7 @@ class LocalPluginEngine(
             expectedId = expectedId,
             expectedVersion = expectedVersion,
             requireUpgrade = requireUpgrade,
+            nativeVariant = nativeVariant,
             hooks = installHooks,
         )
     }
@@ -554,6 +557,8 @@ class LocalPluginEngine(
         val rec = listInstalledSources().find { it.sourceId == sourceId } ?: return@withLock
         val host = hosts[sourceId]
         pendingQr.remove(sourceId)?.let { it.invalidate(); it.close() }
+        // 注销回调也要进入脚本队列，先撤销拉片和未完成的媒体请求。
+        host?.cancelPlayback()
         if (host != null) runCatching { host.invoke(sourceId, "auth@1", "logout") }
         retire(setOf(sourceId))
         PluginZipInstaller.clearSourceState(storage, rec)

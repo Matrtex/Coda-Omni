@@ -348,7 +348,7 @@ impl Online {
                     song.cover = resolved_cover;
                 }
                 o.discard_pending();
-                o.archive_scope = pending.0.clone().zip(account);
+                o.bind_cache_scope(&url, account);
                 pending.accept();
                 o.playback = Some(Playback {
                     song,

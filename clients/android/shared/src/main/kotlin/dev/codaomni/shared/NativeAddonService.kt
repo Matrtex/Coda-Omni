@@ -14,10 +14,10 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.util.concurrent.ConcurrentHashMap
 
 internal const val CALL = IBinder.FIRST_CALL_TRANSACTION
 internal const val ABORT = CALL + 1
+internal const val RESERVE = CALL + 2
 internal const val MAX_RPC = 480 * 1024
 
 internal class NativeAbi(file: File) : AutoCloseable {
@@ -32,18 +32,6 @@ internal class NativeAbi(file: File) : AutoCloseable {
     @Synchronized
     fun call(work: File, method: String, request: String): String {
         require(request.encodeToByteArray(throwOnInvalidSequence = true).size in 1..MAX_RPC)
-        if (method.isEmpty()) {
-            val info = JSONObject(call(work, "info", "{}"))
-            val methods = info.optJSONArray("methods")
-            require(!info.has("methods") || methods != null)
-            if (methods != null) {
-                val declared = (0 until methods.length()).map { methods.get(it) }
-                require(declared.containsAll(listOf("stream_open", "stream_fetch_segment", "stream_close")))
-            } else {
-                require((info.opt("ok") == false && info.opt("code") == "unsupported_op" && info.opt("message") is String) || info.opt("ok") == true)
-            }
-            return """{"ok":true}"""
-        }
         val width = Native.POINTER_SIZE.toLong()
         return Memory(3 * width).use { out ->
             out.clear()
@@ -65,9 +53,12 @@ internal class NativeAbi(file: File) : AutoCloseable {
     override fun close() = lib.close()
 }
 
-internal class NativeAddonService : Service() {
-    private val running = ConcurrentHashMap<String, String>()
-    private val active = ConcurrentHashMap.newKeySet<String>()
+internal class StreamServiceA : NativeAddonService()
+internal class StreamServiceB : NativeAddonService()
+internal class StreamServiceC : NativeAddonService()
+
+internal open class NativeAddonService : Service() {
+    private val requests = NativeRequests()
     private val modules = mutableMapOf<Pair<String, String>, NativeAbi>()
 
     @Synchronized
@@ -90,15 +81,18 @@ internal class NativeAddonService : Service() {
 
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != CALL && code != ABORT) return super.onTransact(code, data, reply, flags)
+            if (code != CALL && code != ABORT && code != RESERVE) return super.onTransact(code, data, reply, flags)
             require(getCallingUid() == Process.myUid() && getCallingPid() != Process.myPid())
             val token = requireNotNull(data.readString())
-            if (code == ABORT) {
-                // 同步原生调用无法由协程中断，只有该调用仍卡住时才回收专用进程。
-                val owner = running[token]
-                if (owner != null && active.none { it != owner }) Process.killProcess(Process.myPid())
+            if (code == RESERVE) {
+                requests.reserve(token)
                 return true
             }
+            if (code == ABORT) {
+                requests.abort(token) { Process.killProcess(Process.myPid()) }
+                return true
+            }
+            if (!requests.begin(token)) return false
             try {
                 val result = runCatching {
                     val root = File(filesDir.canonicalFile, "coda-plugins").checkedNode(true)
@@ -109,16 +103,18 @@ internal class NativeAddonService : Service() {
                     require(lib.toPath().startsWith(root.toPath()) && lib.name.endsWith(".so"))
                     val method = requireNotNull(data.readString())
                     val json = requireNotNull(data.createByteArray()).rpcText()
-                    require(method.isEmpty() || method.matches(Regex("[A-Za-z0-9_.-]{1,128}")))
-                    check(running.putIfAbsent(token, work.path) == null)
+                    require(method.matches(Regex("[A-Za-z0-9_.-]{1,128}")))
+                    val stream = method in listOf("stream_open", "stream_fetch_segment", "stream_close")
+                    require(stream == (this@NativeAddonService.javaClass != NativeAddonService::class.java))
+                    if (method == "stream_close") require(streamName.matches(JSONObject(json).get("streamId") as String))
                     val raw = load(NativeModule(lib, sha, work)).call(work, method, json)
-                    if (method == "stream_open" && JSONObject(raw).opt("ok") == true) active.add(work.path)
-                    if (method == "stream_close") active.remove(work.path)
+                    if (method == "stream_open" && JSONObject(raw).opt("ok") == true) requests.opened(token, work.path)
+                    if (method == "stream_close" && JSONObject(raw).opt("ok") == true) requests.closed(work.path)
                     raw.toByteArray()
                 }
                 reply?.writeByteArray(result.getOrNull())
             } finally {
-                running.remove(token)
+                requests.finish(token)
             }
             return true
         }

@@ -40,7 +40,6 @@ internal class QuickJsPluginHost(
     @Volatile var sessionRestored = false
     @Volatile var invalidated = false
         private set
-
     @Volatile var qrKey = ""
 
     suspend fun attachStorage(target: DirectStorage) = mutex.withLock {
@@ -54,12 +53,13 @@ internal class QuickJsPluginHost(
 
     fun invalidate() {
         invalidated = true
+        cancelPlayback()
+    }
+    fun cancelPlayback() {
         mediaRequest?.cancel()
         mediaStore.closeStreams()
     }
-
     fun checkCurrent() = check(!invalidated) { "音源已停用或会话已变更" }
-
     // QuickJS 在自己的协程中执行宿主回调，不能依赖回调继承调用方的 Job。
     @Volatile private var warming = false
     @Volatile private var mediaRequest: Job? = null
@@ -81,10 +81,8 @@ internal class QuickJsPluginHost(
     init {
         loadPersistedState()
     }
-
     val registeredSources: List<RegisteredSourceMeta>
         get() = sources.values.toList()
-
     fun hasCapability(sourceId: String, cap: String): Boolean =
         sources[sourceId]?.capabilities?.contains(cap) == true
 
@@ -133,12 +131,14 @@ internal class QuickJsPluginHost(
         }
     }
 
-    suspend fun invoke(sourceId: String, capability: String, method: String, args: JSONArray = JSONArray()): Any? {
+    suspend fun invoke(sourceId: String, capability: String, method: String, args: JSONArray = JSONArray(), started: (() -> Unit)? = null): Any? {
         currentCoroutineContext().ensureActive()
         ensureBooted()
         return mutex.withLock {
+            checkCurrent()
             val caller = currentCoroutineContext()
             caller.ensureActive()
+            started?.invoke()
             val runtime = qjs ?: throw IllegalStateException("插件沙盒未就绪")
             val expr = "globalThis.__codaInvoke(${JSONObject.quote(sourceId)}, ${JSONObject.quote(capability)}, ${JSONObject.quote(method)}, ${JSONObject.quote(args.toString())})"
             val signal = if (isMediaRead(capability, method)) Job(caller[Job]) else null
@@ -167,7 +167,6 @@ internal class QuickJsPluginHost(
             if (ok === JSONObject.NULL) null else ok
         }
     }
-
     suspend fun inspectAuth(sourceId: String): JSONObject {
         ensureBooted()
         return mutex.withLock {
