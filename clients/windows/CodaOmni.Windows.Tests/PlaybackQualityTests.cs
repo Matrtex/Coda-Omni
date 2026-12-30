@@ -132,6 +132,61 @@ public static class PlaybackQualityTests
         picker.Open("", false, instant: true, options: empty.Qualities);
         Check(!picker.IsOpen && panel.Children.Count == 0 && picker.Visibility == Visibility.Collapsed,
             "插件不再提供目录时关闭菜单");
+
+        // M-4: 分段票据识别、撤销/失效严禁悄悄回退 WPF MediaPlayer，并按封闭分类上报失败原因。
+        var segUri = new Uri("http://127.0.0.1:41234/api/proxy/stream/0123456789abcdef0123456789abcdef/index.m3u8");
+        var ordinaryUri = new Uri("http://127.0.0.1:41234/api/proxy/audio?ticket=0123456789abcdef0123456789abcdef");
+        Check(RustAudioSession.IsSegmentedStreamUri(segUri), "合法回环 32 位十六进制分段票据应被识别");
+        Check(!RustAudioSession.IsSegmentedStreamUri(ordinaryUri), "普通代理票据不应误判为分段流");
+        Check(!RustAudioSession.IsSegmentedStreamUri(new Uri("http://127.0.0.1:41234/api/proxy/stream/0123456789abcdef0123456789abcdef/index.m3u8?x=1")),
+            "带查询参数的分段地址应拒绝识别");
+        Check(!RustAudioSession.IsSegmentedStreamUri(new Uri("https://127.0.0.1:41234/api/proxy/stream/0123456789abcdef0123456789abcdef/index.m3u8")),
+            "非 HTTP 回环分段地址应拒绝识别");
+
+        var engine = new NativeAudioEngine();
+        engine.SetQueue([song], 0);
+        var failedMessages = new List<string>();
+        engine.PlaybackFailed += msg => failedMessages.Add(msg);
+
+        // 1. 原生分段会话终止/撤销后绝不回退 WPF MediaPlayer，应清除已撤销票据并上报具体失败分类。
+        engine.HandleNativeTerminalFailure(
+            segUri,
+            new RustAudioSession.FailureSnapshot(
+                RustAudioSession.FailureStage.Fetch,
+                RustAudioSession.FailureReason.Timeout,
+                segment: 3),
+            12_000);
+        Check(!engine.HasSystemPlayerForTest && !engine.IsPlaying && engine.CurrentSourceForTest is null,
+            "分段流原生失败后严禁回退 WPF MediaPlayer 且须清除已撤销票据");
+        Check(failedMessages.Count == 1
+            && failedMessages[0] == "分段音频播放失败 [stage=Fetch reason=Timeout segment=3]"
+            && !failedMessages[0].Contains("0123456789abcdef", StringComparison.Ordinal),
+            "分段失败上报须包含封闭分类且不泄露票据");
+
+        // 2. 票据撤销后再次点击播放/暂停不得复播失效票据或拉起 WPF MediaPlayer。
+        engine.TogglePlayPause();
+        Check(!engine.HasSystemPlayerForTest && !engine.IsPlaying, "失效分段票据清除后 TogglePlayPause 不得拉起 MediaPlayer");
+
+        // 3. 无原生失败详情（如撤销/空快照）也必须按封闭分类上报，且解码帧差信息完整保留。
+        engine.HandleNativeTerminalFailure(
+            segUri,
+            new RustAudioSession.FailureSnapshot(
+                RustAudioSession.FailureStage.Decode,
+                RustAudioSession.FailureReason.FrameMismatch,
+                segment: 5,
+                frameDelta: -4096),
+            20_000);
+        Check(!engine.HasSystemPlayerForTest
+            && failedMessages.Last() == "分段音频播放失败 [stage=Decode reason=FrameMismatch segment=5 frame_delta=-4096]",
+            "分段解码帧差失败分类应完整上报");
+
+        engine.HandleNativeTerminalFailure(segUri, null, 0);
+        Check(!engine.HasSystemPlayerForTest
+            && failedMessages.Last() == "分段音频播放失败 [stage=Output reason=Rejected]",
+            "缺少细粒度失败快照时仍按封闭分类拒绝回退");
+        Check(RustAudioSession.FormatSegmentedFailure(null, openRejected: true) == "分段音频不可用 [stage=Init reason=Open]",
+            "分段原生打开失败应明确分类为 Init/Open");
+
         return passed;
     }
 }

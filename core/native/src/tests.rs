@@ -243,3 +243,34 @@ fn device_pause_seek_resume_and_end() {
     wait_until(|s| s.state == 2);
     assert!(player.snapshot().position_ms.abs_diff(3000) < 50);
 }
+
+#[test]
+fn ffi_audio_failure_exports_closed_stage_reason_and_first_failure() {
+    use crate::audio::{Reason, Stage, FAILED};
+    use crate::ffi::{coda_audio_failure, FailureSnapshot};
+    use std::sync::atomic::Ordering::Release;
+
+    let url = "http://127.0.0.1:41234/api/proxy/stream/0123456789abcdef0123456789abcdef/index.m3u8";
+    let player = Player::prepare(url, 0.).unwrap();
+    assert_eq!(coda_audio_failure(&player), FailureSnapshot::default());
+
+    player.shared.part.store(4, Release);
+    player.shared.record(Stage::Decode, Reason::FrameMismatch, Some(-4096));
+    // 后续再尝试写入其他阶段不得覆盖首个失败阶段。
+    player.shared.record(Stage::Output, Reason::Device, None);
+    player.shared.state.store(FAILED, Release);
+
+    let snap = coda_audio_failure(&player);
+    assert_eq!(
+        snap,
+        FailureSnapshot {
+            has_failure: 1,
+            stage: Stage::Decode as u32,
+            reason: Reason::FrameMismatch as u32,
+            has_segment: 1,
+            segment: 3,
+            has_frame_delta: 1,
+            frame_delta: -4096,
+        }
+    );
+}
