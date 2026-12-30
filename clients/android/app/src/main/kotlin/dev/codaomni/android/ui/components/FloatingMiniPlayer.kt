@@ -144,10 +144,10 @@ fun FloatingMiniPlayer(
         val buttonSize = if (mergedCompact) 36.dp else if (maxWidth < 350.dp) ((maxWidth - 176.dp) / 4).coerceIn(34.dp, 38.dp) else ((maxWidth - 120.dp) / 4).coerceIn(36.dp, 42.dp)
         val extraButtonsAlpha = (1f - merge * 2.5f).coerceIn(0f, 1f)
         val activeRightButtons = if (mergedCompact) 2 else if (emptyCompact) 2 else 4
-        val coverSizeDp = if (mergedCompact) 34.dp else 38.dp
+        val coverSizeDp = if (mergedCompact) 34.dp else 36.dp
         val fullWidthPx = with(density) { maxWidth.toPx() }
         val capsulePx = with(density) { capsuleHeightDp.toPx() }
-        val padCollapsedPx = with(density) { 8.dp.toPx() }
+        val padCollapsedPx = with(density) { ((capsuleHeightDp - coverSizeDp) / 2).toPx() }
         val padExpandedPx = with(density) { if (mergedCompact) 8.dp.toPx() else 9.dp.toPx() }
         val titleSlideMaxPx = with(density) { 14.dp.toPx() }
         val controlsSlideMaxPx = with(density) { 8.dp.toPx() }
@@ -168,7 +168,7 @@ fun FloatingMiniPlayer(
                     cornerRadius = 99.dp,
                     isLight = isLight,
                     elevation = if (isLight) 8.dp else 12.dp,
-                    surfaceColor = Ios27GlassOptics.miniPlayerSurfaceColor(isLight),
+                    dockSurfaceColor = Ios27GlassOptics.miniPlayerSurfaceColor(isLight),
                     blurDp = Ios27GlassOptics.MiniPlayerBlurDp,
                     refractionHeight = Ios27GlassOptics.MiniPlayerRefractionHeightDp,
                     refractionAmount = Ios27GlassOptics.MiniPlayerRefractionAmountDp,
@@ -222,8 +222,8 @@ fun FloatingMiniPlayer(
                 Text(
                     text = song?.title ?: "未在播放",
                     color = spec.foregroundInk,
-                    fontSize = if (mergedCompact) 13.5.sp else 14.5.sp,
-                    lineHeight = if (mergedCompact) 17.sp else 18.5.sp,
+                    fontSize = if (mergedCompact) 13.sp else 14.sp,
+                    lineHeight = if (mergedCompact) 16.5.sp else 18.sp,
                     letterSpacing = (-0.2).sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -231,9 +231,9 @@ fun FloatingMiniPlayer(
                 )
                 if (density.fontScale <= 1.45f) Text(
                     text = song?.artistText ?: "轻点主页曲目开始聆听",
-                    color = spec.subtitleInk,
-                    fontSize = if (mergedCompact) 11.5.sp else 12.5.sp,
-                    lineHeight = if (mergedCompact) 14.5.sp else 16.sp,
+                    color = if (isLight) spec.secondaryInk else spec.subtitleInk,
+                    fontSize = if (mergedCompact) 11.sp else 12.sp,
+                    lineHeight = if (mergedCompact) 14.sp else 15.5.sp,
                     fontWeight = FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -274,8 +274,8 @@ fun FloatingMiniPlayer(
                             CodaSfIcon(
                                 glyph = if (isPlaying && song != null) CodaSfGlyph.Pause else CodaSfGlyph.Play,
                                 contentDescription = "播放暂停",
-                                tint = if (song != null) spec.foregroundInk else spec.secondaryInk,
-                                size = if (mergedCompact) 19.5.dp else 21.5.dp,
+                                tint = if (isLight || song != null) spec.foregroundInk else spec.secondaryInk,
+                                size = if (mergedCompact) 21.dp else 23.5.dp,
                             )
                         }
                     }
@@ -288,8 +288,8 @@ fun FloatingMiniPlayer(
                         CodaSfIcon(
                             glyph = CodaSfGlyph.Forward,
                             contentDescription = "下一首",
-                            tint = if (song != null) spec.foregroundInk else spec.secondaryInk,
-                            size = if (mergedCompact) 19.5.dp else 21.5.dp,
+                            tint = if (isLight || song != null) spec.foregroundInk else spec.secondaryInk,
+                            size = if (mergedCompact) 21.dp else 23.5.dp,
                         )
                     }
                 }
@@ -305,7 +305,7 @@ fun FloatingMiniPlayer(
                             glyph = CodaSfGlyph.Queue,
                             contentDescription = "播放列表",
                             tint = spec.foregroundInk,
-                            size = 18.5.dp,
+                            size = 22.dp,
                         )
                     }
                     MiniPlayerControlButton(
@@ -318,8 +318,8 @@ fun FloatingMiniPlayer(
                         CodaSfIcon(
                             glyph = CodaSfGlyph.ChevronRight,
                             contentDescription = "收起播放胶囊",
-                            tint = spec.secondaryInk,
-                            size = 14.dp,
+                            tint = if (isLight) spec.foregroundInk else spec.secondaryInk,
+                            size = 16.dp,
                         )
                     }
                 }
@@ -376,7 +376,7 @@ fun FloatingMiniPlayer(
                     } else {
                         CodaSfIcon(
                             glyph = CodaSfGlyph.MusicNote,
-                            tint = if (expanded) spec.secondaryInk else spec.foregroundInk,
+                            tint = if (!isLight && expanded) spec.secondaryInk else spec.foregroundInk,
                             size = 19.dp,
                         )
                     }

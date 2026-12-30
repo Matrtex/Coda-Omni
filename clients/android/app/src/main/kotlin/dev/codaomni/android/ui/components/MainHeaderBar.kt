@@ -45,6 +45,7 @@ import dev.codaomni.android.ui.screens.homeHeaderCollapseProgress
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -154,11 +155,9 @@ fun MainHeaderBar(
         platformMenuOpen = false
     }
 
-    val headerBackdropAlpha by animateFloatAsState(
-        targetValue = if (isHomeCollapsible) (0.26f + 0.74f * clampedCollapse).coerceIn(0f, 1f) else 1f,
-        animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
-        label = "headerBackdropAlpha",
-    )
+    // 直接跟随滚动，快速甩动时避免遮罩动画落后于正文。渐隐仅占用控件下方的留白。
+    val headerBackdropAlpha = 0.24f + 0.76f * (clampedCollapse * 1.35f).coerceAtMost(1f)
+    val fadeHeight = if (compact) 6.dp else if (isHomeCollapsible) 18.dp else 16.dp
     val pageTitle = when (activeTab) {
         "discover" -> "新发现"
         "search" -> "搜索"
@@ -177,16 +176,15 @@ fun MainHeaderBar(
                 .pageBackground(spec) {
                     val peak = headerBackdropAlpha
                     verticalMask(
-                        0f, size.height,
+                        size.height - fadeHeight.toPx(), size.height,
                         0f to peak,
-                        (if (compact) 0.86f else 0.60f) to peak,
-                        (if (compact) 0.90f else 0.76f) to peak * 0.82f,
-                        (if (compact) 0.96f else 0.89f) to peak * 0.36f,
+                        0.30f to peak * 0.78f,
+                        0.70f to peak * 0.22f,
                         1f to 0f,
                     )
                 }
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                .padding(bottom = if (compact) 6.dp else if (isHomeCollapsible) 12.dp else 16.dp),
+                .padding(bottom = fadeHeight),
         ) {
             if (expanded && canSwitchPlatformInHeader && activePlatform != null) {
                 ExpandedHomeHeader(
@@ -230,10 +228,7 @@ fun MainHeaderBar(
                 if (inlineContent != null) {
                     Box(Modifier.weight(1f).padding(end = if (chrome) 10.dp else 0.dp)) { inlineContent() }
                 }
-                if (chrome) Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                if (chrome) HeaderActions {
                     if (canSwitchPlatformInHeader && activePlatform != null) {
                         HeaderPlatformGlassPill(
                             modifier = anchor,
@@ -324,6 +319,18 @@ fun MainHeaderBar(
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun HeaderActions(content: @Composable RowScope.() -> Unit) {
+    // 控件覆盖在顶栏底纹上，不能穿过遮罩再次采样滚动的歌名。
+    CompositionLocalProvider(LocalKyantBackdrop provides null, LocalLiquidGlassBackdrop provides null) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            content = content,
+        )
     }
 }
 

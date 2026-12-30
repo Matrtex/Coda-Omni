@@ -216,12 +216,12 @@ fun ProfileQuickAssetStrip(
             val frame = modifier.iosTactileClickable(pressedScale = .97f, onClick = click)
                 .clip(tileShape).background(spec.groupPaper).border(0.5.dp, hairline, tileShape)
                 .padding(horizontal = if (compact) 10.dp else 13.dp, vertical = if (compact) 10.dp else 11.dp)
-            val icon = @Composable { CodaSfIcon(glyph, spec.platformAccent, 21.dp) }
+            val icon = @Composable { CodaSfIcon(glyph, spec.platformAccent, 23.dp) }
             val label = @Composable {
                 Text(
                     title,
                     color = spec.foregroundInk,
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

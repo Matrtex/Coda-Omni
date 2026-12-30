@@ -366,7 +366,7 @@ private fun VinylGallery(
                         Text(item.subtitle, color = spec.subtitleInk, fontSize = 15.5.sp,
                             fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (item.play != null) CardPlayOrbButton(item.active, spec.isLight, item.play, size = 42.dp)
+                    if (item.play != null) CardPlayOrbButton(item.active, spec.isLight, item.play, size = 44.dp)
                 }
             }
         }

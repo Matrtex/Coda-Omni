@@ -2,6 +2,7 @@
 
 package dev.codaomni.android.ui.components
 
+import android.graphics.RenderEffect
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -24,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
+import com.kyant.backdrop.effects.effect
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
@@ -37,32 +40,35 @@ internal val LocalKyantBackdrop = staticCompositionLocalOf<LayerBackdrop?> { nul
 
 /** iOS 26/27 Apple Music 清透液态玻璃光学配方常数，由底栏、播放胶囊与静态浮层唯一共享。 */
 internal object Ios27GlassOptics {
-    val DockBlurDp: Dp = 6.dp
-    val DockRefractionHeightDp: Dp = 20.dp
-    val DockRefractionAmountDp: Dp = 24.dp
+    // Backdrop 1.0.6 以 0.5 为对比度支点，灰阶输出为 0.62x + 0.40，不再叠加 vibrancy 的 1.5 倍饱和度。
+    const val LightBlackLiftBrightness: Float = 0.21f
+    const val LightBlackLiftContrast: Float = 0.62f
+    const val LightBlackLiftSaturation: Float = 1.22f
 
-    val MiniPlayerBlurDp: Dp = 6.dp
-    val MiniPlayerRefractionHeightDp: Dp = 14.dp
-    val MiniPlayerRefractionAmountDp: Dp = 18.dp
+    val DockBlurDp: Dp = 2.dp
+    val DockRefractionHeightDp: Dp = 10.dp
+    val DockRefractionAmountDp: Dp = 14.dp
 
-    fun blurDp(isLight: Boolean): Dp = if (isLight) 6.dp else 7.dp
-    fun refractionHeightDp(isLight: Boolean): Dp = if (isLight) 16.dp else 15.dp
-    fun refractionAmountDp(isLight: Boolean): Dp = if (isLight) 20.dp else 19.dp
+    val MiniPlayerBlurDp: Dp = 2.dp
+    val MiniPlayerRefractionHeightDp: Dp = 8.dp
+    val MiniPlayerRefractionAmountDp: Dp = 12.dp
+
+    fun blurDp(isLight: Boolean): Dp = if (isLight) 3.dp else 3.5.dp
 
     fun dockSurfaceColor(isLight: Boolean): Color = if (isLight) {
-        Color(0xFFFAFAFA).copy(alpha = 0.24f)
+        Color(0xFFFAFAFA).copy(alpha = 0.22f)
     } else {
         Color(0xFF141418).copy(alpha = 0.34f)
     }
 
     fun miniPlayerSurfaceColor(isLight: Boolean): Color = if (isLight) {
-        Color(0xFFFFFFFF).copy(alpha = 0.34f)
+        Color(0xFFFAFAFA).copy(alpha = 0.28f)
     } else {
         Color(0xFF18181E).copy(alpha = 0.40f)
     }
 
     fun surfaceVeilColor(isLight: Boolean, alphaOverride: Float? = null): Color = if (isLight) {
-        Color(0xFFFAFAFA).copy(alpha = (alphaOverride ?: 0.24f).coerceIn(0.16f, 0.45f))
+        Color(0xFFFAFAFA).copy(alpha = (alphaOverride ?: 0.22f).coerceIn(0.16f, 0.45f))
     } else {
         Color(0xFF141418).copy(alpha = (alphaOverride ?: 0.34f).coerceIn(0.22f, 0.55f))
     }
@@ -100,6 +106,31 @@ internal object Ios27GlassOptics {
     }
 }
 
+// 斜向跨过一行文字采样。只在邻域接近页面底色时淡化灰阶笔画，保留彩色封面的细节。
+private const val SUPPRESS_INK_SHADER = """
+uniform shader content;
+uniform float3 paper;
+uniform float2 bounds;
+uniform float radius;
+uniform float contrast;
+
+float paperDistance(float2 p) {
+    half4 c = content.eval(clamp(p, float2(0.5), bounds - 0.5));
+    return length(c.rgb - paper * c.a) / contrast;
+}
+
+half4 main(float2 p) {
+    half4 c = content.eval(p);
+    float2 x = float2(0.45, 1.0) * radius;
+    float2 y = float2(-0.45, 1.0) * radius;
+    float d = 0.25 * (paperDistance(p - x) + paperDistance(p + x)
+                    + paperDistance(p - y) + paperDistance(p + y));
+    float chroma = max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+    float ink = (1.0 - smoothstep(0.55, 1.08, d)) * (1.0 - smoothstep(0.04, 0.14, chroma));
+    return half4(mix(c.rgb, paper * c.a, ink * 0.93), c.a);
+}
+"""
+
 /** 统一返回 Apple G2 连续曲率胶囊或圆角矩形形状（由 kyant0/capsule 提供）。 */
 @Composable
 internal fun rememberContinuousGlassShape(cornerRadius: Dp) = remember(cornerRadius) {
@@ -116,7 +147,7 @@ internal fun Modifier.kyantLiquidGlass(
     isLight: Boolean = false,
     elevation: Dp = 8.dp,
     surfaceAlpha: Float? = null,
-    surfaceColor: Color? = null,
+    dockSurfaceColor: Color? = null,
     blurDp: Dp? = null,
     refractionHeight: Dp? = null,
     refractionAmount: Dp? = null,
@@ -130,17 +161,34 @@ internal fun Modifier.kyantLiquidGlass(
     val backdrop = LocalKyantBackdrop.current.takeIf { LocalMotion.current }
 
     if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val veilColor = surfaceColor ?: Ios27GlassOptics.surfaceVeilColor(isLight, surfaceAlpha)
+        val veilColor = dockSurfaceColor ?: Ios27GlassOptics.surfaceVeilColor(isLight, surfaceAlpha)
         val effectiveBlur = blurDp ?: Ios27GlassOptics.blurDp(isLight)
-        val effectiveRefractionHeight = refractionHeight ?: Ios27GlassOptics.refractionHeightDp(isLight)
-        val effectiveRefractionAmount = refractionAmount ?: Ios27GlassOptics.refractionAmountDp(isLight)
+        val effectiveRefractionHeight = refractionHeight ?: Ios27GlassOptics.DockRefractionHeightDp
+        val effectiveRefractionAmount = refractionAmount ?: Ios27GlassOptics.DockRefractionAmountDp
         val highlightSpec = remember(isLight) { Ios27GlassOptics.highlight(isLight) }
         val shadowSpec = remember(isLight, elevation) { Ios27GlassOptics.shadow(isLight, elevation) }
         this.drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
             effects = {
-                vibrancy()
+                if (isLight && dockSurfaceColor != null) {
+                    colorControls(
+                        brightness = Ios27GlassOptics.LightBlackLiftBrightness,
+                        contrast = Ios27GlassOptics.LightBlackLiftContrast,
+                        saturation = Ios27GlassOptics.LightBlackLiftSaturation,
+                    )
+                } else {
+                    vibrancy()
+                }
+                if (dockSurfaceColor != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val shader = obtainRuntimeShader("dockInk", SUPPRESS_INK_SHADER)
+                    val paper = spec.pageCanvas
+                    shader.setFloatUniform("paper", paper.red, paper.green, paper.blue)
+                    shader.setFloatUniform("bounds", size.width, size.height)
+                    shader.setFloatUniform("radius", 13.dp.toPx())
+                    shader.setFloatUniform("contrast", if (isLight) Ios27GlassOptics.LightBlackLiftContrast else 1f)
+                    effect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
+                }
                 blur(effectiveBlur.toPx())
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val minDim = minOf(size.width, size.height)

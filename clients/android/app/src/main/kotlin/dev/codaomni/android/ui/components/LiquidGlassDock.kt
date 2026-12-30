@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -43,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -70,6 +70,13 @@ import kotlin.math.sin
 
 internal data class DockItem(val id: String, val label: String, val icon: CodaIconKind)
 
+// 导航路径只占 24 格画布中的约 17 格，人形更窄。仅放大着色区域，图标槽与文字基线保持一致。
+@Composable
+internal fun DockTabIcon(kind: CodaIconKind, tint: Color) {
+    val scale = if (kind == CodaIconKind.Platforms) 1.46f else 1.29f
+    CodaIcon(kind, tint, size = 26.dp, modifier = Modifier.scale(scale))
+}
+
 internal val allDockItems = listOf(
     DockItem("home", "主页", CodaIconKind.Home),
     DockItem("discover", "新发现", CodaIconKind.Explore),
@@ -85,10 +92,10 @@ internal val primaryPopoverItems = listOf(
 
 // 悬浮胶囊高度与基础外留白常量，与 MainActivity 页面底部避让保持联动。
 internal val DockCapsuleEmbed = 28.dp
-internal val DockCapsuleHeight = 52.dp
-private val DockNavBaseHeight = 64.dp
+internal val DockCapsuleHeight = 48.dp
+private val DockNavBaseHeight = 60.dp
 private val DockRowGap = 8.dp
-private val DockOrbMergedSize = 52.dp
+private val DockOrbMergedSize = DockCapsuleHeight
 private val DockOrbGap = 10.dp
 internal val DockLightAccentRed = Color(0xFFE52240)
 
@@ -197,7 +204,7 @@ internal fun LiquidGlassDock(
         label = "ios27DockMerge",
     )
     val m = mergeState.value.coerceIn(0f, 1f)
-    val navExpandedHeight = maxOf(DockNavBaseHeight, 38.dp + with(density) { 11.sp.toDp() })
+    val navExpandedHeight = maxOf(DockNavBaseHeight, 44.dp + with(density) { 12.sp.toDp() })
     val bottomPadding = bottomInset + 10.dp
     val totalHeight = DockCapsuleHeight + DockRowGap + navExpandedHeight + bottomPadding
     val navRowHeight = lerp(navExpandedHeight, DockOrbMergedSize, m)
@@ -239,14 +246,15 @@ internal fun LiquidGlassDock(
                     val playerCy = navCy + curPlayerOffsetY.toFloat()
                     val leftCx = curNavWidth.toPx() * 0.5f
                     val rightCx = size.width - searchSize.toPx() * 0.5f
-                    val playerCenterLeft = curPlayerOffsetX.toPx() + 26.dp.toPx()
-                    val playerCenterRight = curPlayerOffsetX.toPx() + curPlayerWidth.toPx() - 26.dp.toPx()
+                    val playerRadius = DockCapsuleHeight.toPx() * 0.5f
+                    val playerCenterLeft = curPlayerOffsetX.toPx() + playerRadius
+                    val playerCenterRight = curPlayerOffsetX.toPx() + curPlayerWidth.toPx() - playerRadius
                     val bridgeTint = bridgeColor.copy(alpha = bridgeColor.alpha * bridgeStrength * 0.70f)
                     drawMetaballBridge(
                         center1 = Offset(leftCx, navCy),
                         radius1 = navRowHeight.toPx() * 0.44f,
                         center2 = Offset(playerCenterLeft, playerCy),
-                        radius2 = 24.dp.toPx(),
+                        radius2 = playerRadius,
                         color = bridgeTint,
                         maxDistanceFactor = 2.8f,
                     )
@@ -254,7 +262,7 @@ internal fun LiquidGlassDock(
                         center1 = Offset(rightCx, navCy),
                         radius1 = searchSize.toPx() * 0.44f,
                         center2 = Offset(playerCenterRight, playerCy),
-                        radius2 = 24.dp.toPx(),
+                        radius2 = playerRadius,
                         color = bridgeTint,
                         maxDistanceFactor = 2.8f,
                     )
@@ -295,7 +303,7 @@ internal fun LiquidGlassDock(
                         .align(Alignment.BottomStart)
                         .offset { IntOffset(curPlayerOffsetX.roundToPx(), curPlayerOffsetY) }
                         .width(curPlayerWidth)
-                        .height(lerp(DockCapsuleHeight, DockOrbMergedSize, m)),
+                        .height(DockCapsuleHeight),
                 ) {
                     miniPlayer()
                 }
@@ -370,7 +378,7 @@ internal fun CollapsedNavPopoverOverlay(
                     cornerRadius = 24.dp,
                     isLight = spec.isLight,
                     elevation = if (spec.isLight) 8.dp else 12.dp,
-                    surfaceColor = Ios27GlassOptics.miniPlayerSurfaceColor(spec.isLight),
+                    dockSurfaceColor = Ios27GlassOptics.miniPlayerSurfaceColor(spec.isLight),
                 )
                 .padding(6.dp),
         ) {
@@ -470,7 +478,7 @@ private fun MergedSearchOrbButton(
                 cornerRadius = 99.dp,
                 isLight = spec.isLight,
                 elevation = if (spec.isLight) 8.dp else 12.dp,
-                surfaceColor = Ios27GlassOptics.dockSurfaceColor(spec.isLight),
+                dockSurfaceColor = Ios27GlassOptics.dockSurfaceColor(spec.isLight),
                 blurDp = Ios27GlassOptics.DockBlurDp,
                 refractionHeight = Ios27GlassOptics.DockRefractionHeightDp,
                 refractionAmount = Ios27GlassOptics.DockRefractionAmountDp,
@@ -519,7 +527,7 @@ private fun CompactShortDockActions(
 ) {
     val pane = LocalPane.current
     val tabWidth = (pane.width - 49.dp) / allDockItems.size
-    val labelSize = with(LocalDensity.current) { minOf(11f, (tabWidth.coerceAtLeast(48.dp) / 3.2f).toSp().value).sp }
+    val labelSize = with(LocalDensity.current) { minOf(11.5f, (tabWidth.coerceAtLeast(48.dp) / 3.2f).toSp().value).sp }
     val accentRed = if (spec.isLight) DockLightAccentRed else IOS27_ACCENT_RED
     Row(modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
         allDockItems.forEach { item ->
@@ -540,14 +548,13 @@ private fun CompactShortDockActions(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                CodaIcon(kind = item.icon, tint = ink, size = 23.dp)
-                Spacer(Modifier.height(2.dp))
+                DockTabIcon(item.icon, ink)
                 Text(
                     text = item.label,
                     color = ink,
                     fontSize = labelSize,
                     lineHeight = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     softWrap = false,

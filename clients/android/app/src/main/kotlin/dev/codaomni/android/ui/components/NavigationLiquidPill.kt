@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -136,7 +135,7 @@ internal fun NavigationLiquidPill(
     }
 
     val innerPadH = if (vertical) 4.5.dp else if (width < 252.dp) 3.dp else 5.dp
-    val innerPadV = 4.5.dp
+    val innerPadV = 4.dp
     val accentRed = if (spec.isLight) DockLightAccentRed else IOS27_ACCENT_RED
 
     Box(
@@ -147,7 +146,7 @@ internal fun NavigationLiquidPill(
                 cornerRadius = 99.dp,
                 isLight = spec.isLight,
                 elevation = if (spec.isLight) 8.dp else 12.dp,
-                surfaceColor = Ios27GlassOptics.dockSurfaceColor(spec.isLight),
+                dockSurfaceColor = Ios27GlassOptics.dockSurfaceColor(spec.isLight),
                 blurDp = Ios27GlassOptics.DockBlurDp,
                 refractionHeight = Ios27GlassOptics.DockRefractionHeightDp,
                 refractionAmount = Ios27GlassOptics.DockRefractionAmountDp,
@@ -298,7 +297,7 @@ internal fun NavigationLiquidPill(
                 val tabsModifier = Modifier.fillMaxSize()
                     .padding(horizontal = innerPadH, vertical = if (vertical) innerPadV else 0.dp)
                     .selectableGroup()
-                val labelSize = if (vertical) minOf(11f, 14f / LocalDensity.current.fontScale).sp else 11.sp
+                val labelSize = if (vertical) minOf(11.5f, 14f / LocalDensity.current.fontScale).sp else 11.5.sp
                 val hoveredIdx = if (dragging) dragIndex.roundToInt().coerceIn(0, allDockItems.lastIndex) else activeIndex
                 val tab: @Composable (Int, DockItem, Modifier) -> Unit = { idx, item, cell ->
                     val inactiveIconInk = if (spec.isLight) spec.foregroundInk else Color(0xFFF5F7FA)
@@ -336,14 +335,13 @@ internal fun NavigationLiquidPill(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            CodaIcon(kind = item.icon, tint = iconTint, size = 24.5.dp)
-                            Spacer(Modifier.height(1.5.dp))
+                            DockTabIcon(item.icon, iconTint)
                             Text(
                                 text = item.label,
                                 color = labelTint,
                                 fontSize = labelSize,
-                                lineHeight = labelSize * 1.14f,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                lineHeight = labelSize * 1.15f,
+                                fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 softWrap = false,
