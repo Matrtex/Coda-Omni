@@ -50,7 +50,7 @@ internal fun AdaptiveDetailLayout(
         if (!pane.splitDetail) {
             LazyColumn(
                 state = state,
-                modifier = frame.immersiveDetailBackdrop(tone, portrait, light),
+                modifier = if (fullBleedCover) frame.immersiveDetailBackdrop(tone, portrait, light) else frame,
                 contentPadding = PaddingValues(bottom = bottom),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
