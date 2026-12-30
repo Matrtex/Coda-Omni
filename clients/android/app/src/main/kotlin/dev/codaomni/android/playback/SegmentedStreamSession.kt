@@ -252,7 +252,7 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         seekAtEnd = false
         lastSeekPoint = null
         lastFailure = null
-        pendingCommitGen = null
+        pendingCommitGen = activeRunGeneration
         pendingOriginalTargetMs = null
         pendingCommittedTargetMs = null
         pendingPreCommitReselect = false

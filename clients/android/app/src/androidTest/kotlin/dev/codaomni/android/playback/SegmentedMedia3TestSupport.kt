@@ -363,6 +363,7 @@ internal object SegmentedMedia3TestSupport {
         private val onRequest: ((method: String, path: String) -> Unit)? = null,
         private val playlistForPath: ((path: String, measured: Set<Int>) -> String)? = null,
         private val segmentForPath: ((method: String, path: String, idx: Int) -> Pair<Int, Pair<String?, ByteArray?>>)? = null,
+        private val segmentWithRange: ((method: String, path: String, idx: Int, rangeHeader: String?) -> Triple<Int, Map<String, String>, ByteArray?>)? = null,
     ) : AutoCloseable {
         val server = ServerSocket().apply { bind(InetSocketAddress("127.0.0.1", 0)) }
         val baseUrl = "http://127.0.0.1:${server.localPort}"
@@ -374,7 +375,7 @@ internal object SegmentedMedia3TestSupport {
         private val worker = thread(isDaemon = true) {
             while (!server.isClosed) {
                 val sock = runCatching { server.accept() }.getOrNull() ?: break
-                thread(isDaemon = true) { handleSocket(sock) }
+                thread(isDaemon = true) { runCatching { handleSocket(sock) } }
             }
         }
 
@@ -382,6 +383,7 @@ internal object SegmentedMedia3TestSupport {
             sock.use { s ->
                 val input = s.getInputStream()
                 var contentLength = 0
+                var rangeHeader: String? = null
                 val lineBuf = StringBuilder()
                 var firstLine: String? = null
                 while (true) {
@@ -394,6 +396,8 @@ internal object SegmentedMedia3TestSupport {
                         else if (line.isEmpty()) break
                         else if (line.startsWith("Content-Length:", ignoreCase = true)) {
                             contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                        } else if (line.startsWith("Range:", ignoreCase = true)) {
+                            rangeHeader = line.substringAfter(':').trim()
                         }
                     } else {
                         lineBuf.append(b.toChar())
@@ -453,16 +457,37 @@ internal object SegmentedMedia3TestSupport {
                     }
                     path.contains("/seg/") && path.endsWith(".m4s") -> {
                         val idx = path.substringAfterLast('/').removeSuffix(".m4s").toInt()
-                        val (status, detail) = segmentForPath?.invoke(method, path, idx) ?: segment(method, idx)
-                        if (status != 200) {
-                            val hdr = detail.first?.let { "$SEGMENT_ERROR_HEADER: $it\r\n" }.orEmpty()
-                            out.write("HTTP/1.1 $status Bad Gateway\r\n${hdr}Content-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        if (segmentWithRange != null) {
+                            val (status, extraHeaders, payload) = segmentWithRange.invoke(method, path, idx, rangeHeader)
+                            if (status in setOf(200, 206)) measured.add(idx)
+                            val reason = when (status) {
+                                200 -> "OK"
+                                206 -> "Partial Content"
+                                else -> "Bad Gateway"
+                            }
+                            val hdrText = buildString {
+                                append("HTTP/1.1 $status $reason\r\n")
+                                append("Content-Type: audio/mp4\r\n")
+                                if (!extraHeaders.containsKey("Content-Length")) {
+                                    append("Content-Length: ${payload?.size ?: 0}\r\n")
+                                }
+                                extraHeaders.forEach { (k, v) -> append("$k: $v\r\n") }
+                                append("Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+                            }
+                            out.write(hdrText.toByteArray())
+                            if (method == "GET" && payload != null) out.write(payload)
                         } else {
-                            measured.add(idx)
-                            val payload = requireNotNull(detail.second)
-                            val declaredLen = detail.first?.toIntOrNull() ?: payload.size
-                            out.write("HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: $declaredLen\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
-                            if (method == "GET") out.write(payload)
+                            val (status, detail) = segmentForPath?.invoke(method, path, idx) ?: segment(method, idx)
+                            if (status != 200) {
+                                val hdr = detail.first?.let { "$SEGMENT_ERROR_HEADER: $it\r\n" }.orEmpty()
+                                out.write("HTTP/1.1 $status Bad Gateway\r\n${hdr}Content-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            } else {
+                                measured.add(idx)
+                                val payload = requireNotNull(detail.second)
+                                val declaredLen = detail.first?.toIntOrNull() ?: payload.size
+                                out.write("HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: $declaredLen\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
+                                if (method == "GET") out.write(payload)
+                            }
                         }
                     }
                     else -> out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
