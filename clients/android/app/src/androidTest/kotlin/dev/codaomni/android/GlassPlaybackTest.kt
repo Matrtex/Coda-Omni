@@ -60,10 +60,16 @@ class GlassPlaybackTest {
     @Test fun darkAlbum() = stage(false, true)
     @Test fun lightAlbum() = stage(true, true)
 
-    private fun stage(light: Boolean, album: Boolean) {
+    @Test fun titleActionsAndRapidTrackReversal() = stage(false, false, true)
+
+    private fun stage(light: Boolean, album: Boolean, actions: Boolean = false) {
         val name = (if (album) "album" else "player") + if (light) "-light" else "-dark"
         val url = cover(light)
         val (art, palette) = runBlocking { ArtworkCache.loadBitmapAndPalette(url, name, size = 512) }
+        val alternate = if (actions) runBlocking { ArtworkCache.loadBitmapAndPalette(cover(true), "alt", size = 512) }
+            else art to palette
+        var other by mutableStateOf(false)
+        var liked by mutableStateOf(false)
         val songs = List(10) { SongModel("id-$it", "sample", "记录点 " + (it + 1), "山谷研究所", "山野札记", 194000, url) }
         var taps = 0
         var playing by mutableStateOf(!light)
@@ -81,15 +87,17 @@ class GlassPlaybackTest {
                         )
                     } else {
                         NowPlayingScreen(
-                            songs.first(), art, palette, playing, false, LyricStatus.READY, 72000, 194000, "", "无损",
+                            if (other) songs[1].copy(title = "混色样本与一段需要截断的超长标题".repeat(3)) else songs.first(),
+                            if (other) alternate.first else art, if (other) alternate.second else palette,
+                            playing, liked, LyricStatus.READY, 72000, 194000, "", "无损",
                             lyrics = emptyList(), cursor = LyricCursorModel(-1, -1, 0f), lyricOffsetMs = 0,
                             queue = songs, currentQueueIndex = 0, loopModeLabel = "顺序", comments = CommentState(total = 23),
                             onMoreComments = {}, sleepMinutesLeft = 0, onDismiss = {},
-                            onTogglePlay = { playing = !playing; taps++ }, onToggleLike = {},
+                            onTogglePlay = { playing = !playing; taps++ }, onToggleLike = { liked = !liked },
                             onCycleLoopMode = {}, onCycleSleepTimer = {}, onSelectQuality = {},
                             onCommentsVisibilityChanged = {}, onSwitchCommentSort = {}, onPostComment = {},
                             onAdjustLyricOffset = {}, onSelectQueueIndex = {}, onMoveQueueIndex = { _, _ -> },
-                            onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = {}, onNext = {}, onSeek = {},
+                            onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = { other = false }, onNext = { other = true }, onSeek = {},
                         )
                     }
                 }
@@ -97,6 +105,43 @@ class GlassPlaybackTest {
         }
         rule.mainClock.advanceTimeBy(800)
         rule.waitForIdle()
+        if (actions) {
+            val heart = rule.onNodeWithContentDescription("喜欢")
+            val more = rule.onNodeWithContentDescription("更多选项")
+            fun frames(event: String, count: Int) {
+                repeat(count) {
+                    rule.mainClock.advanceTimeBy(32)
+                    frame("title-$event-$it")
+                }
+            }
+            heart.performTouchInput { down(center) }
+            frames("press", 4)
+            heart.performTouchInput { cancel() }
+            frames("cancel", 4)
+            heart.assertIsNotSelected().performClick()
+            frames("liked", 3)
+            heart.assertIsSelected()
+            rule.onNodeWithContentDescription("下一首").performClick()
+            frames("next", 3)
+            more.assertIsDisplayed()
+            heart.assertIsDisplayed()
+            rule.onNodeWithContentDescription("上一首").performClick()
+            frames("reverse", 3)
+            assertEquals(false, other)
+            heart.performClick()
+            frames("unliked", 3)
+            heart.assertIsNotSelected()
+            more.performTouchInput { down(center); cancel() }
+            rule.mainClock.advanceTimeBy(300)
+            rule.onNodeWithText("顺序").assertDoesNotExist()
+            more.performClick()
+            frames("menu", 10)
+            rule.onNodeWithText("顺序").assertExists()
+            rule.onRoot().performTouchInput { click(topLeft + androidx.compose.ui.geometry.Offset(44f, 160f)) }
+            frames("close", 10)
+            rule.onNodeWithText("顺序").assertDoesNotExist()
+            return
+        }
         frame(name)
         val button = rule.onNodeWithContentDescription(if (album) "加入播放队列" else if (playing) "暂停" else "播放")
         button.assertIsDisplayed().performTouchInput { down(center) }

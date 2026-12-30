@@ -45,7 +45,9 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
-import dev.codaomni.android.ui.components.IOS27_ACCENT_RED
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import dev.codaomni.android.ui.components.iosTactileClickable
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LocalForeground
 import dev.codaomni.shared.LyricCursorModel
@@ -216,7 +218,7 @@ internal fun PortraitNowPlayingStage(
                 }
             }
 
-            // 3. 连贯形变歌名/歌手行 + 封面态右侧统一液态玻璃双圆钮（随收起至顶部平滑退隐，由右上角三点球无缝接管）
+            // 歌名与右侧操作保持相同的总占宽，歌词态由封面接管返回。
             Row(
                 modifier = Modifier
                     .offset(x = curTitleX, y = curTitleY)
@@ -248,29 +250,25 @@ internal fun PortraitNowPlayingStage(
                 if (deckAlpha > 0.02f) {
                     Row(
                         modifier = Modifier.graphicsLayer { alpha = deckAlpha },
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        NowPlayingGlassIconOrb(
-                            glyph = if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline,
-                            contentDescription = "喜欢",
-                            palette = accentPalette,
-                            active = isLiked,
-                            tintOverride = if (isLiked) IOS27_ACCENT_RED else accentPalette.iconTint,
-                            size = 36.dp,
-                            iconSize = 16.dp,
-                            onClick = onToggleLike,
-                        )
-                        NowPlayingGlassIconOrb(
-                            glyph = CodaSfGlyph.More,
-                            contentDescription = "更多选项",
-                            palette = accentPalette,
-                            size = 36.dp,
-                            iconSize = 16.dp,
-                            onClick = {
-                                onMore()
-                            },
-                        )
+                        val ink = accentPalette.deckInk
+                        Box(
+                            Modifier.size(41.dp, 44.dp)
+                                .semantics { contentDescription = "喜欢"; selected = isLiked }
+                                .iosTactileClickable(role = Role.Button, pressedScale = .86f, onClick = onToggleLike),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CodaSfIcon(if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline, ink, 29.dp)
+                        }
+                        Box(
+                            Modifier.size(41.dp, 44.dp)
+                                .semantics { contentDescription = "更多选项" }
+                                .iosTactileClickable(role = Role.Button, pressedScale = .88f, onClick = onMore),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CodaSfIcon(CodaSfGlyph.More, ink, 28.dp)
+                        }
                     }
                 }
             }
