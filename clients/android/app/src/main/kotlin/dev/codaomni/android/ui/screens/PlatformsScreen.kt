@@ -25,10 +25,96 @@ import dev.codaomni.android.LocalActions
 import dev.codaomni.android.PlaylistStore
 import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.*
+import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlaylistGroupSection
 import dev.codaomni.shared.PlatformAccountModel
+import dev.codaomni.shared.PlatformPreferences
 import dev.codaomni.shared.SongModel
+import dev.codaomni.shared.fetchAccountLibrary
 import dev.codaomni.shared.groupUserPlaylistsByPlatform
+import dev.codaomni.shared.logoutAuth
+import dev.codaomni.shared.togglePlatform
+import dev.codaomni.shared.uninstallPlugin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+class ProfileDeckHostCallbacks(
+    val preferences: PlatformPreferences,
+    val busyPluginId: String?,
+    val messages: Map<String, String>,
+    val onMove: (String, Int) -> Unit,
+    val onToggle: (PlatformAccountModel) -> Unit,
+    val loginContent: @Composable (PlatformAccountModel, () -> Unit) -> Unit,
+    val onSync: (PlatformAccountModel) -> Unit,
+    val onLogout: (PlatformAccountModel) -> Unit,
+    val onUninstall: (String, String) -> Unit,
+)
+
+@Composable
+fun rememberProfileDeckCallbacks(
+    bridge: BridgeApiClient,
+    feedState: AppFeedState,
+    platforms: List<PlatformAccountModel>,
+    isLight: Boolean,
+    scope: CoroutineScope,
+    onRefresh: (changedSource: String?, resetAccounts: Boolean) -> Unit,
+    onOrderChanged: () -> Unit,
+    onStatusMessage: (String) -> Unit,
+): ProfileDeckHostCallbacks {
+    val library = feedState.library
+    return ProfileDeckHostCallbacks(
+        preferences = bridge.pluginEngine.preferences,
+        busyPluginId = feedState.hubBusy,
+        messages = library.messages,
+        onMove = { id, index ->
+            bridge.pluginEngine.preferences.move(platforms.map { it.sourceId }, id, index)
+            onOrderChanged()
+        },
+        onToggle = { pf ->
+            scope.launch {
+                if (bridge.togglePlatform(pf.sourceId, !pf.enabled)) onRefresh(pf.sourceId, false)
+                else onStatusMessage("切换失败，请重试")
+            }
+        },
+        loginContent = { target, close ->
+            PlatformAuthContent(bridge, target, isLight) { nick ->
+                close()
+                onStatusMessage("已登录「${target.name}」（$nick）")
+                onRefresh(target.sourceId, false)
+            }
+        },
+        onSync = { pf ->
+            if (!library.syncing) scope.launch {
+                val ticket = library.beginSync()
+                library.sync(ticket, platforms, pf.sourceId, load = bridge::fetchAccountLibrary)
+                if (library.isCurrent(ticket)) onStatusMessage(library.messages[pf.sourceId] ?: "资料库同步失败")
+            }
+        },
+        onLogout = { pf ->
+            scope.launch {
+                feedState.hubBusy = pf.pluginId
+                if (bridge.logoutAuth(pf.sourceId)) {
+                    onRefresh(pf.sourceId, false)
+                    onStatusMessage("已退出「${pf.name}」账号")
+                } else {
+                    onStatusMessage("退出失败，请重试")
+                }
+                feedState.hubBusy = null
+            }
+        },
+        onUninstall = { pluginId, name ->
+            scope.launch {
+                feedState.hubBusy = pluginId
+                if (bridge.uninstallPlugin(pluginId)) {
+                    onRefresh(null, true)
+                    feedState.loadCatalog(bridge)
+                    onStatusMessage("已卸载「$name」")
+                }
+                feedState.hubBusy = null
+            }
+        },
+    )
+}
 
 @Composable
 fun PlatformsScreen(
@@ -44,6 +130,7 @@ fun PlatformsScreen(
     headerAvatarBmp: ImageBitmap?,
     isLight: Boolean,
     onRefreshAll: () -> Unit,
+    deckCallbacks: ProfileDeckHostCallbacks? = null,
 ) {
     val twoColumns = useTwoColumns()
     val spec = LiquidGlassSpec.of(isLight)
@@ -51,9 +138,17 @@ fun PlatformsScreen(
     val library = feedState.library
     val listing = library.listing
     var selectedGroupKey by rememberSaveable { mutableStateOf("all") }
+    var profileDeckExpanded by rememberSaveable { mutableStateOf(false) }
+    var profileDeckReordering by rememberSaveable { mutableStateOf(false) }
     val userPlaylists = library.playlists
     val playlistGroups = remember(userPlaylists) { groupUserPlaylistsByPlatform(userPlaylists) }
     val loggedInPlatforms = remember(platforms) { platforms.filter { it.enabled && it.loggedIn } }
+    val installedDeckSources = remember(platforms) { installedSources(platforms, emptyList()) }
+    val fallbackPrefs = remember { BridgeApiClient().pluginEngine.preferences }
+
+    LaunchedEffect(profileDeckExpanded) {
+        if (!profileDeckExpanded) profileDeckReordering = false
+    }
 
     LaunchedEffect(playlistGroups) {
         if (selectedGroupKey != "all" && playlistGroups.none { it.key == selectedGroupKey }) selectedGroupKey = "all"
@@ -67,16 +162,71 @@ fun PlatformsScreen(
     val scrollPadding = rememberPageScrollPadding()
 
     val identity: @Composable () -> Unit = {
-        ProfileIdentityStrip(
-            loggedInAccount = loggedInAccount,
-            loggedInPlatforms = loggedInPlatforms,
-            headerAvatarBmp = headerAvatarBmp,
-            playlistCount = userPlaylists.size,
-            installedPlatformCount = platforms.size,
-            wide = twoColumns,
-            spec = spec,
-            onOpenPlatformManager = { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
-        )
+        if (installedDeckSources.isEmpty()) {
+            ProfileIdentityStrip(
+                loggedInAccount = loggedInAccount,
+                loggedInPlatforms = loggedInPlatforms,
+                headerAvatarBmp = headerAvatarBmp,
+                playlistCount = userPlaylists.size,
+                installedPlatformCount = platforms.size,
+                wide = twoColumns,
+                spec = spec,
+                onOpenPlatformManager = { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SourceDeckHeading(
+                    title = "账号管理",
+                    sourceCount = installedDeckSources.size,
+                    expanded = profileDeckExpanded,
+                    spec = spec,
+                    onToggle = { profileDeckExpanded = !profileDeckExpanded },
+                    reordering = profileDeckReordering,
+                    onToggleReordering = { profileDeckReordering = !profileDeckReordering },
+                    horizontalInset = false,
+                    showSourceCount = false,
+                    trailingAction = {
+                        Row(
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 36.dp)
+                                .semantics { contentDescription = "管理音乐平台与账号" }
+                                .iosTactileClickable(role = Role.Button) {
+                                    onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER)
+                                }
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text("管理", color = spec.indexMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            CodaSfIcon(CodaSfGlyph.ChevronRight, spec.indexMuted, 11.dp)
+                        }
+                    },
+                )
+                SourceAccountDeck(
+                    sources = installedDeckSources,
+                    expanded = profileDeckExpanded,
+                    onExpandedChange = { profileDeckExpanded = it },
+                    reordering = profileDeckReordering,
+                    list = listState,
+                    preferences = deckCallbacks?.preferences ?: fallbackPrefs,
+                    spec = spec,
+                    messages = deckCallbacks?.messages ?: emptyMap(),
+                    progress = feedState.download,
+                    busyId = deckCallbacks?.busyPluginId,
+                    onMove = deckCallbacks?.onMove ?: { _, _ -> onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+                    onToggle = deckCallbacks?.onToggle ?: { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+                    onDownload = { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+                    loginContent = deckCallbacks?.loginContent ?: { _, close ->
+                        close()
+                        onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER)
+                    },
+                    onSync = deckCallbacks?.onSync ?: { onRefreshAll() },
+                    onLogout = deckCallbacks?.onLogout ?: { onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+                    onUninstall = deckCallbacks?.onUninstall ?: { _, _ -> onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+                    listItemKey = "profile-identity-strip",
+                )
+            }
+        }
     }
     val assets: @Composable () -> Unit = {
         ProfileQuickAssetStrip(

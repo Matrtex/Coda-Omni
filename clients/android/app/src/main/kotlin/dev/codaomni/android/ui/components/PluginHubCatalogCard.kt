@@ -61,6 +61,10 @@ internal fun PluginHubCatalogCard(
     val initialStore = LocalHomeMenu.current.store
     var store by rememberSaveable { mutableStateOf(initialStore || installed.isEmpty()) }
     var deckExpanded by rememberSaveable { mutableStateOf(false) }
+    var deckReordering by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(deckExpanded, installed.size) {
+        if (!deckExpanded || installed.size <= 1) deckReordering = false
+    }
     var query by rememberSaveable(catalog.repoUrl) { mutableStateOf("") }
     var editSource by rememberSaveable { mutableStateOf(false) }
     var pending by remember(catalog.repoUrl, catalog.items) { mutableStateOf<(() -> Unit)?>(null) }
@@ -111,6 +115,8 @@ internal fun PluginHubCatalogCard(
                     expanded = deckExpanded,
                     spec = spec,
                     onToggle = { deckExpanded = !deckExpanded },
+                    reordering = deckReordering,
+                    onToggleReordering = { deckReordering = !deckReordering },
                 )
             }
             item("installed") {
@@ -142,13 +148,17 @@ internal fun PluginHubCatalogCard(
                         onSync = onSyncLikedAccount,
                         onLogout = onLogoutAccount,
                         onUninstall = onUninstallById,
+                        reordering = deckReordering,
                     )
                 }
             }
             if (installedAccounts.size > 1) item("hint") {
                 Text(
-                    if (deckExpanded) "拖动右侧把手调整优先级，首个启用的平台为主音源。"
-                    else "点按前卡或露边展开全部账号，首个启用的平台为主音源。",
+                    when {
+                        deckReordering -> "拖动右侧把手调整优先级，首个启用的平台为主音源。"
+                        deckExpanded -> "轻点卡片登录或右侧圆标管理，点上方「排序」可拖动调整主音源。"
+                        else -> "点按前卡或露边展开全部账号，首个启用的平台为主音源。"
+                    },
                     Modifier.padding(horizontal = 12.dp),
                     color = spec.indexMuted,
                     fontSize = 12.sp,

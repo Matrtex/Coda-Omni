@@ -407,6 +407,12 @@ internal fun CodaOmniAndroidApp(
                                         headerAvatarBmp = headerAvatarBmp,
                                         isLight = isLight,
                                         onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
+                                        deckCallbacks = rememberProfileDeckCallbacks(
+                                            bridge, feedState, authPlatforms, isLight, scope,
+                                            onRefresh = { src, reset -> scope.launch { refreshEngineData(true, changedSource = src, resetAccounts = reset) } },
+                                            onOrderChanged = { authPlatforms = bridge.pluginEngine.preferences.orderedAccounts(authPlatforms) },
+                                            onStatusMessage = { msg -> syncStatus = msg; playback.showToast(msg) },
+                                        ),
                                     )
 
                                     else -> HomeScreen(

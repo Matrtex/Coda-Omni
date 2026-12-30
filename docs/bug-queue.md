@@ -14,11 +14,11 @@
 
 ## Android · 音乐平台账号区真实叠卡与 Windows 独立预览
 
-**实现**　Android 在「音乐平台与账号 → 我的音源 → 已安装」落地真实叠卡（`SourceDeckPhysics.kt`、`SourceDeckCard.kt`、`SourceAccountDeck.kt`），复用 EasyTodo `0338a536` `deck.rs` 前三卡顶中锚几何（按 44 高等比换算 0/8/15 露边、缩放 1 / 0.945 / 0.89、仅前卡内容可见）与可中断解析弹簧（展开 16.5 / 0.92、收起 18.5 / 1.0，反向保留位置速度、静止零刷新）。主音源自动置顶，点前卡或后卡露边展开、点「已安装」标题收起，完整保留原登录、管理、启用开关、设为主音源与拖拽排序，仅使用通用插件元数据色与头像并安全回退，零商业平台逻辑或资源进入客户端；唱片室首页保留非交互主音源头像且不带入 Windows「全部音源」筛选卡。Windows 端另行交付独立本地自包含 HTML 交互预览（未改动 `clients/windows/` 正式客户端）。
+**实现**　Android 在「我的」账号管理位（直接替换原单条身份卡并保留「管理 >」入口与零平台回退）及「音乐平台与账号 → 我的音源 → 已安装」落地 1:1 账号叠卡（`SourceDeckPhysics.kt`、`SourceDeckCard.kt`、`SourceAccountDeck.kt`、`PlatformsScreen.kt`）。复用 EasyTodo `0338a536` `deck.rs` 前三卡顶中锚几何（0/8/15 等比露边、缩放 1 / 0.945 / 0.89、仅前卡内容可见）与可中断解析弹簧（展开 16.5 / 0.92、收起 18.5 / 1.0，反向保留位置速度、静止零刷新）。按视觉标尺 1:1 复刻 63 dp 高 / 10 dp 间距 / 16 dp 连续曲率圆角、通用元数据驱动的非均匀多点弥散柔光色场（左亮、上中低饱和深谷、右上柔光斑、底缘压暗）、沿连续曲率内侧的极细半透明白高光（顶部与四角略亮、底边渐弱）、单色透明图形、细白边圆头像与虚线访客占位、绿心/空心细白圈登录点、白底珊瑚勾与停用态品牌色相压暗+深色圆白减号；常态移除方块字标底、主音源胶囊、三横线与多余列，排序收进标题「排序」编辑态，管理与主音源操作保持可达。零商业平台硬编码或资源入仓，唱片室首页保留非交互主音源头像且不带入 Windows「全部音源」筛选卡。Windows 端另行交付独立本地自包含新版预览 `windows-source-deck-preview-v2.html`（未改动原稿与 `clients/windows/` 正式客户端），同步 1:1 色场、内高光与停用联动，并根治收起态 `#deckCardsLayer` 拦截导航与 `.deck-viewport` 重叠搜索上沿及隐藏卡焦点路径缺陷。
 
-**验证**　`python tools/check_repo.py`（1194 文件）与 Android Gradle（`:shared:testDebugUnitTest`、`:app:testDebugUnitTest` 含 `SourceAccountDeckTest` / `PlatformManagerTest`、`:wear:compileDebugKotlin`）全部通过；隔离 API 35 模拟器（独立 adb 端口，未触碰宿主机共享环境与真实账号）实测 `SourceAccountDeckDeviceTest` 与 `SectionHeadingTest` 全过，完成深浅色连续帧、实时录屏与目检（正常展收、触控取消、中途反向、登录与设为主音源连切、首页全部→单平台→全部闭环，无重影透字闪烁裁切错位）。
+**验证**　`python tools/check_repo.py`（1194 文件）与 Android Gradle（`:shared:testDebugUnitTest`、`:app:testDebugUnitTest` 含 `SourceAccountDeckTest` / `PlatformManagerTest`、`:app:assembleDebug`、`:app:assembleDebugAndroidTest`、`:wear:compileDebugKotlin`）全部通过；隔离 API 35 模拟器（独立 `emulator-5562` / `adb -P 5067`，1080×2340 @ 440dpi，离线无网，未触碰 `5554` / 共享 `adb` / 真实账号）完成 `SourceAccountDeckDeviceTest` + `SectionHeadingTest`（`OK (5 tests)`）及真实 `MainActivity` 5 组匿名样本深浅色全链路录屏实测（`我的` 直接落卡展收/拖滑取消/中途反向/连切 + `音乐平台与账号` 展开/停用复启色彩联动/排序编辑态/首页全部→单平台→全部闭环），实测尺寸比例误差 `<= 1.2%`、5 卡×4 点多点弥散色场均 ΔE76 = `6.54`，逐帧目检无重影透字闪烁裁切错位。Windows v2 在独立无头 Chromium 上完成 5/8 平台 × 深浅色全回归（收起态全导航逐项实悬实点命中零拦截、`搜索` 上沿留白 `8.38px`、隐藏卡零焦点泄漏、展开不穿透、斜移/快进出/Tab/Esc/停用复启与静息 0 rAF 全部通过）。
 
-**限制**　未接真实商业平台账号与线上下载源，演示仅使用虚构元数据与本地程序生成头像；Windows 正式客户端按范围未改动；本隔离工作树未安装本地 `node_modules`，未执行 TS/Web 构建（本轮未修改任何 TS/Web 文件）。
+**限制**　未接真实商业平台账号与线上下载源，演示仅使用虚构元数据与本地程序生成头像/图形；Windows 正式客户端（`clients/windows/`）按范围未改动，浏览器预览结果不等同于 NativeLab 静息 0 Present 实测；本隔离工作树未安装 `node_modules`，未执行 TS/Web 构建（本轮未修改任何 TS/Web 文件）。
 
 ## 后续处理 · 2026-12-30
 
@@ -26,7 +26,7 @@
 | --- | --- | --- | --- |
 | Q-20261230-01 | fixed | 3 | 保留独立小封面、底部 15% 渐变、中央播放圆键与顶部返回和更多的轻透玻璃。按最新红框取消信息及加入队列的常驻底、环和阴影，统一专辑页与曲目行同功能图形、黑白反色、点击及按压反馈。 |
 | Q-20261230-02 | partial | 1 | Android 设置、听歌报告和平台分区移除装饰编号与占位，已安装标题同起点，保留数量、曲序、名次、日期和功能数字。Wear 已排查，无对应装饰编号。Windows 音乐平台及其余端待办。 |
-| Q-20261230-03 | preview-ready | 1 | 已输出独立本地自包含 Windows 声源叠卡 HTML 预览（还原 240px 侧栏、无底框沉浸式悬浮与羽化防透字、40px 连续曲率卡片、悬停微展与 50ms 逐层展开、全部音源卡与主音源独立、100ms 防误收/滚动/键盘焦点/Esc 收起及深浅色琉璃质感），未改动 Windows 正式客户端，待确认后接入 NativeLab。 |
+| Q-20261230-03 | preview-ready | 2 | 已输出独立本地自包含新版预览 `windows-source-deck-preview-v2.html`（根治收起态 `#deckCardsLayer` 拦截导航、`.deck-viewport` 重叠搜索与隐藏卡焦点路径，同步 1:1 多点弥散色场、连续曲率内侧极细白高光、停用态色彩联动与 5/8 平台×深浅色全回归），并同步完成 Android「我的」与「音乐平台与账号」1:1 账号叠卡重做；未改动 Windows 正式客户端，待确认后接入 NativeLab。 |
 | Q-20261230-04 | verified-local | 1 | 同源专辑打开即读，播放与页面合并读取，退出取消 QuickJS 等待，空结果及失败不复用。API 35 本地 QuickJS 十曲夹具，冷启/重进/慢页切换至首曲可见分别 1192→1030、453→220、2289→416 ms，含 Compose 测试同步。未接用户账号或实机，真实音源耗时待复测。 |
 | Q-20261230-05 | fixed | 3 | 全屏播放不加常驻底板，按暗罩合成底色自动选择黑白图标。参照 Apple 播放中示意调整进度、时间与音质层级，放大实心三键，评论数贴图标，选中用尺寸和语义反馈。追加歌名右侧收藏和更多，保留位置与热区，移除暗底硬边，自动黑白反色，用空心及实心区分收藏状态，验证长标题、切歌、按压取消和菜单。横屏收藏同用黑白空实心，保留位置。 |
 | Q-20261230-06 | fixed | 1 | Android 全屏歌词对齐 Windows NativeLab，变高行中心 42%，临界阻尼 10.5，释放后 2.6 秒回归。API 35 占位文本验证换行、反向、取消、暂停与跳转，连续 61 帧逻辑偏移对齐 Rust 运动模型。 |

@@ -100,6 +100,8 @@ class PlatformManagerTest {
         mount(accounts, light = false)
         rule.onNodeWithText("云朵音乐").performClick()
         rule.waitForIdle()
+        rule.onNodeWithText("排序").performClick()
+        rule.waitForIdle()
         val first = rule.onNodeWithContentDescription("拖动排序，云朵音乐")
         val last = rule.onNodeWithContentDescription("拖动排序，本地")
         val distance = last.fetchSemanticsNode().boundsInRoot.center.y - first.fetchSemanticsNode().boundsInRoot.center.y
@@ -128,6 +130,8 @@ class PlatformManagerTest {
         busy = "__refresh__"
         mount(listOf(first, second))
         rule.onNodeWithText("云朵音乐").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("排序").performClick()
         rule.waitForIdle()
         rule.onAllNodes(hasContentDescription("拖动排序", substring = true)).assertCountEquals(0)
         rule.runOnIdle { busy = null }
@@ -248,7 +252,8 @@ class PlatformManagerTest {
     fun customLinkAndDisabledSourceStayAccessible() {
         catalog = catalog.copy(items = listOf(available))
         mount(listOf(account.copy(enabled = false)))
-        rule.onNodeWithText("已停用", substring = true).assertIsDisplayed()
+        rule.onNode(hasStateDescription("已停用")).assertIsDisplayed()
+        rule.onNodeWithText("未登录").assertIsDisplayed()
         rule.onNodeWithText("云朵音乐").performClick()
         rule.onNodeWithText("启用音源").performClick()
         rule.onNodeWithText("完成").performClick()

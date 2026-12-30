@@ -1,4 +1,4 @@
-// Android 现有账号区真实叠卡组件：主音源置顶、点前卡或露边展开、标题收起，完整保留登录/管理/切换与拖拽排序。
+// Android 账号区真实叠卡组件：主音源置顶、点前卡或露边展开、标题收起，常态 1:1 极简无冗余列，编辑态与管理 Sheet 完整保留排序/登录/启停/主音源操作。
 package dev.codaomni.android.ui.components
 
 import androidx.compose.animation.core.Animatable
@@ -12,9 +12,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,7 +43,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.codaomni.shared.PackageProgress
 import dev.codaomni.shared.PlatformAccountModel
@@ -69,6 +68,8 @@ internal fun SourceAccountDeck(
     onSync: (PlatformAccountModel) -> Unit,
     onLogout: (PlatformAccountModel) -> Unit,
     onUninstall: (String, String) -> Unit,
+    reordering: Boolean = false,
+    listItemKey: String = "installed",
 ) {
     val (ordered, primaryIdx) = remember(sources) { orderDeckSourcesPrimaryFirst(sources) }
     if (ordered.isEmpty()) return
@@ -118,14 +119,14 @@ internal fun SourceAccountDeck(
         if (drag.move(delta)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
-    LaunchedEffect(drag, drag.from, edgePx) {
+    LaunchedEffect(drag, drag.from, edgePx, listItemKey) {
         if (drag.from < 0) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (drag.from >= 0) {
             val now = withFrameNanos { it }
             if (drag.from < 0) break
             val layout = list.layoutInfo
-            val origin = layout.visibleItemsInfo.firstOrNull { it.key == "installed" }?.offset ?: break
+            val origin = layout.visibleItemsInfo.firstOrNull { it.key == listItemKey }?.offset ?: break
             val speed = drag.scrollSpeed(-origin, layout.viewportSize.height - layout.afterContentPadding - origin, edgePx)
             if (speed != 0f) shiftDrag(list.scrollBy(speed * edgePx * 10f * minOf((now - last) / 1e9f, 0.04f)))
             last = now
@@ -149,7 +150,8 @@ internal fun SourceAccountDeck(
                     val account = source.account
                     val sourceId = account?.sourceId
                     val isPrimary = index == primaryIdx
-                    val isDragged = effectiveExpanded && index == drag.from
+                    val isEnabled = account?.enabled ?: true
+                    val isDragged = effectiveExpanded && reordering && index == drag.from
                     key(sourceId, source.id) {
                         var landing by remember { mutableStateOf(Animatable(0f)) }
                         LaunchedEffect(landing) {
@@ -157,7 +159,7 @@ internal fun SourceAccountDeck(
                         }
                         val shiftY = key(drag) {
                             animateFloatAsState(
-                                targetValue = if (effectiveExpanded) drag.displacement(index) else 0f,
+                                targetValue = if (effectiveExpanded && reordering) drag.displacement(index) else 0f,
                                 animationSpec = spring(0.88f, 540f),
                                 label = "deckReorderShift",
                             )
@@ -170,9 +172,6 @@ internal fun SourceAccountDeck(
                         var confirmRemoval by remember { mutableStateOf(false) }
 
                         val canLogin = canLoginAccount(account)
-                        val update = source.entry?.takeIf { it.updateAvailable }
-                        val brandHex = account?.brandColor?.takeIf { it.isNotBlank() } ?: source.entry?.brandColor
-                        val brand = remember(brandHex, spec.isLight) { resolveGenericBrandColor(brandHex, spec.isLight) }
 
                         fun openManage() {
                             choosing = false
@@ -213,7 +212,6 @@ internal fun SourceAccountDeck(
 
                         SourceDeckCardFace(
                             source = source,
-                            primary = isPrimary,
                             spec = spec,
                             contentAlphaProvider = {
                                 val tick = animator.frameRevision
@@ -250,96 +248,85 @@ internal fun SourceAccountDeck(
                         ) {
                             if (!effectiveExpanded) {
                                 if (index == 0) {
-                                    val hintTint = if (spec.isLight) spec.indexMuted else Color.White.copy(alpha = 0.82f)
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    Box(
+                                        modifier = Modifier.padding(end = 13.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(
-                                            text = "展开",
-                                            color = hintTint,
-                                            fontSize = 11.5.sp,
-                                        )
+                                        SourceDeckStatusCircle(enabled = isEnabled)
+                                    }
+                                }
+                            } else if (reordering && sourceId != null && accountIds.size > 1 && idle) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(end = 4.dp),
+                                ) {
+                                    val handleMod = Modifier
+                                        .semantics {
+                                            contentDescription = "拖动排序，${source.name}"
+                                            customActions = buildList {
+                                                if (index > 0) {
+                                                    add(CustomAccessibilityAction("向前一位") {
+                                                        commitMove(sourceId, mapDeckTargetToSourceIndex(sources, ordered, sourceId, index - 1))
+                                                        true
+                                                    })
+                                                }
+                                                if (index < accountIds.lastIndex) {
+                                                    add(CustomAccessibilityAction("向后一位") {
+                                                        commitMove(sourceId, mapDeckTargetToSourceIndex(sources, ordered, sourceId, index + 1))
+                                                        true
+                                                    })
+                                                }
+                                            }
+                                        }
+                                        .pointerInput(drag, sourceId) {
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    drag.begin(index)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                },
+                                                onVerticalDrag = { change, dy ->
+                                                    change.consume()
+                                                    shiftDrag(dy)
+                                                },
+                                                onDragEnd = {
+                                                    landing = Animatable(drag.releaseOffset())
+                                                    drag.finish()?.let { targetIdx ->
+                                                        commitMove(sourceId, mapDeckTargetToSourceIndex(sources, ordered, sourceId, targetIdx))
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    landing = Animatable(drag.offset)
+                                                    drag.finish()
+                                                },
+                                            )
+                                        }
+                                    Box(
+                                        modifier = handleMod.size(48.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         CodaSfIcon(
-                                            glyph = CodaSfGlyph.ChevronDown,
-                                            tint = hintTint,
-                                            size = 11.dp,
+                                            glyph = CodaSfGlyph.DragHandle,
+                                            tint = Color.White.copy(alpha = if (isDragged) 1f else 0.88f),
+                                            size = 19.dp,
                                         )
                                     }
                                 }
                             } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                // 常态仅保留右侧单圆标（白底珊瑚勾 / 深色白减号），48dp 隐形热区直达管理弹窗，零三横线与多余列
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .iosTactileClickable(
+                                            pressedScale = 0.94f,
+                                            role = Role.Button,
+                                            onClick = ::openManage,
+                                        )
+                                        .semantics { contentDescription = "管理${source.name}" }
+                                        .padding(end = 0.5.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    if (update != null && !canLogin) {
-                                        PackageAction(update, true, spec, progress, busyId, onDownload)
-                                    } else if (canLogin) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .iosTactileClickable(onClick = ::openManage)
-                                                .semantics { contentDescription = "管理${source.name}" },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text("•••", color = spec.indexMuted, fontSize = 12.sp)
-                                        }
-                                    } else if (account?.loggedIn == true && account.enabled && account.sessionError.isNullOrBlank()) {
-                                        SourceDeckLoggedBadge(brand = brand, isLight = spec.isLight)
-                                    }
-
-                                    if (sourceId != null && accountIds.size > 1 && idle) {
-                                        val handleMod = Modifier
-                                            .semantics {
-                                                contentDescription = "拖动排序，${source.name}"
-                                                customActions = buildList {
-                                                    if (index > 0) {
-                                                        add(CustomAccessibilityAction("向前一位") {
-                                                            commitMove(sourceId, mapDeckTargetToSourceIndex(sources, ordered, sourceId, index - 1))
-                                                            true
-                                                        })
-                                                    }
-                                                    if (index < accountIds.lastIndex) {
-                                                        add(CustomAccessibilityAction("向后一位") {
-                                                            commitMove(sourceId, mapDeckTargetToSourceIndex(sources, ordered, sourceId, index + 1))
-                                                            true
-                                                        })
-                                                    }
-                                                }
-                                            }
-                                            .pointerInput(drag, sourceId) {
-                                                detectVerticalDragGestures(
-                                                    onDragStart = {
-                                                        drag.begin(index)
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    },
-                                                    onVerticalDrag = { change, dy ->
-                                                        change.consume()
-                                                        shiftDrag(dy)
-                                                    },
-                                                    onDragEnd = {
-                                                        landing = Animatable(drag.releaseOffset())
-                                                        drag.finish()?.let { targetIdx ->
-                                                            commitMove(sourceId, mapDeckTargetToSourceIndex(sources, ordered, sourceId, targetIdx))
-                                                        }
-                                                    },
-                                                    onDragCancel = {
-                                                        landing = Animatable(drag.offset)
-                                                        drag.finish()
-                                                    },
-                                                )
-                                            }
-                                        Box(
-                                            modifier = handleMod.size(48.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            CodaSfIcon(
-                                                glyph = CodaSfGlyph.DragHandle,
-                                                tint = if (isDragged) spec.platformAccent else spec.mutedInk,
-                                                size = 19.dp,
-                                            )
-                                        }
-                                    }
+                                    SourceDeckStatusCircle(enabled = isEnabled)
                                 }
                             }
                         }

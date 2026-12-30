@@ -35,6 +35,7 @@ import dev.codaomni.android.ui.components.MainHeaderBar
 import dev.codaomni.android.ui.components.PluginHubCatalogCard
 import dev.codaomni.android.ui.components.ProfileSubpageHeader
 import dev.codaomni.android.ui.components.SourceDeckAnimator
+import dev.codaomni.android.ui.components.buildSourceDeckFieldPalette
 import dev.codaomni.android.ui.components.homeAvatarAccount
 import dev.codaomni.android.ui.components.mapDeckTargetToSourceIndex
 import dev.codaomni.android.ui.components.orderDeckSourcesPrimaryFirst
@@ -191,8 +192,17 @@ class SourceAccountDeckTest {
         assertEquals(0, mapDeckTargetToSourceIndex(raw, ordered, "neutral", 0))
 
         assertEquals(Color(0xFFE5484D), resolveGenericBrandColor("#E5484D", isLight = true))
-        assertEquals(Color(0xFF64748B), resolveGenericBrandColor("invalid-hex", isLight = true))
-        assertEquals(Color(0xFF5B6B82), resolveGenericBrandColor(null, isLight = false))
+        assertEquals(Color(0xFF5D7285), resolveGenericBrandColor("invalid-hex", isLight = true))
+        assertEquals(Color(0xFF5B6D7E), resolveGenericBrandColor(null, isLight = false))
+
+        // 验证停用态仅压低背景饱和度与明度并保留品牌色相差异（绝不退化为同一中性灰）
+        val blueEnabled = buildSourceDeckFieldPalette(Color(0xFF4B77D8), enabled = true)
+        val blueDisabled = buildSourceDeckFieldPalette(Color(0xFF4B77D8), enabled = false)
+        val redDisabled = buildSourceDeckFieldPalette(Color(0xFFDA645E), enabled = false)
+        assertTrue("启用态左亮光斑应高于暗部深谷", blueEnabled.leftGlow.blue > blueEnabled.deepPocket.blue)
+        assertTrue("蓝色停用态应保留蓝色通道主导", blueDisabled.baseMid.blue > blueDisabled.baseMid.red)
+        assertTrue("红色停用态应保留红色通道主导", redDisabled.baseMid.red > redDisabled.baseMid.blue)
+        assertTrue("停用态明度与饱和度应低于启用态", blueDisabled.baseMid.blue < blueEnabled.baseMid.blue)
     }
 
     @Test
@@ -244,10 +254,10 @@ class SourceAccountDeckTest {
             }
         }
 
-        // 主音源（首个启用源：翠羽音乐）置顶在前卡，不带入 Windows「全部音源」筛选卡，后卡内容收起隐藏
+        // 主音源（首个启用源：翠羽音乐）置顶在前卡，不带入 Windows「全部音源」筛选卡，常态无「主音源」胶囊与三横线冗余列
         rule.onNodeWithText("全部音源").assertDoesNotExist()
         rule.onNodeWithText("翠羽音乐").assertIsDisplayed()
-        rule.onNodeWithText("主音源").assertIsDisplayed()
+        rule.onNodeWithText("主音源").assertDoesNotExist()
         rule.onNodeWithText("雾岛电台").assertDoesNotExist()
 
         // 触控取消不应误展开

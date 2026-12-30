@@ -15,8 +15,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 internal const val DECK_REF_HEIGHT_DP = 44f
-internal const val DECK_CARD_HEIGHT_DP = 58f
-internal const val DECK_CARD_GAP_DP = 7f
+internal const val DECK_CARD_HEIGHT_DP = 63f
+internal const val DECK_CARD_GAP_DP = 10f
 
 internal val DECK_PEEK_AT_44 = floatArrayOf(0f, 8f, 15f)
 internal const val DECK_EXPAND_OMEGA = 16.5f
@@ -445,10 +445,114 @@ internal fun mapDeckTargetToSourceIndex(
 
 /** 仅按插件通用 brandColor 元数据解析主题色，缺失或畸形时安全回退中性色（零平台硬编码）。 */
 internal fun resolveGenericBrandColor(brandColorHex: String?, isLight: Boolean): Color {
-    val fallback = if (isLight) Color(0xFF64748B) else Color(0xFF5B6B82)
+    val fallback = if (isLight) Color(0xFF5D7285) else Color(0xFF5B6D7E)
     val raw = brandColorHex?.trim()?.removePrefix("#").orEmpty()
     if (raw.length != 6 && raw.length != 8) return fallback
     val parsed = raw.toLongOrNull(16) ?: return fallback
     val argb = if (raw.length == 6) (0xFF000000L or parsed) else parsed
     return Color(argb)
+}
+
+/** 非均匀多点弥散柔光色场色板：仅由通用 brandColor 与实际 enabled 状态推导，零平台硬编码。 */
+internal data class SourceDeckFieldPalette(
+    val baseTop: Color,
+    val baseMid: Color,
+    val baseBot: Color,
+    val leftGlow: Color,
+    val deepPocket: Color,
+    val topRightBloom: Color,
+    val shadowTint: Color,
+)
+
+private fun rgbToHsl(color: Color): FloatArray {
+    val r = color.red
+    val g = color.green
+    val b = color.blue
+    val hi = maxOf(r, g, b)
+    val lo = minOf(r, g, b)
+    val l = (hi + lo) * 0.5f
+    if (hi == lo) return floatArrayOf(0f, 0f, l)
+    val d = hi - lo
+    val s = if (l > 0.5f) d / (2f - hi - lo) else d / (hi + lo)
+    val h = when (hi) {
+        r -> ((g - b) / d + (if (g < b) 6f else 0f)) * 60f
+        g -> ((b - r) / d + 2f) * 60f
+        else -> ((r - g) / d + 4f) * 60f
+    }
+    return floatArrayOf(h, s, l)
+}
+
+private fun hslToColor(hDeg: Float, sIn: Float, lIn: Float, alpha: Float = 1f): Color {
+    val h = ((hDeg % 360f) + 360f) % 360f
+    val s = sIn.coerceIn(0f, 1f)
+    val l = lIn.coerceIn(0f, 1f)
+    val c = (1f - abs(2f * l - 1f)) * s
+    val x = c * (1f - abs((h / 60f) % 2f - 1f))
+    val m = l - c * 0.5f
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color((r1 + m).coerceIn(0f, 1f), (g1 + m).coerceIn(0f, 1f), (b1 + m).coerceIn(0f, 1f), alpha)
+}
+
+private fun angDiffDeg(target: Float, src: Float): Float = ((target - src + 540f) % 360f) - 180f
+
+/** 按实际 enabled 状态与通用品牌色生成多点弥散色场；停用态仅压低背景饱和度与明度并保留品牌色相。 */
+internal fun buildSourceDeckFieldPalette(brand: Color, enabled: Boolean): SourceDeckFieldPalette {
+    val hsl = rgbToHsl(brand)
+    val h = hsl[0]
+    val s = hsl[1]
+    val l = hsl[2]
+    if (!enabled) {
+        val sDis = (s * 0.24f).coerceIn(0.08f, 0.16f)
+        val top = hslToColor(h, sDis, 0.49f)
+        val mid = hslToColor(h, (sDis * 1.12f).coerceAtMost(0.20f), 0.42f)
+        val bot = hslToColor(h, (sDis * 1.25f).coerceAtMost(0.22f), 0.33f)
+        return SourceDeckFieldPalette(
+            baseTop = top,
+            baseMid = mid,
+            baseBot = bot,
+            leftGlow = hslToColor(h, sDis * 1.05f, 0.54f),
+            deepPocket = hslToColor(h, sDis * 0.85f, 0.31f),
+            topRightBloom = hslToColor(h, sDis * 1.05f, 0.53f),
+            shadowTint = Color(0xFF000000),
+        )
+    }
+    val sBase = s.coerceIn(0.32f, 0.68f)
+    val lBase = l.coerceIn(0.35f, 0.64f)
+    val gWarm = exp(-((angDiffDeg(h, 114f) / 24f).let { it * it }).toDouble()).toFloat()
+    val gCool = exp(-((angDiffDeg(h, 148f) / 24f).let { it * it }).toDouble()).toFloat()
+    val rWarm = exp(-((angDiffDeg(h, 4f) / 35f).let { it * it }).toDouble()).toFloat()
+    val bCool = exp(-((angDiffDeg(h, 222f) / 38f).let { it * it }).toDouble()).toFloat()
+
+    val hLeft = h - 34f * gWarm + 12f * gCool + 6f * rWarm - 3f * bCool
+    val sLeft = min(0.90f, sBase + 0.24f * gWarm + 0.05f * gCool + 0.12f * rWarm + 0.24f * bCool + 0.04f)
+    val lLeft = min(0.80f, lBase + 0.185f - 0.135f * gWarm)
+
+    val hPocket = h + 20f * gWarm - 14f * gCool + 1f * bCool
+    val sPocket = (sBase * 0.84f).coerceIn(0.26f, 0.62f)
+    val lPocket = max(0.24f, lBase - 0.125f + 0.02f * gWarm)
+
+    val hTr = h + angDiffDeg(58f, h) * (0.94f * gWarm + 0.68f * gCool + 0.15f * rWarm) +
+        angDiffDeg(214f, h) * (0.85f * bCool)
+    val sTr = min(0.88f, sBase + 0.30f * gWarm + 0.16f * gCool + 0.16f * rWarm + 0.24f * bCool + 0.06f)
+    val lTr = min(0.74f, lBase + 0.21f * gCool + 0.03f * gWarm + 0.105f * rWarm + 0.13f * bCool + 0.04f)
+
+    val baseTop = hslToColor(h, sBase, min(0.68f, lBase + 0.02f))
+    val baseMid = hslToColor(h, sBase, lBase)
+    val baseBot = hslToColor(h + 6f * gCool + 12f * gWarm, (sBase * 0.90f).coerceIn(0.28f, 0.64f), max(0.29f, lBase - 0.052f))
+    return SourceDeckFieldPalette(
+        baseTop = baseTop,
+        baseMid = baseMid,
+        baseBot = baseBot,
+        leftGlow = hslToColor(hLeft, sLeft, lLeft),
+        deepPocket = hslToColor(hPocket, sPocket, lPocket),
+        topRightBloom = hslToColor(hTr, sTr, lTr),
+        shadowTint = baseMid,
+    )
 }
