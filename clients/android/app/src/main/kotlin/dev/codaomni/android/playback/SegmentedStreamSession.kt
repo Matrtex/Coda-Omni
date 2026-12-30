@@ -150,6 +150,17 @@ internal class SegmentedStreamSession(val manifestUrl: String) {
         }
     }
 
+    fun onAudioSinkFlushed() {
+        synchronized(lock) {
+            // 新定位媒体源在播放线程触发 AudioSink.flush/reset 时清零旧源残留计数，防止跨源污染帧校对。
+            if (pendingCommitGen != null) {
+                decodedPcmSamples = 0L
+                sawAudioSinkBuffer = false
+                packetSamples = 0
+            }
+        }
+    }
+
     fun onSegmentReadComplete(index: Int) {
         synchronized(lock) {
             val count = timeline?.count ?: return
@@ -528,7 +539,15 @@ internal suspend fun verifySegmentedTerminal(
             samples = totalSamples,
             packetSamples = latest.packetSamples,
         )) {
-            is TimelineVerifyResult.Err -> throw result.issue.toStreamResourceException()
+            is TimelineVerifyResult.Err -> {
+                // Media3 按微秒裁剪片内定位起点，跨多片非整微秒边界时可能产生至多 1 帧量化差；
+                // 从片首起播（seekSkipFrames == 0）或误差 >= 2 帧仍严格失败。
+                val issue = result.issue
+                val media3SeekQuantization = latest.seekSkipFrames > 0L &&
+                    issue is TimelineIssue.FrameMismatch &&
+                    kotlin.math.abs(issue.delta) == 1L
+                if (!media3SeekQuantization) throw issue.toStreamResourceException()
+            }
             is TimelineVerifyResult.Ok -> {
                 result.end.afterDrain(failed = false, playedMs = actualPlayedMs, totalMs = totalMs)?.let {
                     throw it.toStreamResourceException()
