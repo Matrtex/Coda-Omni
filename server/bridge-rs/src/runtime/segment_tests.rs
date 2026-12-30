@@ -93,3 +93,75 @@ fn restart_keeps_live_and_unowned_streams() {
     assert!(!path.exists());
     fs::remove_dir_all(temp).unwrap();
 }
+
+#[test]
+fn measured_parts_replace_estimates_without_accepting_damaged_tables() {
+    let signal = include_bytes!("../../../../core/test/fixtures/segments.mp4");
+    let tmp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&tmp).unwrap();
+    let path = tmp.join("plain");
+    fs::write(&path, &signal[..729]).unwrap();
+    let clock = Clock::read(&path).unwrap();
+    let mut part = signal[729..6932].to_vec();
+    fs::write(&path, &part).unwrap();
+    let value = clock.measure(&path, 1.0).unwrap();
+    assert!((value - 48128.0 / 48000.).abs() < 1e-9);
+    assert!(clock.measure(&path, 1.02).is_none());
+    fs::write(&path, &part[..part.len() - 1]).unwrap();
+    assert!(clock.measure(&path, 1.0).is_none());
+    part[48..52].fill(0);
+    fs::write(&path, &part).unwrap();
+    assert!(clock.measure(&path, 1.0).is_none());
+    fs::remove_dir_all(tmp).unwrap();
+}
+
+#[test]
+fn rounded_no_index_clock_corrects_seventeen_ms_even_out_of_order() {
+    let signal = include_bytes!("../../../../core/test/fixtures/segments.mp4");
+    let tmp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&tmp).unwrap();
+    let path = tmp.join("plain");
+    fs::write(&path, &signal[..729]).unwrap();
+    let clock = Clock::read(&path).unwrap();
+    let mut timeline = Timeline {
+        clock: Some(clock),
+        durations: vec![1.024, 1.02, 1.02, 1.02, 1.02, 1.02, 0.26],
+    };
+    assert!((timeline.durations.iter().sum::<f64>() - 6.384).abs() < 1e-9);
+    for i in [6, 3, 1, 5, 4, 2] {
+        // 自制单样本表，尾片 12336 帧，其余每片 49152 帧。
+        let frames: u32 = if i == 6 { 12336 } else { 49152 };
+        let mut data = Vec::new();
+        for field in [
+            64u32,
+            u32::from_be_bytes(*b"moof"),
+            56,
+            u32::from_be_bytes(*b"traf"),
+            24,
+            u32::from_be_bytes(*b"tfhd"),
+            0x020018,
+            1,
+            0,
+            4,
+            24,
+            u32::from_be_bytes(*b"trun"),
+            0x101,
+            1,
+            72,
+            frames,
+            12,
+            u32::from_be_bytes(*b"mdat"),
+            0,
+        ] {
+            data.extend_from_slice(&field.to_be_bytes());
+        }
+        fs::write(&path, data).unwrap();
+        timeline.durations[i] = clock.measure(&path, timeline.durations[i]).unwrap();
+    }
+    assert_eq!(
+        timeline.playlist().matches("#EXTINF:1.024000000,").count(),
+        6
+    );
+    assert!((timeline.durations.iter().sum::<f64>() - 6.401).abs() < 1e-9);
+    fs::remove_dir_all(tmp).unwrap();
+}

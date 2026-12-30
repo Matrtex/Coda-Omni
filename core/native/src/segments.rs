@@ -49,7 +49,7 @@ struct Plan {
     agent: Agent,
     root: String,
     init: Arc<[u8]>,
-    ends: Vec<Duration>,
+    count: usize,
     failed: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
 }
@@ -85,7 +85,7 @@ impl Parts {
             if n > 0 && self.next == 1 {
                 if let Some(t) = &self.plan.trace { t.stamp(&t.part); }
             }
-            if n > 0 || self.next >= self.plan.ends.len() {
+            if n > 0 || self.next >= self.plan.count {
                 return Ok(n);
             }
             let response = self
@@ -135,6 +135,45 @@ impl Plan {
 pub(crate) struct Segmented {
     plan: Arc<Plan>,
     decoder: Decoder<Parts>,
+    ends: Vec<Duration>,
+    refresh: bool,
+}
+
+// 每次定位只重读同一张回环清单，不追随清单里的资源地址。
+fn boundaries(agent: &Agent, url: &str) -> Result<(Vec<Duration>, bool), ()> {
+    let manifest = agent
+        .get(url)
+        .call()
+        .map_err(|_| ())?
+        .into_body()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .map_err(|_| ())?;
+    let mut ends = Vec::new();
+    let mut total = 0.0;
+    for line in manifest.lines() {
+        if let Some(raw) = line.strip_prefix("#EXTINF:") {
+            let t = raw
+                .split(',')
+                .next()
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| *v > 0. && *v <= 600.)
+                .ok_or(())?;
+            if ends.len() >= 4096 {
+                return Err(());
+            }
+            total += t;
+            ends.push(Duration::from_secs_f64(total));
+        }
+    }
+    if ends.is_empty()
+        || !manifest.starts_with("#EXTM3U")
+        || !manifest.contains("#EXT-X-ENDLIST")
+    {
+        return Err(());
+    }
+    Ok((ends, manifest.lines().any(|s| s == "#CODA-REMEASURE:1")))
 }
 
 impl Segmented {
@@ -146,38 +185,7 @@ impl Segmented {
     ) -> Result<Self, ()> {
         let root = base(url).ok_or(())?.to_owned();
         let agent = build_agent();
-        let manifest = agent
-            .get(url)
-            .call()
-            .map_err(|_| ())?
-            .into_body()
-            .with_config()
-            .limit(512 * 1024)
-            .read_to_string()
-            .map_err(|_| ())?;
-        let mut ends = Vec::new();
-        let mut total = 0.0;
-        for line in manifest.lines() {
-            if let Some(raw) = line.strip_prefix("#EXTINF:") {
-                let t = raw
-                    .split(',')
-                    .next()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .filter(|v| *v > 0. && *v <= 600.)
-                    .ok_or(())?;
-                if ends.len() >= 4096 {
-                    return Err(());
-                }
-                total += t;
-                ends.push(Duration::from_secs_f64(total));
-            }
-        }
-        if ends.is_empty()
-            || !manifest.starts_with("#EXTM3U")
-            || !manifest.contains("#EXT-X-ENDLIST")
-        {
-            return Err(());
-        }
+        let (ends, refresh) = boundaries(&agent, url)?;
         let init = agent
             .get(format!("{root}/init.mp4"))
             .call()
@@ -193,12 +201,12 @@ impl Segmented {
             agent,
             root,
             init: init.into(),
-            ends,
+            count: ends.len(),
             failed,
             stopped,
         });
         let decoder = plan.decode(0)?;
-        Ok(Self { plan, decoder })
+        Ok(Self { plan, decoder, ends, refresh })
     }
 }
 
@@ -225,11 +233,17 @@ impl Source for Segmented {
         self.decoder.sample_rate()
     }
     fn total_duration(&self) -> Option<Duration> {
-        self.plan.ends.last().copied()
+        self.ends.last().copied()
     }
     fn try_seek(&mut self, target: Duration) -> Result<(), SeekError> {
         let error = || SeekError::Other(Arc::new(io::Error::other("分片定位失败")));
-        let ends = &self.plan.ends;
+        if self.refresh {
+            let url = format!("{}/index.m3u8", self.plan.root);
+            let (updated, supported) = boundaries(&self.plan.agent, &url).map_err(|_| error())?;
+            if !supported || updated.len() != self.plan.count { return Err(error()); }
+            self.ends = updated;
+        }
+        let ends = &self.ends;
         let i = ends
             .partition_point(|&end| end <= target)
             .min(ends.len() - 1);

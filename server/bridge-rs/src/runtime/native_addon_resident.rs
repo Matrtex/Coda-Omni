@@ -73,14 +73,6 @@ pub(super) use slots::{has_live_worker_for, kill_worker_by_path};
 pub(crate) use slots::release_stream;
 pub use slots::{shutdown_plugin_worker, shutdown_plugin_worker_checked};
 
-struct TempFileGuard(PathBuf);
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 fn resolve_worker_executable() -> Result<PathBuf, (&'static str, String)> {
     if let Some(override_bin) = std::env::var_os("CODA_NATIVE_WORKER_BIN") {
         let p = PathBuf::from(override_bin);
@@ -360,9 +352,6 @@ pub(super) fn call_resident_worker(
     let slot = slots::acquire(plugin_id, addon_path, work_dir.filter(|_| stream), method)?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let req_id = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
-    let resp_path = ipc_dir.join(format!("resp-{}.json", uuid::Uuid::new_v4().simple()));
-    let _resp_guard = TempFileGuard(resp_path.clone());
-
     let mut proc_guard = loop {
         if permit.is_cancelled() { return Err(("native-reloading", "插件正在更新或停用，已中止原生扩展调用".to_string())); }
         if cancel.is_some_and(CallCancel::is_cancelled) { return Err(("cancelled", "当前曲目请求已取消".to_string())); }
@@ -388,6 +377,9 @@ pub(super) fn call_resident_worker(
             return Err(kill_and_record(&mut proc_guard, &mut permit, c, m));
         }
     }
+
+    let ipc = crate::runtime::owned_dir::OwnedDir::new(ipc_dir).map_err(|e| ("io-error", e))?;
+    let resp_path = ipc.path.join(format!("resp-{}.json", uuid::Uuid::new_v4().simple()));
 
     let line = json!({
         "id": req_id, "action": action, "method": method, "reqJson": req_json,

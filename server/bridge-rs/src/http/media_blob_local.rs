@@ -5,7 +5,9 @@ use super::{
     READY_TTL,
 };
 use crate::domain::models::now_ms;
-use crate::runtime::owned_dir::OwnedDir;
+use crate::runtime::owned_dir::{plain_tree, OwnedDir};
+#[path = "legacy_native.rs"]
+mod legacy;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -186,8 +188,16 @@ impl MediaBlobStore {
 }
 
 pub(super) fn prepare_root(root: &std::path::Path) -> Result<(), String> {
+    let ancestors: Vec<_> = root.ancestors().skip(1).filter(|p| !p.as_os_str().is_empty()).collect();
+    for dir in ancestors.into_iter().rev() {
+        match dir.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Ok(_) if plain_tree(dir) => (),
+            _ => return Err("媒体目录上级路径无效".into()),
+        }
+    }
     ensure_private_dir(root)?;
-    for name in ["streams", "native-work", "native-staged"] {
+    for name in ["streams", "native-work", "native-staged", "native-ipc"] {
         let dir = root.join(name);
         ensure_private_dir(&dir)?;
         OwnedDir::sweep(&dir)?;
@@ -196,6 +206,12 @@ pub(super) fn prepare_root(root: &std::path::Path) -> Result<(), String> {
 }
 
 impl MediaBlobStore {
+    pub(crate) fn sweep_legacy(&self, approvals: &std::collections::HashMap<String, crate::domain::models::NativeAddonApproval>) {
+        if let Some(cutoff) = legacy::cutoff() {
+            legacy::sweep(&self.root_dir, approvals, cutoff);
+        }
+    }
+
     pub(crate) fn stream_root(&self) -> Result<PathBuf, String> {
         let dir = self.root_dir.join("streams");
         ensure_private_dir(&self.root_dir)?;

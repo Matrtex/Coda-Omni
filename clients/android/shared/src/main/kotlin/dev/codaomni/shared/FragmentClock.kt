@@ -1,0 +1,128 @@
+// 从单音轨明文 fMP4 的采样表核对解码时长，跳过媒体负载，限制表大小和循环次数。
+package dev.codaomni.shared
+
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import kotlin.math.abs
+
+private fun ByteBuffer.word(pos: Int) = getInt(pos).toLong() and 0xffffffffL
+private fun ByteBuffer.tag(pos: Int) = String(ByteArray(4) { get(pos + it) }, Charsets.US_ASCII)
+
+private fun ByteBuffer.one(kind: String): ByteBuffer {
+    var hit: ByteBuffer? = null
+    var pos = 0
+    while (pos < limit()) {
+        val size = word(pos).toInt()
+        require(size in 8..(limit() - pos))
+        if (tag(pos + 4) == kind) {
+            require(hit == null)
+            val view = duplicate()
+            view.position(pos + 8)
+            view.limit(pos + size)
+            hit = view.slice()
+        }
+        pos += size
+    }
+    return requireNotNull(hit)
+}
+
+private fun File.boxes(kind: String): Pair<ByteBuffer, Long> {
+    FileChannel.open(checkedNode().toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+        fun read(n: Int): ByteBuffer {
+            val buffer = ByteBuffer.allocate(n)
+            while (buffer.hasRemaining()) require(channel.read(buffer) > 0)
+            buffer.flip()
+            return buffer
+        }
+        var pos = 0L
+        var data: Long? = null
+        var body: ByteBuffer? = null
+        val length = channel.size()
+        repeat(128) {
+            if (pos == length) return requireNotNull(body) to (data ?: 0L)
+            channel.position(pos)
+            val head = read(8)
+            val size = head.word(0)
+            require(size in 8..(length - pos))
+            when (head.tag(4)) {
+                kind -> {
+                    require(size <= 2 * 1024 * 1024 && body == null)
+                    body = read(size.toInt() - 8)
+                }
+                "mdat" -> {
+                    require(data == null)
+                    data = size - 8
+                }
+            }
+            pos += size
+        }
+        error("分片盒数超限")
+    }
+}
+
+internal class FragmentClock private constructor(
+    private val track: Long,
+    private val scale: Long,
+    private val ticks: Long,
+    private val size: Long,
+) {
+    companion object {
+        fun read(init: File): FragmentClock? = runCatching {
+            fun header(b: ByteBuffer) = b.word(when (b.get(0).toInt()) {
+                0 -> 12
+                1 -> 20
+                else -> error("未知时间版本")
+            })
+            val moov = init.boxes("moov").first
+            val trak = moov.one("trak")
+            val mdia = trak.one("mdia")
+            require(mdia.one("hdlr").tag(8) == "soun")
+            val scale = header(mdia.one("mdhd"))
+            val track = header(trak.one("tkhd"))
+            val trex = moov.one("mvex").one("trex")
+            require(scale > 0 && track > 0 && trex.word(4) == track)
+            FragmentClock(track, scale, trex.word(12), trex.word(16))
+        }.getOrNull()
+    }
+
+    fun measure(file: File, estimate: Double): Double {
+        val (moof, bytes) = file.boxes("moof")
+        val traf = moof.one("traf")
+        val h = traf.one("tfhd")
+        val flags = h.getInt(0)
+        require(h.word(4) == track && flags and 0x02003b.inv() == 0)
+        var pos = 8 + 8 * (flags and 1) + 4 * ((flags shr 1) and 1)
+        fun get(mask: Int, default: Long): Long {
+            if (flags and mask == 0) return default
+            pos += 4
+            return h.word(pos - 4)
+        }
+        val duration = get(8, ticks)
+        val length = get(16, size)
+        get(32, 0)
+        require(pos == h.limit())
+        val run = traf.one("trun")
+        val f = run.getInt(0)
+        val count = run.getInt(4)
+        require(f and 0x01000f05.inv() == 0 && count in 1..131072)
+        var p = 8 + 4 * (f and 5).countOneBits()
+        val step = 4 * (f and 0xf00).countOneBits()
+        require(p + step * count == run.limit())
+        var frames = 0L
+        var total = 0L
+        repeat(count) {
+            val dt = if (f and 256 != 0) run.word(p) else duration
+            val n = if (f and 512 != 0) run.word(p + 4 * ((f shr 8) and 1)) else length
+            require(dt > 0 && n > 0)
+            frames += dt
+            total += n
+            p += step
+        }
+        val time = frames.toDouble() / scale
+        require(total == bytes && time <= 600.0 && abs(time - estimate) <= 0.005 + 0.5 / scale)
+        return time
+    }
+}

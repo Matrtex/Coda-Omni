@@ -272,6 +272,7 @@ dependencies = [
  "hex",
  "hmac",
  "http",
+ "libc",
  "md-5",
  "num-bigint",
  "qrcode",
@@ -288,6 +289,7 @@ dependencies = [
  "url",
  "urlencoding",
  "uuid",
+ "windows-sys 0.61.2",
  "x25519-dalek",
  "zip",
 ]

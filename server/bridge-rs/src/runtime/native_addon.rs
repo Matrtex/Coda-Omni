@@ -187,6 +187,7 @@ fn resolve_private_sub_dir(state: &SandboxState, name: &str) -> Result<PathBuf, 
                 .map_err(|e| ("io-error", format!("创建私有隔离目录失败: {e}")))?;
         }
     }
+    crate::runtime::owned_dir::OwnedDir::sweep(&dir).map_err(|e| ("io-error", e))?;
     Ok(dir)
 }
 

@@ -91,6 +91,9 @@ impl PluginManager {
         }
         let (meta, load_error) = Self::read_registry_from_disk(&meta_path);
         let approvals = Self::initial_native_approvals(&meta);
+        if load_error.is_none() {
+            media_blobs.sweep_legacy(&approvals);
+        }
         Ok(Self {
             auth_store: Arc::new(crate::domain::auth_store::AuthSessionStore::new(data_dir)),
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,

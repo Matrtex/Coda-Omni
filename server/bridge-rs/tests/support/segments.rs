@@ -19,7 +19,7 @@ fn stream(op:&str,req:&str,root:&Path)->String {
             fs::write(dir.join("pid"),std::process::id().to_string()).unwrap();
             fs::write(dir.join("init.mp4"),&bytes[..cuts[1]]).unwrap();
             fs::write(dir.join("seg_0.m4s"),&bytes[cuts[1]..cuts[2]]).unwrap();
-            r#"{"ok":true,"streamId":"test_stream","format":"fmp4-hls","mimeType":"audio/mp4","sampleRateHz":48000,"actualQuality":"test","totalDurationSec":4.021333335,"initPath":"test_stream/init.mp4","segments":[{"index":0,"durationSec":1.002666667,"ready":true,"path":"test_stream/seg_0.m4s"},{"index":1,"durationSec":1.002666667,"ready":false},{"index":2,"durationSec":1.002666667,"ready":false},{"index":3,"durationSec":1.002666667,"ready":false},{"index":4,"durationSec":0.010666667,"ready":false}]}"#.replace("test_stream",id)
+            r#"{"ok":true,"streamId":"test_stream","format":"fmp4-hls","mimeType":"audio/mp4","sampleRateHz":48000,"actualQuality":"test","totalDurationSec":4.012666667,"initPath":"test_stream/init.mp4","segments":[{"index":0,"durationSec":1.002666667,"ready":true,"path":"test_stream/seg_0.m4s"},{"index":1,"durationSec":1.00,"ready":false},{"index":2,"durationSec":1.00,"ready":false},{"index":3,"durationSec":1.00,"ready":false},{"index":4,"durationSec":0.01,"ready":false}]}"#.replace("test_stream",id)
         }
         "stream_fetch_segment"=>{
             if fs::read_to_string(dir.join("pid")).unwrap()!=std::process::id().to_string() {
@@ -74,6 +74,8 @@ pub async fn exercise(client: &reqwest::Client, base: &str, data: &Path) {
         let manifest = client.get(&url).send().await.unwrap().text().await.unwrap();
         assert!(manifest.contains("#EXT-X-MAP:URI=\"init.mp4\""));
         assert_eq!(manifest.matches("#EXTINF:").count(), 5);
+        assert!(manifest.contains("#EXTINF:1.002666667,"));
+        assert!(manifest.contains("#EXTINF:1.000000000,"));
         let get = |path: &str| client.get(format!("{prefix}{path}")).send();
         tokio::time::timeout(Duration::from_secs(2), async {
             while !dir.join("order").exists() {
@@ -148,6 +150,9 @@ pub async fn exercise(client: &reqwest::Client, base: &str, data: &Path) {
                 AUDIO
             );
             assert_eq!(std::fs::read_to_string(dir.join("order")).unwrap(), "1324");
+            let revised = client.get(&url).send().await.unwrap().text().await.unwrap();
+            assert_eq!(revised.matches("#EXTINF:1.002666667,").count(), 4);
+            assert!(revised.contains("#EXTINF:0.010666667,"));
             let warm = client.post(format!("{base}/api/playback/prefetch")).json(&req)
                 .send().await.unwrap().json::<Value>().await.unwrap();
             assert_eq!(warm["prefetched"], false);

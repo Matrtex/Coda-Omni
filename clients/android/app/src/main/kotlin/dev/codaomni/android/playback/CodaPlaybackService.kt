@@ -248,6 +248,34 @@ class CodaPlaybackService : MediaLibraryService() {
 
                 override fun hasPreviousMediaItem(): Boolean = OemPlaybackBridge.hasQueue || super.hasPreviousMediaItem()
 
+                // Media3 会缓存 VOD 清单。已校正的本机票据和远端票据在定位时重新取清单。
+                private var revision = 0
+                private var revisionUrl: String? = null
+
+                private fun refreshTimeline(positionMs: Long): Boolean {
+                    val item = exoPlayer.currentMediaItem ?: return false
+                    val url = item.localConfiguration?.uri?.toString() ?: return false
+                    if (positionMs < 0 || !dev.codaomni.shared.isStreamRoute(url) ||
+                        !dev.codaomni.shared.streamResourceAllowed(url, url)) return false
+                    val current = dev.codaomni.shared.localStreamRevision(url)
+                    if (current != null && current == (if (revisionUrl == url) revision else 0)) return false
+                    revisionUrl = url
+                    revision = current ?: 0
+                    exoPlayer.setMediaSource(sourceFactory().createMediaSource(item), positionMs)
+                    exoPlayer.prepare()
+                    return true
+                }
+
+                override fun seekTo(positionMs: Long) {
+                    if (!refreshTimeline(positionMs)) super.seekTo(positionMs)
+                }
+
+                override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+                    if (mediaItemIndex != currentMediaItemIndex || !refreshTimeline(positionMs)) {
+                        super.seekTo(mediaItemIndex, positionMs)
+                    }
+                }
+
                 override fun seekToNext() {
                     val handler = OemPlaybackBridge.onSkipNext
                     if (handler != null) mainHandler.post(handler) else super.seekToNext()

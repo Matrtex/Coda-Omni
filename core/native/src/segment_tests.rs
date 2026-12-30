@@ -41,8 +41,12 @@ fn continuous_decode_and_random_seek() {
                 .next()
                 .unwrap();
             let data = match name {
+                "index.m3u8" if requests.lock().unwrap().is_empty() => format!(
+                    "#EXTM3U\n#CODA-REMEASURE:1\n#EXTINF:1.002666667,\n{}#EXTINF:0.01,\n#EXT-X-ENDLIST\n",
+                    "#EXTINF:1.00,\n".repeat(3)
+                ).into_bytes(),
                 "index.m3u8" => format!(
-                    "#EXTM3U\n{}#EXTINF:0.010666667,\n#EXT-X-ENDLIST\n",
+                    "#EXTM3U\n#CODA-REMEASURE:1\n{}#EXTINF:0.010666667,\n#EXT-X-ENDLIST\n",
                     "#EXTINF:1.002666667,\n".repeat(4)
                 )
                 .into_bytes(),
@@ -71,7 +75,7 @@ fn continuous_decode_and_random_seek() {
         .collect();
     let begin = Instant::now();
     let mut source = Segmented::open(&url, Arc::default(), Arc::default(), #[cfg(debug_assertions)] None).unwrap();
-    assert_eq!(source.total_duration().unwrap().as_millis(), 4021);
+    assert_eq!(source.total_duration().unwrap().as_millis(), 4012);
     let mut pcm: Vec<_> = source.by_ref().take(1024).collect();
     eprintln!("首包解码 {:?}", begin.elapsed());
     assert_eq!(*log.lock().unwrap(), [0]);
@@ -79,10 +83,13 @@ fn continuous_decode_and_random_seek() {
     assert!(pcm.len() > 190000);
     assert_eq!(pcm.len(), expected.len());
     assert!(pcm.iter().zip(&expected).all(|(a, b)| a == b));
-    log.lock().unwrap().clear();
+    source.try_seek(Duration::from_millis(3004)).unwrap();
+    assert_eq!(source.total_duration().unwrap().as_millis(), 4021);
+    assert_eq!(log.lock().unwrap()[5], 2);
+    let before = log.lock().unwrap().len();
     source.try_seek(Duration::from_millis(3300)).unwrap();
     let after: Vec<_> = source.by_ref().take(2048).collect();
-    assert_eq!(*log.lock().unwrap(), [3]);
+    assert_eq!(log.lock().unwrap()[before..], [3]);
     assert_eq!(after.len(), 2048);
     let err = after
         .iter()

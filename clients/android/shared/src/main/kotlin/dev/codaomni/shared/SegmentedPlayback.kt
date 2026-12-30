@@ -26,6 +26,8 @@ import kotlin.math.ceil
 internal val streamTicket = Regex("/api/proxy/stream/[a-f0-9]{32}/index\\.m3u8")
 private val live = ConcurrentHashMap<String, SegmentedPlayback>()
 
+fun localStreamRevision(url: String): Int? = live[url]?.revision
+
 internal fun localStreamRegistered(url: String, source: String? = null): Boolean =
     live[url]?.let { source == null || it.source == source } == true
 
@@ -54,7 +56,10 @@ internal class SegmentedPlayback(
     private var url = ""
     private lateinit var ready: List<CompletableDeferred<File>>
     private lateinit var init: File
-    private lateinit var manifest: ByteArray
+    private lateinit var durations: DoubleArray
+    private var clock: FragmentClock? = null
+    @Volatile var revision = 0
+        private set
     @Volatile private var accessed = System.nanoTime()
 
     private fun take(row: JSONObject, index: Int?): File {
@@ -74,7 +79,26 @@ internal class SegmentedPlayback(
             if (native == null) files.add(file)
             bytes += file.length()
         }
+        if (index != null) clock?.let {
+            val measured = it.measure(file, durations[index])
+            synchronized(durations) {
+                if (abs(measured - durations[index]) > 1e-9) revision++
+                durations[index] = measured
+            }
+        }
         return file
+    }
+
+    private fun playlist() = synchronized(durations) {
+        buildString {
+            append("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n")
+            append("#EXT-X-TARGETDURATION:" + ceil(durations.max()).toInt() + "\n#EXT-X-MEDIA-SEQUENCE:0\n")
+            append("#EXT-X-MAP:URI=\"init.mp4\"\n")
+            durations.forEachIndexed { i, t ->
+                append("#EXTINF:${java.math.BigDecimal.valueOf(t).toPlainString()},\nseg/$i.m4s\n")
+            }
+            append("#EXT-X-ENDLIST\n")
+        }.toByteArray()
     }
 
     fun publish(): JSONObject {
@@ -87,16 +111,15 @@ internal class SegmentedPlayback(
             require(native?.trial != true || descriptor.opt("isTrial") == true)
             init = take(descriptor, null)
             var sum = 0.0
-            var longest = 0.0
-            val body = StringBuilder()
+            durations = DoubleArray(segments.length())
+            clock = FragmentClock.read(init)
             ready = List(segments.length()) { i ->
                 val row = segments.getJSONObject(i)
                 require(row.exactInteger("index") == i.toLong())
                 val t = (row.get("durationSec") as Number).toDouble()
                 require(t > 0 && t <= 600)
                 sum += t
-                longest = maxOf(longest, t)
-                body.append("#EXTINF:${java.math.BigDecimal.valueOf(t).toPlainString()},\nseg/$i.m4s\n")
+                durations[i] = t
                 CompletableDeferred<File>().also {
                     if (row.get("ready") as Boolean) it.complete(take(row, i))
                     else {
@@ -107,9 +130,6 @@ internal class SegmentedPlayback(
             }
             val duration = (descriptor.get("totalDurationSec") as Number).toDouble()
             require(duration > 0 && abs(duration - sum) <= 0.001)
-            manifest = ("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n" +
-                "#EXT-X-TARGETDURATION:" + ceil(longest).toInt() + "\n#EXT-X-MEDIA-SEQUENCE:0\n" +
-                "#EXT-X-MAP:URI=\"init.mp4\"\n$body#EXT-X-ENDLIST\n").toByteArray()
             server.bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 6)
             url = "http://127.0.0.1:" + server.localPort + prefix + "index.m3u8"
             live[url] = this
@@ -232,7 +252,8 @@ internal class SegmentedPlayback(
             native?.owner?.stream(id)?.checkedNode(true)
             require(file.checkedNode().length() in 1..64L * 1024 * 1024)
         }
-        val size = file?.length() ?: manifest.size.toLong()
+        val manifest = if (file == null) playlist() else null
+        val size = file?.length() ?: requireNotNull(manifest).size.toLong()
         output.write(("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $size\r\n" +
             "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
         if (request[0] == "GET") {

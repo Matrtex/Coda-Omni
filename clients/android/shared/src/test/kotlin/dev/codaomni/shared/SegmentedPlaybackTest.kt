@@ -36,9 +36,9 @@ class SegmentedPlaybackTest {
                   order = [];
                   return await coda.media.publishSegmentedStream({
                     ok:true, streamId:song.id, format:'fmp4-hls', mimeType:'audio/mp4',
-                    totalDurationSec:4.021333335, initPath:song.id+'/init.mp4', initBlob:blob(0),
+                    totalDurationSec:4.012666667, initPath:song.id+'/init.mp4', initBlob:blob(0),
                     segments:[0,1,2,3,4].map(index=>({
-                      index, durationSec:index===4?0.010666667:1.002666667, ready:index===0,
+                      index, durationSec:index===0?1.002666667:index===4?0.01:1.00, ready:index===0,
                       ...(index===0?{path:song.id+'/seg_0.m4s',blob:blob(1)}:{})
                     }))
                   },'core');
@@ -63,6 +63,54 @@ class SegmentedPlaybackTest {
             }
         }
         return output.toByteArray()
+    }
+
+    @Test
+    fun accumulatedRoundingIsCorrectedInIndexOrder() {
+        val file = File.createTempFile("estimate", ".mp4")
+        try {
+            file.writeBytes(part(0))
+            val clock = requireNotNull(FragmentClock.read(file))
+            val durations = doubleArrayOf(1.024, 1.02, 1.02, 1.02, 1.02, 1.02, 0.26)
+            assertEquals(6.384, durations.sum(), 1e-9)
+            for (i in listOf(6, 3, 1, 5, 4, 2)) {
+                // 只构造计时盒与等长明文占位，样本时长来自 trun。
+                val frames = if (i == 6) 12336 else 49152
+                val data = java.nio.ByteBuffer.allocate(76)
+                fun box(size: Int, tag: String) { data.putInt(size).put(tag.toByteArray()) }
+                box(64, "moof")
+                box(56, "traf")
+                box(24, "tfhd")
+                data.putInt(0x020018).putInt(1).putInt(0).putInt(4)
+                box(24, "trun")
+                data.putInt(0x101).putInt(1).putInt(72).putInt(frames)
+                box(12, "mdat")
+                data.putInt(0)
+                file.writeBytes(data.array())
+                durations[i] = clock.measure(file, durations[i])
+            }
+            assertEquals(6.401, durations.sum(), 1e-9)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun damagedSampleTablesCannotCorrectTimeline() {
+        val file = File.createTempFile("clock", ".mp4")
+        try {
+            file.writeBytes(part(0))
+            val clock = requireNotNull(FragmentClock.read(file))
+            file.writeBytes(part(1))
+            assertEquals(48128.0 / 48000, clock.measure(file, 1.0), 1e-9)
+            assertTrue(runCatching { clock.measure(file, 1.02) }.isFailure)
+            file.writeBytes(part(1).copyOf(part(1).size - 1))
+            assertTrue(runCatching { clock.measure(file, 1.0) }.isFailure)
+            file.writeBytes(part(1).apply { fill(0, 48, 52) })
+            assertTrue(runCatching { clock.measure(file, 1.0) }.isFailure)
+        } finally {
+            file.delete()
+        }
     }
 
     @Test
@@ -112,6 +160,12 @@ class SegmentedPlaybackTest {
             assertArrayEquals(part(1), URL("$root/seg/0.m4s").readBytes())
             assertArrayEquals(part(4), URL("$root/seg/3.m4s").readBytes())
             assertTrue(status().getJSONArray("order").toString().startsWith("[1,3"))
+            assertArrayEquals(part(5), URL("$root/seg/4.m4s").readBytes())
+            assertArrayEquals(part(3), URL("$root/seg/2.m4s").readBytes())
+            val corrected = URL(url).readText().lines().filter { it.startsWith("#EXTINF:") }
+                .map { it.substringAfter(':').substringBefore(',').toDouble() }
+            assertEquals(4.021333333, corrected.sum(), 1e-8)
+            assertEquals(4, localStreamRevision(url))
             val candidate = open("candidate")
             assertTrue(URL(url).readText().contains("#EXTM3U"))
             assertTrue(URL(candidate).readText().contains("#EXTM3U"))

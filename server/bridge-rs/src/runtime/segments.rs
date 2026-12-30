@@ -24,6 +24,9 @@ use tokio::sync::Notify;
 #[cfg(test)]
 #[path = "segment_tests.rs"]
 mod tests;
+#[path = "fragment_clock.rs"]
+mod clock;
+use clock::{Clock, Timeline};
 #[path = "stream_work.rs"]
 mod work;
 pub(super) use work::{dispatch, module_id, Opened, Workspace};
@@ -168,13 +171,13 @@ struct Stream {
     work: Arc<Workspace>,
     id: String,
     module: String,
-    manifest: String,
+    timeline: Mutex<Timeline>,
     trial: bool,
     queue: Mutex<Queue>,
     changed: Notify,
 }
 
-fn playlist(d: &Value, root: &FilePath, id: &str) -> Result<(String, Vec<bool>), Error> {
+fn playlist(d: &Value, root: &FilePath, id: &str) -> Result<(Timeline, Vec<bool>), Error> {
     if d["ok"] != true || d["format"] != "fmp4-hls" || d["mimeType"] != "audio/mp4" {
         return Err(invalid());
     }
@@ -198,11 +201,10 @@ fn playlist(d: &Value, root: &FilePath, id: &str) -> Result<(String, Vec<bool>),
     {
         return Err(invalid());
     }
-    checked(root, id, None, Some(&d["initPath"]))?;
+    let clock = Clock::read(&checked(root, id, None, Some(&d["initPath"]))?);
     let mut ready = Vec::new();
-    let mut body = String::new();
+    let mut durations = Vec::new();
     let mut total = 0.0;
-    let mut longest = 0.0f64;
     for (i, row) in rows.iter().enumerate() {
         let t = row["durationSec"]
             .as_f64()
@@ -212,19 +214,22 @@ fn playlist(d: &Value, root: &FilePath, id: &str) -> Result<(String, Vec<bool>),
         if row["index"] != i || (i == 0 && !done) || (!done && row.get("path").is_some()) {
             return Err(invalid());
         }
+        let mut value = t;
         if done {
-            checked(root, id, Some(i), Some(&row["path"]))?;
+            let path = checked(root, id, Some(i), Some(&row["path"]))?;
+            if let Some(c) = clock {
+                value = c.measure(&path, t).ok_or_else(invalid)?;
+            }
         }
         ready.push(done);
-        longest = longest.max(t);
         total += t;
-        body.push_str(&format!("#EXTINF:{t:.9},\nseg/{i}.m4s\n"));
+        durations.push(value);
     }
     let duration = d["totalDurationSec"].as_f64().ok_or_else(invalid)?;
     if duration <= 0. || (duration - total).abs() > 0.001 {
         return Err(invalid());
     }
-    Ok((format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"init.mp4\"\n{body}#EXT-X-ENDLIST\n",longest.ceil()),ready))
+    Ok((Timeline { clock, durations }, ready))
 }
 
 pub(super) async fn publish(
@@ -251,7 +256,7 @@ pub(super) async fn publish(
         opened.work.clone()
     };
     let root = workspace.path.clone();
-    let (manifest, ready) = playlist(d, &root, &id)?;
+    let (timeline, ready) = playlist(d, &root, &id)?;
     let mut bytes = plain(&checked(&root, &id, None, None)?, false)?;
     for (index, done) in ready.iter().enumerate() {
         if *done {
@@ -284,7 +289,7 @@ pub(super) async fn publish(
         work: workspace,
         id,
         module,
-        manifest,
+        timeline: Mutex::new(timeline),
         trial: d["isTrial"] == true,
         queue: Mutex::new(Queue {
             failed: vec![false; ready.len()],
@@ -394,9 +399,12 @@ impl Stream {
                     let path =
                         checked(&self.work.path, &self.id, Some(i), Some(&v["path"])).ok()?;
                     let bytes = plain(&path, false).ok()?;
-                    v.get("bytes")
-                        .is_none_or(|n| n.as_u64() == Some(bytes))
-                        .then_some(bytes)
+                    if v.get("bytes").is_some_and(|n| n.as_u64() != Some(bytes)) { return None; }
+                    let mut timeline = self.timeline.lock().ok()?;
+                    if let Some(clock) = timeline.clock {
+                        timeline.durations[i] = clock.measure(&path, timeline.durations[i])?;
+                    }
+                    Some(bytes)
                 });
                 if let Ok(mut q) = self.queue.lock() {
                     q.bytes += size.unwrap_or_default();
@@ -478,7 +486,7 @@ pub(crate) async fn serve(
                 ("content-type", "application/x-mpegURL"),
                 ("cache-control", "no-store"),
             ],
-            s.manifest.clone(),
+            s.timeline.lock().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.playlist(),
         )
             .into_response());
     }
