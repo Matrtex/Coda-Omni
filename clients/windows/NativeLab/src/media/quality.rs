@@ -34,6 +34,21 @@ pub(super) fn should_reseek_candidate(
     reseek_attempts == 0 && sample_ms.abs_diff(now_ms) > 800
 }
 
+// 分段候选收到定位请求后仍可能只展示旧清单上限，须等时钟越过目标再判短。
+fn past_end(segmented: bool, target: Option<u64>, position: u64, duration: u64, now: u64) -> bool {
+    duration != 0 && now >= duration && (!segmented || target.is_some_and(|ms| position > ms))
+}
+
+#[cfg(test)]
+#[test]
+fn candidate_waits_for_segment_clock_before_rejecting_short_duration() {
+    assert!(!past_end(true, None, 0, 2044, 2047));
+    assert!(!past_end(true, Some(2047), 2044, 2044, 2047));
+    assert!(!past_end(true, Some(2047), 2047, 2048, 2047));
+    assert!(past_end(true, Some(2047), 2048, 2048, 2048));
+    assert!(past_end(false, None, 0, 2044, 2047));
+}
+
 impl Media {
     pub fn switch_quality(&mut self, url: &str, quality: String) {
         self.switch_quality_with_actual(url, quality, String::new(), false, false);
@@ -128,9 +143,9 @@ impl Media {
             return false;
         }
         let now = (self.position * 1000.).round() as u64;
-        if sample.duration_ms != 0 && now >= sample.duration_ms
-            && (!next.player.segmented() || next.target.is_some())
-        {
+        if past_end(
+            next.player.segmented(), next.target, sample.position_ms, sample.duration_ms, now,
+        ) {
             self.status = FAILED_SWITCH.into();
             return true;
         }

@@ -105,3 +105,11 @@ fn continuous_decode_and_random_seek() {
     drop(player);
     peer.join().unwrap();
 }
+
+#[test]
+fn wrapped_read_timeout_is_distinct_from_truncation() {
+    let timeout = ureq::Error::Timeout(ureq::Timeout::PerRead).into_io();
+    assert_eq!(body_reason(timeout), Reason::Timeout);
+    assert_eq!(body_reason(io::ErrorKind::TimedOut.into()), Reason::Timeout);
+    assert_eq!(body_reason(io::ErrorKind::UnexpectedEof.into()), Reason::ShortRead);
+}

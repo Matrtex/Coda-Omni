@@ -70,6 +70,14 @@ fn request_reason(err: ureq::Error) -> Reason {
     }
 }
 
+fn body_reason(error: io::Error) -> Reason {
+    // 读响应体时传输层可能把超时包在 io::ErrorKind::Other 内。
+    match request_reason(error.into()) {
+        Reason::Timeout => Reason::Timeout,
+        _ => Reason::ShortRead,
+    }
+}
+
 impl Read for Parts {
     fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
         if dst.is_empty() {
@@ -98,7 +106,7 @@ impl Read for Parts {
             Ok(n) if n != 0 && n as u64 <= self.remaining => n,
             other => {
                 let reason = match other {
-                    Err(e) if e.kind() == io::ErrorKind::TimedOut => Reason::Timeout,
+                    Err(e) => body_reason(e),
                     _ => Reason::ShortRead,
                 };
                 state.record(Stage::Fetch, reason, None);
