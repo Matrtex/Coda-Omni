@@ -46,7 +46,9 @@ class NowPlayingDeckTest {
         var clicks = 0
         val action = { clicks += 1 }
         rule.setContent {
-            val colors = FluidColors.seeded("fixture").copy(luminance = if (light) 0.9f else 0.1f)
+            val colors = FluidColors.seeded("fixture").copy(
+                luminance = if (light) 1f else 0.1f, quaternary = if (light) Color.White else Color.Black,
+            )
             val palette = deriveNowPlayingPalette(colors)
             assertEquals(if (light) Color.Black else Color.White, palette.deckInk)
             Box(Modifier.width(300.dp).background(if (light) Color(0xffe4edf0) else Color(0xff1d3042))) {
