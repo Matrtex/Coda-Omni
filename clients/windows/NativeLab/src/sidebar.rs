@@ -31,9 +31,9 @@ pub(super) enum PlaylistCover<'a> {
 
 pub(super) fn icon_tone(light: bool, active: bool) -> u32 {
     match (light, active) {
-        (true, false) => 0x4e525c,
+        (true, false) => 0x1c1c1e,
         (true, true) => 0xe52240,
-        (false, false) => 0x9a9ea8,
+        (false, false) => 0xa8acb6,
         (false, true) => 0xfa2d48,
     }
 }
@@ -52,8 +52,8 @@ fn selected_image_border(p: &Paint, r: Rect, radius: f32, light: bool) {
 pub(super) fn nav_text_ink(light: bool, active: bool) -> (u32, f32) {
     match (light, active) {
         (_, true) => (icon_tone(light, true), 1.),
-        (true, false) => (0x1d2433, 180. / 255.),
-        (false, false) => (0xffffff, 170. / 255.),
+        (true, false) => (0x0d0d10, 0.92),
+        (false, false) => (0xffffff, 0.80),
     }
 }
 

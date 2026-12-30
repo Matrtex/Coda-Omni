@@ -19,6 +19,8 @@ Coda-Omni 的核心音乐业务源码、算法、插件运行时、极简矢量�
 | `vite` / `@vitejs/plugin-react` | MIT | Web 端构建与开发服务器 |
 | `typescript` | Apache-2.0 | 静态类型检查与编译 |
 | AndroidX WebKit 1.12.1 | Apache-2.0 | Android 插件授权使用隔离的浏览器配置文件 |
+| `io.github.kyant0:backdrop` 1.0.6 (`Kyant0/AndroidLiquidGlass`) | Apache-2.0 | Android 端顶层共享 Backdrop 实时模糊、物理光学折射、色散、高光与阴影渲染引擎（纯 Kotlin/AGSL，零 native `.so` 依赖、零商业/Apple 版权素材） |
+| `io.github.kyant0:capsule` 2.1.3 (`Kyant0/Capsule`) | Apache-2.0 | Android 端 Apple G2 连续曲率胶囊与连续圆角几何形状库（纯 Kotlin，零 native `.so` 依赖） |
 | Microsoft.Web.WebView2 SDK | BSD-3-Clause，见下方声明 | Windows 插件授权窗口专用，使用系统已安装的浏览器运行时 |
 | Symphonia 及其解码与容器模块 | MPL-2.0 | 未修改的音频解码器，原版源码和对应版本见随包 RUST-NOTICES.txt 中的 crates.io 下载链接 |
 | rodio、CPAL、rtrb、ureq | MIT 或 Apache-2.0，按各组件许可分发 | 音频解码、WASAPI 输出、无锁缓冲及本机音频流 |
@@ -156,3 +158,16 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---------------------------------------------------------
+
+## 5. Kyant0 Backdrop & Capsule (Apache License 2.0 NOTICE)
+
+- `io.github.kyant0:backdrop:1.0.6` (`https://github.com/Kyant0/AndroidLiquidGlass`)
+- `io.github.kyant0:capsule:2.1.3` (`https://github.com/Kyant0/Capsule`)
+
+Copyright (c) Kyant0. Licensed under the Apache License, Version 2.0 (the "License");
+you may not use these libraries except in compliance with the License.
+You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0.
+Unless required by applicable law or agreed to in writing, software distributed under the License
+is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+合规说明：经核验 `io.github.neoruaa.glasmio:glasmio-glass:0.1.7` 传递依赖含 Apple CoreGlyphs 版权图标素材的 `glasmio-icons` 且要求 `minSdk=31`/`compileSdk=37`/Kotlin `2.4.21`，故未引入 `glasmio-*` 模块；改由同源上游纯 Apache-2.0 的 `kyant0:backdrop` 与 `kyant0:capsule` 提供底栏、播放胶囊与浮层的实时液态玻璃光学引擎，APK 内零 `glasmio_tapback`、`CoreGlyphs` 或 `sf_pro` 商业版权资产残留。

@@ -97,8 +97,8 @@ internal fun ExpandedHomeHeader(
             } else {
                 Text(if (vinyl) "唱片室" else "主页", Modifier.weight(1f)
                     .iosTactileClickable(pressedScale = 0.99f, onClick = onTitle),
-                    fontSize = minOf(33f - 13f * collapse, 35f / LocalDensity.current.fontScale).sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = spec.foregroundInk, maxLines = 1)
+                    fontSize = minOf(34f - 13f * collapse, 36f / LocalDensity.current.fontScale).sp,
+                    fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.75).sp, color = spec.foregroundInk, maxLines = 1)
                 HomeMenuButton(spec, onOpenDrawer)
             }
         }
@@ -108,9 +108,9 @@ internal fun ExpandedHomeHeader(
                     .iosTactileClickable(onClick = onExpand),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (selected.id == "aggregate") "全部音源" else selected.label, color = spec.foregroundInk,
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         modifier = Modifier.weight(1f, fill = false), overflow = TextOverflow.Ellipsis)
-                    CodaSfIcon(CodaSfGlyph.ChevronDown, spec.foregroundInk, 11.dp)
+                    CodaSfIcon(CodaSfGlyph.ChevronDown, spec.foregroundInk, 12.dp)
                 }
                 HorizontalDivider(color = spec.foregroundInk.copy(alpha = 0.2f), thickness = 0.7.dp)
             } else HomeSourceTabs(options, selected, spec, false, onSelect, onOpenLocal, onExpand, anchor)

@@ -157,7 +157,7 @@ fun AlbumDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("曲目列表", color = albumTone.contrast.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("曲目列表", color = albumTone.contrast.inkPrimary, fontSize = 21.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = "共 ${total.takeIf { it > 0 } ?: tracks.size} 首",
                         color = albumTone.contrast.inkSecondary,
@@ -304,7 +304,7 @@ internal fun ArtistDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("歌曲排行", color = artistTone.contrast.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("歌曲排行", color = artistTone.contrast.inkPrimary, fontSize = 21.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.Bold)
                             CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = artistTone.contrast.inkMuted, size = 14.dp)
                         }
                         Text(
@@ -354,7 +354,8 @@ internal fun ArtistDetailScreen(
                             Text(
                                 text = "全部 ${detail?.albumSize?.takeIf { it > 0 } ?: albums.size} 张专辑",
                                 color = artistTone.contrast.inkPrimary,
-                                fontSize = 18.sp,
+                                fontSize = 21.sp,
+                                letterSpacing = (-0.4).sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = artistTone.contrast.inkMuted, size = 14.dp)

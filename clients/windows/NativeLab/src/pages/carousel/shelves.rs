@@ -243,7 +243,7 @@ impl Scene {
             return Ok(next);
         }
         let title = row.title(m);
-        let width = title.chars().count() as f32 * 20.;
+        let width = title.chars().count() as f32 * 22.;
         let header = rect(X, t, width + 54., 28.);
         let page = if row == Row::Mine {
             Page::Collection
@@ -253,15 +253,16 @@ impl Scene {
         let action = Action::Do(Cmd::Go(page));
         let (_, hover, _) = m.effect(Kind::Button, action, header);
         let c = ink(m);
+        let (sc, sa) = crate::view::sub_ink(m);
         self.p
-            .text(title, rect(X, t, width + 4., 28.), 20., Bold, c, 0.95)?;
+            .text(title, rect(X, t, width + 4., 28.), 22., Bold, c, 1.)?;
         self.p.text(
             "\u{e76c}",
             rect(X + width + 4. + 3. * hover, t + 1., 12., 28.),
-            12.,
+            12.5,
             Icon,
-            c,
-            0.45 + hover * 0.28,
+            sc,
+            (sa * 0.80 + hover * 0.20).min(1.),
         )?;
         if row != Row::Featured {
             self.p.text(
@@ -269,8 +270,8 @@ impl Scene {
                 rect(X + width + 22., t + 1., 55., 28.),
                 12.5,
                 Text,
-                c,
-                0.55,
+                sc,
+                sa,
             )?;
         }
         m.register(header, action);

@@ -212,24 +212,25 @@ impl Scene {
         }
         let title_hovered = inside(r, m.cursor.0, m.cursor.1);
         let marquee_seed = item_marquee_seed(Row::Recommended, item, m) ^ 0x4c50_0001;
+        let (sc, sa) = crate::view::sub_ink(m);
         self.hover_marquee(
             m,
             marquee_seed,
             title_hovered,
             &title,
             rect(r.left + 1., face.bottom + 8., side - 2., 36.),
-            13.,
+            14.,
             CardTitle,
             c,
-            0.95,
+            1.,
         )?;
         self.p.text(
             &sub,
             rect(r.left + 1., face.bottom + 45., side - 2., 18.),
-            11.2,
+            12.,
             Text,
-            c,
-            if m.light { 0.42 } else { 0.40 },
+            sc,
+            sa,
         )?;
         Ok(())
     }
@@ -474,24 +475,25 @@ impl Scene {
             let text_w = (raised.right - image.right - 20.).max(40.);
             let card_hovered = inside(r, m.cursor.0, m.cursor.1);
             let marquee_seed = item_marquee_seed(row, item, m) ^ 0x4d49_0002;
+            let (sc, sa) = crate::view::sub_ink(m);
             self.hover_marquee(
                 m,
                 marquee_seed,
                 card_hovered,
                 &title,
                 rect(image.right + 11., image.top + 1., text_w, 24.),
-                13.,
-                Bold,
+                13.5,
+                Semi,
                 c,
-                0.96,
+                1.,
             )?;
             self.p.text(
                 &sub,
                 rect(image.right + 11., image.top + 24., text_w, 18.),
-                11.,
+                11.5,
                 Text,
-                c,
-                if m.light { 0.42 } else { 0.46 },
+                sc,
+                sa,
             )?;
         } else if hero {
             self.p.text(
@@ -555,19 +557,20 @@ impl Scene {
             }
             let card_hovered = inside(r, m.cursor.0, m.cursor.1);
             let marquee_seed = item_marquee_seed(row, item, m) ^ 0x4341_0004;
+            let (sc, sa) = crate::view::sub_ink(m);
             self.hover_marquee(
                 m,
                 marquee_seed,
                 card_hovered,
                 &title,
                 rect(r.left + 1., face.bottom + 8., side - 2., 34.),
-                13.,
+                14.,
                 CardTitle,
                 c,
-                0.95,
+                1.,
             )?;
             let by = rect(r.left + 1., face.bottom + 43., side - 2., 19.);
-            self.p.text(&sub, by, 11.5, Text, c, 0.61)?;
+            self.p.text(&sub, by, 12., Text, sc, sa)?;
             if let Some(cmd) = artist {
                 m.register(by, Action::Do(cmd));
             }

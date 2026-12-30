@@ -85,14 +85,14 @@ internal val primaryPopoverItems = listOf(
 
 // 悬浮胶囊高度与基础外留白常量，与 MainActivity 页面底部避让保持联动。
 internal val DockCapsuleEmbed = 28.dp
-internal val DockCapsuleHeight = 54.dp
-private val DockNavBaseHeight = 60.dp
-private val DockRowGap = 7.dp
-private val DockOrbMergedSize = 52.dp
+internal val DockCapsuleHeight = 56.dp
+private val DockNavBaseHeight = 64.dp
+private val DockRowGap = 8.dp
+private val DockOrbMergedSize = 54.dp
 private val DockOrbGap = 10.dp
 internal val DockLightAccentRed = Color(0xFFE52240)
 
-/** 绘制干净、柔和的胶囊底部环境投影（解决浅色模式下外胶囊与瓷白底面融在一起缺少悬浮体量感的问题，零生硬黑边）。 */
+/** 绘制轻盈通透的胶囊底部空气感投影（仅用于无 Backdrop 回落路径，零发灰脏影）。 */
 internal fun DrawScope.drawSoftCapsuleAmbientShadow(
     left: Float,
     top: Float,
@@ -104,9 +104,9 @@ internal fun DrawScope.drawSoftCapsuleAmbientShadow(
     if (width <= 2f || height <= 2f) return
     val layers = if (isLight) {
         listOf(
-            Triple(1.5.dp.toPx(), 1.5.dp.toPx(), 0.055f),
-            Triple(3.5.dp.toPx(), 3.2.dp.toPx(), 0.042f),
-            Triple(6.5.dp.toPx(), 5.5.dp.toPx(), 0.026f),
+            Triple(1.5.dp.toPx(), 1.5.dp.toPx(), 0.032f),
+            Triple(4.0.dp.toPx(), 3.2.dp.toPx(), 0.022f),
+            Triple(7.0.dp.toPx(), 5.5.dp.toPx(), 0.014f),
         )
     } else {
         listOf(
@@ -222,7 +222,7 @@ internal fun LiquidGlassDock(
         val curPlayerWidth = lerp(usableWidth, mergedPlayerWidth, m)
         val curPlayerOffsetX = lerp(0.dp, leftOrbSize + DockOrbGap, m)
         val curPlayerOffsetY = with(density) { (-(navExpandedHeight + DockRowGap).toPx() * (1f - m)).roundToInt() }
-        val bridgeColor = if (spec.isLight) Color(0xB8F2F4F9) else Color(0xB8161922)
+        val bridgeColor = if (spec.isLight) Color(0xCCFFFFFF) else Color(0xB8161922)
 
         Box(
             modifier = Modifier
@@ -358,7 +358,7 @@ internal fun CollapsedNavPopoverOverlay(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = startEdge, bottom = bottomOffset)
-                .width(148.dp)
+                .width(156.dp)
                 .graphicsLayer {
                     alpha = p
                     scaleX = scale
@@ -366,22 +366,11 @@ internal fun CollapsedNavPopoverOverlay(
                     translationY = slideY
                     transformOrigin = TransformOrigin(0.20f, 1f)
                 }
-                .drawBehind {
-                    drawSoftCapsuleAmbientShadow(
-                        left = 0f,
-                        top = 0f,
-                        width = size.width,
-                        height = size.height,
-                        cornerRadius = 24.dp.toPx(),
-                        isLight = spec.isLight,
-                    )
-                }
-                .iosLiquidGlass(
+                .kyantLiquidGlass(
                     cornerRadius = 24.dp,
-                    tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(spec.isLight),
-                    elevation = 14.dp,
                     isLight = spec.isLight,
-                    blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(spec.isLight),
+                    elevation = if (spec.isLight) 11.dp else 14.dp,
+                    surfaceAlpha = if (spec.isLight) 0.76f else 0.62f,
                 )
                 .padding(6.dp),
         ) {
@@ -396,13 +385,13 @@ internal fun CollapsedNavPopoverOverlay(
                         visibilityThreshold = 0.001f,
                         label = "popoverItemScale_${item.id}",
                     )
-                    val iconTint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk.copy(alpha = 0.84f) else Color(0xF0F4F6FA)
-                    val textTint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk.copy(alpha = 0.88f) else Color(0xF0F2F5FA)
+                    val iconTint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk else Color(0xFFF5F7FA)
+                    val textTint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk else Color(0xFFF5F7FA)
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp)
+                            .height(44.dp)
                             .graphicsLayer {
                                 scaleX = itemScale
                                 scaleY = itemScale
@@ -431,11 +420,11 @@ internal fun CollapsedNavPopoverOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        CodaIcon(kind = item.icon, tint = iconTint, size = 19.dp)
+                        CodaIcon(kind = item.icon, tint = iconTint, size = 22.dp)
                         Text(
                             text = item.label,
                             color = textTint,
-                            fontSize = 13.5.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false,
@@ -477,22 +466,11 @@ private fun MergedSearchOrbButton(
                 scaleX = s
                 scaleY = s
             }
-            .drawBehind {
-                drawSoftCapsuleAmbientShadow(
-                    left = 0f,
-                    top = 0f,
-                    width = this.size.width,
-                    height = this.size.height,
-                    cornerRadius = this.size.minDimension * 0.5f,
-                    isLight = spec.isLight,
-                )
-            }
-            .iosLiquidGlass(
+            .kyantLiquidGlass(
                 cornerRadius = 99.dp,
-                tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(spec.isLight),
-                elevation = if (spec.isLight) 11.dp else 13.dp,
                 isLight = spec.isLight,
-                blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(spec.isLight),
+                elevation = if (spec.isLight) 10.dp else 13.dp,
+                surfaceAlpha = if (spec.isLight) 0.72f else 0.56f,
             )
             .drawWithContent {
                 // 收起态进入搜索时，清晰珊瑚红图标 + 柔和内圆高亮，不强制展开底栏
@@ -500,16 +478,12 @@ private fun MergedSearchOrbButton(
                     val innerR = this.size.minDimension * 0.40f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            0f to accentRed.copy(alpha = if (spec.isLight) 0.22f else 0.30f),
-                            0.72f to accentRed.copy(alpha = if (spec.isLight) 0.13f else 0.18f),
+                            0f to accentRed.copy(alpha = if (spec.isLight) 0.18f else 0.28f),
+                            0.72f to accentRed.copy(alpha = if (spec.isLight) 0.10f else 0.16f),
                             1f to Color.Transparent,
                             radius = innerR * 1.15f,
                         ),
                         radius = innerR * 1.15f,
-                    )
-                    drawCircle(
-                        color = accentRed.copy(alpha = if (spec.isLight) 0.12f else 0.16f),
-                        radius = innerR,
                     )
                 }
                 drawContent()
@@ -527,8 +501,8 @@ private fun MergedSearchOrbButton(
     ) {
         CodaIcon(
             kind = CodaIconKind.Search,
-            tint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk else Color(0xF5F6F8FC),
-            size = 21.dp,
+            tint = if (selected) accentRed else if (spec.isLight) spec.foregroundInk else Color(0xFFF5F7FA),
+            size = 23.dp,
         )
     }
 }
@@ -547,7 +521,7 @@ private fun CompactShortDockActions(
     Row(modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
         allDockItems.forEach { item ->
             val selected = activeTab == item.id
-            val ink = if (selected) accentRed else spec.mutedInk.copy(alpha = 0.72f)
+            val ink = if (selected) accentRed else spec.foregroundInk
             val interaction = remember { MutableInteractionSource() }
             Column(
                 modifier = Modifier.weight(1f)
@@ -563,7 +537,7 @@ private fun CompactShortDockActions(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                CodaIcon(kind = item.icon, tint = ink, size = 20.dp)
+                CodaIcon(kind = item.icon, tint = ink, size = 23.dp)
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = item.label,

@@ -32,7 +32,10 @@ pub fn time(seconds: f32) -> String {
     format!("{}:{:02}", t / 60, t % 60)
 }
 pub fn ink(m: &Model) -> u32 {
-    if m.light { 0x141518 } else { 0xffffff }
+    if m.light { 0x0d0d10 } else { 0xffffff }
+}
+pub fn sub_ink(m: &Model) -> (u32, f32) {
+    if m.light { (0x6e6e73, 1.0) } else { (0xffffff, 0.64) }
 }
 
 pub fn button(p: &Paint, m: &mut Model, action: Action, r: Rect, glyph: &str, color: u32, size: f32) -> Result<()> {

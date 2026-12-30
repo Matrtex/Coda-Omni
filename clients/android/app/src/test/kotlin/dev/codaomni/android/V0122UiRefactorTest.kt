@@ -13,6 +13,7 @@ import dev.codaomni.android.ui.components.DockScrollEvent
 import dev.codaomni.android.ui.components.DockVisualStyle
 import dev.codaomni.android.ui.components.IndexRadii
 import dev.codaomni.android.ui.components.IndexSlotIconSpec
+import dev.codaomni.android.ui.components.Ios27GlassOptics
 import dev.codaomni.android.ui.components.ThemeWaveController
 import dev.codaomni.android.ui.components.ThemeWaveStage
 import dev.codaomni.android.ui.components.LiquidGlassSpec
@@ -20,6 +21,7 @@ import dev.codaomni.android.ui.components.platformAccent
 import dev.codaomni.android.ui.components.segmentThumbFill
 import dev.codaomni.android.ui.components.segmentThumbTopHighlight
 import dev.codaomni.android.ui.components.segmentTrackFill
+import dev.codaomni.android.ui.components.subtitleInk
 import dev.codaomni.android.ui.screens.*
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -290,5 +292,17 @@ class V0122UiRefactorTest {
         assertEquals(20.dp, IndexSlotIconSpec.GlyphSize)
         assertTrue(IndexSlotIconSpec.GlyphSize < IndexSlotIconSpec.SlotSize)
         assertTrue(IndexSlotIconSpec.StrokeRatio in 0.085f..0.095f)
+    }
+
+    @Test
+    fun lightModeUsesPureBlackPrimaryInkCrispGreySubtitleAndLuminousWhiteGlass() {
+        val light = LiquidGlassSpec.Light
+        assertEquals(Color(0xFF000000), light.foregroundInk)
+        assertEquals(Color(0xFF6E6E73), light.subtitleInk)
+        val veil = Ios27GlassOptics.surfaceVeilColor(isLight = true)
+        assertTrue(veil.red >= 0.99f && veil.green >= 0.99f && veil.blue >= 0.99f)
+        assertTrue(veil.alpha in 0.60f..0.80f)
+        val darkVeil = Ios27GlassOptics.surfaceVeilColor(isLight = false)
+        assertTrue(darkVeil.red <= 0.12f && darkVeil.alpha in 0.45f..0.68f)
     }
 }

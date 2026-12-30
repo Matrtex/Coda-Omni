@@ -135,15 +135,15 @@ public sealed class LightLiquidGlassEffect : ShaderEffect
         var satDelta = spec.CenterSaturation - 1.0;
 
         // 单调二次曲线自适应护字系数（L∈[0,1]）：
-        // 浅色：0.72 - 0.68*L + 0.18*L^2（纯黑封面托亮至 0.72 护深墨字，白底保持 0.22 晶透）
+        // 浅色：0.78 - 0.52*L + 0.18*L^2（纯黑封面托亮护纯黑字，亮底保持清透亮白不发灰）
         // 深色：0.18 + 0.14*L + 0.14*L^2（暗底 0.18 黑曜透亮，白底平滑压暗至 0.46 护白字）
-        var veilA = isLight ? 0.72 : 0.18;
-        var veilB = isLight ? -0.68 : 0.14;
+        var veilA = isLight ? 0.78 : 0.18;
+        var veilB = isLight ? -0.52 : 0.14;
         var veilC = isLight ? 0.18 : 0.14;
-        var liftBias = isLight ? 0.0 : 0.020;
-        var tintR = isLight ? 0.968 : 0.050;
-        var tintG = isLight ? 0.974 : 0.055;
-        var tintB = isLight ? 0.986 : 0.070;
+        var liftBias = isLight ? 0.025 : 0.020;
+        var tintR = isLight ? 0.992 : 0.050;
+        var tintG = isLight ? 0.994 : 0.055;
+        var tintB = isLight ? 0.998 : 0.070;
         var pressGlowEffective = Math.Clamp(pressGlow, 0.0, 1.0) * (isLight ? 0.18 : 0.14);
 
         Params0 = new Point4D(w, h, halfW, halfH);

@@ -38,18 +38,19 @@ impl Scene {
         let songs_expanded = matches!(section, SECTION_SONGS | SECTION_EXPAND_SONGS);
         let show = |id| section == SECTION_ALL || section == SECTION_EXPAND_SONGS || section == id;
 
-        // 1. Apple Music 风格极简页头（34px 标题 + 副标题 + 右侧换一批液态玻璃胶囊 + 0.8px 分割线）
+        // 1. Apple Music 风格极简页头（34px 纯黑粗体大标题 + 中性灰副标题 + 右侧换一批液态玻璃胶囊）
         let header_text_w = (w - if single_section { 206. } else { 106. }).max(120.);
+        let (sc, sa) = crate::view::sub_ink(m);
         self.p
-            .text("新发现", rect(X, y, header_text_w, 46.), 34., Bold, c, 0.95)?;
+            .text("新发现", rect(X, y, header_text_w, 46.), 34., Bold, c, 1.)?;
         let subtitle = discover_subtitle(m, &data);
         self.p.text(
             &subtitle,
             rect(X + 1., y + 46., header_text_w, 22.),
-            12.,
+            12.5,
             Text,
-            c,
-            if m.light { 0.40 } else { 0.36 },
+            sc,
+            sa,
         )?;
         if y + 66. > 0. && y < self.h {
             if single_section {

@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.codaomni.android.playback.OemMediaCompat
 import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.playback.rememberPlaybackCoordinator
@@ -66,6 +68,8 @@ internal fun CodaOmniAndroidApp(
     val rootCaptureLayer = rememberGraphicsLayer()
     val pageBackdropLayer = rememberGraphicsLayer()
     val backdropHost = remember(pageBackdropLayer) { LiquidGlassBackdropHost(pageBackdropLayer) }
+    val pageCanvasState = rememberUpdatedState(LiquidGlassSpec.of(!isDarkTheme).pageCanvas)
+    val kyantBackdrop = rememberLayerBackdrop { drawRect(pageCanvasState.value); drawContent() }
     var themeBtnCenter by remember { mutableStateOf(Offset.Unspecified) }
     var bridgeOnline by remember { mutableStateOf(false) }
     var bridgeUrlInput by remember { mutableStateOf(bridge.baseUrl) }
@@ -214,32 +218,18 @@ internal fun CodaOmniAndroidApp(
     LaunchedEffect(externalAudioUri) {
         val uri = externalAudioUri ?: return@LaunchedEffect
         val title = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.').orEmpty().ifBlank { "外部音频文件" }
-        val song = SongModel(
-            id = "ext-${System.currentTimeMillis()}",
-            sourceId = "local",
-            title = title,
-            artistText = "本机音频",
-            localUri = uri.toString(),
-        )
+        val song = SongModel(id = "ext-${System.currentTimeMillis()}", sourceId = "local", title = title, artistText = "本机音频", localUri = uri.toString())
         localTracks.add(0, song)
         playback.playSongList(listOf(song), 0)
         onConsumeExternalAudio()
     }
-
     val importLocalAudio = rememberAudioImport(playback) { rows, folder -> localStore.importAudio(rows, localTracks, folder) }
-    val recentTracks by remember(playback) { androidx.compose.runtime.derivedStateOf {
-        playback.records.map { it.song }.distinctBy { it.songKey }
-    } }
+    val recentTracks by remember(playback) { derivedStateOf { playback.records.map { it.song }.distinctBy { it.songKey } } }
     val openPlatformManager = { actions.store.closePlaylist(); navigation.stack.clear(); navState.openSubpage(ProfileSubpage.PLATFORM_MANAGER) }
-
     BackHandler(!nowPlayingOpen && !queueSheetOpen && !navState.hasSubpage && activeTab != TAB_HOME) { navState.handleBack() }
-    LaunchedEffect(activeTab, navState.activeSubpage, isLight, immersiveHeroActive, refreshNonce, authPlatforms.size, feedState.homeBundle.tracks.size) {
-        backdropHost.notifyChanged()
-    }
+    LaunchedEffect(activeTab, navState.activeSubpage, isLight, immersiveHeroActive, refreshNonce, authPlatforms.size, feedState.homeBundle.tracks.size) { backdropHost.notifyChanged() }
     LaunchedEffect(dockMerge.merged, miniPlayerExpanded, nowPlayingOpen, queueSheetOpen) {
-        if (!dockMerge.merged || !miniPlayerExpanded || nowPlayingOpen || queueSheetOpen) {
-            navPopoverOpen = false
-        }
+        if (!dockMerge.merged || !miniPlayerExpanded || nowPlayingOpen || queueSheetOpen) navPopoverOpen = false
     }
     BackHandler(enabled = navPopoverOpen) { navPopoverOpen = false }
 
@@ -333,6 +323,7 @@ internal fun CodaOmniAndroidApp(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(if (eco) Modifier else Modifier.layerBackdrop(kyantBackdrop))
                             .pageBackground(spec)
                             .onGloballyPositioned { coords ->
                                 backdropHost.originInRoot = coords.positionInRoot()
@@ -497,7 +488,10 @@ internal fun CodaOmniAndroidApp(
                         }
                     }
 
-                    CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost.takeIf { pageGlass }) {
+                    CompositionLocalProvider(
+                        LocalLiquidGlassBackdrop provides backdropHost.takeIf { pageGlass },
+                        LocalKyantBackdrop provides kyantBackdrop.takeIf { pageGlass },
+                    ) {
                         val showMainHeader = collection.value == null && !hidePageHeader() && !navState.hasSubpage && !localDetailOpen && navigation.stack.lastOrNull()?.expanded != false && effectiveArtistHeader == ArtistHeader.Hidden
                         val headerVisible = showMainHeader && !inlineHeader && (!pane.landscape || navigation.stack.isEmpty())
                         AnimatedVisibility(

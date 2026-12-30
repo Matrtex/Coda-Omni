@@ -208,9 +208,9 @@ fun MainHeaderBar(
                     val titleFrame = (if (inlineContent == null) Modifier.weight(1f) else Modifier)
                         .padding(start = 2.dp, end = 6.dp)
                     val titleSize = when {
-                        compact -> 19f
-                        isHomeCollapsible -> 31f - 11f * clampedCollapse
-                        else -> 27f
+                        compact -> 20f
+                        isHomeCollapsible -> 33f - 12f * clampedCollapse
+                        else -> 32f
                     }
                     Text(
                         text = pageTitle,
@@ -218,10 +218,10 @@ fun MainHeaderBar(
                             interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTitleClick,
                         ),
                         color = spec.foregroundInk,
-                        fontSize = minOf(titleSize, 34f / LocalDensity.current.fontScale).sp,
-                        letterSpacing = (-0.55).sp,
+                        fontSize = minOf(titleSize, 36f / LocalDensity.current.fontScale).sp,
+                        letterSpacing = (-0.70).sp,
                         overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -268,7 +268,7 @@ fun MainHeaderBar(
                         CodaIcon(
                             kind = if (isDarkTheme) CodaIconKind.ThemeLight else CodaIconKind.ThemeDark,
                             tint = spec.foregroundInk,
-                            size = 18.dp,
+                            size = 20.dp,
                         )
                     }
                     if (activeTab == "plugins") {
@@ -277,7 +277,7 @@ fun MainHeaderBar(
                             modifier = Modifier.semantics { contentDescription = "设置与关于" },
                             onClick = onOpenSettings,
                         ) {
-                            CodaIcon(CodaIconKind.Settings, tint = spec.foregroundInk, size = 19.dp)
+                            CodaIcon(CodaIconKind.Settings, tint = spec.foregroundInk, size = 21.dp)
                         }
                     } else HomeMenuButton(spec) {
                         platformMenuOpen = false
@@ -522,13 +522,13 @@ internal fun HomeMenuButton(spec: LiquidGlassSpec, open: () -> Unit) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Close,
                     tint = spec.platformAccent,
-                    size = 21.dp,
+                    size = 22.dp,
                 )
             } else {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Menu,
                     tint = spec.foregroundInk,
-                    size = 23.dp,
+                    size = 24.dp,
                 )
             }
         }
