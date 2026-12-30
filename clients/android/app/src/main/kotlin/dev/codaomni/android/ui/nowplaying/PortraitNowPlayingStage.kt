@@ -253,14 +253,7 @@ internal fun PortraitNowPlayingStage(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val ink = accentPalette.deckInk
-                        Box(
-                            Modifier.size(41.dp, 44.dp)
-                                .semantics { contentDescription = "喜欢"; selected = isLiked }
-                                .iosTactileClickable(role = Role.Button, pressedScale = .86f, onClick = onToggleLike),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CodaSfIcon(if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline, ink, 29.dp)
-                        }
+                        PlayerFavoriteButton(isLiked, ink, onToggleLike)
                         Box(
                             Modifier.size(41.dp, 44.dp)
                                 .semantics { contentDescription = "更多选项" }
@@ -287,5 +280,17 @@ internal fun PortraitNowPlayingStage(
                 deck()
             }
         }
+    }
+}
+
+@Composable
+internal fun PlayerFavoriteButton(isLiked: Boolean, ink: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(41.dp, 44.dp)
+            .semantics { contentDescription = "喜欢"; selected = isLiked }
+            .iosTactileClickable(role = Role.Button, pressedScale = .86f, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        CodaSfIcon(if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline, ink, 29.dp)
     }
 }

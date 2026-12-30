@@ -8,6 +8,12 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -56,15 +62,16 @@ class LandscapePlayerTest {
         }
         val artwork = cover.asImageBitmap()
         val colors = FluidColors.seeded("sea")
+        val liked = mutableStateOf(false)
         rule.setContent {
             CodaTheme(isLight = false) {
                 CompositionLocalProvider(LocalMotion provides true) {
                     WindowContent(emptyList()) {
                         NowPlayingScreen(
-                            songs.first(), artwork, colors, false, false, LyricStatus.READY, 16000, 210000, "", "原声",
+                            songs.first(), artwork, colors, false, liked.value, LyricStatus.READY, 16000, 210000, "", "原声",
                             lyrics = lines, cursor = LyricCursorModel(2, 0, 0f), lyricOffsetMs = 0, queue = songs,
                             currentQueueIndex = 0, loopModeLabel = "列表循环", comments = CommentState(),
-                            onMoreComments = {}, sleepMinutesLeft = 0, onDismiss = {}, onTogglePlay = {}, onToggleLike = {},
+                            onMoreComments = {}, sleepMinutesLeft = 0, onDismiss = {}, onTogglePlay = {}, onToggleLike = { liked.value = !liked.value },
                             onCycleLoopMode = {}, onCycleSleepTimer = {}, onSelectQuality = {}, onCommentsVisibilityChanged = {},
                             onSwitchCommentSort = {}, onPostComment = {}, onAdjustLyricOffset = {}, onSelectQueueIndex = {},
                             onMoveQueueIndex = { _, _ -> }, onRemoveQueueIndex = {}, onClearQueue = {}, onPrev = {}, onNext = {}, onSeek = {},
@@ -80,12 +87,17 @@ class LandscapePlayerTest {
             if (InstrumentationRegistry.getArguments().getString("capture") != "true") return
             rule.mainClock.advanceTimeBy(800)
             rule.waitForIdle()
-            device.uiAutomation.waitForIdle(250, 3000)
             device.targetContext.cacheDir.resolve("$name.png").outputStream().use {
-                device.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
+                rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
             }
         }
         capture("lyrics")
+        val heart = rule.onNodeWithContentDescription("喜欢")
+        heart.assertIsNotSelected().performClick()
+        heart.assertIsSelected()
+        capture("liked")
+        heart.performClick()
+        heart.assertIsNotSelected()
         queue.performClick()
         val close = rule.onNodeWithContentDescription("收起队列").assertIsDisplayed()
         assertTrue(play.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right < close.fetchSemanticsNode().boundsInRoot.left)

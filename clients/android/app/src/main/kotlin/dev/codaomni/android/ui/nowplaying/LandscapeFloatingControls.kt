@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.platform.LocalDensity
-import dev.codaomni.android.ui.components.IOS27_ACCENT_RED
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,11 +78,7 @@ internal fun LandscapeSplitLyricsStage(
                 NowPlayingGlassIconOrb(
                     CodaSfGlyph.ChevronDown, "收起播放大屏", palette, onDismiss, Modifier.align(Alignment.TopStart),
                 )
-                NowPlayingGlassIconOrb(
-                    if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline,
-                    "喜欢", palette, onToggleLike, Modifier.align(Alignment.TopEnd),
-                    active = isLiked, tintOverride = if (isLiked) IOS27_ACCENT_RED else palette.iconTint,
-                )
+                PlayerFavoriteButton(isLiked, palette.deckInk, onToggleLike, Modifier.align(Alignment.TopEnd))
             }
             val scale = LocalDensity.current.fontScale
             Text(
