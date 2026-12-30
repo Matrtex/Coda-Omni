@@ -231,7 +231,7 @@ fn playlist(d: &Value, root: &FilePath, id: &str) -> Result<(Timeline, Vec<bool>
     if duration <= 0. || (duration - total).abs() > 0.001 {
         return Err(invalid());
     }
-    Ok((Timeline { clock, durations }, ready))
+    Ok((Timeline::new(clock, durations).ok_or_else(invalid)?, ready))
 }
 
 pub(super) async fn publish(

@@ -264,6 +264,7 @@ dependencies = [
  "bytes",
  "cbc",
  "cipher",
+ "coda-native",
  "ctr",
  "des",
  "ecb",
@@ -293,6 +294,10 @@ dependencies = [
  "x25519-dalek",
  "zip",
 ]
+
+[[package]]
+name = "coda-native"
+version = "0.1.0"
 
 [[package]]
 name = "compression-codecs"
