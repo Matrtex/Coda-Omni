@@ -83,7 +83,7 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean, frame: Modifier
             }
         }
         LaunchedEffect(rows) {
-            if (rows.next == 0 && !rows.error) {
+            if (t.kind != DetailKind.ALBUM && rows.next == 0 && !rows.error) {
                 rows.load(0)
             }
             if (albums != null) rows.fillArtist()
@@ -148,7 +148,7 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean, frame: Modifier
                             rows.songs, music = m?.music ?: DetailMusicInfo()),
                         loading, active, playing, isLight, nav::back, retry, nav::artist, { _, i -> nav.play(rows, i) },
                         { nav.play(rows, append = true) }, playback::enqueueNext, rows.total, m?.referer,
-                    ) { if (rows.songs.isNotEmpty()) DetailTail(rows, spec) }
+                    ) { if (isActive && rows.songs.isNotEmpty()) DetailTail(rows, spec) }
                     else -> HomePlaylistDetail(
                         (t.playlist ?: PlaylistItemModel(t.id, t.source, sourceName = t.source, name = name)).copy(
                             name = name, coverUrl = m?.cover ?: t.cover, trackCount = rows.total,

@@ -162,7 +162,8 @@ internal class QuickJsPluginHost(
         "search@1" -> true
         "recommendations@1", "recommend@1", "explore@1" -> method in setOf("getRecommendations", "getHome", "getRecommend", "getHotKeywords")
         "lyrics@1" -> method == "getLyrics"
-        "search@1" -> method == "searchSongs" || method == "search"
+        "catalog@1" -> method == "getAlbumTracksPage" || method == "getAlbumDetail"
+        "album@1", "detail@1" -> method == "getAlbumDetail"
         "playback.audio@1" -> method == "getTrackQualities" || method == "getAudioSource" || method == "resolve"
         "coda.comments@1", "comments@1" -> method == "getComments" || method == "getSongComments"
         else -> false
