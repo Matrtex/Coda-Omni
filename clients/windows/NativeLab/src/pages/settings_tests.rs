@@ -38,8 +38,8 @@ fn settings_copy_avoids_legacy_hot_terms_and_covers_all_modes() {
     );
 
     let samples = [
-        update_status_text("", "0.1.21"),
-        update_status_text("已是最新版本", "0.1.21"),
+        update_status_text("", "0.1.22"),
+        update_status_text("已是最新版本", "0.1.22"),
         update_notes_text("").to_owned(),
         runtime_channel_text(false).to_owned(),
         runtime_channel_text(true).to_owned(),

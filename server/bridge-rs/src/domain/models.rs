@@ -1,7 +1,7 @@
 // 桥接核心数据模型：兼容 Coda (.codaplugin)、QPlayer (.qplug) 与洛雪 (globalThis.lx) 三生态协议。
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub const BRIDGE_VERSION: &str = "0.1.21";
+pub const BRIDGE_VERSION: &str = "0.1.22";
 
 pub const QUALITY_ORDER: &[&str] = &[
     "standard", "higher", "exhigh", "lossless", "hires", "jyeffect", "sky", "jymaster",

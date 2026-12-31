@@ -25,8 +25,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.1.21"
+        versionCode = 22
+        versionName = "0.1.22"
         buildConfigField("boolean", "SEGMENT_TIMING", (project.findProperty("segmentTiming") == "true").toString())
     }
     buildFeatures {
