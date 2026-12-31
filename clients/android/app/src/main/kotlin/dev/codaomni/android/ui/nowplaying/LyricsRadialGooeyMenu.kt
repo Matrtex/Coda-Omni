@@ -2,7 +2,6 @@
 
 package dev.codaomni.android.ui.nowplaying
 
-import dev.codaomni.android.ui.components.compactGlass
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -28,10 +27,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -42,7 +45,59 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
-import dev.codaomni.android.ui.components.drawSoftCapsuleAmbientShadow
+import dev.codaomni.android.ui.components.Ios27GlassOptics
+import dev.codaomni.android.ui.components.kyantLiquidGlass
+
+private fun Modifier.lyricsOrbGlass(
+    pressGlowProvider: () -> Float,
+): Modifier = this.kyantLiquidGlass(
+    cornerRadius = 99.dp,
+    isLight = false,
+    elevation = 6.dp,
+    surfaceAlpha = 0.22f,
+    blurDp = Ios27GlassOptics.MiniPlayerBlurDp,
+    refractionHeight = Ios27GlassOptics.MiniPlayerRefractionHeightDp,
+    refractionAmount = Ios27GlassOptics.MiniPlayerRefractionAmountDp,
+    pressGlowProvider = pressGlowProvider,
+    compactControl = true,
+)
+
+private fun DrawScope.drawLyricsGlassFinish(
+    accent: Color?,
+) {
+    val radius = size.minDimension * 0.5f
+    val corner = CornerRadius(radius, radius)
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.14f),
+            0.52f to Color.White.copy(alpha = 0.03f),
+            1f to Color.White.copy(alpha = 0.08f),
+        ),
+        cornerRadius = corner,
+    )
+    if (accent != null) {
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(accent.copy(alpha = 0.22f), Color.Transparent),
+                radius = size.maxDimension * 0.52f,
+            ),
+            cornerRadius = corner,
+        )
+    }
+    val strokePx = 0.75.dp.toPx()
+    val inset = strokePx * 0.5f
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.34f),
+            0.46f to Color.White.copy(alpha = 0.07f),
+            1f to Color.White.copy(alpha = 0.18f),
+        ),
+        topLeft = Offset(inset, inset),
+        size = Size((size.width - strokePx).coerceAtLeast(1f), (size.height - strokePx).coerceAtLeast(1f)),
+        cornerRadius = CornerRadius((radius - inset).coerceAtLeast(0f)),
+        style = Stroke(strokePx),
+    )
+}
 
 /** 歌词页右下角横向错峰独立玻璃球布局规格（严格 3 颗高频核心球 + 1 颗触发球，确保窄屏与常规屏零重叠、零裁切）。 */
 internal data class LyricsOrbRowMetrics(
@@ -263,26 +318,9 @@ internal fun LyricsRadialGooeyMenu(
                             scaleY = s
                             translationY = with(density) { (1f - ep) * 6.dp.toPx() }
                         }
-                        .drawBehind {
-                            drawSoftCapsuleAmbientShadow(
-                                left = 0f,
-                                top = 0f,
-                                width = size.width,
-                                height = size.height,
-                                cornerRadius = size.minDimension * 0.5f,
-                                isLight = false,
-                            )
-                        }
-                        .compactGlass(false) { triggerGlowState.value }
+                        .lyricsOrbGlass { triggerGlowState.value }
                         .drawWithContent {
-                            if (menuOpen) {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(palette.textAccent.copy(alpha = 0.22f), Color.Transparent),
-                                    ),
-                                    radius = this.size.minDimension * 0.46f,
-                                )
-                            }
+                            drawLyricsGlassFinish(if (menuOpen) palette.textAccent else null)
                             drawContent()
                         }
                         .semantics { contentDescription = if (menuOpen) "关闭歌词菜单" else "歌词更多菜单" }
@@ -302,7 +340,7 @@ internal fun LyricsRadialGooeyMenu(
                 ) {
                     CodaSfIcon(
                         glyph = if (menuOpen) CodaSfGlyph.Close else CodaSfGlyph.More,
-                        tint = Color.White.copy(alpha = 0.96f),
+                        tint = Color.White.copy(alpha = 0.98f),
                         size = if (menuOpen) 16.dp else 19.dp,
                         modifier = Modifier.graphicsLayer { rotationZ = openProgress * 90f },
                     )
@@ -340,7 +378,7 @@ private fun StandaloneLiquidGlassOrb(
         visibilityThreshold = 0.001f,
         label = "standaloneOrbGlow_$contentDescription",
     )
-    val tint = if (active) palette.textAccent else Color.White.copy(alpha = 0.95f)
+    val tint = if (active) palette.textAccent else Color.White.copy(alpha = 0.98f)
 
     Box(
         modifier = Modifier
@@ -352,26 +390,9 @@ private fun StandaloneLiquidGlassOrb(
                 scaleY = s
                 translationX = slideFromRightPx
             }
-            .drawBehind {
-                drawSoftCapsuleAmbientShadow(
-                    left = 0f,
-                    top = 0f,
-                    width = size.width,
-                    height = size.height,
-                    cornerRadius = size.minDimension * 0.5f,
-                    isLight = false,
-                )
-            }
-            .compactGlass(false) { pressGlowState.value }
+            .lyricsOrbGlass { pressGlowState.value }
             .drawWithContent {
-                if (active) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(palette.textAccent.copy(alpha = 0.22f), Color.Transparent),
-                        ),
-                        radius = this.size.minDimension * 0.46f,
-                    )
-                }
+                drawLyricsGlassFinish(if (active) palette.textAccent else null)
                 drawContent()
             }
             .semantics { this.contentDescription = contentDescription }
@@ -412,7 +433,7 @@ private fun StandaloneLiquidMicroPill(
         visibilityThreshold = 0.001f,
         label = "microPillGlow_$contentDescription",
     )
-    val tint = if (active) palette.textAccent else Color.White.copy(alpha = 0.95f)
+    val tint = if (active) palette.textAccent else Color.White.copy(alpha = 0.98f)
 
     Row(
         modifier = Modifier
@@ -421,26 +442,9 @@ private fun StandaloneLiquidMicroPill(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .drawBehind {
-                drawSoftCapsuleAmbientShadow(
-                    left = 0f,
-                    top = 0f,
-                    width = size.width,
-                    height = size.height,
-                    cornerRadius = size.height * 0.5f,
-                    isLight = false,
-                )
-            }
-            .compactGlass(false) { pressGlowState.value }
+            .lyricsOrbGlass { pressGlowState.value }
             .drawWithContent {
-                if (active) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(palette.textAccent.copy(alpha = 0.20f), Color.Transparent),
-                        ),
-                        radius = this.size.maxDimension * 0.52f,
-                    )
-                }
+                drawLyricsGlassFinish(if (active) palette.textAccent else null)
                 drawContent()
             }
             .semantics { this.contentDescription = contentDescription }

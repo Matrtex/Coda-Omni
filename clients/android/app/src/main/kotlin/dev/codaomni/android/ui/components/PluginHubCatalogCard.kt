@@ -60,10 +60,9 @@ internal fun PluginHubCatalogCard(
     }
     val initialStore = LocalHomeMenu.current.store
     var store by rememberSaveable { mutableStateOf(initialStore || installed.isEmpty()) }
-    var deckExpanded by rememberSaveable { mutableStateOf(false) }
     var deckReordering by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(deckExpanded, installed.size) {
-        if (!deckExpanded || installed.size <= 1) deckReordering = false
+    LaunchedEffect(installed.size) {
+        if (installed.size <= 1) deckReordering = false
     }
     var query by rememberSaveable(catalog.repoUrl) { mutableStateOf("") }
     var editSource by rememberSaveable { mutableStateOf(false) }
@@ -112,11 +111,12 @@ internal fun PluginHubCatalogCard(
                 SourceDeckHeading(
                     title = "已安装",
                     sourceCount = installed.size,
-                    expanded = deckExpanded,
+                    expanded = true,
                     spec = spec,
-                    onToggle = { deckExpanded = !deckExpanded },
+                    onToggle = {},
                     reordering = deckReordering,
                     onToggleReordering = { deckReordering = !deckReordering },
+                    collapsible = false,
                 )
             }
             item("installed") {
@@ -133,8 +133,8 @@ internal fun PluginHubCatalogCard(
                 } else {
                     SourceAccountDeck(
                         sources = installed,
-                        expanded = deckExpanded,
-                        onExpandedChange = { deckExpanded = it },
+                        expanded = true,
+                        onExpandedChange = {},
                         list = myList,
                         preferences = preferences,
                         spec = spec,
@@ -154,10 +154,10 @@ internal fun PluginHubCatalogCard(
             }
             if (installedAccounts.size > 1) item("hint") {
                 Text(
-                    when {
-                        deckReordering -> "拖动右侧把手调整优先级，首个启用的平台为主音源。"
-                        deckExpanded -> "轻点卡片登录或右侧圆标管理，点上方「排序」可拖动调整主音源。"
-                        else -> "点按前卡或露边展开全部账号，首个启用的平台为主音源。"
+                    if (deckReordering) {
+                        "拖动右侧把手调整优先级，首个启用的平台为主音源。"
+                    } else {
+                        "轻点卡片登录或右侧圆标管理，点上方「排序」可拖动调整主音源。"
                     },
                     Modifier.padding(horizontal = 12.dp),
                     color = spec.indexMuted,

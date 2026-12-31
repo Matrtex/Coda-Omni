@@ -25,15 +25,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -48,11 +45,43 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.PlatformAccountModel
 
 internal val DECK_CARD_CORNER = 16.dp
+
+/** 顶部与底部共用的低存在感「收起 ^」轻胶囊：保持弱色质感，不加亮色或分隔线。 */
+@Composable
+internal fun SourceDeckCollapsePill(
+    spec: LiquidGlassSpec,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 7.dp,
+    verticalPadding: Dp = 2.5.dp,
+) {
+    Row(
+        modifier = modifier
+            .clip(IosSquircleShape(99.dp))
+            .background(spec.foregroundInk.copy(alpha = if (spec.isLight) 0.06f else 0.11f))
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = "收起",
+            color = spec.indexMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        CodaSfIcon(
+            glyph = CodaSfGlyph.ChevronDown,
+            tint = spec.indexMuted,
+            size = 9.5.dp,
+            modifier = Modifier.graphicsLayer { rotationZ = 180f },
+        )
+    }
+}
 
 /** 可收起/展开的账号分区标题：保持 12dp 左右基线、可选排序编辑态与右侧数量/管理入口。 */
 @Composable
@@ -66,10 +95,12 @@ internal fun SourceDeckHeading(
     onToggleReordering: (() -> Unit)? = null,
     horizontalInset: Boolean = true,
     showSourceCount: Boolean = true,
+    collapsible: Boolean = true,
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
-    val collapsible = sourceCount > 1
-    val toggleModifier = if (collapsible) {
+    val canCollapse = collapsible && sourceCount > 1
+    val canReorder = sourceCount > 1 && (!collapsible || expanded) && onToggleReordering != null
+    val toggleModifier = if (canCollapse) {
         Modifier
             .iosTactileClickable(
                 pressedScale = 0.99f,
@@ -87,13 +118,13 @@ internal fun SourceDeckHeading(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = if (horizontalInset) 12.dp else 2.dp)
-            .heightIn(min = if (collapsible) 34.dp else 22.dp),
+            .heightIn(min = if (canCollapse || canReorder) 34.dp else 22.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
                 .then(toggleModifier)
-                .heightIn(min = if (collapsible) 34.dp else 22.dp),
+                .heightIn(min = if (canCollapse) 34.dp else 22.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -103,31 +134,11 @@ internal fun SourceDeckHeading(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
             )
-            if (collapsible && expanded) {
-                Row(
-                    modifier = Modifier
-                        .clip(IosSquircleShape(99.dp))
-                        .background(spec.foregroundInk.copy(alpha = if (spec.isLight) 0.06f else 0.11f))
-                        .padding(horizontal = 7.dp, vertical = 2.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        text = "收起",
-                        color = spec.indexMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.ChevronDown,
-                        tint = spec.indexMuted,
-                        size = 9.5.dp,
-                        modifier = Modifier.graphicsLayer { rotationZ = 180f },
-                    )
-                }
+            if (canCollapse && expanded) {
+                SourceDeckCollapsePill(spec = spec)
             }
         }
-        if (collapsible && expanded && onToggleReordering != null) {
+        if (canReorder) {
             Box(
                 modifier = Modifier
                     .padding(start = 6.dp)
@@ -473,64 +484,6 @@ private fun SourceDeckLoginDot(filledVip: Boolean) {
             color = Color.White,
             radius = r,
             style = Stroke(width = strokePx),
-        )
-    }
-}
-
-/** 单色透明平台图形：移除方块字标底；有透明底图标则单色白染，否则渲染细白透明圆圈通用字符。 */
-@Composable
-private fun SourceDeckMonochromeGlyph(
-    sourceId: String,
-    name: String,
-    iconUrl: String?,
-    glyph: String?,
-) {
-    val logoBmp = rememberCachedArtwork(
-        iconUrl?.takeIf { it.isNotBlank() },
-        "deck-glyph-$sourceId",
-        32,
-    )
-    val hasTransparentCorner = remember(logoBmp) {
-        if (logoBmp == null) false
-        else runCatching {
-            val ab = logoBmp.asAndroidBitmap()
-            if (!ab.hasAlpha()) false
-            else {
-                val p0 = ab.getPixel(0, 0) ushr 24
-                val p1 = ab.getPixel(ab.width - 1, 0) ushr 24
-                val p2 = ab.getPixel(0, ab.height - 1) ushr 24
-                p0 < 180 || p1 < 180 || p2 < 180
-            }
-        }.getOrDefault(false)
-    }
-    if (logoBmp != null) {
-        Image(
-            bitmap = logoBmp,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            colorFilter = if (hasTransparentCorner) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
-            modifier = Modifier
-                .size(16.5.dp)
-                .then(if (!hasTransparentCorner) Modifier.clip(CircleShape) else Modifier),
-        )
-        return
-    }
-    val label = glyph?.trim()?.takeIf { it.isNotEmpty() }?.take(1)
-        ?: name.trim().take(1).ifEmpty { "♪" }
-    Box(
-        modifier = Modifier
-            .size(16.5.dp)
-            .border(1.25.dp, Color.White.copy(alpha = 0.94f), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 9.sp,
-            lineHeight = 10.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
         )
     }
 }

@@ -183,7 +183,18 @@ object LyricParser {
             if (pattern == qrcWordRegex && previous < body.length && words.isNotEmpty()) {
                 words[words.lastIndex] = words.last().copy(text = words.last().text + decodeXml(body.substring(previous)))
             }
-            val text = if (tags.isEmpty()) trimInvisiblePadding(decodeXml(body)) else normalizeTrimmedWords(words)
+            val text = if (tags.isEmpty()) {
+                val decoded = decodeXml(body)
+                if (absoluteTag.containsMatchIn(decoded)) {
+                    val parsed = enhancedLine(start, start + maxOf(duration, 1L), decoded, offsetMs)
+                    words.addAll(parsed.words)
+                    parsed.text
+                } else {
+                    trimInvisiblePadding(decoded)
+                }
+            } else {
+                normalizeTrimmedWords(words)
+            }
             if (text.isNotEmpty()) {
                 normalizeWordTimeline(words)
                 val end = maxOf(start + maxOf(duration, 1L), words.lastOrNull()?.endMs ?: start)
@@ -363,33 +374,45 @@ object LyricParser {
     }
 
     private val relativeTag = Regex("""<(\d+),(\d+)>""")
-    private val absoluteTag = Regex("""<(\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?)>""")
+    private val absoluteTag = Regex("""<(\d{1,3}:\d{1,2}(?:[.:]\d{1,4})?)>""")
 
     private fun enhancedLine(start: Long, end: Long, text: String, offsetMs: Long): LyricLineModel {
         val words = mutableListOf<LyricWordModel>()
         var previous = 0
         var time = start
+        var matchedTag = false
         fun append(until: Int, from: Long, to: Long) {
             if (until > previous) words += LyricWordModel(text.substring(previous, until), from, maxOf(from + 1, to))
         }
         if (relativeTag.containsMatchIn(text)) {
             for (tag in relativeTag.findAll(text)) {
-                val begin = start + (tag.groupValues[1].toLongOrNull() ?: continue)
-                time = begin + (tag.groupValues[2].toLongOrNull() ?: continue)
-                append(tag.range.first, begin, time)
+                val relStart = tag.groupValues[1].toLongOrNull()
+                val relDur = tag.groupValues[2].toLongOrNull()
+                if (relStart != null && relDur != null) {
+                    val begin = start + relStart
+                    time = begin + relDur
+                    append(tag.range.first, begin, time)
+                } else {
+                    append(tag.range.first, time, maxOf(time + 1, end))
+                }
                 previous = tag.range.last + 1
+                matchedTag = true
             }
         } else {
             for (tag in absoluteTag.findAll(text)) {
-                val parsed = timestamp(tag.groupValues[1]) ?: continue
-                val next = applyOffsetMs(parsed, offsetMs)
-                if (next < time) continue
-                append(tag.range.first, time, next)
+                val parsed = timestamp(tag.groupValues[1])
+                if (parsed != null) {
+                    val next = maxOf(time, applyOffsetMs(parsed, offsetMs))
+                    append(tag.range.first, time, next)
+                    time = next
+                } else {
+                    append(tag.range.first, time, maxOf(time + 1, end))
+                }
                 previous = tag.range.last + 1
-                time = next
+                matchedTag = true
             }
         }
-        if (previous == 0) return LyricLineModel(start, end, text)
+        if (!matchedTag) return LyricLineModel(start, end, text)
         append(text.length, time, maxOf(time + 200, end))
         val plain = normalizeTrimmedWords(words)
         normalizeWordTimeline(words)

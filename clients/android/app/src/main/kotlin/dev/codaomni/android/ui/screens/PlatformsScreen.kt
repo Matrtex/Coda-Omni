@@ -3,6 +3,7 @@
 package dev.codaomni.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.Text
@@ -11,8 +12,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -145,6 +149,10 @@ fun PlatformsScreen(
     val loggedInPlatforms = remember(platforms) { platforms.filter { it.enabled && it.loggedIn } }
     val installedDeckSources = remember(platforms) { installedSources(platforms, emptyList()) }
     val fallbackPrefs = remember { BridgeApiClient().pluginEngine.preferences }
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val motion = LocalMotion.current
+    val deckAnchorFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(profileDeckExpanded) {
         if (!profileDeckExpanded) profileDeckReordering = false
@@ -175,33 +183,40 @@ fun PlatformsScreen(
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SourceDeckHeading(
-                    title = "账号管理",
-                    sourceCount = installedDeckSources.size,
-                    expanded = profileDeckExpanded,
-                    spec = spec,
-                    onToggle = { profileDeckExpanded = !profileDeckExpanded },
-                    reordering = profileDeckReordering,
-                    onToggleReordering = { profileDeckReordering = !profileDeckReordering },
-                    horizontalInset = false,
-                    showSourceCount = false,
-                    trailingAction = {
-                        Row(
-                            modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 36.dp)
-                                .semantics { contentDescription = "管理音乐平台与账号" }
-                                .iosTactileClickable(role = Role.Button) {
-                                    onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER)
-                                }
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text("管理", color = spec.indexMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            CodaSfIcon(CodaSfGlyph.ChevronRight, spec.indexMuted, 11.dp)
-                        }
-                    },
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(deckAnchorFocusRequester)
+                        .focusable(),
+                ) {
+                    SourceDeckHeading(
+                        title = "账号管理",
+                        sourceCount = installedDeckSources.size,
+                        expanded = profileDeckExpanded,
+                        spec = spec,
+                        onToggle = { profileDeckExpanded = !profileDeckExpanded },
+                        reordering = profileDeckReordering,
+                        onToggleReordering = { profileDeckReordering = !profileDeckReordering },
+                        horizontalInset = false,
+                        showSourceCount = false,
+                        trailingAction = {
+                            Row(
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 36.dp)
+                                    .semantics { contentDescription = "管理音乐平台与账号" }
+                                    .iosTactileClickable(role = Role.Button) {
+                                        onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER)
+                                    }
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text("管理", color = spec.indexMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                CodaSfIcon(CodaSfGlyph.ChevronRight, spec.indexMuted, 11.dp)
+                            }
+                        },
+                    )
+                }
                 SourceAccountDeck(
                     sources = installedDeckSources,
                     expanded = profileDeckExpanded,
@@ -225,6 +240,37 @@ fun PlatformsScreen(
                     onUninstall = deckCallbacks?.onUninstall ?: { _, _ -> onOpenSubpage(ProfileSubpage.PLATFORM_MANAGER) },
                     listItemKey = "profile-identity-strip",
                 )
+                if (installedDeckSources.size > 1 && profileDeckExpanded && !profileDeckReordering) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 34.dp)
+                            .semantics { contentDescription = "收起账号管理" }
+                            .iosTactileClickable(
+                                pressedScale = 0.98f,
+                                role = Role.Button,
+                                onClickLabel = "收起账号管理",
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    profileDeckExpanded = false
+                                    scope.launch {
+                                        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                                            if (motion) listState.animateScrollToItem(0, 0)
+                                            else listState.scrollToItem(0, 0)
+                                        }
+                                        runCatching { deckAnchorFocusRequester.requestFocus() }
+                                    }
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SourceDeckCollapsePill(
+                            spec = spec,
+                            horizontalPadding = 10.dp,
+                            verticalPadding = 3.5.dp,
+                        )
+                    }
+                }
             }
         }
     }

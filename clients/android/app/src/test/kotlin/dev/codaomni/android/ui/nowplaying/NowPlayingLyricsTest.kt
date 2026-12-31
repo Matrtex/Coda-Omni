@@ -104,6 +104,25 @@ class NowPlayingLyricsTest {
     }
 
     @Test
+    fun enhancedLrcNeverLeaksInlineTimestampsEvenWhenEarlierThanLineStart() {
+        // 行内增强 LRC 时间戳早于行首时间戳（如 [00:22.00]<00:21.975>素胚勾勒出青花）必须干净剥离，绝不展示原始标签
+        val singleEarlier = LyricParser.parseLrc("[00:22.00]<00:21.975>素胚勾勒出青花")
+        assertEquals(1, singleEarlier.size)
+        assertEquals("素胚勾勒出青花", singleEarlier.single().text)
+        assertFalse(singleEarlier.single().text.contains("<"))
+
+        val wordTimed = LyricParser.parseLrc("[00:22.00]<00:21.975>素<00:22.350>胚<00:22.700>勾")
+        assertEquals("素胚勾", wordTimed.single().text)
+        assertEquals(listOf("素", "胚", "勾"), wordTimed.single().words.map { it.text })
+        assertTrue(wordTimed.single().words.zipWithNext().all { (a, b) -> a.startMs <= b.startMs })
+
+        // 乱序或带偏移的增强 LRC 行内标签同样不得泄漏
+        val outOfOrder = LyricParser.parseLrc("[offset:500]\n[00:10.00]<00:10.500>前<00:10.200>后")
+        assertEquals("前后", outOfOrder.single().text)
+        assertFalse(outOfOrder.single().text.contains("<"))
+    }
+
+    @Test
     fun backdropScrimMatchesV012TranslucencyAndNeverRevertsToMuddyDarkBlanket() {
         val (topDark, midDark, bottomDark) = computeBackdropScrimStops(isBrightCover = false)
         val (topBright, midBright, bottomBright) = computeBackdropScrimStops(isBrightCover = true)

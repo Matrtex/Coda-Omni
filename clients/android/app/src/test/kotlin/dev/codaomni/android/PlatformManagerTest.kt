@@ -88,6 +88,7 @@ class PlatformManagerTest {
         mount(sources)
         val title = rule.onNodeWithText("已安装").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val count = rule.onNodeWithText("10 SOURCES").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithText("收起").assertDoesNotExist()
         assertEquals(30f, title.left, 1f)
         assertEquals(360f, count.right, 1f)
         assertTrue(title.right <= count.left)
@@ -98,8 +99,6 @@ class PlatformManagerTest {
         val accounts = listOf(account, account.copy(sourceId = "radio", name = "电台"),
             account.copy(sourceId = "local", name = "本地", pluginId = "three"))
         mount(accounts, light = false)
-        rule.onNodeWithText("云朵音乐").performClick()
-        rule.waitForIdle()
         rule.onNodeWithText("排序").performClick()
         rule.waitForIdle()
         val first = rule.onNodeWithContentDescription("拖动排序，云朵音乐")
@@ -129,8 +128,6 @@ class PlatformManagerTest {
         val second = first.copy(sourceId = "radio", name = "电台")
         busy = "__refresh__"
         mount(listOf(first, second))
-        rule.onNodeWithText("云朵音乐").performClick()
-        rule.waitForIdle()
         rule.onNodeWithText("排序").performClick()
         rule.waitForIdle()
         rule.onAllNodes(hasContentDescription("拖动排序", substring = true)).assertCountEquals(0)
@@ -211,8 +208,6 @@ class PlatformManagerTest {
         catalog = catalog.copy(disclaimerAccepted = true)
         mount(listOf(account, second), light = false)
         rule.onNodeWithText("2 SOURCES").assertIsDisplayed()
-        rule.onNodeWithText("云朵音乐").performClick()
-        rule.waitForIdle()
         rule.onNodeWithContentDescription("管理云朵音乐").performClick()
         rule.onNodeWithText("更新").performClick()
         assertSame(installed, selected)
@@ -291,8 +286,6 @@ class PlatformManagerTest {
         val loggedIn = account.copy(sourceId = "cloud", name = "云朵音乐", loggedIn = true, nickname = "晨星")
         catalog = catalog.copy(items = listOf(installed.copy(updateAvailable = false)))
         mount(listOf(loggedIn, secondary), light = true)
-        rule.onNodeWithText("云朵音乐").performClick()
-        rule.waitForIdle()
 
         // 未登录态：启用音源、优先音质、设为主音源、登录主按钮、卸载整包及底注全部共享同一左基准线。
         rule.onNodeWithContentDescription("管理苹果音乐").performClick()

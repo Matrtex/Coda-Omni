@@ -46,6 +46,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.codaomni.android.LocalPane
 import dev.codaomni.android.playback.CommentState
 import dev.codaomni.android.ui.components.FluidColors
@@ -53,6 +55,7 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.KeepPlayerAwake
 import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LocalForeground
+import dev.codaomni.android.ui.components.LocalKyantBackdrop
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
 import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.LocalRenderEffects
@@ -332,6 +335,8 @@ fun NowPlayingScreen(
                 }
                 .background(Color(0xFF101118)),
         ) {
+            val stageMotion = LocalMotion.current
+            val stageKyantBackdrop = rememberLayerBackdrop()
             val stageCaptureModifier = if (stageLayer != null && stageBackdropHost != null) {
                 Modifier
                     .fillMaxSize()
@@ -348,7 +353,11 @@ fun NowPlayingScreen(
             }
 
             // 1. 主舞台（多彩大模糊银盐背景 + 居中封面/歌词/播控）：整层录制供浮层与歌词球实时折射真实背景与正文
-            Box(modifier = stageCaptureModifier) {
+            Box(
+                modifier = stageCaptureModifier.then(
+                    if (stageMotion) Modifier.layerBackdrop(stageKyantBackdrop) else Modifier,
+                ),
+            ) {
                 NowPlayingBackdropStage(
                     driftEnabled = isPlaying && overlaySheet != PlayerOverlaySheet.COMMENTS,
                     artwork = artwork,
@@ -384,8 +393,11 @@ fun NowPlayingScreen(
                 }
             }
 
-            // 2. 浮层与菜单层：全部接入 stageBackdropHost，严格复用播放胶囊同套清透液态玻璃材质实时折射真实封面与歌词
-            CompositionLocalProvider(LocalLiquidGlassBackdrop provides stageBackdropHost) {
+            // 2. 浮层与菜单层：全部接入 stageKyantBackdrop 与 stageBackdropHost，严格复用 Kyant0 液态玻璃材质实时折射真实封面与歌词
+            CompositionLocalProvider(
+                LocalLiquidGlassBackdrop provides stageBackdropHost,
+                LocalKyantBackdrop provides stageKyantBackdrop.takeIf { stageMotion },
+            ) {
                 if (!isLandscape && overlaySheet == null && (lyricsMenuReady || lyricsMenuEntryProgress > 0.01f)) {
                     LyricsRadialGooeyMenu(
                         menuOpen = radialMenuOpen,

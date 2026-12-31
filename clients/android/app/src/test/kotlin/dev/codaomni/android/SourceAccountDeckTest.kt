@@ -1,10 +1,12 @@
 // 验证 Android 账号叠卡物理几何、可中断反向动量、主音源置顶、展收/取消交互、通用色回退与筛选独立性。
 package dev.codaomni.android
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.CodaTheme
 import dev.codaomni.android.ui.components.DECK_COLLAPSE_OMEGA
 import dev.codaomni.android.ui.components.DECK_COLLAPSE_ZETA
@@ -36,12 +40,16 @@ import dev.codaomni.android.ui.components.PluginHubCatalogCard
 import dev.codaomni.android.ui.components.ProfileSubpageHeader
 import dev.codaomni.android.ui.components.SourceDeckAnimator
 import dev.codaomni.android.ui.components.buildSourceDeckFieldPalette
+import dev.codaomni.android.ui.components.hasTransparentBitmapCorners
 import dev.codaomni.android.ui.components.homeAvatarAccount
+import dev.codaomni.android.ui.components.isMonochromeAlphaGlyph
 import dev.codaomni.android.ui.components.mapDeckTargetToSourceIndex
 import dev.codaomni.android.ui.components.orderDeckSourcesPrimaryFirst
 import dev.codaomni.android.ui.components.rememberHeaderPlatformOptions
 import dev.codaomni.android.ui.components.resolveGenericBrandColor
 import dev.codaomni.android.ui.components.stackedDeckSlotGeometry
+import dev.codaomni.android.ui.screens.PlatformsScreen
+import dev.codaomni.android.ui.screens.ProfileDeckHostCallbacks
 import dev.codaomni.shared.BootstrapCatalogModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
@@ -209,7 +217,7 @@ class SourceAccountDeckTest {
     }
 
     @Test
-    fun deckExpandsFromFrontOrPeekCollapsesFromHeadingAndCancelsSafely() {
+    fun mySourcesSubpageStaysExpandedWithoutCollapseButton() {
         val preferences = BridgeApiClient().pluginEngine.preferences
         val actions = mutableListOf<String>()
         var accounts by mutableStateOf(listOf(primarySource.copy(enabled = false), secondarySource, fallbackSource))
@@ -257,11 +265,68 @@ class SourceAccountDeckTest {
             }
         }
 
-        // 主音源（首个启用源：翠羽音乐）置顶在前卡，不带入 Windows「全部音源」筛选卡，常态无「主音源」胶囊与三横线冗余列
+        // 「我的音源」二级管理页默认常驻展开，不显示「收起」，仅保留「已安装」、「排序」与数量统计
         rule.onNodeWithText("全部音源").assertDoesNotExist()
+        rule.onNodeWithText("收起").assertDoesNotExist()
+        rule.onNodeWithText("已安装").assertIsDisplayed().assertHasNoClickAction()
+        rule.onNodeWithText("排序").assertIsDisplayed()
+        rule.onNodeWithText("3 SOURCES").assertIsDisplayed()
         rule.onNodeWithText("翠羽音乐").assertIsDisplayed()
-        rule.onNodeWithText("主音源").assertDoesNotExist()
+        rule.onNodeWithText("雾岛电台").assertIsDisplayed()
+        rule.onNodeWithText("绯红乐库").assertIsDisplayed()
+
+        // 直接执行登录与设为主音源
+        rule.onNodeWithText("翠羽音乐").performClick()
+        rule.onNodeWithText("确认登录").performClick()
+        rule.onNodeWithText("雾岛电台").performClick()
+        rule.onNodeWithText("设为主音源").performClick()
+        assertEquals(listOf("login:emerald", "move:neutral:0"), actions)
+    }
+
+    @Test
+    fun profileDeckShowsBottomCollapseOnlyWhenExpandedAndNotReordering() {
+        val preferences = BridgeApiClient().pluginEngine.preferences
+        val accounts = listOf(primarySource.copy(enabled = false), secondarySource, fallbackSource)
+        val listState = LazyListState()
+
+        rule.setContent {
+            val context = LocalContext.current
+            val feedState = remember { AppFeedState(AndroidLocalStore(context)) }
+            CompositionLocalProvider(LocalMotion provides false) {
+                CodaTheme(true) {
+                    PlatformsScreen(
+                        feedState = feedState,
+                        initialPlatforms = accounts,
+                        listState = listState,
+                        onOpenSubpage = {},
+                        localTracks = emptyList(),
+                        recentTracks = emptyList(),
+                        activePlaylistKey = null,
+                        isPlaying = false,
+                        loggedInAccount = primarySource,
+                        headerAvatarBmp = null,
+                        isLight = true,
+                        onRefreshAll = {},
+                        deckCallbacks = ProfileDeckHostCallbacks(
+                            preferences = preferences,
+                            busyPluginId = null,
+                            messages = emptyMap(),
+                            onMove = { _, _ -> },
+                            onToggle = {},
+                            loginContent = { _, close -> close() },
+                            onSync = {},
+                            onLogout = {},
+                            onUninstall = { _, _ -> },
+                        ),
+                    )
+                }
+            }
+        }
+
+        // 收起态无底部收起按钮，后卡不可见
+        rule.onNodeWithText("翠羽音乐").assertIsDisplayed()
         rule.onNodeWithText("雾岛电台").assertDoesNotExist()
+        rule.onNodeWithContentDescription("收起账号管理").assertDoesNotExist()
 
         // 触控取消不应误展开
         rule.onNodeWithText("翠羽音乐").performTouchInput {
@@ -272,26 +337,63 @@ class SourceAccountDeckTest {
         rule.waitForIdle()
         rule.onNodeWithText("雾岛电台").assertDoesNotExist()
 
-        // 点击后两层露边可展开全部卡片
+        // 点击露边展开后，底部显示低存在感「收起」轻胶囊
         rule.onNodeWithContentDescription("展开更多已安装音源").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("雾岛电台").assertIsDisplayed()
-        rule.onNodeWithText("绯红乐库").assertIsDisplayed()
-        rule.onNodeWithText("收起").assertIsDisplayed()
+        rule.onNodeWithContentDescription("收起账号管理").assertIsDisplayed()
 
-        // 点击「已安装」标题可收起
-        rule.onNodeWithText("已安装").performClick()
+        // 排序态自动隐藏底部「收起」胶囊，退出排序后恢复
+        rule.onNodeWithText("排序").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("收起账号管理").assertDoesNotExist()
+        rule.onNodeWithText("完成排序").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("收起账号管理").assertIsDisplayed()
+
+        // 点击底部「收起」收起叠卡并将视口锚定回顶部账号管理位
+        rule.onNodeWithContentDescription("收起账号管理").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("雾岛电台").assertDoesNotExist()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+    }
 
-        // 点击前卡再次展开并执行登录与管理切换操作
-        rule.onNodeWithText("翠羽音乐").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("翠羽音乐").performClick()
-        rule.onNodeWithText("确认登录").performClick()
-        rule.onNodeWithText("雾岛电台").performClick()
-        rule.onNodeWithText("设为主音源").performClick()
-        assertEquals(listOf("login:emerald", "move:neutral:0"), actions)
+    @Test
+    fun monochromeGlyphDetectionProtectsFilledRoundedSquareIcons() {
+        // 1. 含彩色圆角底与白色图形的图标：有透明四角但不应判定为单色剪影（防止刷成纯白方块）
+        val roundedColored = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 32) {
+            for (x in 0 until 32) {
+                val corner = (x < 5 || x >= 27) && (y < 5 || y >= 27)
+                if (corner) {
+                    roundedColored.setPixel(x, y, 0x00000000)
+                } else if (x in 11..20 && y in 11..20) {
+                    roundedColored.setPixel(x, y, 0xFFFFFFFF.toInt())
+                } else {
+                    roundedColored.setPixel(x, y, 0xFFE53935.toInt())
+                }
+            }
+        }
+        assertTrue(hasTransparentBitmapCorners(roundedColored))
+        assertFalse(isMonochromeAlphaGlyph(roundedColored))
+
+        // 2. 纯透明底单色剪影图标：应判定为单色剪影并允许白染
+        val monochromeSilhouette = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 32) {
+            for (x in 0 until 32) {
+                val insideGlyph = x in 10..21 && y in 8..23
+                monochromeSilhouette.setPixel(x, y, if (insideGlyph) 0xFF1A1A1A.toInt() else 0x00000000)
+            }
+        }
+        assertTrue(hasTransparentBitmapCorners(monochromeSilhouette))
+        assertTrue(isMonochromeAlphaGlyph(monochromeSilhouette))
+
+        // 3. 四角不透明实底图标：不白染且需要圆形裁切
+        val opaqueSquare = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        opaqueSquare.eraseColor(0xFF1DB954.toInt())
+        assertFalse(hasTransparentBitmapCorners(opaqueSquare))
+        assertFalse(isMonochromeAlphaGlyph(opaqueSquare))
     }
 
     @Test
