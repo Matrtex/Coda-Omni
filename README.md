@@ -141,13 +141,12 @@
 
 - **[Windows x64](clients/windows/README.md)**　运行 `*-Windows-x64-Full-Setup.exe`，把音乐文件夹拖进窗口，或按 `Ctrl + O` 选歌。
 - **[Android 8.0 及以上](clients/android/README.md)**　手机、平板和折叠屏安装 `*-Android.apk`，从资料库导入本地歌曲。
-- **Wear OS（API 30 及以上）**　在手表上安装 `*-WearOS.apk`，通过屏幕按钮控制播放、查看同步歌词。
 
 把同名的 `.lrc` 或 `.ttml` 文件和歌曲放在同一目录，打开「正在播放」查看同步歌词。Windows 还可以从托盘或设置页开启透明桌面歌词（经典居中 / 左侧鱼眼）并自由混搭深浅底配色。
 
-Windows 在你确认后校验完整安装包并[覆盖升级](docs/WINDOWS_MIGRATION.md)。Android 和 Wear OS 可用同一签名的新版 APK 覆盖安装。
+Windows 在你确认后校验完整安装包并[覆盖升级](docs/WINDOWS_MIGRATION.md)。Android 可用同一签名的新版 APK 覆盖安装。
 
-[Linux](clients/linux/README.md)、[Web / PWA](clients/web) 和[小程序](miniapps)为参考工程。当前没有 iOS、iPadOS、macOS 或 watchOS 安装包。
+Wear OS 手表端（尚未正式上线与专项优化，仅随版本参考构建）、[Linux](clients/linux/README.md)、[Web / PWA](clients/web) 和[小程序](miniapps)为参考工程。当前没有 iOS、iPadOS、macOS 或 watchOS 安装包。
 
 ## 在线音源与隐私
 
@@ -184,7 +183,7 @@ python tools/build_windows.py --test --out-dir "$env:TEMP/coda-full"
 python tools/build_native_lab.py --out-dir "$env:TEMP/coda-lab"
 ```
 
-Android 与 Wear OS 使用 JDK 17、Android SDK 36 和 Gradle 8.10.2。
+Android 与 Wear OS 使用 JDK 21、Android SDK 36 和 Gradle 8.10.2。
 
 ```bash
 cd clients/android

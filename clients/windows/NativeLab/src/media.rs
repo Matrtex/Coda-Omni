@@ -260,7 +260,11 @@ impl Media {
                 next.set_paused(!self.playing);
                 next.seek((self.position * 1000.).round() as u64);
                 next.set_volume(self.volume());
-                self.duration = 0.0;
+                self.duration = if self.streams.contains_key(&self.current) {
+                    0.0
+                } else {
+                    self.tracks[self.current].duration
+                };
                 self.player = Some(next);
                 self.status = "正在使用系统解码".into();
                 return true;

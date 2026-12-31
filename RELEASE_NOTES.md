@@ -14,7 +14,7 @@
   - 推出「唱片室」极简主页：保留音源筛选与右上角主音源用户头像，去除旧版冗余翻面/扇形菜单，将原有功能统一收口至「我的」与设置入口，同时支持切换编辑画廊与六格快选。
   - 重构「我的」账号区与「我的音源 / 插件商店」：账号区落地主音源置顶的可中断弹簧叠卡，展开底部新增低存在感收起入口并保持视口焦点锚定；「音乐平台与账号」分离「我的音源」与「插件商店」，「我的音源」改为常驻展开并支持拖拽排优，同时通用修复平台小图标纯白方块渲染异常与「全部音源」聚合搜索按主音源/音源优先级稳定重排。
   - 完善详情页、全屏歌词与播放内核：歌手详情页内置 23 套艺术字与封面主色融底，新增自建歌单全屏详情页（支持 1:1 自定义封面）与播放大屏内联发评；全屏歌词底栏升级 4 颗独立液态玻璃圆钮、消除音质/音频输出玻璃浮层底部黑角裁切并彻底剥离 `<00:21.975>` 等原始内联时间戳泄漏；加固 Media3 / MediaCodec 分段播放、播放中 Seek 旧输出静音隔离、连续 Range 续传校验与热切换会话隔离。
-  - Wear OS 随共享模块与版本更新构建，无独立界面改动。
+  - Wear OS 手表端尚未正式上线与专项优化，仅随共享模块与版本参考构建。
 - **Linux 桌面端**
   - 当前尚未进入专项优化阶段；本次修复 `coda_omni_linux` 缺少 `__main__.py` 启动入口的问题，补充 `.deb` 打包结构校验，并随版本同步构建。
 - **Web / 小程序**
@@ -28,7 +28,7 @@
 
 - **安装与升级**
   - Windows x64 请运行 `Coda-Omni-0.1.22-Windows-x64-Full-Setup.exe`。v0.1.19 及以上也可确认应用内更新提示后覆盖升级。
-  - 手机和平板请用 `Coda-Omni-0.1.22-Android.apk`，手表请用 `Coda-Omni-0.1.22-WearOS.apk`。两者均沿用正式签名，可覆盖同签名旧版。
+  - 手机和平板请用 `Coda-Omni-0.1.22-Android.apk`（沿用正式签名，可覆盖同签名旧版）；`Coda-Omni-0.1.22-WearOS.apk` 仅作为手表端参考构建包附带。
   - Linux 参考包为 `Coda-Omni-0.1.22-Linux-amd64.deb`。下载后可用 `SHA256SUMS.txt` 核对文件摘要。
 
 ### English
@@ -45,7 +45,7 @@
   - Introduced the minimalist Record Room home screen: retains the source filter and top-right primary-source user avatar while removing the legacy redundant flip/radial menu and consolidating those entries into the Me tab and Settings, alongside switchable editorial and quick-grid layouts.
   - Redesigned the Me tab account section with a spring-physics stacked source deck (including a subtle bottom collapse control with viewport anchoring) and separated My Sources (always expanded, drag-to-reorder) from the Plugin Store; fixed solid-white square rendering for platform small icons and enforced primary-source and source-order priority ranking for aggregate search across all sources.
   - Added 23 poster artist wordmarks with cover-mood blending, full-screen custom playlist detail pages (1:1 custom covers), inline comment posting, 4 staggered liquid-glass round controls in the full-screen lyrics footer, bottom black-corner clipping fixes on the quality and audio-output glass overlays, and stripping of raw inline `<00:21.975>` timestamps; hardened Media3/MediaCodec segmented playback, while-playing seek output quiescing, contiguous range resume verification, and hot-switch session isolation.
-  - Wear OS ships with the updated shared module and no separate UI changes.
+  - Wear OS is not yet officially launched or optimized for watches; built only as a reference artifact alongside the shared module.
 - **Linux Desktop**
   - Not yet in a dedicated optimization phase; fixed the missing `__main__.py` entry point for `coda_omni_linux`, added `.deb` packaging verification, and built alongside the release.
 - **Web / Miniapps**
@@ -59,7 +59,7 @@
 
 - **Install and upgrade**
   - Run `Coda-Omni-0.1.22-Windows-x64-Full-Setup.exe` on Windows x64. Version 0.1.19 and later also support confirmed in-app updates.
-  - Use `Coda-Omni-0.1.22-Android.apk` for phones and tablets or `Coda-Omni-0.1.22-WearOS.apk` for watches. Both support in-place upgrades from builds signed with the same release key.
+  - Use `Coda-Omni-0.1.22-Android.apk` for phones and tablets (supports in-place upgrades from builds signed with the same release key); `Coda-Omni-0.1.22-WearOS.apk` is included only as a reference build artifact.
   - The Linux reference package is `Coda-Omni-0.1.22-Linux-amd64.deb`. Check downloaded files against `SHA256SUMS.txt`.
 
 ---
