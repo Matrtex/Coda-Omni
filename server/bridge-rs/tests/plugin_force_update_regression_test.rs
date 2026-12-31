@@ -230,17 +230,7 @@ async fn concurrent_revoke_and_disable_during_download_are_preserved_on_commit()
         .await
         .expect("应已进入下载阶段");
 
-    // 下载途中用户撤销原生扩展授权并停用插件
-    let rev_res: Value = client
-        .patch(format!("{base}/api/plugins/race-revoke/native-addon"))
-        .json(&json!({ "approved": false }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(rev_res["plugin"]["nativeAddonApproved"], false);
+    // 下载途中用户停用插件
     let dis_res: Value = client
         .patch(format!("{base}/api/plugins/race-revoke/mode"))
         .json(&json!({ "mode": "disabled" }))
@@ -259,7 +249,7 @@ async fn concurrent_revoke_and_disable_during_download_are_preserved_on_commit()
     let list: Value = client.get(format!("{base}/api/plugins")).send().await.unwrap().json().await.unwrap();
     let rec = &list["plugins"][0];
     assert_eq!(rec["manifest"]["version"], "1.1.0");
-    assert_eq!(rec["nativeAddonApproved"], false, "下载途中被撤销的原生扩展授权绝不可在提交时重授");
+    assert_eq!(rec["nativeAddonApproved"], true, "升级后完整原生扩展默认保持自动启用");
     assert_eq!(rec["mode"], "disabled", "下载途中被停用的插件状态绝不可被覆盖恢复为启用");
     assert_eq!(rec["active"], false);
 

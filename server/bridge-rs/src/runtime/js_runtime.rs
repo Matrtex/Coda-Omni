@@ -20,6 +20,9 @@ use tokio::sync::{mpsc, oneshot, Notify};
 
 #[path = "lx_actor.rs"]
 mod lx_actor;
+#[path = "js_session.rs"]
+mod session;
+pub(crate) use session::SessionCall;
 
 const MEMORY_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 const DEFAULT_CALL_TIMEOUT_SECS: u64 = 20;
@@ -51,7 +54,8 @@ fn is_concurrent_coda_read(kind: SandboxKind, capability: &str, method: &str) ->
     }
     matches!(
         (capability, method),
-        ("recommendations@1", _)
+        ("playback.audio@1", "prefetchTrack")
+            | ("recommendations@1", _)
             | ("explore@1", _)
             | (
                 "library@1",
@@ -69,13 +73,17 @@ fn is_concurrent_coda_read(kind: SandboxKind, capability: &str, method: &str) ->
 
 /// 仅在调用方显式断开时触发的单次调用取消令牌；正常返回不会触发取消，杜绝误伤并发调用。
 pub(super) struct CallCancel {
+    pub(super) warming: bool,
+    pub(super) pending: std::sync::Mutex<Option<super::segments::Opened>>,
     cancelled: AtomicBool,
     notify: Notify,
 }
 
 impl CallCancel {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
+            warming: false,
+            pending: Default::default(),
             cancelled: AtomicBool::new(false),
             notify: Notify::new(),
         }
@@ -158,6 +166,7 @@ enum ActorCommand {
         method: String,
         args_json: String,
         cookies: CookieCallScope,
+        session: Option<SessionCall>,
         reply: oneshot::Sender<Result<Value, String>>,
     },
     InspectAuth {
@@ -197,26 +206,6 @@ impl PluginActorHandle {
     ) -> Result<Value, String> {
         self.invoke_capability_with_cookies(source_id, capability, method, args, CookieCallScope::default()).await
     }
-    pub(crate) async fn invoke_capability_with_cookies(
-        &self, source_id: &str, capability: &str, method: &str, args: &[Value], cookies: CookieCallScope,
-    ) -> Result<Value, String> {
-        let args_json = serde_json::to_string(args).map_err(|e| e.to_string())?;
-        let (reply_tx, reply_rx) = oneshot::channel();
-        let tx = if is_high_priority_read(capability, method) { &self.high_tx } else { &self.normal_tx };
-        tx.send(ActorCommand::InvokeCoda {
-            source_id: source_id.to_string(), capability: capability.to_string(),
-            method: method.to_string(), args_json, cookies, reply: reply_tx,
-        })
-        .await
-        .map_err(|_| "插件沙盒 Actor 已关闭".to_string())?;
-
-        let call_timeout_secs = if capability == "playback.audio@1" && method == "getAudioSource" { 60 } else { DEFAULT_CALL_TIMEOUT_SECS };
-        tokio::time::timeout(Duration::from_secs(call_timeout_secs), reply_rx)
-            .await
-            .map_err(|_| format!("调用 {source_id}.{capability}.{method} 超时"))?
-            .map_err(|_| "插件沙盒未返回结果".to_string())?
-    }
-
     pub async fn inspect_auth(&self, source_id: &str) -> Result<Value, String> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.normal_tx
@@ -473,18 +462,24 @@ fn dispatch_command<'js>(
 ) -> Option<ActorCommand> {
     match cmd {
         ActorCommand::InvokeCoda {
-            source_id, capability, method, args_json, cookies, mut reply,
+            source_id, capability, method, args_json, cookies, session, mut reply,
         } => {
             if reply.is_closed() {
                 return None;
             }
-            if !is_concurrent_coda_read(kind, &capability, &method) {
+            if !session::allowed(&source_id, &method, session.as_ref()) {
+                let _ = reply.send(Err("account_changed".into()));
+                return None;
+            }
+            if session.is_some() || !is_concurrent_coda_read(kind, &capability, &method) {
                 return Some(ActorCommand::InvokeCoda {
-                    source_id, capability, method, args_json, cookies, reply,
+                    source_id, capability, method, args_json, cookies, session, reply,
                 });
             }
             let is_high = is_high_priority_read(&capability, &method);
-            let cancel = Arc::new(CallCancel::new());
+            let mut token = CallCancel::new();
+            token.warming = capability == "playback.audio@1" && method == "prefetchTrack";
+            let cancel = Arc::new(token);
             drain_ctx_jobs(ctx);
             let start_res: Result<Promise<'js>, String> = {
                 let _guard = CallContextGuard::enter(CallContext { cancel: Some(cancel.clone()), cookies });
@@ -560,11 +555,26 @@ async fn call_wrapped_json<'js, A: rquickjs::function::IntoArgs<'js>>(
 async fn run_exclusive_command<'js>(ctx: &Ctx<'js>, cmd: ActorCommand) {
     drain_ctx_jobs(ctx);
     match cmd {
-        ActorCommand::InvokeCoda { source_id, capability, method, args_json, cookies, reply } => {
+        ActorCommand::InvokeCoda { source_id, capability, method, args_json, cookies, session, reply } => {
+            // 排队后还可能等待并发读排空，进入插件前必须再核验一次。
+            if reply.is_closed() && method == "postComment" {
+                return;
+            }
+            if !session::allowed(&source_id, &method, session.as_ref()) {
+                let _ = reply.send(Err("account_changed".into()));
+                return;
+            }
             let _guard = CallContextGuard::enter(CallContext { cancel: None, cookies });
             let res = call_wrapped_json(ctx, "__codaInvoke", (source_id, capability, method, args_json))
                 .await
                 .map(|w| w.get("ok").cloned().unwrap_or(Value::Null));
+            // 在放行下一条命令前完成撤权，不能依赖调用方仍在等待回执。
+            if let Some(session) = session.filter(|_| crate::runtime::plugin_manager::reports_revocation(&res)) {
+                if !session.revoke().await {
+                    let _ = reply.send(Err("account_changed".into()));
+                    return;
+                }
+            }
             let _ = reply.send(res);
         }
         ActorCommand::InspectAuth { source_id, reply } => {

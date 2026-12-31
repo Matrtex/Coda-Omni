@@ -3,6 +3,7 @@ mod app_update;
 mod desktop_menu;
 mod dialogs;
 mod platform_menu;
+mod index_menu;
 mod popovers;
 mod quality_tooltip;
 mod sign_in;
@@ -64,15 +65,17 @@ pub(crate) fn toast_scrim(light: bool, alpha: f32) -> Option<(u32, f32, u32, f32
 }
 
 const TOAST_TRAVEL: f32 = 10.;
+const TOAST_PAD_X: f32 = 20.;
 
-fn toast_rect(w: f32, h: f32, stage: bool, chars: usize, alpha: f32) -> Rect {
+fn toast_rect_with_width(w: f32, h: f32, stage: bool, content_w: f32, alpha: f32) -> Rect {
     let height = 51.;
-    let mut width = (chars as f32 * 14. + 70.).clamp(152., (w * 0.63).max(152.));
+    let max_w = (w * 0.68).max(152.).min((w - 32.).max(152.));
+    let mut width = (content_w + TOAST_PAD_X * 2.).clamp(152., max_w);
     let (left, top) = if stage {
         // 舞台只调整锚点与可用宽度，给完整的滑入行程留出空间。
         let l = StageLayout::compute(w, h);
-        width = width.min(l.viewport.left - 24.);
-        let left = ((l.x + l.right - width) * 0.5).clamp(12., l.viewport.left - width - 8.);
+        width = width.min((l.viewport.left - 24.).max(152.));
+        let left = ((l.x + l.right - width) * 0.5).clamp(12., (l.viewport.left - width - 8.).max(12.));
         let below_title = l.top + 70.;
         let top = if below_title + height + TOAST_TRAVEL < l.bottom_top {
             below_title
@@ -81,9 +84,13 @@ fn toast_rect(w: f32, h: f32, stage: bool, chars: usize, alpha: f32) -> Rect {
         };
         (left, top)
     } else {
-        ((w - width) * 0.5, h * 0.48)
+        (((w - width) * 0.5).max(16.), h * 0.48)
     };
     rect(left, top + TOAST_TRAVEL * (1. - alpha), width, height)
+}
+
+fn toast_rect(w: f32, h: f32, stage: bool, chars: usize, alpha: f32) -> Rect {
+    toast_rect_with_width(w, h, stage, chars as f32 * 14. + 30., alpha)
 }
 
 fn overlay_panel(m: &Model) -> Option<Panel> {
@@ -104,7 +111,7 @@ impl Scene {
             ),
             Some(Panel::Sources) => rect(8., 116., 224., (self.h - 140.).max(120.)),
             Some(Panel::Volume) => return None,
-            Some(panel @ (Panel::PlatformQuality | Panel::PlatformActions)) => {
+            Some(panel @ (Panel::ScaleMenu | Panel::PlatformQuality | Panel::PlatformActions)) => {
                 let (_, r) = self.platform_menu_rect(m, panel)?;
                 rect(
                     (r.left - 10.).max(0.),
@@ -132,11 +139,7 @@ impl Scene {
                 )
             }
             Some(Panel::Quality) => {
-                let count = if !m.online.quality_options.is_empty() {
-                    m.online.quality_options.len()
-                } else {
-                    m.online.qualities.len() + 1
-                };
+                let count = crate::panel::build_quality_rows(m).len().max(1);
                 let q = StageLayout::quality_popover(self.w, self.h, count);
                 rect(
                     (q.left - 12.).max(0.),
@@ -151,7 +154,7 @@ impl Scene {
                 r.bottom += TOAST_TRAVEL;
                 r
             }
-            None if m.shell.ttl > 0. || m.shell.edit.is_some_and(|kind| kind != Edit::Search) => {
+            None if m.shell.ttl > 0. || m.shell.edit.is_some_and(|kind| kind.dialog()) => {
                 rect(self.w * 0.14, self.h * 0.48 - 134., self.w * 0.72, 276.)
             }
             None if m.shell.chrome.v > 0. => rect(self.w - 192., 1., 191., 48.),
@@ -169,7 +172,7 @@ impl Scene {
                 m.hotspots.clear();
                 m.register(rect(0., 0., self.w, self.h), Action::Do(Cmd::Dismiss));
             }
-            if matches!(panel, Panel::PlatformQuality | Panel::PlatformActions) {
+            if matches!(panel, Panel::ScaleMenu | Panel::PlatformQuality | Panel::PlatformActions) {
                 self.platform_menu(m, panel)?;
             } else if let Panel::Track(i) = panel {
                 m.shell.track_menu_hotspot_base = Some(m.hotspots.len());
@@ -192,7 +195,7 @@ impl Scene {
             m.shell.track_menu_rect = None;
             m.shell.track_menu_hotspot_base = None;
         }
-        if let Some(kind) = m.shell.edit.filter(|kind| *kind != Edit::Search) {
+        if let Some(kind) = m.shell.edit.filter(|kind| kind.dialog()) {
             let create = kind == Edit::Create;
             let r = if create {
                 rect((self.w - 492.) / 2., (self.h - 160.) / 2., 492., 224.)
@@ -201,8 +204,7 @@ impl Scene {
             };
             self.gpu.surface(r, 22., m.light, 1., Variant::Panel, 0.)?;
             let heading = match kind {
-                Edit::Search => "搜索歌曲、歌手、专辑",
-                Edit::Note(_) => "听歌笔记 · 仅本机本次播放可见",
+                Edit::Search | Edit::Comment(_) => unreachable!(),
                 Edit::LxUrl => "导入洛雪音源 · 输入可信的 HTTPS 脚本直链",
                 Edit::Hub => "输入插件源地址",
                 Edit::Proxy => "输入代理地址",
@@ -258,13 +260,20 @@ impl Scene {
             let a = ((2.35 - m.shell.ttl) / 0.17)
                 .min(m.shell.ttl / 0.19)
                 .clamp(0., 1.);
-            let r = toast_rect(self.w, self.h, m.stage.open, m.shell.toast.chars().count(), a);
+            let measured = self.p.measure_width(&m.shell.toast, 13.5, Center);
+            let r = toast_rect_with_width(self.w, self.h, m.stage.open, measured, a);
             self.gpu.surface(r, 20., m.light, a, Variant::Panel, 0.)?;
             if let Some((fill_col, fill_a, edge_col, edge_a)) = toast_scrim(m.light, a) {
                 self.p.fill(r, 20., fill_col, fill_a);
                 self.p.edge(r, 20., edge_col, edge_a);
             }
-            self.p.text(&m.shell.toast, r, 13.5, Center, ink(m), a)?;
+            let inner = rect(
+                r.left + TOAST_PAD_X,
+                r.top,
+                (r.right - r.left - TOAST_PAD_X * 2.).max(16.),
+                r.bottom - r.top,
+            );
+            self.p.text(&m.shell.toast, inner, 13.5, Center, ink(m), a)?;
         }
         if (m.shell.busy || m.media.importing) && !m.stage.open {
             let x = 240. + (self.w - 240.) * m.loading;
@@ -282,21 +291,17 @@ impl Scene {
         let height = self.h;
         let centered = |w, h| centered_popover_rect(right, height, w, h, slide);
         let enabled_sources = m.online.plugins.iter().filter(|p| p.enabled).count();
-        let quality_count = if !m.online.quality_options.is_empty() {
-            m.online.quality_options.len()
-        } else {
-            m.online.qualities.len() + 1
-        };
         let r = match panel {
             Queue | Comments => rect(right - 390., 48., 376., height - 136.),
             Volume => volume_pill_rect(m.shell.bar, right, height, slide),
             Sources => sources_popover_rect(enabled_sources, height, slide),
             Quality => {
+                let quality_count = build_quality_rows(m).len().max(1);
                 let base = StageLayout::quality_popover(right, height, quality_count);
                 scaled(base, 0.88 + 0.12 * slide, -10. * (1. - slide))
             }
             Add(i) => centered(364., add_panel_height(m, i, height)),
-            NativeAddon(_) => centered(448., 224.),
+            ClearCache | Logout(_) | RemovePlugin(_) => centered(320.,172.),
             Disclaimer => centered(495., 270.),
             AppUpdate => centered(456., 228.),
             Sleep => centered(294., 300.),
@@ -421,19 +426,14 @@ impl Scene {
             }
             _ => {
                 let title = match panel {
+                    ClearCache => "清空音频缓存？",
+                    Logout(_) => "退出登录？",
                     Quit => "关闭 Coda-Omni",
                     Queue => "播放列表",
                     Comments => "歌曲评论",
                     Delete(_) => "删除歌单",
                     RemovePlugin(_) if m.shell.remove_target.as_ref().is_some_and(|(_, lx)| *lx) => "删除洛雪音源",
                     RemovePlugin(_) => "卸载插件",
-                    NativeAddon(_) => {
-                        if m.shell.native_addon_target.as_ref().is_some_and(|(_, _, next)| !*next) {
-                            "停用原生扩展模块"
-                        } else {
-                            "启用原生扩展模块"
-                        }
-                    }
                     Add(_) => "加入歌单",
                     Sleep => "定时关闭",
                     Disclaimer => "第三方插件使用说明",
@@ -471,16 +471,9 @@ impl Scene {
                         "清空",
                         Cmd::Clear,
                     )?;
-                } else if panel == Comments
-                    && (m.online.comment_total > 0 || !m.online.local_notes.is_empty())
-                {
+                } else if panel == Comments && m.online.comment_total > 0 {
                     p.text(
-                        &format!(
-                            "{} 条",
-                            m.online
-                                .comment_total
-                                .saturating_add(m.online.local_notes.len())
-                        ),
+                        &format!("{} 条", m.online.comment_total),
                         rect(x + 76., y + 2., 64., 28.),
                         11.5,
                         Text,
@@ -521,15 +514,6 @@ impl Scene {
                 c,
                 0.12,
             );
-            if m.count() > 0 {
-                label(
-                    p,
-                    m,
-                    rect(x + w - 108., start + 1., 108., 28.),
-                    "写听歌笔记",
-                    Cmd::Input(Edit::Note(m.index())),
-                )?;
-            }
             label(
                 p,
                 m,
@@ -565,8 +549,7 @@ impl Scene {
             Quit => render_quit_body(p, m, x, w, t, c, light)?,
             Disclaimer => render_disclaimer_body(p, m, x, w, &mut t, c)?,
             AppUpdate => app_update::render_app_update_body(p, m, x, w, t, c, light)?,
-            NativeAddon(i) => platform_menu::render_native_addon_body(p, m, i, x, w, t, c)?,
-            Delete(_) | RemovePlugin(_) => render_confirm_body(p, m, panel, x, w, t, c)?,
+            ClearCache | Logout(_) | Delete(_) | RemovePlugin(_) => render_confirm_body(p, m, panel, x, w, t, c)?,
             _ => render_menu_ops_body(p, m, panel, r, x, w, &mut t, start)?,
         }
         let mut keep = cursor;

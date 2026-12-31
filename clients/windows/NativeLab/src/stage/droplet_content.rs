@@ -71,7 +71,7 @@ pub(super) fn render_quality_droplet(
         let row = rect(x, t, w, 29.);
         if row.bottom > clip.top && row.top < clip.bottom {
             let can_click = item.cmd_index.is_some();
-            let opacity = if can_click { 1. } else { 0.45 };
+            let opacity = if can_click || item.selected { 1. } else { 0.45 };
             let (face, hover, press) = if interactive {
                 if let Some(cmd_idx) = item.cmd_index {
                     let (_, h, pr) = m.effect(Kind::Row, Action::Do(Cmd::Quality(cmd_idx)), row);
@@ -247,11 +247,7 @@ pub(super) fn render_tools_droplet(
     let queue_open = m.shell.panel == Some(Panel::Queue) && !m.shell.leaving;
     let lyrics_active = !comments_open && !queue_open;
     let desktop_on = m.shell.prefs.desktop;
-    let comment_badge = comment_badge_text(
-        m.online
-            .comment_total
-            .saturating_add(m.online.local_notes.len()),
-    );
+    let comment_badge = comment_badge_text(m.online.comment_total);
 
     let tile_y = r.top + 12.;
     let tile_h = 54.;

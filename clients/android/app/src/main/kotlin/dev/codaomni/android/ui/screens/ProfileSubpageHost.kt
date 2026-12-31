@@ -4,19 +4,15 @@ package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import dev.codaomni.android.ui.components.LocalMotion
+import dev.codaomni.android.ui.components.ProfileSubpageHeader
+import dev.codaomni.android.ui.components.appPageTransition
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,11 +26,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.ui.components.LiquidGlassSpec
-import dev.codaomni.android.ui.components.PlatformAuthDialog
+import dev.codaomni.android.ui.components.PlatformAuthContent
+import dev.codaomni.android.ui.components.LocalHomeMenu
+import androidx.compose.runtime.CompositionLocalProvider
 import dev.codaomni.android.ui.components.ProfileSubpage
 import dev.codaomni.android.ui.components.ProfileTrackCollectionSubpage
 import dev.codaomni.android.ui.components.pageBackground
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.ListeningRecordModel
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginRepoEntryModel
 import dev.codaomni.shared.PluginSummaryModel
@@ -59,6 +58,7 @@ internal fun ProfileSubpageHost(
     plugins: List<PluginSummaryModel>,
     localTracks: List<SongModel>,
     recentTracks: List<SongModel>,
+    listeningRecords: List<ListeningRecordModel> = emptyList(),
     activeSongKey: String?,
     isPlaying: Boolean,
     syncStatus: String,
@@ -69,6 +69,7 @@ internal fun ProfileSubpageHost(
     onAuthChanged: (String?) -> Unit,
     onImportLocalAudio: () -> Unit,
     onRefreshAll: () -> Unit,
+    onOrderChanged: () -> Unit,
     onPullSync: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -78,7 +79,6 @@ internal fun ProfileSubpageHost(
     var lxScriptInput by remember { mutableStateOf("") }
     val library = feedState.library
     val listing = library.listing
-    var loginTarget by remember { mutableStateOf<PlatformAccountModel?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     val hubCatalog = feedState.hubCatalog
 
@@ -86,24 +86,13 @@ internal fun ProfileSubpageHost(
         onDispose { feedState.hubBusy = null }
     }
 
-    BackHandler(enabled = activeSubpage != ProfileSubpage.NONE) { onClose() }
+    var quality by remember(activeSubpage) { mutableStateOf(false) }
+    val screen = if (quality) ProfileSubpage.PLATFORM_MANAGER else activeSubpage
+    val back = { if (quality) quality = false else onClose() }
+    BackHandler(enabled = activeSubpage != ProfileSubpage.NONE) { back() }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = spec.foregroundInk,
-        unfocusedTextColor = spec.foregroundInk,
-        focusedContainerColor = spec.inputBg,
-        unfocusedContainerColor = spec.inputBg,
-        focusedBorderColor = spec.inputFocusBorder,
-        unfocusedBorderColor = spec.inputBorder,
-        cursorColor = spec.foregroundInk,
-        focusedPlaceholderColor = spec.mutedInk,
-        unfocusedPlaceholderColor = spec.mutedInk,
-    )
-    val primaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg)
-    val secondaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg)
-
-    LaunchedEffect(activeSubpage, bridge.baseUrl, bridge.remoteBridgeOnline) {
-        if (activeSubpage != ProfileSubpage.PLATFORM_MANAGER) return@LaunchedEffect
+    LaunchedEffect(screen, bridge.baseUrl, bridge.remoteBridgeOnline) {
+        if (screen != ProfileSubpage.PLATFORM_MANAGER) return@LaunchedEffect
         val cat = feedState.loadCatalog(bridge)
         if (cat.repoUrl.isNotBlank() && hubUrlInput.isBlank()) hubUrlInput = cat.repoUrl
     }
@@ -116,16 +105,16 @@ internal fun ProfileSubpageHost(
         }
     }
 
+    val motion = LocalMotion.current
     AnimatedContent(
-        targetState = activeSubpage,
+        targetState = screen,
         transitionSpec = {
-            if (targetState != ProfileSubpage.NONE) {
-                (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(150)))
-            } else {
-                (slideInHorizontally(tween(220)) { -it / 4 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(160)))
-            }
+            appPageTransition(
+                motion = motion,
+                isPush = targetState != ProfileSubpage.NONE && (initialState == ProfileSubpage.NONE || quality),
+                hasInitialContent = initialState != ProfileSubpage.NONE,
+                hasTargetContent = targetState != ProfileSubpage.NONE,
+            )
         },
         label = "profileSubpageNav",
     ) { subpage ->
@@ -139,9 +128,16 @@ internal fun ProfileSubpageHost(
                     indication = null,
                     onClick = {},
                 )
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 16.dp),
         ) {
             when (subpage) {
+                ProfileSubpage.SETTINGS -> Column {
+                    val menu = LocalHomeMenu.current
+                    CompositionLocalProvider(LocalHomeMenu provides menu.copy(sources = { quality = true })) {
+                        SettingsScreen(bridge, isLight, onRefreshAll, onClose)
+                    }
+                }
+
                 ProfileSubpage.LIKED -> {
                     var count by remember(listing) { mutableStateOf(50) }
                     val visible = remember(listing, count) { listing.visible(count) }
@@ -155,7 +151,7 @@ internal fun ProfileSubpageHost(
                             isPlaying = isPlaying,
                             isLight = isLight,
                             spec = spec,
-                            onBack = onClose,
+                            onBack = back,
                             onPlayTrack = { idx -> onPlayTracks(listing.all, idx, null) },
                             onMore = if (visible.size < listing.total) ({ count += 50 }) else null,
                             headerContent = {
@@ -179,7 +175,7 @@ internal fun ProfileSubpageHost(
                         isPlaying = isPlaying,
                         isLight = isLight,
                         spec = spec,
-                        onBack = onClose,
+                        onBack = back,
                         onPlayTrack = { idx -> onPlayTracks(recentTracks, idx, null) },
                         onEnqueueNext = onEnqueueNext,
                     )
@@ -195,10 +191,24 @@ internal fun ProfileSubpageHost(
                         isPlaying = isPlaying,
                         isLight = isLight,
                         spec = spec,
-                        onBack = onClose,
+                        onBack = back,
                         onPlayTrack = { idx -> onPlayTracks(localTracks, idx, null) },
                         onEnqueueNext = onEnqueueNext,
                         onImportLocal = onImportLocalAudio,
+                    )
+                }
+
+                ProfileSubpage.REPORT -> {
+                    ListeningReportSubpage(
+                        records = listeningRecords,
+                        recentTracks = recentTracks,
+                        activeSongKey = activeSongKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        spec = spec,
+                        onBack = back,
+                        onPlayTrack = { idx -> onPlayTracks(recentTracks, idx, null) },
+                        onEnqueueNext = onEnqueueNext,
                     )
                 }
 
@@ -224,10 +234,7 @@ internal fun ProfileSubpageHost(
                         plugins = plugins,
                         isLight = isLight,
                         spec = spec,
-                        fieldColors = fieldColors,
-                        primaryBtnColors = primaryBtnColors,
-                        secondaryBtnColors = secondaryBtnColors,
-                        onBack = onClose,
+                        onBack = back,
                         onRefreshDiscovery = {
                             scope.launch {
                                 feedState.hubBusy = "__refresh__"
@@ -275,7 +282,7 @@ internal fun ProfileSubpageHost(
                         messages = library.messages,
                         onMove = { id, index ->
                             bridge.pluginEngine.preferences.move(platforms.map { it.sourceId }, id, index)
-                            onRefreshAll()
+                            onOrderChanged()
                         },
                         onToggle = { pf ->
                             scope.launch {
@@ -289,7 +296,13 @@ internal fun ProfileSubpageHost(
                             download(hubCatalog.items.filter { it.id in failedIds && (!it.installed || it.updateAvailable) })
                         },
                         onDownloadOne = { download(listOf(it)) },
-                        onLoginAccount = { pf -> loginTarget = pf },
+                        loginContent = { target, close ->
+                            PlatformAuthContent(bridge, target, isLight) { nick ->
+                                close()
+                                onStatusMessage("已登录「${target.name}」（$nick）")
+                                onAuthChanged(target.sourceId)
+                            }
+                        },
                         onSyncLikedAccount = { pf ->
                             if (!library.syncing) scope.launch {
                                 val ticket = library.beginSync()
@@ -346,19 +359,5 @@ internal fun ProfileSubpageHost(
                 ProfileSubpage.NONE -> Unit
             }
         }
-    }
-
-    loginTarget?.let { target ->
-        PlatformAuthDialog(
-            bridge = bridge,
-            platform = target,
-            isLight = isLight,
-            onDismiss = { loginTarget = null },
-            onLoggedIn = { nick ->
-                loginTarget = null
-                onStatusMessage("已登录「${target.name}」（$nick）")
-                onAuthChanged(target.sourceId)
-            },
-        )
     }
 }

@@ -85,6 +85,10 @@ fn proxy_and_quality_must_match_request() {
     row["audio"]["isPreview"] = json!(false);
     row["isPreview"] = json!(true);
     assert!(ticket(&row, 56000, "test", "lossless").is_err());
+    row["audio"]["proxiedUrl"] = json!("/api/proxy/stream/0123456789abcdef0123456789abcdef/index.m3u8");
+    assert!(ticket(&row, 56000, "test", "").is_ok());
+    row["audio"]["proxiedUrl"] = json!("/api/proxy/stream/0123456789abcdef0123456789abcdef/../index.m3u8");
+    assert!(ticket(&row, 56000, "test", "").is_err());
     row["audio"]["proxiedUrl"] = json!("http://example.invalid/audio");
     assert!(ticket(&row, 56000, "test", "").is_err());
 }
@@ -123,6 +127,7 @@ fn preview_status_survives_catalog_refresh_until_an_actual_replacement() {
         url: String::new(),
         lrc: String::new(),
         quality: "higher".into(),
+        quality_label: String::new(),
         actual_quality: String::new(),
         is_preview: true,
         lx: false,

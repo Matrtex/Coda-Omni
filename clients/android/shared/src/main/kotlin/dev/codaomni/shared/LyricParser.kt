@@ -183,7 +183,18 @@ object LyricParser {
             if (pattern == qrcWordRegex && previous < body.length && words.isNotEmpty()) {
                 words[words.lastIndex] = words.last().copy(text = words.last().text + decodeXml(body.substring(previous)))
             }
-            val text = if (tags.isEmpty()) decodeXml(body).trim() else normalizeTrimmedWords(words)
+            val text = if (tags.isEmpty()) {
+                val decoded = decodeXml(body)
+                if (absoluteTag.containsMatchIn(decoded)) {
+                    val parsed = enhancedLine(start, start + maxOf(duration, 1L), decoded, offsetMs)
+                    words.addAll(parsed.words)
+                    parsed.text
+                } else {
+                    trimInvisiblePadding(decoded)
+                }
+            } else {
+                normalizeTrimmedWords(words)
+            }
             if (text.isNotEmpty()) {
                 normalizeWordTimeline(words)
                 val end = maxOf(start + maxOf(duration, 1L), words.lastOrNull()?.endMs ?: start)
@@ -215,12 +226,30 @@ object LyricParser {
         return ms.takeIf { it in 0.0..604_800_000.0 }?.let { Math.round(it) }
     }
 
-    private fun normalizeTrimmedWords(words: MutableList<LyricWordModel>): String {
-        while (words.isNotEmpty() && words.first().text.isBlank()) words.removeAt(0)
-        while (words.isNotEmpty() && words.last().text.isBlank()) words.removeAt(words.lastIndex)
+    internal fun isInvisiblePaddingChar(ch: Char): Boolean {
+        if (ch.isWhitespace()) return true
+        if (ch == '\u200B' || ch == '\uFEFF' || ch == '\u3000' || ch == '\u00A0' || ch == '\u180E' || ch == '\u3164') {
+            return true
+        }
+        return when (Character.getType(ch)) {
+            Character.FORMAT.toInt(),
+            Character.SPACE_SEPARATOR.toInt(),
+            Character.LINE_SEPARATOR.toInt(),
+            Character.PARAGRAPH_SEPARATOR.toInt(),
+            -> true
+            else -> false
+        }
+    }
+
+    internal fun trimInvisiblePadding(text: String): String =
+        text.trim(::isInvisiblePaddingChar)
+
+    internal fun normalizeTrimmedWords(words: MutableList<LyricWordModel>): String {
+        while (words.isNotEmpty() && trimInvisiblePadding(words.first().text).isEmpty()) words.removeAt(0)
+        while (words.isNotEmpty() && trimInvisiblePadding(words.last().text).isEmpty()) words.removeAt(words.lastIndex)
         if (words.isEmpty()) return ""
-        words[0] = words[0].copy(text = words[0].text.trimStart())
-        words[words.lastIndex] = words[words.lastIndex].copy(text = words[words.lastIndex].text.trimEnd())
+        words[0] = words[0].copy(text = words[0].text.trimStart(::isInvisiblePaddingChar))
+        words[words.lastIndex] = words[words.lastIndex].copy(text = words[words.lastIndex].text.trimEnd(::isInvisiblePaddingChar))
         return words.joinToString("") { it.text }
     }
 
@@ -236,6 +265,7 @@ object LyricParser {
 
         val result = lines.toMutableList()
         val usedMain = BooleanArray(result.size) { i ->
+            if (result[i].isBacking) return@BooleanArray true
             val existing = if (isTranslation) result[i].translation else result[i].romanization
             !existing.isNullOrEmpty()
         }
@@ -313,7 +343,7 @@ object LyricParser {
         for (line in raw.lineSequence()) {
             val matches = lrcTimeRegex.findAll(line).toList()
             if (matches.isEmpty()) continue
-            val text = decodeXml(lrcTimeRegex.replace(line, "")).trim()
+            val text = trimInvisiblePadding(decodeXml(lrcTimeRegex.replace(line, "")))
             for (m in matches) {
                 val min = m.groupValues[1].toLong()
                 val sec = m.groupValues[2].toLong()
@@ -344,33 +374,45 @@ object LyricParser {
     }
 
     private val relativeTag = Regex("""<(\d+),(\d+)>""")
-    private val absoluteTag = Regex("""<(\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?)>""")
+    private val absoluteTag = Regex("""<(\d{1,3}:\d{1,2}(?:[.:]\d{1,4})?)>""")
 
     private fun enhancedLine(start: Long, end: Long, text: String, offsetMs: Long): LyricLineModel {
         val words = mutableListOf<LyricWordModel>()
         var previous = 0
         var time = start
+        var matchedTag = false
         fun append(until: Int, from: Long, to: Long) {
             if (until > previous) words += LyricWordModel(text.substring(previous, until), from, maxOf(from + 1, to))
         }
         if (relativeTag.containsMatchIn(text)) {
             for (tag in relativeTag.findAll(text)) {
-                val begin = start + (tag.groupValues[1].toLongOrNull() ?: continue)
-                time = begin + (tag.groupValues[2].toLongOrNull() ?: continue)
-                append(tag.range.first, begin, time)
+                val relStart = tag.groupValues[1].toLongOrNull()
+                val relDur = tag.groupValues[2].toLongOrNull()
+                if (relStart != null && relDur != null) {
+                    val begin = start + relStart
+                    time = begin + relDur
+                    append(tag.range.first, begin, time)
+                } else {
+                    append(tag.range.first, time, maxOf(time + 1, end))
+                }
                 previous = tag.range.last + 1
+                matchedTag = true
             }
         } else {
             for (tag in absoluteTag.findAll(text)) {
-                val parsed = timestamp(tag.groupValues[1]) ?: continue
-                val next = applyOffsetMs(parsed, offsetMs)
-                if (next < time) continue
-                append(tag.range.first, time, next)
+                val parsed = timestamp(tag.groupValues[1])
+                if (parsed != null) {
+                    val next = maxOf(time, applyOffsetMs(parsed, offsetMs))
+                    append(tag.range.first, time, next)
+                    time = next
+                } else {
+                    append(tag.range.first, time, maxOf(time + 1, end))
+                }
                 previous = tag.range.last + 1
-                time = next
+                matchedTag = true
             }
         }
-        if (previous == 0) return LyricLineModel(start, end, text)
+        if (!matchedTag) return LyricLineModel(start, end, text)
         append(text.length, time, maxOf(time + 200, end))
         val plain = normalizeTrimmedWords(words)
         normalizeWordTimeline(words)
@@ -401,6 +443,31 @@ object LyricParser {
 
     fun findActiveIndex(lines: List<LyricLineModel>, positionMs: Long, offsetMs: Long = 0L): Int =
         findCursor(lines, positionMs, offsetMs).lineIndex
+
+    /** 叠唱时保留主句焦点，伴唱仍按真实时间独立扫光；单独的伴唱行可正常获得焦点（与 Windows lyric_focus 1:1 对齐）。 */
+    fun resolveFocusIndex(lines: List<LyricLineModel>, activeIndex: Int, positionMs: Long, offsetMs: Long = 0L): Int {
+        if (activeIndex !in lines.indices) return activeIndex
+        val cur = lines[activeIndex]
+        if (!cur.isBacking) return activeIndex
+        val target = positionMs + offsetMs
+        for (i in (activeIndex - 1) downTo 0) {
+            val candidate = lines[i]
+            if (!candidate.isBacking) {
+                if (target < candidate.endMs || cur.endMs <= candidate.endMs) {
+                    return i
+                }
+                break
+            }
+        }
+        return activeIndex
+    }
+
+    /** 判断某伴唱行在当前播放时刻是否处于活跃演唱区间（用于与主唱叠唱时独立逐字高亮）。 */
+    fun isBackingActive(line: LyricLineModel, positionMs: Long, offsetMs: Long = 0L): Boolean {
+        if (!line.isBacking || positionMs < 0L) return false
+        val target = positionMs + offsetMs
+        return target >= line.startMs && target < line.endMs
+    }
 
     fun findCursor(lines: List<LyricLineModel>, positionMs: Long, offsetMs: Long = 0L): LyricCursorModel {
         if (lines.isEmpty()) return LyricCursorModel(-1, -1, 0f)

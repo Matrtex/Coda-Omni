@@ -7,6 +7,12 @@ plugins {
 
 android {
     namespace = "dev.codaomni.shared"
+    if (project.findProperty("nativeAcceptance") == "true") {
+        sourceSets.getByName("debug") {
+            java.srcDir("src/acceptance/kotlin")
+            manifest.srcFile("src/acceptance/AndroidManifest.xml")
+        }
+    }
     compileSdk = 36
     defaultConfig {
         minSdk = 26
@@ -33,6 +39,8 @@ kotlin {
 }
 
 dependencies {
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    testRuntimeOnly("net.java.dev.jna:jna:5.18.1@jar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.github.dokar3:quickjs-kt:1.0.1")
     testImplementation("io.github.dokar3:quickjs-kt-jvm:1.0.1")

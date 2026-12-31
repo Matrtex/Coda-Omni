@@ -1,7 +1,7 @@
 // 收藏与歌单沿用同一封面头和逐行排列的曲目矩阵，虚拟化时保留真实播放序号。
 use super::*;
 use crate::interactions::Kind;
-mod rows;
+pub(in crate::pages) mod rows;
 mod sort_bar;
 
 fn subtitle(prefix: &str, total: usize, shown: usize, liked: bool) -> String {
@@ -30,13 +30,7 @@ fn header(m: &Model) -> (String, String) {
     match m.page {
         Page::Favorites => (
             m.title().into(),
-            subtitle(
-                "",
-                m.online
-                    .likes_count_for(n, m.media.local_favorites_count()),
-                n,
-                true,
-            ),
+            subtitle("", m.favorites_total(), n, true),
         ),
         Page::Remote => {
             let Some(item) = m.shell.detail.as_ref() else {
@@ -111,6 +105,12 @@ impl Scene {
                 .filter(|_| remote)
                 .map(|s| s.cover.clone())
                 .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    remote
+                        .then(|| m.online.songs.first().map(|s| s.cover.clone()))
+                        .flatten()
+                        .filter(|s| !s.is_empty())
+                })
             {
                 let id = self.p.queue_remote(&mut m.online, &cover);
                 self.p.image(id, art, 18., false, 1.)?;
@@ -393,7 +393,7 @@ impl Scene {
     }
     pub(super) fn track_recommendations(&self, m: &mut Model, t: f32, remote: bool) -> Result<f32> {
         self.p
-            .text("为你挑选", rect(X, t, 300., 32.), 20., Bold, ink(m), 1.)?;
+            .text("为你挑选", rect(X, t, 300., 32.), 22., Bold, ink(m), 1.)?;
         let group = if remote {
             rows::Group::Recommended
         } else {

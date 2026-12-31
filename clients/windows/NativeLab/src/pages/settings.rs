@@ -1,16 +1,17 @@
-// 设置页分组水卡视图：常规与播放、网络与代理、关于与更新及原生偏好与资料管理。
-use super::*;
+// 唱片内页设置：常规与播放、网络与代理、关于与更新及原生偏好与资料管理。
 #[cfg(test)]
-use super::settings_extra::{desktop_preset_desc, desktop_style_desc};
+use super::settings_extra::desktop_style_desc;
+use super::*;
+mod appearance;
+mod themes;
 use crate::proxy::{pill_width, right_pills};
 
-pub(super) const CARD_RADIUS: f32 = 18.;
-pub(super) const PAD_X: f32 = 20.;
-const PAD_Y: f32 = 16.;
+pub(super) use super::index::{GROUP_RADIUS as CARD_RADIUS, PAD_X};
+
 pub(super) const ROW_H: f32 = 37.;
-const ROW_STEP: f32 = 66.;
-pub(super) const SECTION_HEAD_H: f32 = 36.;
-pub(super) const SECTION_GAP: f32 = 22.;
+pub(super) const ROW_STEP: f32 = 48.;
+pub(super) const SECTION_HEAD_H: f32 = 31.;
+pub(super) const SECTION_GAP: f32 = 24.;
 const ABOUT_PAD_X: f32 = 24.;
 const ABOUT_PAD_Y: f32 = 22.;
 const ABOUT_CARD_H: f32 = 251.;
@@ -20,25 +21,15 @@ pub(super) fn visible_in_viewport(top: f32, bottom: f32, view_h: f32) -> bool {
 }
 
 pub(super) fn stacked_card_height(rows: usize) -> f32 {
-    if rows == 0 {
-        return PAD_Y * 2.;
-    }
-    // 首行高度 38 DIP、后续每行 37 DIP，行间 14 + 0.7 + 14.3 = 29 DIP，4 行卡片高 268 DIP。
-    PAD_Y * 2. + 38. + (rows - 1) as f32 * ROW_STEP
+    rows as f32 * ROW_STEP
 }
-
 pub(super) fn stacked_row_y(card_top: f32, index: usize) -> f32 {
-    if index == 0 {
-        card_top + PAD_Y
-    } else {
-        card_top + PAD_Y + 67. + (index - 1) as f32 * ROW_STEP
-    }
+    card_top + index as f32 * ROW_STEP + (ROW_STEP - ROW_H) * 0.5
 }
-
-pub(super) fn stacked_divider_y(card_top: f32, after_row: usize) -> f32 {
-    card_top + PAD_Y + 52. + after_row as f32 * ROW_STEP
+pub(super) fn stacked_divider_y(card_top: f32, index: usize) -> f32 {
+    card_top + (index + 1) as f32 * ROW_STEP
 }
-
+#[cfg(test)]
 fn close_behavior_desc(tray: bool, exit: bool) -> &'static str {
     if tray {
         "关闭后隐藏到系统托盘，音乐继续播放"
@@ -68,7 +59,9 @@ fn update_notes_text(notes: &str) -> &str {
 fn animation_fps_desc(mode: crate::gpu::AnimationFps) -> &'static str {
     match mode {
         crate::gpu::AnimationFps::Fps60 => "60 Hz 省电模式 · 核显与续航推荐",
-        crate::gpu::AnimationFps::Fps120 => "120 Hz 均衡推荐 · 165 Hz 及以下原生同步，180 Hz+ 限顶约 120 Hz",
+        crate::gpu::AnimationFps::Fps120 => {
+            "120 Hz 均衡推荐 · 165 Hz 及以下原生同步，180 Hz+ 限顶约 120 Hz"
+        }
         crate::gpu::AnimationFps::Native => "跟随屏幕原生刷新率 · 最高 240 Hz 极致顺滑",
     }
 }
@@ -91,42 +84,16 @@ impl Scene {
         active: bool,
         disabled: bool,
     ) -> Result<()> {
-        if !visible_in_viewport(r.top, r.bottom, self.h) {
-            return Ok(());
-        }
-        if disabled {
-            let c = ink(m);
-            self.p.fill(
-                r,
-                (r.bottom - r.top) * 0.5,
-                c,
-                if active { 0.14 } else { 0.05 },
-            );
-            return self.p.text(text, r, 12.5, Center, c, 0.48);
-        }
-        if active {
-            primary(&self.p, m, r, text, cmd)
-        } else {
-            self.material_button(m, r, text, cmd, Variant::Standalone)
-        }
-    }
-
-    pub(super) fn draw_section_title(&self, m: &Model, top: f32, title: &str) -> Result<()> {
-        if visible_in_viewport(top, top + 24., self.h) {
-            let w = (self.w - X - 36.).max(320.);
-            self.p
-                .text(title, rect(X, top, w, 24.), 18., Bold, ink(m), 0.95)?;
-        }
-        Ok(())
+        self.index_action(m, r, text, cmd, active, disabled)
     }
 
     pub(super) fn draw_card_divider(&self, m: &Model, ix: f32, iw: f32, y: f32) {
         if visible_in_viewport(y, y + 1., self.h) {
             self.p.fill(
-                rect(ix, y, iw, 0.7),
+                rect(ix, y, iw, 0.5),
                 0.,
                 ink(m),
-                if m.light { 0.04 } else { 0.08 },
+                if m.light { 0.065 } else { 0.075 },
             );
         }
     }
@@ -170,98 +137,6 @@ impl Scene {
         Ok(())
     }
 
-    fn settings_general(&mut self, m: &mut Model, top: f32) -> Result<f32> {
-        let w = (self.w - X - 36.).max(320.);
-        let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
-        let ir = ix + iw;
-
-        self.draw_section_title(m, top, "常规与播放")?;
-        let card_top = top + SECTION_HEAD_H;
-        let card_h = stacked_card_height(6);
-        if !visible_in_viewport(card_top, card_top + card_h, self.h) {
-            return Ok(card_top + card_h + SECTION_GAP);
-        }
-        water_card(&self.p, m, rect(X, card_top, w, card_h), CARD_RADIUS)?;
-
-        self.settings_pills_row(
-            m,
-            (ix, ir, stacked_row_y(card_top, 0), 38.),
-            "外观主题",
-            "也可以点击窗口右上角的太阳或月亮图标切换外观",
-            (30., 28.),
-            [(
-                if m.light {
-                    "切换到深色"
-                } else {
-                    "切换到浅色"
-                },
-                Cmd::Theme,
-                false,
-            )],
-        )?;
-
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 0));
-        self.settings_pills_row(
-            m,
-            (ix, ir, stacked_row_y(card_top, 1), ROW_H),
-            "优先播放音质",
-            "各平台默认播放最高可用音质，所选档位不可用时自动降级",
-            (30., 28.),
-            [("按平台设置", Cmd::Go(Page::Sources), false)],
-        )?;
-
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 1));
-        let (tray, exit) = (m.shell.prefs.tray, m.shell.prefs.exit);
-        let close_mode = if tray {
-            1
-        } else if exit {
-            2
-        } else {
-            0
-        };
-        self.settings_pills_row(
-            m,
-            (ix, ir, stacked_row_y(card_top, 2), ROW_H),
-            "关闭主窗口时",
-            close_behavior_desc(tray, exit),
-            (28., 26.),
-            [
-                ("每次询问", Cmd::Policy(0), close_mode == 0),
-                ("最小化到托盘", Cmd::Policy(1), close_mode == 1),
-                ("直接退出", Cmd::Policy(2), close_mode == 2),
-            ],
-        )?;
-
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 2));
-        let desktop = m.shell.prefs.desktop;
-        let lyrics_desc = if desktop {
-            "歌词窗口已开启，可从托盘菜单锁定或解锁"
-        } else {
-            "在其他窗口上方同步显示当前歌词"
-        };
-        self.settings_pills_row(
-            m,
-            (ix, ir, stacked_row_y(card_top, 3), ROW_H),
-            "桌面悬浮歌词",
-            lyrics_desc,
-            (30., 28.),
-            [(
-                if desktop {
-                    "关闭桌面歌词"
-                } else {
-                    "开启桌面歌词"
-                },
-                Cmd::Desktop,
-                desktop,
-            )],
-        )?;
-
-        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 3));
-        self.settings_desktop_lyrics_rows(m, card_top, ix, iw, ir)?;
-
-        Ok(card_top + card_h + SECTION_GAP)
-    }
-
     fn settings_about(&mut self, m: &mut Model, top: f32) -> Result<f32> {
         let w = (self.w - X - 36.).max(320.);
         let (ix, iw) = (X + ABOUT_PAD_X, w - ABOUT_PAD_X * 2.);
@@ -270,12 +145,17 @@ impl Scene {
         let badge_a = if m.light { 0.045 } else { 0.086 };
         let inset_a = if m.light { 0.035 } else { 0.07 };
 
-        self.draw_section_title(m, top, "关于与更新")?;
+        self.group_title(m, top, "关于与更新", crate::product::VERSION)?;
         let card_top = top + SECTION_HEAD_H;
         if !visible_in_viewport(card_top, card_top + ABOUT_CARD_H, self.h) {
             return Ok(card_top + ABOUT_CARD_H + SECTION_GAP);
         }
-        water_card(&self.p, m, rect(X, card_top, w, ABOUT_CARD_H), CARD_RADIUS)?;
+        self.p.fill(
+            rect(X, card_top, w, ABOUT_CARD_H),
+            CARD_RADIUS,
+            index::paper(m),
+            1.,
+        );
 
         let y0 = card_top + ABOUT_PAD_Y;
         let busy = m.online.release.busy;
@@ -317,7 +197,7 @@ impl Scene {
             let sw = (left_edge - (ix + 60.) - 14.).max(0.);
             self.p
                 .text(sub, rect(ix + 60., y0 + 28., sw, 18.), 12., Text, c, 0.62)?;
-            self.settings_pill(m, rects[0], action, Cmd::DesktopUpdate(false), true, busy)?;
+            self.settings_pill(m, rects[0], action, Cmd::DesktopUpdate(false), false, busy)?;
             self.settings_pill(
                 m,
                 rects[1],
@@ -371,12 +251,13 @@ impl Scene {
         self.draw_card_divider(m, ix, iw, div_y);
         let foot_y = div_y + 13.;
         if visible_in_viewport(foot_y, foot_y + 20., self.h) {
-            label(
-                &self.p,
+            self.index_action(
                 m,
                 rect(ir - 86., foot_y - 5., 86., 30.),
                 "发行页面",
                 Cmd::ReleaseNotes,
+                false,
+                false,
             )?;
             self.p
                 .text("运行通道", rect(ix, foot_y, 64., 20.), 12., Text, c, 0.45)?;
@@ -397,15 +278,14 @@ impl Scene {
         let w = (self.w - X - 36.).max(320.);
         let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
         let ir = ix + iw;
-        let c = ink(m);
-
-        self.draw_section_title(m, top, "更多偏好与窗口行为")?;
+        self.group_title(m, top, "更多偏好与窗口行为", "")?;
         let card_top = top + SECTION_HEAD_H;
         let card_h = stacked_card_height(6);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + SECTION_GAP);
         }
-        water_card(&self.p, m, rect(X, card_top, w, card_h), CARD_RADIUS)?;
+        let card = rect(X, card_top, w, card_h);
+        self.p.fill(card, CARD_RADIUS, index::paper(m), 1.);
 
         let rows = [
             (
@@ -443,59 +323,37 @@ impl Scene {
             if i > 0 {
                 self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, i - 1));
             }
-            let (ry, rh) = (stacked_row_y(card_top, i), if i == 0 { 38. } else { ROW_H });
-            if !visible_in_viewport(ry, ry + rh, self.h) {
+            let row = rect(X, card_top + i as f32 * ROW_STEP, w, ROW_STEP);
+            if !visible_in_viewport(row.top, row.bottom, self.h) {
                 continue;
             }
-            let hit = rect(ix - 8., ry - 6., iw + 16., rh + 12.);
-            if inside(hit, m.cursor.0, m.cursor.1) {
-                self.p
-                    .fill(hit, 10., c, if m.light { 0.035 } else { 0.055 });
-            }
-            self.draw_row_copy(m, ix, ry, (iw - 62.).max(0.), title, desc)?;
-            let sy = ry + (rh - 24.) * 0.5;
-            self.p.fill(
-                rect(ir - 44., sy, 44., 24.),
-                12.,
-                if value { 0x34b866 } else { c },
-                if value { 1. } else { 0.17 },
-            );
-            self.p.fill(
-                rect(ir - if value { 22. } else { 42. }, sy + 2., 20., 20.),
-                10.,
-                0xffffff,
-                1.,
-            );
-            m.register(hit, Action::Do(cmd));
+            self.index_toggle(m, card, row, value, cmd)?;
+            self.draw_row_copy(m, ix, stacked_row_y(card_top, i), iw - 62., title, desc)?;
         }
 
         self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 4));
         let fps = m.shell.prefs.animation_fps;
-        self.settings_pills_row(
+        let y = stacked_row_y(card_top, 5);
+        let width = (iw - 120.).min(315.);
+        self.draw_row_copy(
             m,
-            (ix, ir, stacked_row_y(card_top, 5), ROW_H),
+            ix,
+            y,
+            iw - width - 14.,
             "动画帧率",
             animation_fps_desc(fps),
-            (28., 24.),
-            [
-                (
-                    "60 Hz",
-                    Cmd::AnimationFps(crate::gpu::AnimationFps::Fps60),
-                    fps == crate::gpu::AnimationFps::Fps60,
-                ),
-                (
-                    "120 Hz",
-                    Cmd::AnimationFps(crate::gpu::AnimationFps::Fps120),
-                    fps == crate::gpu::AnimationFps::Fps120,
-                ),
-                (
-                    "跟随屏幕原生",
-                    Cmd::AnimationFps(crate::gpu::AnimationFps::Native),
-                    fps == crate::gpu::AnimationFps::Native,
-                ),
-            ],
         )?;
-
+        use crate::gpu::AnimationFps::*;
+        self.segment(
+            m,
+            rect(ir - width, y + 2.5, width, 32.),
+            &[
+                ("60 Hz", Cmd::AnimationFps(Fps60), fps == Fps60),
+                ("120 Hz", Cmd::AnimationFps(Fps120), fps == Fps120),
+                ("跟随屏幕", Cmd::AnimationFps(Native), fps == Native),
+            ],
+            false,
+        )?;
         Ok(card_top + card_h + SECTION_GAP)
     }
 
@@ -504,13 +362,18 @@ impl Scene {
         let (ix, iw) = (X + PAD_X, w - PAD_X * 2.);
         let ir = ix + iw;
 
-        self.draw_section_title(m, top, "快捷工具与资料管理")?;
+        self.group_title(m, top, "快捷工具与资料管理", "")?;
         let card_top = top + SECTION_HEAD_H;
         let card_h = stacked_card_height(3);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + 96.);
         }
-        water_card(&self.p, m, rect(X, card_top, w, card_h), CARD_RADIUS)?;
+        self.p.fill(
+            rect(X, card_top, w, card_h),
+            CARD_RADIUS,
+            index::paper(m),
+            1.,
+        );
 
         self.settings_pills_row(
             m,
@@ -560,7 +423,9 @@ impl Scene {
     }
 
     pub(super) fn settings(&mut self, m: &mut Model, mut t: f32) -> Result<f32> {
-        t = self.settings_general(m, t)?;
+        self.index_title(m, t, "设置", "Settings")?;
+        t = self.settings_appearance(m, t + 52.)?;
+        t = self.settings_lyric_themes(m, t)?;
         t = self.settings_audio_cache(m, t)?;
         t = self.proxy_settings(m, t)?;
         t = self.settings_diagnostics(m, t)?;

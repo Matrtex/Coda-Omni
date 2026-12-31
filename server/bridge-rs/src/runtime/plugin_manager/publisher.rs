@@ -1,10 +1,6 @@
-// 只信任由本机选定并经 HTTPS 获取的目录，按实际仓库和目录 URL 绑定原生扩展授权。
+// 目录发布来源识别：核验目录与包地址同源或归属同一仓库。
 use super::PluginManager;
-use crate::domain::models::{
-    parse_and_validate_manifest, PluginInstallProvenance, PluginMetadataEntry,
-};
-use crate::runtime::{native_addon, zip_util::sha256_hex};
-use std::{fs, path::Path};
+use crate::runtime::zip_util::sha256_hex;
 use url::Url;
 
 fn repository(url: &Url) -> Option<String> {
@@ -71,40 +67,6 @@ impl PluginManager {
         }
         Some(sha256_hex(feed.as_str().as_bytes()))
     }
-
-    pub(super) fn verified_previous_approval(entry: &PluginMetadataEntry, publisher: &str) -> bool {
-        let Some(binding) = &entry.native_addon_approval else {
-            return false;
-        };
-        if !entry.native_addon_approved
-            || entry.native_addon_revoked
-            || entry.is_dev_folder
-            || entry.install_provenance != Some(PluginInstallProvenance::Catalog)
-            || entry.native_publisher.as_deref() != Some(publisher)
-            || binding.plugin_id != entry.id
-            || !binding.package_sha256.eq_ignore_ascii_case(&entry.sha256)
-        {
-            return false;
-        }
-        let dir = Path::new(&entry.directory);
-        let manifest = fs::read(dir.join("plugin.json"))
-            .ok()
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .and_then(|raw| parse_and_validate_manifest(raw).ok());
-        let Some(manifest) = manifest.filter(|m| m.id == entry.id) else {
-            return false;
-        };
-        native_addon::compute_disk_package_sha256(dir)
-            .is_ok_and(|sha| sha.eq_ignore_ascii_case(&entry.sha256))
-            && native_addon::compute_verified_addon_sha256(
-                dir,
-                &manifest.permissions,
-                &manifest.native_addons,
-            )
-            .is_ok_and(|sha| {
-                sha.is_some_and(|s| s.eq_ignore_ascii_case(&binding.native_binary_sha256))
-            })
-    }
 }
 
 #[test]
@@ -134,58 +96,4 @@ fn publisher_includes_repo_identity_and_rejects_ambiguous_urls() {
             "{package}"
         );
     }
-}
-
-#[test]
-fn invalid_or_unknown_previous_binding_cannot_renew() {
-    let root = std::env::temp_dir().join(format!("coda-old-binding-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(root.join("native")).unwrap();
-    let library = if cfg!(windows) {
-        "native/demo.dll"
-    } else if cfg!(target_os = "macos") {
-        "native/demo.dylib"
-    } else {
-        "native/demo.so"
-    };
-    let target = native_addon::current_target_candidates()[0];
-    let binary = sha256_hex(b"known library");
-    fs::write(root.join(library), b"known library").unwrap();
-    fs::write(root.join("main.js"), b"module.exports = {};").unwrap();
-    let manifest = serde_json::json!({
-        "coda":1, "id":"demo", "name":"授权验证", "version":"1.0.0", "main":"main.js",
-        "permissions":["native-addon"],"nativeAddons":{target:{"path":library,"sha256":binary}},
-        "sources":[{"id":"demo","name":"授权验证"}]
-    });
-    fs::write(root.join("plugin.json"), manifest.to_string()).unwrap();
-    let package = native_addon::compute_disk_package_sha256(&root).unwrap();
-    let key = "a".repeat(64);
-    let old: PluginMetadataEntry = serde_json::from_value(serde_json::json!({
-        "id":"demo","format":"coda","mode":"enabled","installedAt":0,"directory":root,
-        "sha256":package,"nativeAddonApproved":true,"installProvenance":"catalog","nativePublisher":key,
-        "nativeAddonApproval":{"pluginId":"demo","packageSha256":package,"nativeBinarySha256":binary}
-    }))
-    .unwrap();
-    assert!(PluginManager::verified_previous_approval(&old, &key));
-    assert!(!PluginManager::verified_previous_approval(
-        &old,
-        &"b".repeat(64)
-    ));
-    let mut unknown = old.clone();
-    unknown.native_publisher = None;
-    assert!(!PluginManager::verified_previous_approval(&unknown, &key));
-    let mut bad = old.clone();
-    bad.native_addon_approval.as_mut().unwrap().plugin_id = "other".into();
-    assert!(!PluginManager::verified_previous_approval(&bad, &key));
-    let mut bad = old.clone();
-    bad.native_addon_approval
-        .as_mut()
-        .unwrap()
-        .native_binary_sha256 = key.clone();
-    assert!(!PluginManager::verified_previous_approval(&bad, &key));
-    let mut bad = old.clone();
-    bad.native_addon_approval.as_mut().unwrap().package_sha256 = key.clone();
-    assert!(!PluginManager::verified_previous_approval(&bad, &key));
-    fs::write(root.join("main.js"), b"changed").unwrap();
-    assert!(!PluginManager::verified_previous_approval(&old, &key));
-    fs::remove_dir_all(root).unwrap();
 }

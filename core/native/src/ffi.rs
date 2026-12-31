@@ -64,9 +64,39 @@ pub unsafe extern "C" fn coda_audio_open(data: *const u8, len: usize, volume: f3
 }
 
 #[cfg(feature = "playback")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FailureSnapshot {
+    pub has_failure: u32,
+    pub stage: u32,
+    pub reason: u32,
+    pub has_segment: u32,
+    pub segment: u64,
+    pub has_frame_delta: u32,
+    pub frame_delta: i64,
+}
+
+#[cfg(feature = "playback")]
 #[no_mangle]
 pub extern "C" fn coda_audio_status(player: &Player) -> Snapshot {
     player.snapshot()
+}
+
+#[cfg(feature = "playback")]
+#[no_mangle]
+pub extern "C" fn coda_audio_failure(player: &Player) -> FailureSnapshot {
+    let Some(f) = player.failure() else {
+        return FailureSnapshot::default();
+    };
+    FailureSnapshot {
+        has_failure: 1,
+        stage: f.stage as u32,
+        reason: f.reason as u32,
+        has_segment: u32::from(f.segment.is_some()),
+        segment: f.segment.unwrap_or(0) as u64,
+        has_frame_delta: u32::from(f.frame_delta.is_some()),
+        frame_delta: f.frame_delta.unwrap_or(0),
+    }
 }
 
 #[cfg(feature = "playback")]

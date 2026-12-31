@@ -2,6 +2,7 @@
 mod cache;
 mod retain;
 mod scroll;
+mod update_banner;
 pub use scroll::ScrollThumb;
 #[cfg(test)]
 pub(crate) use cache::{stage_idle_key, static_cache_eligible};
@@ -24,37 +25,24 @@ pub struct Scene {
     pub h: f32,
     cache: cache::CacheState,
     pub(crate) stage_cache: stage::StageLayerCache,
+    pub(crate) detail_backdrop_top: Option<u32>,
 }
 pub fn time(seconds: f32) -> String {
     let t = seconds as u32;
     format!("{}:{:02}", t / 60, t % 60)
 }
 pub fn ink(m: &Model) -> u32 {
-    if m.light { 0x141518 } else { 0xffffff }
+    if m.light { 0x0d0d10 } else { 0xffffff }
+}
+pub fn sub_ink(m: &Model) -> (u32, f32) {
+    if m.light { (0x6e6e73, 1.0) } else { (0xffffff, 0.64) }
 }
 
-pub fn button(
-    p: &Paint,
-    m: &mut Model,
-    action: Action,
-    r: Rect,
-    glyph: &str,
-    color: u32,
-    size: f32,
-) -> Result<()> {
+pub fn button(p: &Paint, m: &mut Model, action: Action, r: Rect, glyph: &str, color: u32, size: f32) -> Result<()> {
     m.register(r, action);
     let (face, hover, _) = m.effect(crate::interactions::Kind::Circle, action, r);
-    if hover > 0. {
-        p.fill(face, (face.bottom - face.top) * 0.5, color, hover * 0.11);
-    }
-    p.text(
-        glyph,
-        face,
-        size * (face.right - face.left) / (r.right - r.left).max(1.),
-        Icon,
-        color,
-        0.92 + 0.08 * hover,
-    )
+    if hover > 0. { p.fill(face, (face.bottom - face.top) * 0.5, color, hover * 0.11); }
+    p.text(glyph, face, size * (face.right - face.left) / (r.right - r.left).max(1.), Icon, color, 0.92 + 0.08 * hover)
 }
 
 impl Scene {
@@ -75,17 +63,11 @@ impl Scene {
         let box_w = (r.right - r.left).max(1.);
         let mut offset = 0.0;
         let mut draw_rect = r;
-        let occluded = m.stage.open
-            || m.shell.panel.is_some()
-            || m.shell.edit.is_some_and(|k| k != crate::shell::Edit::Search)
-            || m.cursor.0 < 240.
-            || m.cursor.1 < 44.
-            || m.shell
-                .bar
-                .is_some_and(|b| inside(b, m.cursor.0, m.cursor.1))
-            || m.shell
-                .area
-                .is_some_and(|a| inside(a, m.cursor.0, m.cursor.1));
+        let occluded = m.stage.open || m.shell.panel.is_some()
+            || m.shell.edit.is_some_and(|k| k.dialog())
+            || m.cursor.0 < 240. || m.cursor.1 < 44.
+            || m.shell.bar.is_some_and(|b| inside(b, m.cursor.0, m.cursor.1))
+            || m.shell.area.is_some_and(|a| inside(a, m.cursor.0, m.cursor.1));
         let mut no_trim = false;
         if hovered && !occluded && !s.is_empty() {
             let full_w = self.p.measure_width(s, size, font);
@@ -127,6 +109,7 @@ impl Scene {
             h: layout.content_h_dip,
             cache: cache::CacheState::default(),
             stage_cache: stage::StageLayerCache::default(),
+            detail_backdrop_top: None,
         }
     }
 
@@ -139,6 +122,7 @@ impl Scene {
         self.cache.clear_retained();
         self.stage_cache.clear();
         self.p.carousel_optics.clear_strips();
+        self.p.poster.clear_bitmaps();
         Ok(())
     }
 
@@ -292,10 +276,7 @@ impl Scene {
         );
         let scroll_fade_alpha = if !matches!(m.page, crate::model::Page::Wall | crate::model::Page::Flow)
             && m.scroll
-                > if m.page == crate::model::Page::Remote
-                    && !m.shell.ranking
-                    && m.shell.detail.as_ref().is_some_and(|s| s.kind == "artist")
-                {
+                > if crate::pages::is_immersive_detail_page(m) {
                     220.
                 } else {
                     0.
@@ -349,6 +330,7 @@ impl Scene {
             self.gpu.profile_end(GpuStage::ClearCanvas);
         }
         let mut deferred_slider: Option<Rect> = None;
+        self.detail_backdrop_top = None;
         if show_browse {
             if can_retain_sidebar {
                 let seam_x = self.cache.retained_sidebar.as_ref().map_or(240., |r| r.seam_x);
@@ -360,7 +342,12 @@ impl Scene {
                 self.workspace(m, seam_x)?;
                 self.workspace_scroll(m);
                 if scroll_fade_alpha > 0. {
-                    self.p.scroll_fade(rect(seam_x, 0., (self.w - seam_x).max(0.), 56.), m.light, scroll_fade_alpha)?;
+                    let fade_r = rect(seam_x, 0., (self.w - seam_x).max(0.), 56.);
+                    if let Some(rgb) = self.detail_backdrop_top {
+                        self.p.scroll_fade_color(fade_r, rgb, scroll_fade_alpha)?;
+                    } else {
+                        self.p.scroll_fade(fade_r, m.light, scroll_fade_alpha)?;
+                    }
                 }
                 self.gpu.profile_end(GpuStage::WorkspacePage);
                 if let Some(ret) = &self.cache.retained_sidebar {
@@ -406,11 +393,12 @@ impl Scene {
                 }
                 self.workspace_scroll(m);
                 if scroll_fade_alpha > 0. {
-                    self.p.scroll_fade(
-                        rect(240., 0., (self.w - 240.).max(0.), 56.),
-                        m.light,
-                        scroll_fade_alpha,
-                    )?;
+                    let fade_r = rect(240., 0., (self.w - 240.).max(0.), 56.);
+                    if let Some(rgb) = self.detail_backdrop_top {
+                        self.p.scroll_fade_color(fade_r, rgb, scroll_fade_alpha)?;
+                    } else {
+                        self.p.scroll_fade(fade_r, m.light, scroll_fade_alpha)?;
+                    }
                 }
             }
             self.gpu.profile_begin(GpuStage::OverlayAndBar);
@@ -464,56 +452,21 @@ impl Scene {
         self.gpu.profile_end(GpuStage::OverlayAndBar);
         m.light = theme;
         overlays?;
-        if !m.stage.open
-            && m.shell.panel.is_none()
-            && m.shell.edit.is_none()
-            && m.page != crate::model::Page::Sources
-        {
-            if let Some((msg, is_failed)) = m.online.force_update_banner().map(|(s, f)| (s.to_string(), f)) {
-                let bw = (self.w - 320.).clamp(280., 540.);
-                let bx = 256. + ((self.w - 256. - bw) * 0.5).max(0.);
-                let bar = rect(bx, 12., bw, 36.);
-                let tint = if is_failed { 0xfa2d48 } else { 0x3b82f6 };
-                self.p.fill(bar, 18., if theme { 0xffffff } else { 0x1a1c22 }, 0.96);
-                self.p.fill(bar, 18., tint, if theme { 0.12 } else { 0.22 });
-                self.p.edge(bar, 18., tint, 0.42);
-                let tw = if is_failed { bw - 92. } else { bw - 28. };
-                self.p.text(&msg, rect(bx + 14., 12., tw, 36.), 12., Bold, ink(m), 0.95)?;
-                if is_failed {
-                    crate::widgets::primary(
-                        &self.p,
-                        m,
-                        rect(bx + bw - 70., 16., 58., 28.),
-                        "重试",
-                        crate::shell::Cmd::RetryForceUpdate,
-                    )?;
-                }
-            }
-        }
-        if !m.stage.open
-            && m.shell.panel.is_none()
-            && m.shell.edit.is_none()
-            && inside(rect(152., 18., 74., 25.), m.cursor.0, m.cursor.1)
-            && (m.online.update_count() > 0 || m.online.force_update_banner().is_some())
-        {
-            let detail = m.online.update_details();
-            let height = 20. * (detail.lines().count().clamp(1, 6) as f32) + 14.;
-            let tip = rect(142., 48., 320., height);
-            self.p
-                .fill(tip, 10., if theme { 0xffffff } else { 0x222328 }, 0.98);
-            self.p.wrapped(
-                detail,
-                rect(154., 55., 296., height - 14.),
-                12.,
-                ink(m),
-                0.95,
-            )?;
-        }
+        self.draw_update_overlays(m, theme)?;
         self.gpu.clear_backdrop();
         retain::queue_hotspot_covers(&self.p, m, self.w, self.h);
         if let Some(active) = m.shell.focus {
-            if let Some((r, _)) = m.hotspots.iter().find(|(_, a)| *a == active) {
-                self.p.edge(*r, 7., ink(m), 0.68);
+            let controls = if m.shell.panel.is_none() && !m.stage.open && matches!(m.page, crate::model::Page::Sources | crate::model::Page::Settings) {
+                &m.shell.index.controls
+            } else {
+                &m.hotspots
+            };
+            if let Some((r, _)) = controls.iter().rev().find(|(_, a)| *a == active) {
+                if matches!(m.page, crate::model::Page::Sources | crate::model::Page::Settings) {
+                    let color=crate::pages::index::red(m);
+                    self.p.edge(*r,8.,color,1.);
+                    self.p.edge(rect(r.left+1.,r.top+1.,r.right-r.left-2.,r.bottom-r.top-2.),7.,color,1.);
+                } else { self.p.edge(*r, 7., ink(m), 0.68); }
             }
         }
         let slice_pending = retain::finish_startup_slice(&self.p, m, capture.is_some());
@@ -573,7 +526,7 @@ impl Scene {
         }
         self.gpu.set_frame_push_layers(self.p.take_push_layers());
         self.gpu.set_theme(m.light);
-        if m.shell.edit.is_some_and(|kind| kind != crate::shell::Edit::Search) {
+        if m.shell.edit.is_some_and(|kind| kind.dialog()) {
             // EDIT 是独立子窗口，底板也要在主题波纹之上，避免过渡时露出矩形文字区。
             let draw = || crate::panel::draw_dialog_input(&self.p, m, self.w, self.h);
             if m.wave.is_some() && !sync_resize {

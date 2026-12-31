@@ -116,10 +116,7 @@ internal fun AppPlaybackOverlays(
                 },
                 onCommentsVisibilityChanged = feed::showPanel,
                 onSwitchCommentSort = feed::sort,
-                onSubmitCommentNote = {
-                    feed.addNote(it)
-                    playback.showToast("已记录听歌随笔")
-                },
+                onPostComment = feed::post,
                 onAdjustLyricOffset = { playback.adjustLyricOffset(it) },
                 onSelectQueueIndex = { playback.selectQueueIndex(it) },
                 onMoveQueueIndex = { from, to -> playback.moveQueueItem(from, to) },

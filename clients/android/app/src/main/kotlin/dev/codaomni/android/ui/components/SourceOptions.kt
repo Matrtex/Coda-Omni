@@ -1,66 +1,40 @@
-// 音源卡片的顺序、启停和独立音质操作，窄屏与大字模式按可用宽度换行。
+// 音质在同一张面板内往返，档位、可用原因和选择均来自当前音源。
 package dev.codaomni.android.ui.components
 
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import dev.codaomni.shared.PlatformAccountModel
-import dev.codaomni.shared.PlatformPreferences
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.*
+import dev.codaomni.shared.QualityTierOption
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SourceOptions(
-    source: PlatformAccountModel,
-    prefs: PlatformPreferences,
-    index: Int,
-    count: Int,
-    spec: LiquidGlassSpec,
-    enabled: Boolean,
-    move: (String, Int) -> Unit,
-    toggle: (PlatformAccountModel) -> Unit,
-) {
-    val id = source.sourceId
-    val tiers = source.qualityCatalog?.menuQualities ?: source.qualities
-    var quality by remember(id) { mutableStateOf(prefs.quality(id)) }
-    var show by remember(id) { mutableStateOf(false) }
-    fun select(value: String) {
-        quality = value
-        prefs.choose(id, value)
-        show = false
-    }
-    FlowRow {
-        if (index == 0) TextButton({}, enabled = false) { Text("主音源", color = spec.foregroundInk) }
-        else {
-            TextButton({ move(id, 0) }, enabled = enabled) { Text("设为主音源", color = spec.foregroundInk) }
-            TextButton({ move(id, index - 1) }, enabled = enabled) { Text("上移", color = spec.foregroundInk) }
-        }
-        if (index < count - 1) TextButton({ move(id, index + 1) }, enabled = enabled) { Text("下移", color = spec.foregroundInk) }
-        TextButton({ toggle(source) }, enabled = enabled) { Text(if (source.enabled) "停用" else "启用", color = spec.foregroundInk) }
-        if (tiers.isNotEmpty() || quality.isNotBlank()) {
-            val label = tiers.find { it.id == quality }?.label ?: "自动最高"
-            TextButton({ quality = prefs.quality(id); show = true }, enabled = enabled) { Text("优先音质 · $label", color = spec.foregroundInk) }
-        }
-    }
-    if (show) PaneAlertDialog(
-        onDismissRequest = { show = false },
-        title = { Text("${source.name} · 优先音质") },
-        text = {
-            Column {
-                TextButton({ select("") }) { Text("自动选择最高可用音质") }
-                tiers.forEach { tier ->
-                    TextButton({ select(tier.id) }, enabled = tier.available && tier.selectable) {
-                        Text(listOf(tier.label, tier.tag, tier.reason.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
-                    }
+internal fun SourceOptions(tiers: List<QualityTierOption>, quality: String, spec: LiquidGlassSpec,
+    enabled: Boolean, select: (String) -> Unit) {
+    Column(Modifier.background(spec.groupPaper, IosSquircleShape(IndexRadii.GroupCard)).padding(horizontal = 16.dp).selectableGroup()) {
+        @Composable fun option(id: String, name: String, tag: String, available: Boolean, reason: String = "") {
+            val current = id == quality || (id.isEmpty() && tiers.none { it.id == quality })
+            Row(Modifier.fillMaxWidth().heightIn(min = 51.dp).semantics { selected = current }
+                .iosTactileClickable(enabled && available, role = Role.RadioButton) { select(id) },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(name, color = if (available) spec.foregroundInk else spec.indexMuted, fontSize = 15.sp)
+                    if (reason.isNotBlank()) Text(reason, color = spec.indexMuted, fontSize = 12.sp)
                 }
+                if (tag.isNotBlank()) Text(tag, color = spec.indexMuted, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                if (current) Text("✓", color = spec.platformAccent, fontSize = 19.sp)
             }
-        },
-        confirmButton = { TextButton({ show = false }) { Text("取消") } },
-    )
+        }
+        option("", "自动最高", "", true)
+        tiers.forEach {
+            Spacer(Modifier.fillMaxWidth().height(.5.dp).background(spec.rule))
+            option(it.id, it.label, it.tag, it.available && it.selectable, it.reason.orEmpty())
+        }
+    }
+    Text("所选音质不可用时，自动切换到可用档位。", color = spec.indexMuted, fontSize = 12.sp)
 }

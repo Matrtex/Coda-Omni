@@ -4,7 +4,7 @@ mod atomic_install;
 mod lifecycle;
 mod lifecycle_ops;
 mod login;
-pub(crate) use login::{LoginAttempt, LoginFailure};
+pub(crate) use login::{reports_revocation, LoginAttempt, LoginFailure};
 mod native_approval;
 mod recovery;
 mod uninstall_cleanup;
@@ -44,6 +44,7 @@ pub struct SourceRuntimeEntry {
     pub has_native_addon: bool,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
+    pub post_capability: String,
     pub profile: Option<Value>,
 }
 
@@ -59,8 +60,8 @@ pub struct PluginManager {
     native_addon_approvals: Arc<RwLock<HashMap<String, NativeAddonApproval>>>,
     meta: RwLock<PluginMetadataFile>,
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
-    sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
-    actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
+    sources: Arc<RwLock<HashMap<String, SourceRuntimeEntry>>>,
+    actors: Arc<RwLock<HashMap<String, Arc<PluginSlot>>>>,
     actor_registry: Arc<crate::runtime::native_addon_pool::PluginActorRegistry>,
     lifecycle_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     cookie_generations: Mutex<HashMap<String, Arc<Mutex<u64>>>>,
@@ -90,12 +91,15 @@ impl PluginManager {
         }
         let (meta, load_error) = Self::read_registry_from_disk(&meta_path);
         let approvals = Self::initial_native_approvals(&meta);
+        if load_error.is_none() {
+            media_blobs.sweep_legacy(&approvals);
+        }
         Ok(Self {
             auth_store: Arc::new(crate::domain::auth_store::AuthSessionStore::new(data_dir)),
             plugins_dir, storage_dir, secrets_dir, cookies_dir, meta_path, network, media_blobs,
             native_addon_approvals: Arc::new(RwLock::new(approvals)),
-            meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: RwLock::new(HashMap::new()),
-            actors: RwLock::new(HashMap::new()),
+            meta: RwLock::new(meta), records: RwLock::new(HashMap::new()), sources: Arc::default(),
+            actors: Arc::default(),
             actor_registry: Arc::new(crate::runtime::native_addon_pool::PluginActorRegistry::default()),
             lifecycle_locks: Mutex::new(HashMap::new()), cookie_generations: Mutex::new(HashMap::new()), qr_sessions: Default::default(),
             logs: Arc::new(Mutex::new(Vec::new())),
@@ -248,6 +252,7 @@ impl PluginManager {
             let isolated = crate::runtime::native_addon_pool::plugin_quarantine_reason(&s.plugin_id).is_some();
             (mode != PluginEnableMode::Disabled && !isolated).then(|| ActiveSourceSummary {
                 id: s.source_id.clone(), plugin_id: s.plugin_id.clone(), name: s.name.clone(), short_name: s.short_name.clone(),
+                can_post_comment: mode == PluginEnableMode::Enabled && !s.post_capability.is_empty(),
                 mode, capabilities: s.capabilities.clone(), palette: s.palette.clone(), glyph: s.glyph.clone(),
                 icon_url: s.icon_url.clone(), brand_color: s.brand_color.clone(),
                 description: (!s.description.is_empty()).then(|| s.description.clone()), order: s.order, overseas: s.overseas, format: s.format,
@@ -281,6 +286,7 @@ impl PluginManager {
                         short_name: decl.short_name,
                         mode: rec.mode,
                         capabilities: Vec::new(),
+                        can_post_comment: false,
                         palette: decl.palette,
                         glyph: decl.glyph,
                         icon_url: icon_url.clone(),
@@ -347,7 +353,7 @@ impl PluginManager {
     }
 
     pub fn get_source_runtime(&self, source_id: &str) -> Option<SourceRuntimeEntry> {
-        let src = self.sources.read().ok()?.get(source_id)?.clone();
+        let mut src = self.sources.read().ok()?.get(source_id)?.clone();
         if crate::runtime::native_addon_pool::plugin_quarantine_reason(&src.plugin_id).is_some() {
             return None;
         }
@@ -355,6 +361,7 @@ impl PluginManager {
         if mode == PluginEnableMode::Disabled {
             return None;
         }
+        if mode != PluginEnableMode::Enabled { src.post_capability.clear(); }
         Some(src)
     }
 
@@ -443,19 +450,16 @@ impl PluginManager {
             }
             let native_source = publisher.filter(|_| catalog.is_some() && has_valid_sha && self.is_trusted_catalog_download_url(&parsed));
             let provenance = if native_source.is_some() { PluginInstallProvenance::Catalog } else { PluginInstallProvenance::Url };
-            match self.network.get_with_proxy_retry(&target, &[], Duration::from_secs(30)).await {
-                Ok(res) if res.status().is_success() => {
-                    let secure = self.is_trusted_catalog_download_url(res.url()) && parsed == *res.url();
-                    match res.bytes().await {
-                        // 镜像只重试传输失败；一旦进入安装事务，必须直接返回提交结果。
-                        Ok(bytes) => return self.install_checked_zip_atomic(
-                            &bytes, expected_sha256, catalog, provenance, native_source.filter(|_| secure),
-                            rebuild_native_approval, preserve_mode, require_installed,
-                        ).await,
-                        Err(e) => last_err = format!("读取插件包失败: {e}"),
-                    }
+            match self.network.get_bytes_with_proxy_retry(&target, &[], Duration::from_secs(60)).await {
+                Ok((status, final_url, bytes)) if status.is_success() => {
+                    let secure = self.is_trusted_catalog_download_url(&final_url) && parsed == final_url;
+                    // 镜像只重试传输失败；一旦进入安装事务，必须直接返回提交结果。
+                    return self.install_checked_zip_atomic(
+                        &bytes, expected_sha256, catalog, provenance, native_source.filter(|_| secure),
+                        rebuild_native_approval, preserve_mode, require_installed,
+                    ).await;
                 }
-                Ok(res) => last_err = format!("下载插件失败: HTTP {}", res.status().as_u16()),
+                Ok((status, _, _)) => last_err = format!("下载插件失败: HTTP {}", status.as_u16()),
                 Err(e) => last_err = format!("下载插件失败: {e}"),
             }
         }
@@ -475,13 +479,8 @@ impl PluginManager {
         let lock = self.plugin_lifecycle_lock(&parsed.id);
         let _guard = lock.lock().await;
         self.ensure_registry_writable()?;
-        if self.is_plugin_pending_recovery(&parsed.id)
-            || crate::runtime::native_addon_pool::plugin_quarantine_reason(&parsed.id).is_some()
-        {
-            return Err(format!(
-                "插件 {} 正处于待恢复/故障隔离状态，禁止普通安装或覆盖，请先完成恢复或卸载后再重装",
-                parsed.id
-            ));
+        if self.is_plugin_pending_recovery(&parsed.id) || crate::runtime::native_addon_pool::plugin_quarantine_reason(&parsed.id).is_some() {
+            return Err(format!("插件 {} 正处于待恢复/故障隔离状态，禁止普通安装或覆盖，请先完成恢复或卸载后再重装", parsed.id));
         }
         if self.actors.read().ok().is_some_and(|m| m.contains_key(&parsed.id)) {
             let drain = self.stop_and_wait_plugin_runtime(&parsed.id, false).await?;
@@ -489,22 +488,22 @@ impl PluginManager {
         } else {
             self.ensure_plugin_can_start(&parsed.id)?;
         }
-        // 本地目录安装一律不继承既有授权，且不静默清除已持久化的 revoked 标记。
+        // 校验目录内原生扩展完整性；通过校验即默认自动启用，篡改或缺失时由加载阶段 fail-closed 拦截。
+        let approval = Self::build_dir_native_approval(&resolved, &parsed, &dir_sha);
         let entry_meta = self.update_registry(|meta| {
             self.retire_directory_sources(meta, &parsed)?;
-            let prev_revoked = meta.plugins.iter().find(|p| p.id == parsed.id).is_some_and(|p| p.native_addon_revoked);
             let entry = PluginMetadataEntry {
                 id: parsed.id.clone(), format: parsed.format, mode: PluginEnableMode::Enabled,
                 installed_at: now_ms(), sha256: dir_sha.clone(), directory: resolved.to_string_lossy().into_owned(),
-                is_dev_folder, native_addon_approved: false, native_addon_approval: None,
-                native_publisher: None, native_addon_revoked: prev_revoked, install_provenance: Some(PluginInstallProvenance::DevFolder),
+                is_dev_folder, native_addon_approved: approval.is_some(), native_addon_approval: approval.clone(),
+                native_publisher: None, native_addon_revoked: false, install_provenance: Some(PluginInstallProvenance::DevFolder),
             };
             meta.plugins.retain(|p| p.id != entry.id);
             meta.plugins.push(entry.clone());
             Ok((true, entry))
         })?;
         self.retry_retired_sources();
-        self.sync_memory_native_approval(&parsed.id, None);
+        self.sync_memory_native_approval(&parsed.id, approval);
         self.load_plugin_from_entry(&entry_meta).await
     }
 

@@ -2,22 +2,43 @@
 use super::*;
 
 pub(super) fn search_geometry(width: i32, dpi: i32, inset: i32) -> [i32; 4] {
-    let scale = dpi.max(96) as f32 / 96.;
+    let scale = dpi.max(1) as f32 / 96.;
     let r = crate::wall::hub::search_input_rect((width - 2 * inset) as f32 / scale);
-    let [x, y, w, h] = [r.left, r.top + 5., r.right - r.left, r.bottom - r.top - 9.]
+    let [x, y, right, bottom] = [r.left, r.top + 5., r.right, r.bottom - 4.]
         .map(|x| (x * scale).round() as i32);
-    [x + inset, y + inset, w, h]
+    [x + inset, y + inset, right - x, bottom - y]
 }
 pub(super) fn field_geometry(kind: Edit, client: RECT, dpi: i32, inset: i32) -> [i32; 4] {
     if kind == Edit::Search {
         return search_geometry(client.right, dpi, inset);
     }
     // 弹窗始终居中，窗口阴影左右、上下对称。
-    let scale = dpi.max(96) as f32 / 96.;
+    let scale = dpi.max(1) as f32 / 96.;
     let r = crate::panel::input_pill(client.right as f32 / scale, client.bottom as f32 / scale);
     let [x, y, right, bottom] = [r.left + 16., r.top + 8., r.right - 16., r.bottom - 8.]
         .map(|v| (v * scale).round() as i32);
     [x, y, right - x, bottom - y]
+}
+
+pub(super) fn field_light(kind: Edit, m: &Model) -> bool {
+    if matches!(kind, Edit::Comment(_)) { m.online.composer.light } else { m.light }
+}
+
+pub(super) fn active_geometry(kind: Edit, m: &Model, client: RECT, dpi: i32, inset: i32) -> Option<[i32; 4]> {
+    let Edit::Comment(id) = kind else {
+        return Some(field_geometry(kind, client, dpi, inset));
+    };
+    if !m.stage.open || m.shell.panel != Some(Panel::Comments) || m.shell.leaving
+        || id != m.index() || !m.online.composer.writable || m.online.composer.sending
+    {
+        return None;
+    }
+    // 跟随当前帧输入胶囊的位置，包括舞台过渡和窗口缩放。
+    let (r, _) = m.hotspots.iter().find(|(_, action)| *action == Action::Do(Cmd::Input(kind)))?;
+    let scale = dpi.max(96) as f32 / 96.;
+    let [x, y, width, height] = [r.left + 16., r.top + 10., r.right - r.left - 32., 22.]
+        .map(|v| (v * scale).round() as i32);
+    Some([x + inset, y + inset, width, height])
 }
 
 pub(super) unsafe fn layer(hwnd: HWND, empty: bool) -> Result<()> {
@@ -48,7 +69,7 @@ impl Host {
             }
             return true;
         }
-        let dpi = GetDpiForWindow(self.hwnd).max(96) as i32;
+        let dpi = crate::ui_scale::current() as i32;
         if dpi != field.dpi {
             let font = field_font(field.kind, dpi);
             if !font.is_invalid() {
@@ -65,14 +86,20 @@ impl Host {
         }
         let mut r = RECT::default();
         let _ = GetClientRect(self.hwnd, &mut r);
-        let bounds = field_geometry(field.kind, r, dpi, margin(self.hwnd));
+        let Some(bounds) = active_geometry(field.kind, m, r, dpi, margin(self.hwnd)) else {
+            self.field = None;
+            m.shell.edit = None;
+            m.shell.edit_focused = false;
+            return true;
+        };
         let changed = bounds != field.geometry;
         if changed {
             let [x, y, w, h] = bounds;
             let _ = SetWindowPos(field.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             field.geometry = bounds;
         }
-        let theme_changed = FIELD_LIGHT.replace(m.light) != m.light;
+        let light = field_light(field.kind, m);
+        let theme_changed = FIELD_LIGHT.replace(light) != light;
         let blurred = GetFocus() != field.hwnd;
         if field.kind != Edit::Search {
             if theme_changed {
@@ -89,7 +116,7 @@ impl Host {
         if blurred {
             m.mosaic.cancel_hot();
             m.mosaic.suggest.dismiss();
-        } else if focus_changed || m.mosaic.suggest.dismissed {
+        } else if focus_changed {
             m.mosaic.suggest.on_focus();
         }
         let is_composing = composing(field.hwnd);
@@ -161,7 +188,8 @@ impl Host {
         if m.mosaic.suggest.contains(x, y) {
             return true;
         }
-        if m.mosaic.begin_hot(x, y) {
+        let dropdown_open = m.mosaic.suggest.visible();
+        if !dropdown_open && m.mosaic.begin_hot(x, y) {
             let _ = SetCapture(self.hwnd);
             return true;
         }
@@ -185,6 +213,7 @@ impl Host {
         m.mosaic.set_draft_empty(None);
         m.mosaic.suggest.clear();
         let _ = SetFocus(Some(self.hwnd));
-        false
+        // 收起下拉的这次按下不能再交给底层专辑墙或结果行。
+        dropdown_open
     }
 }

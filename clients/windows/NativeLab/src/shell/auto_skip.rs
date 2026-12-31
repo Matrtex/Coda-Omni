@@ -156,7 +156,7 @@ impl Model {
         self.cancel_resolution();
         self.media.step(1);
         if old != self.index() {
-            self.online.local_notes.clear();
+            self.online.reset_composer();
             self.shell.micro.interrupt(old, self.crossfade);
             self.previous = old;
             self.crossfade = 0.;

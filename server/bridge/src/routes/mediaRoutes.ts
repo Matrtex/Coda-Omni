@@ -13,7 +13,9 @@ import { formatArtists, QUALITY_ORDER } from '@coda-omni/core';
 import type { LxCustomSourceManager } from '../lx/lxRuntime.js';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 import { readJson, sendJson } from '../http/requestUtils.js';
-import { normalizeQualities, trackQualityCatalog } from './mediaQuality.js';
+import type { NodeAuthSessionStore } from './authRoutes.js';
+import { tryCommentRoutes } from './commentRoutes.js';
+import { alignAudioQuality, normalizeQualities, trackQualityCatalog } from './mediaQuality.js';
 
 function classifyUnavailableError(
   raw: unknown,
@@ -150,49 +152,6 @@ async function handleRecommendAggregation(
   };
 }
 
-async function handleCommentsResolve(
-  pluginManager: PluginHostManager,
-  song: Song,
-  sort = 'hot',
-  limit = 20,
-  offset = 0
-): Promise<{ items: Record<string, unknown>[]; total?: number; hasMore?: boolean }> {
-  const rt = pluginManager.getSourceRuntime(song.sourceId);
-  if (!rt) return { items: [], total: 0, hasMore: false };
-
-  let page:
-    | {
-        items?: Record<string, unknown>[];
-        comments?: Record<string, unknown>[];
-        hotComments?: Record<string, unknown>[];
-        total?: number;
-        hasMore?: boolean;
-      }
-    | undefined;
-  if (rt.capabilities['coda.comments@1']) {
-    page = (await pluginManager.invokeCapability(song.sourceId, 'coda.comments@1', 'getComments', [
-      song,
-      sort,
-      offset,
-      limit,
-    ])) as typeof page;
-  } else if (rt.capabilities['comments@1']) {
-    page = (await pluginManager.invokeCapability(song.sourceId, 'comments@1', 'getSongComments', [
-      song,
-      limit,
-      offset,
-    ])) as typeof page;
-  } else {
-    return { items: [], total: 0, hasMore: false };
-  }
-
-  return {
-    items: page?.items ?? page?.comments ?? page?.hotComments ?? [],
-    total: page?.total,
-    hasMore: page?.hasMore,
-  };
-}
-
 async function handleDetailResolve(
   pluginManager: PluginHostManager,
   sourceId: string,
@@ -223,7 +182,8 @@ export async function tryHandleMediaRoutes(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   pluginManager: PluginHostManager,
-  lxManager: LxCustomSourceManager
+  lxManager: LxCustomSourceManager,
+  authStore: NodeAuthSessionStore
 ): Promise<boolean> {
   if (method === 'GET' && pathname === '/api/recommend') {
     const filterPlugin = url.searchParams.get('pluginId') || '';
@@ -232,18 +192,7 @@ export async function tryHandleMediaRoutes(
     return true;
   }
 
-  if (method === 'POST' && pathname === '/api/comments') {
-    const body = await readJson<{ song: Song; sort?: string; limit?: number; offset?: number }>(req);
-    const page = await handleCommentsResolve(
-      pluginManager,
-      body.song,
-      body.sort ?? 'hot',
-      body.limit ?? 20,
-      body.offset ?? 0
-    );
-    sendJson(res, 200, page);
-    return true;
-  }
+  if (await tryCommentRoutes(method, url, req, res, pluginManager, authStore)) return true;
 
   if (method === 'POST' && pathname === '/api/detail') {
     const body = await readJson<{ sourceId: string; kind: 'playlist' | 'album' | 'artist'; id: string }>(req);
@@ -300,6 +249,22 @@ export async function tryHandleMediaRoutes(
     );
 
     sendJson(res, 200, { results });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/playback/prefetch') {
+    const body = await readJson<{ song: Song; quality?: string }>(req);
+    const source = body.song?.sourceId;
+    const cap = source && pluginManager.getSourceRuntime(source)?.capabilities['playback.audio@1'];
+    let prefetched = false;
+    if (cap && typeof cap.prefetchTrack === 'function' && !warming.has(pluginManager)) {
+      warming.add(pluginManager);
+      prefetched = await pluginManager
+        .invokeCapability(source, 'playback.audio@1', 'prefetchTrack', [body], 1500)
+        .then(value => value !== false, () => false)
+        .finally(() => warming.delete(pluginManager));
+    }
+    sendJson(res, 200, { prefetched });
     return true;
   }
 
@@ -385,7 +350,7 @@ export async function tryHandleMediaRoutes(
               status,
               reason: audio.isTrial ? 'trial_only' : undefined,
               message: audio.isTrial ? `${sourceName} 当前仅返回试听片段（受平台版权或会员限制）` : undefined,
-              audio: { ...audio, quality: (audio.quality ?? tier) as Quality, resolvedBy: primaryRt.name },
+              audio: { ...alignAudioQuality(audio, tier, availableQualities), resolvedBy: primaryRt.name },
               sourceId: song.sourceId,
               sourceName,
               availableQualities,
@@ -440,7 +405,14 @@ export async function tryHandleMediaRoutes(
           requestedQuality,
         ])) as AudioSource;
         if (audio?.url) {
-          sendJson(res, 200, { status: 'playable', audio: { ...audio, resolvedBy: src.name }, sourceId: song.sourceId, sourceName });
+          const rows = normalizeQualities(rt?.profile?.qualities);
+          sendJson(res, 200, {
+            status: 'playable',
+            audio: { ...alignAudioQuality(audio, requestedQuality, rows), resolvedBy: src.name },
+            sourceId: song.sourceId,
+            sourceName,
+            availableQualities: rows,
+          });
           return true;
         }
       } catch {
@@ -528,3 +500,5 @@ export async function tryHandleMediaRoutes(
 
   return false;
 }
+
+const warming = new WeakSet<object>();

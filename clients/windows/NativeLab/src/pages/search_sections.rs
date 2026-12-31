@@ -287,26 +287,27 @@ impl Scene {
             let card_r = rect(x, y, side, side + 48.);
             m.register(card_r, item.action);
             let card_hovered = inside(card_r, m.cursor.0, m.cursor.1);
+            let (sc, sa) = crate::view::sub_ink(m);
             self.hover_marquee(
                 m,
                 0x5341_0001 ^ (slot as u64) ^ ((section_id as u64) << 16),
                 card_hovered,
                 &item.name,
                 rect(x, y + side + 8. + dy, side, 20.),
-                13.,
-                Bold,
+                14.,
+                Semi,
                 c,
-                0.94 + 0.06 * hover,
+                1.,
             )?;
             let sub_r = rect(x, y + side + 29. + dy, side, 18.);
             let sub_hot = item.artist_action.is_some() && inside(sub_r, m.cursor.0, m.cursor.1);
             self.p.text(
                 &item.subtitle,
                 sub_r,
-                11.5,
+                12.,
                 Text,
-                c,
-                if sub_hot { 0.86 } else { 0.60 },
+                if sub_hot { c } else { sc },
+                if sub_hot { 1. } else { sa },
             )?;
             if let Some(artist_act) = item.artist_action {
                 m.register(sub_r, artist_act);

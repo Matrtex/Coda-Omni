@@ -19,6 +19,7 @@ class AndroidLocalStore(context: Context) : DirectStorage {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("coda_omni_mobile_store", Context.MODE_PRIVATE)
 
+    override fun nativeServiceContext(): Context = appContext
     override fun getPluginsDir(): File = File(appContext.filesDir, "coda-plugins").apply { mkdirs() }
 
     override fun getString(key: String): String? = prefs.getString(key, null)
@@ -39,6 +40,13 @@ class AndroidLocalStore(context: Context) : DirectStorage {
 
     fun saveDarkTheme(isDark: Boolean) {
         prefs.edit().putBoolean("pref_dark_theme", isDark).apply()
+    }
+
+    fun loadDockVisualStyle(defaultId: String = "plan_a"): String =
+        prefs.getString("pref_dock_visual_style", defaultId) ?: defaultId
+
+    fun saveDockVisualStyle(styleId: String) {
+        prefs.edit().putString("pref_dock_visual_style", styleId).apply()
     }
 
     fun loadPreferredQuality(sourceId: String): String = prefs.getString("platform_quality_$sourceId", "").orEmpty()

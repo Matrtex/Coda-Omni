@@ -102,7 +102,8 @@ class LocalPluginEngine(
                     sha256 = item.sha256,
                     expectedId = item.id,
                     expectedVersion = item.version,
-                    requireUpgrade = item.installed && !force,
+                    requireUpgrade = item.installed && (!force || item.nativeVariant),
+                    nativeVariant = item.nativeVariant,
                 )
                 installed.add(rec.id)
             }.onFailure { err ->
@@ -118,6 +119,7 @@ class LocalPluginEngine(
         expectedId: String? = null,
         expectedVersion: String? = null,
         requireUpgrade: Boolean = false,
+        nativeVariant: Boolean = false,
         progress: ((Long, Long) -> Unit)? = null,
     ): InstalledLocalPlugin {
         gate.requireReady(storage)
@@ -129,6 +131,7 @@ class LocalPluginEngine(
             expectedId = expectedId,
             expectedVersion = expectedVersion,
             requireUpgrade = requireUpgrade,
+            nativeVariant = nativeVariant,
             hooks = installHooks,
         )
     }
@@ -308,6 +311,11 @@ class LocalPluginEngine(
                     supportsQr = inspect.optBoolean("qr", false),
                     supportsSms = inspect.optBoolean("sms", false),
                     supportsPassword = inspect.optBoolean("password", false),
+                    supportsTwoStep = inspect.optBoolean("twoStep", false),
+                    passwordAccountKind = inspect.optCleanStringOrNull("passwordAccountKind"),
+                    requiresCountryCode = if (inspect.has("requiresCountryCode") && !inspect.isNull("requiresCountryCode")) {
+                        inspect.optBoolean("requiresCountryCode")
+                    } else null,
                     supportsCookie = inspect.optBoolean("cookie", false),
                     supportsWebLogin = inspect.optBoolean("webLogin", false),
                     webLoginAuthorizeUrl = inspect.optCleanStringOrNull("webLoginAuthorizeUrl"),
@@ -432,18 +440,27 @@ class LocalPluginEngine(
         }.getOrElse { AuthActionResult(false, message = it.message ?: "短信登录失败") }
     }
 
-    suspend fun passwordLogin(sourceId: String, account: String, password: String, countryCode: String): AuthActionResult {
-        val (rec, host) = findHostForSource(sourceId, signingIn = true) ?: return AuthActionResult(false, message = "未安装该平台插件")
-        return runCatching {
-            val payload = JSONObject()
-                .put("phone", account.trim())
-                .put("account", account.trim())
-                .put("password", password)
-                .put("countryCode", countryCode.trim().ifEmpty { "86" })
-            val res = host.invoke(rec.sourceId, "auth@1", "passwordLogin", JSONArray().put(payload)) as? JSONObject
-            finalizeCredentialLogin(host, rec.sourceId, res)
-        }.getOrElse { AuthActionResult(false, message = it.message ?: "密码登录失败") }
-    }
+    suspend fun passwordLogin(
+        sourceId: String,
+        account: String,
+        password: String,
+        countryCode: String = "86",
+        pendingToken: String? = null,
+        twoFactorCode: String? = null,
+        preferTwoStep: Boolean = true,
+    ): AuthActionResult = passwordLoginDirect(
+        sourceId, account, password, countryCode, pendingToken, twoFactorCode, preferTwoStep,
+    )
+
+    suspend fun sendTwoFactorCode(
+        sourceId: String,
+        pendingToken: String,
+        channel: String? = null,
+        targetId: String? = null,
+        challengeAction: String? = null,
+    ): AuthActionResult = sendTwoFactorCodeDirect(
+        sourceId, pendingToken, channel, targetId, challengeAction,
+    )
 
     suspend fun cookieLogin(sourceId: String, cookie: String, expected: PlatformAccountModel? = null): String? {
         val (rec, host) = findHostForSource(sourceId, signingIn = true) ?: return null
@@ -484,7 +501,7 @@ class LocalPluginEngine(
             .ifBlank { res.value("credential") }.ifBlank { res.value("cookie") }.ifBlank { res.value("token") }
     }
 
-    private suspend fun finalizeCredentialLogin(
+    internal suspend fun finalizeCredentialLogin(
         host: QuickJsPluginHost,
         sourceId: String,
         res: JSONObject?,
@@ -540,6 +557,8 @@ class LocalPluginEngine(
         val rec = listInstalledSources().find { it.sourceId == sourceId } ?: return@withLock
         val host = hosts[sourceId]
         pendingQr.remove(sourceId)?.let { it.invalidate(); it.close() }
+        // 注销回调也要进入脚本队列，先撤销拉片和未完成的媒体请求。
+        host?.cancelPlayback()
         if (host != null) runCatching { host.invoke(sourceId, "auth@1", "logout") }
         retire(setOf(sourceId))
         PluginZipInstaller.clearSourceState(storage, rec)

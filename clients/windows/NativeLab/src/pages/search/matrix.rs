@@ -254,15 +254,16 @@ impl Scene {
             right -= 27.;
         }
 
+        let (sc, sa) = crate::view::sub_ink(m);
         let text_x = art_x + 50.;
         let text_w = (right - text_x).max(32.);
         self.p.text(
             &title,
             rect(text_x, y + 8. + dy, text_w, 19.),
-            13.,
-            Bold,
+            13.8,
+            Semi,
             c,
-            0.94 + 0.04 * hover,
+            1.,
         )?;
 
         let sub_r = rect(text_x, y + 28. + dy, text_w, 17.);
@@ -277,40 +278,40 @@ impl Scene {
             let album = song.album.trim().to_owned();
             let link_artist = song.artist_shelf().is_some();
             let link_album = song.album_shelf().is_some();
-            let seg = subtitle_link_rects(&self.p, sub_r, 11., &artist, &album, Some(0.56));
+            let seg = subtitle_link_rects(&self.p, sub_r, 11.8, &artist, &album, Some(0.56));
             if let (Some(hit), Some(draw)) = (seg.artist, seg.artist_draw) {
                 let artist_hot = link_artist && inside(hit, m.cursor.0, m.cursor.1);
                 self.p.text(
                     &artist,
                     draw,
-                    11.,
+                    11.8,
                     Text,
-                    c,
-                    if artist_hot { 0.86 } else { 0.60 },
+                    if artist_hot { c } else { sc },
+                    if artist_hot { 1. } else { sa },
                 )?;
                 if link_artist {
                     m.register(hit, Action::Do(Cmd::SongDetail(index, recommend, true)));
                 }
             }
             if let Some(sep_r) = seg.sep {
-                self.p.text(" · ", sep_r, 11., Text, c, 0.60)?;
+                self.p.text(" · ", sep_r, 11.8, Text, sc, sa)?;
             }
             if let (Some(hit), Some(draw)) = (seg.album, seg.album_draw) {
                 let album_hot = link_album && inside(hit, m.cursor.0, m.cursor.1);
                 self.p.text(
                     &album,
                     draw,
-                    11.,
+                    11.8,
                     Text,
-                    c,
-                    if album_hot { 0.86 } else { 0.60 },
+                    if album_hot { c } else { sc },
+                    if album_hot { 1. } else { sa },
                 )?;
                 if link_album {
                     m.register(hit, Action::Do(Cmd::SongDetail(index, recommend, false)));
                 }
             }
         } else {
-            self.p.text(&subtitle, sub_r, 11., Text, c, 0.60)?;
+            self.p.text(&subtitle, sub_r, 11.8, Text, sc, sa)?;
         }
 
         let divider_a = (if m.light { 0.05 } else { 0.08 }) * (1. - 0.65 * hover);

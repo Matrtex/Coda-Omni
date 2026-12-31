@@ -6,7 +6,7 @@ import { URL } from 'node:url';
 import { SourceError } from '@coda-omni/core';
 import { readJson, sendCorsPreflight, sendJson } from './http/requestUtils.js';
 import { LxCustomSourceManager } from './lx/lxRuntime.js';
-import { NodeAuthSessionStore, restoreNodeSavedSessions, tryHandleAuthRoutes } from './routes/authRoutes.js';
+import { NodeAuthSessionStore, tryHandleAuthRoutes } from './routes/authRoutes.js';
 import { tryHandleBootstrapRoutes } from './routes/bootstrapRoutes.js';
 import { NodePluginForceUpdater } from './routes/pluginForceUpdate.js';
 import { tryHandleMediaRoutes } from './routes/mediaRoutes.js';
@@ -29,12 +29,12 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
     allowLoopbackCatalog: Boolean(options.allowLoopbackCatalog),
   });
   const lxManager = new LxCustomSourceManager(dataDir);
-  const authStore = new NodeAuthSessionStore(dataDir);
+  const authStore = new NodeAuthSessionStore(dataDir, pluginManager);
   const forceUpdater = new NodePluginForceUpdater();
 
   await pluginManager.initialize();
   await lxManager.initialize();
-  await restoreNodeSavedSessions(pluginManager, authStore);
+  await authStore.restoreAll();
 
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
@@ -51,7 +51,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
         return sendJson(res, 200, {
           ok: true,
           name: 'Coda-Omni Bridge',
-          version: '0.1.21',
+          version: '0.1.22',
           pluginOnlyMode: true,
           pluginForceUpdateV1: true,
           builtinPlatformCount: 0,
@@ -80,7 +80,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
         return;
       }
       if (await tryHandleAuthRoutes(method, url, req, res, pluginManager, authStore, readJson, sendJson)) return;
-      if (await tryHandleMediaRoutes(method, pathname, url, req, res, pluginManager, lxManager)) return;
+      if (await tryHandleMediaRoutes(method, pathname, url, req, res, pluginManager, lxManager, authStore)) return;
       if (await tryHandleProxySyncRoutes(method, pathname, url, req, res, syncPath)) return;
       if (await tryHandleUpdateRoutes(method, pathname, url, res)) return;
 

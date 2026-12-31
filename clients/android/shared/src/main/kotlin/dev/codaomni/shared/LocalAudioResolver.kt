@@ -97,13 +97,17 @@ private suspend fun LocalPluginEngine.invokeResolveAudio(
             if (model.unavailableReason in listOf("copyright_restricted", "region_locked", "drm_protected")) break
             continue
         }
-        if (!automatic && model.qualityId != tier) return audioFailure(sourceName, "quality_unsupported")
+        if (!automatic && model.qualityId != tier) {
+            releaseLocalStream(model.url)
+            return audioFailure(sourceName, "quality_unsupported")
+        }
         val stream = validateResolvedAudioStream(model, targetDurationMs)
         if (stream == null) {
             failure = audioFailure(sourceName, "network_error")
         } else if (!stream.isTrial) {
+            preview?.let { releaseLocalStream(it.url) }
             return stream
-        } else if (preview == null) preview = stream
+        } else if (preview == null) preview = stream else releaseLocalStream(stream.url)
     }
     return preview ?: failure
 }

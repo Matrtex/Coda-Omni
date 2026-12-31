@@ -4,7 +4,7 @@ use crate::{
     model::{Action, Model, Page},
     paint::{Font::*, *},
     shell::{Cmd, Edit, Panel},
-    view::{ink, time, Scene},
+    view::{ink, sub_ink, time, Scene},
     widgets::*,
 };
 use windows::core::Result;
@@ -18,9 +18,11 @@ mod library;
 mod search;
 pub(crate) use search::HitRevision;
 mod search_sections;
+pub(crate) mod index;
 mod settings;
 mod settings_extra;
 mod sources;
+pub(crate) use sources::is_immersive_detail_page;
 pub(crate) mod spinner;
 const X: f32 = 276.;
 impl Model {
@@ -182,19 +184,29 @@ impl Scene {
         let c = ink(m);
         let y = 40. - m.scroll;
         let kind = m.shell.detail.as_ref().map(|item| item.kind.as_str());
+        let base = m.hotspots.len();
         let special = match m.page {
             Page::Sources => Some(self.source_page(m, y)?),
+            Page::Settings => Some(self.settings(m, y)?),
             Page::Discover => Some(self.discover_page(m, y)?),
             Page::Remote if matches!(kind, Some("artist" | "album")) => {
                 Some(self.record_detail(m, y)?)
             }
             Page::Favorites | Page::Playlist(_) => Some(self.library_page(m, y)?),
+            Page::Artist(_) => Some(self.local_detail_page(m, y, true)?),
             Page::Remote if matches!(kind, Some("playlist" | "liked")) => {
                 Some(self.library_page(m, y)?)
             }
             _ => None,
         };
         if let Some(end) = special {
+            if matches!(m.page, Page::Sources | Page::Settings) {
+                let index = &mut m.shell.index;
+                index.viewport = self.h;
+                index.columns = if w >= 510. { 3 } else { 2 };
+                index.controls.clear();
+                index.controls.extend_from_slice(&m.hotspots[base..]);
+            }
             m.shell.content_h = end + m.scroll;
             return Ok(());
         }
@@ -224,7 +236,7 @@ impl Scene {
             34.,
             Bold,
             c,
-            0.95,
+            1.,
         )?;
         let selected;
         let sub = match m.page {
@@ -240,6 +252,7 @@ impl Scene {
             Page::Report => "本机听歌记录",
             _ => "",
         };
+        let (sc, sa) = sub_ink(m);
         if matches!(m.page, Page::Collection | Page::Browse(_)) {
             let row = if let Page::Browse(row) = m.page {
                 row
@@ -249,10 +262,10 @@ impl Scene {
             p.text(
                 &format!("共 {} 项", row.items(m).len()),
                 rect(X, y + 46., w, 22.),
-                12.,
+                12.5,
                 Text,
-                c,
-                0.52,
+                sc,
+                sa,
             )?;
         } else if sub.is_empty() {
             p.text(
@@ -265,25 +278,19 @@ impl Scene {
                     }
                 ),
                 rect(X, y + 46., w, 22.),
-                12.,
+                12.5,
                 Text,
-                c,
-                0.52,
+                sc,
+                sa,
             )?;
         } else {
             p.text(
                 sub,
                 rect(X + 1., y + 46., w - 96., 22.),
-                if m.page == Page::Settings { 13. } else { 12. },
+                if m.page == Page::Settings { 13. } else { 12.5 },
                 Text,
-                c,
-                if m.page == Page::Settings {
-                    0.62
-                } else if m.light {
-                    0.40
-                } else {
-                    0.36
-                },
+                sc,
+                sa,
             )?;
         }
         p.fill(
@@ -318,19 +325,7 @@ impl Scene {
             Page::Remote => {
                 t = self.remote_detail(m, t)?;
             }
-            Page::Sources => unreachable!(),
-            Page::Settings => {
-                if y + 48. > 0. {
-                    self.material_button(
-                        m,
-                        rect(X + w - 76., y + 18., 76., 30.),
-                        "返回主页",
-                        Cmd::Go(Page::Home),
-                        Variant::Standalone,
-                    )?;
-                }
-                t = self.settings(m, t)?;
-            }
+            Page::Sources | Page::Settings => unreachable!(),
             Page::Report => {
                 label(
                     p,
@@ -386,7 +381,8 @@ impl Scene {
         let p = &self.p;
         let w = self.w - X - 36.;
         let c = ink(m);
-        p.text(title, rect(X, t, 260., 32.), 20., Bold, c, 0.95)?;
+        let (sc, sa) = sub_ink(m);
+        p.text(title, rect(X, t, 260., 32.), 22., Bold, c, 1.)?;
         if m.shell.selection.is_empty() {
             if m.shell.busy {
                 p.loading_compact(m, rect(X, t + 48., w, 36.), "正在加载…", true, 1.)?;
@@ -427,18 +423,18 @@ impl Scene {
             p.text(
                 title,
                 rect(X + d + 13., y + row / 2. - 20., w * 0.44, 21.),
-                13.5,
-                Bold,
+                14.,
+                Semi,
                 c,
-                0.95,
+                1.,
             )?;
             p.text(
                 artist,
                 rect(X + d + 13., y + row / 2. + 1., w * 0.44, 19.),
-                11.5,
+                12.,
                 Text,
-                c,
-                0.62,
+                sc,
+                sa,
             )?;
             if let Some(track) = m.media.tracks.get(i) {
                 p.text(
@@ -446,16 +442,16 @@ impl Scene {
                     rect(X + w * 0.56, y, w * 0.19, row),
                     12.,
                     Text,
-                    c,
-                    0.61,
+                    sc,
+                    sa,
                 )?;
                 p.text(
                     &time(track.duration as f32),
                     rect(X + w - 94., y, 48., row),
                     12.,
                     Text,
-                    c,
-                    0.59,
+                    sc,
+                    sa,
                 )?;
             }
             let liked = m.favorite_checked(i);

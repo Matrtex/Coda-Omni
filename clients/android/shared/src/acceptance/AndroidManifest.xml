@@ -1,0 +1,8 @@
+<!-- 仅显式验收构建合并，调用方需具备系统诊断权限。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name="dev.codaomni.shared.NativeProbeActivity"
+            android:exported="true" android:excludeFromRecents="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

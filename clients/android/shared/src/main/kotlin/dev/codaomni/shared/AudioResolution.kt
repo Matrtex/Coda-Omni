@@ -53,7 +53,12 @@ internal fun parseAudioResponse(
 ): ResolvedAudioModel {
     val audio = root.optJSONObject("audio") ?: root
     val proxied = audio.optCleanString("proxiedUrl")
+    val segmented = audio.opt("format") == "fmp4-hls"
     val url = when {
+        segmented && bridgeUrl != null -> remoteManifest(bridgeUrl, audio.opt("proxiedUrl") as? String ?: "")
+            ?: return audioFailure(sourceName)
+        segmented -> (audio.opt("url") as? String)?.takeIf { localStreamRegistered(it, sourceId) }
+            ?: return audioFailure(sourceName)
         bridgeUrl != null && proxied.startsWith("/") -> bridgeUrl + proxied
         bridgeUrl != null && proxied.startsWith("http") -> proxied
         else -> audio.optCleanString("url")
@@ -66,7 +71,8 @@ internal fun parseAudioResponse(
             .ifBlank { if (status >= 500) "network_error" else "" }
         return audioFailure(sourceName, code, root.optCleanString("message", root.optCleanString("error")), loggedIn)
     }
-    val headers = buildMap {
+    if (!segmented && isStreamRoute(url)) return audioFailure(sourceName)
+    val headers = if (segmented) emptyMap() else buildMap {
         for (obj in listOf(root, audio)) {
             val h = obj.optJSONObject("headers") ?: continue
             for (key in h.keys()) h.optCleanStringOrNull(key)?.let { put(key, it) }
@@ -76,25 +82,25 @@ internal fun parseAudioResponse(
     val ms = sequenceOf(audio, root).flatMap {
         sequenceOf(it.optLong("trialDurationMs"), it.optLong("previewDurationMs"), it.optLong("trialSeconds") * 1000)
     }.firstOrNull { it >= 1000 } ?: audio.optLong("durationMs").takeIf { trial && it in 1000..90_000 }
-    val quality = audio.resolvedQualityId(requested)
+    val returned = audio.resolvedQualityId(requested)
     val actualQuality = audio.optCleanString("actualQuality").ifBlank { audio.optCleanString("actual_quality") }
     val bitrate = audio.optDouble("bitrate", audio.optDouble("bitrateKbps", 0.0))
     val tiers = if (root.has("availableQualities") || root.has("qualities") || root.has("profile")) {
         parseTrackQualitiesJson(root, sourceId, sourceName)
     } else catalog
-    val formatted = MusicFormatters.formatQualityLabel(quality, bitrate)
+    val quality = tiers?.qualities?.declaredQuality(returned)?.id ?: returned
+    val hint = (audio.optCleanString("qualityLabel").displayHint(quality)
+        ?: root.optCleanString("qualityLabel").displayHint(quality))?.fullTrackLabel()
+    val formatted = MusicFormatters.formatQualityLabel(quality, bitrate, hint)
     val label = when {
         trial && ms != null -> "试听 · ${ms / 1000}s"
         trial -> "试听"
-        actualQuality.isNotBlank() && MusicFormatters.knownQualityName(actualQuality) != null ->
-            MusicFormatters.formatQualityLabel(actualQuality, bitrate)
-        actualQuality.isNotBlank() ->
-            tiers?.currentLabel(quality, formatted, actualQuality) ?: formatted
-        else -> tiers?.currentLabel(quality, formatted) ?: formatted
+        else -> (tiers ?: TrackQualitiesModel(sourceId)).currentLabel(quality, formatted, actualQuality)
     }
     return ResolvedAudioModel(url, label, headers, trial, quality, sourceName = sourceName,
-        mimeType = audio.optCleanStringOrNull("mimeType"), catalog = tiers,
-        cacheAllowed = audio.permitsAudioCache() && !trial &&
+        mimeType = if (audio.optString("format") == "fmp4-hls") "application/x-mpegURL"
+            else audio.optCleanStringOrNull("mimeType"), catalog = tiers,
+        cacheAllowed = audio.optString("format") != "fmp4-hls" && audio.permitsAudioCache() && !trial &&
             listOf("cacheAllowed", "allowCache", "cacheable").none { root.opt(it) == false },
         cacheAccountScope = audio.optCleanString("cacheAccountScope").ifBlank { root.optCleanString("cacheAccountScope") },
         actualQualityId = actualQuality,

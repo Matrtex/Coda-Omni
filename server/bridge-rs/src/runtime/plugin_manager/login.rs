@@ -1,6 +1,6 @@
 // 登录绑定请求开始时的账号代次、扫码取消标记和插件宿主，禁止迟到的响应跨退出、取消或换包提交。
 use super::{PluginManager, PluginSlot};
-use crate::domain::session_scope::Scope;
+use crate::domain::{auth_store::RestoreOutcome, session_scope::Scope};
 use crate::runtime::cookie_jar::{CookieCallScope, CookieStage};
 use crate::runtime::js_runtime::PluginActorHandle;
 use serde_json::Value;
@@ -385,6 +385,8 @@ impl LoginAttempt<'_> {
         let args = [serde_json::json!(creds)];
         // 资料能力可选，但不能吞掉登录期间发生的清理、取消或代次变更。
         let optional = |result| match result {
+            Ok(ref v) if revoked(v) => Err("账号授权已失效，请重新登录"),
+            Err(LoginFailure::Host(ref e)) if revoked_error(e) => Err("账号授权已失效，请重新登录"),
             Ok(Value::Null) | Err(LoginFailure::Host(_)) => Ok(None),
             Ok(value) => Ok(Some(value)),
             Err(LoginFailure::Retry(message)) => Err(message),
@@ -552,7 +554,7 @@ impl PluginSlot {
                         Ok(Value::Bool(true))
                     )
                 {
-                    manager.auth_store.record_restore(&id, &scope, false);
+                    manager.auth_store.record_restore(&id, &scope, RestoreOutcome::Suspended);
                     continue;
                 }
             }
@@ -565,12 +567,34 @@ impl PluginSlot {
             if !eligible() {
                 return Err("会话已变更，请重试".into());
             }
-            let restored = reply.is_ok_and(|v| v != false && v["ok"] != false);
-            manager.auth_store.record_restore(&id, &scope, restored);
+            let restored = reply.is_ok_and(|v| v != false && v["ok"] != false && v["loggedIn"] != false);
+            manager.auth_store.record_restore(&id, &scope, if restored { RestoreOutcome::Restored } else { RestoreOutcome::Suspended });
             if restored {
                 sessions.insert(id);
             }
         }
         Ok(sessions)
     }
+}
+
+// 只接受明确的会话错误，资料为空、超时、上游失败均不代表撤权。
+pub(super) fn revoked(v: &Value) -> bool {
+    let fields = [&v["code"], &v["reason"], &v["status"], &v["statusCode"]];
+    if fields.iter().any(|f| **f == "account_changed") {
+        return false;
+    }
+    v["loggedIn"] == false
+        || v["revoked"] == true
+        || fields.into_iter().any(|f| *f == 401 || f.as_str().is_some_and(revoked_error))
+}
+
+pub(super) fn revoked_error(e: &str) -> bool {
+    matches!(
+        e.trim().strip_prefix("Error: ").unwrap_or(e.trim()),
+        "login_required" | "session_revoked" | "session_expired" | "invalid_session" | "unauthorized" | "401"
+    )
+}
+
+pub(crate) fn reports_revocation(result: &Result<Value, String>) -> bool {
+    result.as_ref().map_or_else(|e| revoked_error(e), revoked)
 }

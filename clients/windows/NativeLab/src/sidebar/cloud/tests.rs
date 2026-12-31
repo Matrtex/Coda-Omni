@@ -93,6 +93,10 @@ fn vertical_spacing_and_collapse_update_scroll_limit_immediately() {
     let mut m = Model::new();
     let no_platform = build_plan(&m, 840.);
     assert_eq!(no_platform.top, 58.);
+    assert_eq!(no_platform.hint_height, SYNC_HINT_H);
+    let compact = build_plan(&m, 520.);
+    assert!(compact.hint_height < no_platform.hint_height);
+    assert!(compact.side_limit <= SYNC_HINT_BOTTOM_GAP + CONTENT_BOTTOM_PAD);
     assert!(no_platform.show_sync_hint && no_platform.side_limit == 0.);
 
     m.online.plugins.push(plugin("alpha", "声源甲", true, true));

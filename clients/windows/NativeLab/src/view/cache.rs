@@ -72,9 +72,10 @@ pub(crate) fn static_cache_eligible(m: &Model) -> bool {
         && m.loading == 0.0
         && m.scroll == m.target
         && !matches!(m.page, Page::Wall | Page::Flow)
+        && m.shell.index.drag.is_none()
         && m.shell.focus.is_none()
         && !(inside(rect(152., 18., 74., 25.), m.cursor.0, m.cursor.1)
-            && m.online.update_count() > 0)
+            && (m.online.update_count() > 0 || m.online.force_update_banner().is_some()))
 }
 
 pub(crate) fn rects_overlap_padded(a: Rect, b: Rect, pad: f32) -> bool {
@@ -155,6 +156,7 @@ pub(crate) fn hash_common_backdrop(
         prefs.show_lyrics,
         prefs.eco_glass,
         prefs.animation_fps,
+        prefs.ui_scale,
     )
         .hash(h);
     (
@@ -230,6 +232,7 @@ pub(crate) fn stage_idle_eligible(m: &Model, p: &Paint) -> bool {
         && m.shell.panel.is_none()
         && m.shell.edit.is_none()
         && !m.shell.droplet.visible()
+        && m.shell.index.drag.is_none()
         && m.shell.focus.is_none()
         && m.shell.ttl <= 0.0
         && m.shell.micro.hud <= 0.0

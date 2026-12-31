@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -26,16 +27,19 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import dev.codaomni.android.playback.PlayedAudioCache
 import dev.codaomni.android.storage.AndroidLocalStore
-import dev.codaomni.android.ui.components.AppNavigationDrawer
+import dev.codaomni.android.ui.components.HomeMenuHost
+import dev.codaomni.android.ui.components.HomeMenu
 import dev.codaomni.android.ui.components.LiquidGlassDock
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalGlassSpec
 import dev.codaomni.android.ui.components.LocalMotion
 import dev.codaomni.android.ui.components.MainHeaderBar
 import dev.codaomni.android.ui.components.ProfileSubpage
+import dev.codaomni.android.ui.components.dockTabSelection
 import dev.codaomni.android.ui.screens.ProfileSubpageHost
 import dev.codaomni.shared.BridgeApiClient
 import org.junit.Assert.assertEquals
@@ -88,11 +92,10 @@ class DrawerNavigationTest {
 
             CompositionLocalProvider(LocalGlassSpec provides spec, LocalMotion provides false) {
                 WindowContent(emptyList(), WindowInsets(0)) {
-                    AppNavigationDrawer(
+                    HomeMenuHost(
                         spec = spec,
-                        bridge = bridge,
+                        menu = HomeMenu(),
                         backdrop = null,
-                        onRefresh = {},
                         onNavigate = { destination -> state.openSubpage(destination) },
                         safeInsets = WindowInsets(0),
                     ) { openDrawer, _ ->
@@ -122,6 +125,7 @@ class DrawerNavigationTest {
                                 onAuthChanged = {},
                                 onImportLocalAudio = {},
                                 onRefreshAll = {},
+                                onOrderChanged = {},
                                 onPullSync = {},
                             )
                             if (!state.hasSubpage) {
@@ -132,6 +136,7 @@ class DrawerNavigationTest {
                                     onThemeButtonPositioned = {},
                                     onToggleTheme = {},
                                     onOpenPlatformManager = { state.openSubpage(ProfileSubpage.PLATFORM_MANAGER) },
+                                    onOpenSettings = { state.openSubpage(ProfileSubpage.SETTINGS) },
                                     onOpenDrawer = openDrawer,
                                     modifier = Modifier.align(Alignment.TopCenter),
                                 )
@@ -150,6 +155,43 @@ class DrawerNavigationTest {
             }
         }
         return navState
+    }
+
+    @Test
+    fun dockTintTracksSpringWithoutActivatingSkippedOrReversedTabs() {
+        assertEquals(0f, dockTabSelection(2, 2, 1.5f, false), 0f)
+        assertEquals(0.5f, dockTabSelection(2, 2, 1.75f, false), 0f)
+        assertEquals(1f, dockTabSelection(2, 2, 2f, false), 0f)
+        assertEquals(0f, dockTabSelection(1, 2, 1.75f, true), 0f)
+        assertEquals(0f, dockTabSelection(1, 2, 1f, false), 0f)
+        assertEquals(0f, dockTabSelection(2, 0, 1.5f, false), 0f)
+        assertEquals(1f, dockTabSelection(0, 0, 0f, false), 0f)
+        assertEquals(1f, dockTabSelection(1, 0, 1f, true), 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h910dp-mdpi")
+    fun dockDragCancelRestoresHomeAndReleaseCommitsOnlyTheFinalTab() {
+        val nav = mountShell()
+        val home = dockTab("主页")
+        val step = home.fetchSemanticsNode().boundsInRoot.width
+        home.performTouchInput {
+            down(center)
+            moveTo(center + Offset(step, 0f))
+            moveTo(center + Offset(2 * step, 0f))
+            cancel()
+        }
+        home.assertIsSelected()
+        assertEquals(TAB_HOME, nav.activeTab)
+        home.performTouchInput {
+            down(center)
+            moveTo(center + Offset(2 * step, 0f))
+            moveTo(center + Offset(step, 0f))
+            up()
+        }
+        dockTab("新发现").assertIsSelected()
+        assertEquals(TAB_DISCOVER, nav.activeTab)
+        rule.onNodeWithText("tab:discover").assertIsDisplayed()
     }
 
     @Test
@@ -196,40 +238,21 @@ class DrawerNavigationTest {
     }
 
     @Test
-    fun drawerPlatformManagerFromHomeKeepsHomeTabAndReturnsHomeOnSystemBack() {
-        val nav = mountShell(TAB_HOME)
-
+    fun homeAvatarHasNoDirectoryEntry() {
+        mountShell(TAB_HOME)
         dockTab("主页").assertIsSelected()
-        dockTab("我的").assertIsNotSelected()
-
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed().performClick()
-        rule.waitForIdle()
-
-        assertEquals(TAB_HOME, nav.activeTab)
-        assertEquals(ProfileSubpage.PLATFORM_MANAGER, nav.activeSubpage)
-        dockTab("主页").assertIsSelected()
-        dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithContentDescription("返回").assertIsDisplayed()
-
-        pressSystemBack()
-
-        assertEquals(TAB_HOME, nav.activeTab)
-        assertEquals(ProfileSubpage.NONE, nav.activeSubpage)
-        dockTab("主页").assertIsSelected()
-        dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
-        rule.onNodeWithText("tab:home").assertIsDisplayed()
+        rule.onNodeWithContentDescription("默认头像").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
     }
 
     @Test
     fun drawerEntriesFromDiscoverAndSearchPreserveSourceTabOnBack() {
         val nav = mountShell(TAB_HOME)
 
-        // 从「新发现」打开「音乐平台与账号」，点返回按钮回到「新发现」。
+        // 从「新发现」打开「音乐平台与插件」，点返回按钮回到「新发现」。
         dockTab("新发现").performClick()
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
+        rule.onNodeWithText("音乐平台与插件").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_DISCOVER, nav.activeTab)
@@ -244,16 +267,17 @@ class DrawerNavigationTest {
         dockTab("新发现").assertIsSelected()
         rule.onNodeWithText("tab:discover").assertIsDisplayed()
 
-        // 从「搜索」打开「本地音乐」，按系统返回回到「搜索」。
+        // 从「搜索」打开「听歌报告」，按系统返回回到「搜索」。
         dockTab("搜索").performClick()
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("本地音乐").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
+        rule.onNodeWithText("听歌报告").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_SEARCH, nav.activeTab)
-        assertEquals(ProfileSubpage.LOCAL, nav.activeSubpage)
+        assertEquals(ProfileSubpage.REPORT, nav.activeSubpage)
         dockTab("搜索").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
+        rule.onNodeWithText("听歌概览").assertIsDisplayed()
 
         pressSystemBack()
 
@@ -262,32 +286,29 @@ class DrawerNavigationTest {
         dockTab("搜索").assertIsSelected()
         rule.onNodeWithText("tab:search").assertIsDisplayed()
 
-        // 从「搜索」打开「设置与关于」，两次系统返回依次退回抽屉与「搜索」。
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
+        // 从「搜索」打开「设置与关于」，系统返回直接退回「搜索」。
+        rule.onNodeWithContentDescription("打开目录").performClick()
         rule.onNodeWithText("设置与关于").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_SEARCH, nav.activeTab)
         dockTab("搜索").assertIsSelected()
         dockTab("我的").assertIsNotSelected()
-        rule.onNodeWithContentDescription("返回抽屉菜单").assertIsDisplayed()
-
-        pressSystemBack()
-        rule.onNodeWithText("Coda-Omni").assertIsDisplayed()
-        assertEquals(TAB_SEARCH, nav.activeTab)
+        rule.onNodeWithText("外观与播放").assertIsDisplayed()
+        assertEquals(ProfileSubpage.SETTINGS, nav.activeSubpage)
 
         pressSystemBack()
         assertEquals(TAB_SEARCH, nav.activeTab)
         dockTab("搜索").assertIsSelected()
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertIsDisplayed()
     }
 
     @Test
     fun tappingDockTabWhileSubpageOpenClosesSubpage() {
-        val nav = mountShell(TAB_HOME)
+        val nav = mountShell(TAB_DISCOVER)
 
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("音乐平台与账号").performClick()
+        rule.onNodeWithContentDescription("打开目录").performClick()
+        rule.onNodeWithText("音乐平台与插件").performClick()
         rule.waitForIdle()
         assertEquals(ProfileSubpage.PLATFORM_MANAGER, nav.activeSubpage)
 
@@ -295,20 +316,20 @@ class DrawerNavigationTest {
         rule.waitForIdle()
         assertEquals(TAB_HOME, nav.activeTab)
         assertEquals(ProfileSubpage.NONE, nav.activeSubpage)
-        rule.onNodeWithContentDescription("打开导航菜单").assertIsDisplayed()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
     }
 
     @Test
-    fun drawerFromProfileReturnsToProfileAndSaverPreservesState() {
+    fun settingsFromProfileReturnsToProfileAndSaverPreservesState() {
         val nav = mountShell(TAB_PROFILE)
         dockTab("我的").assertIsSelected()
 
-        rule.onNodeWithContentDescription("打开导航菜单").performClick()
-        rule.onNodeWithText("本地音乐").assertIsDisplayed().performClick()
+        rule.onNodeWithContentDescription("打开目录").assertDoesNotExist()
+        rule.onNodeWithContentDescription("设置与关于").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
         assertEquals(TAB_PROFILE, nav.activeTab)
-        assertEquals(ProfileSubpage.LOCAL, nav.activeSubpage)
+        assertEquals(ProfileSubpage.SETTINGS, nav.activeSubpage)
         dockTab("我的").assertIsSelected()
 
         val saved = with(MainNavigationState.Saver) {
@@ -316,7 +337,7 @@ class DrawerNavigationTest {
         }
         val restored = MainNavigationState.Saver.restore(saved!!)!!
         assertEquals(TAB_PROFILE, restored.activeTab)
-        assertEquals(ProfileSubpage.LOCAL, restored.activeSubpage)
+        assertEquals(ProfileSubpage.SETTINGS, restored.activeSubpage)
 
         pressSystemBack()
         assertEquals(TAB_PROFILE, nav.activeTab)

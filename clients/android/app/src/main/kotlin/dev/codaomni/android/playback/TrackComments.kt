@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.codaomni.shared.CommentItemModel
 import dev.codaomni.shared.CommentPage
+import dev.codaomni.shared.CommentPostException
 import dev.codaomni.shared.SongModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -17,7 +18,10 @@ import kotlinx.coroutines.launch
 data class CommentState(
     val sort: String = "hot",
     val items: List<CommentItemModel> = emptyList(),
-    val notes: List<CommentItemModel> = emptyList(),
+    val canPostComment: Boolean = false,
+    val posting: Boolean = false,
+    val postError: String? = null,
+    val posted: Int = 0,
     val total: Long? = null,
     val source: String? = null,
     val offset: Int = 0,
@@ -38,6 +42,7 @@ data class CommentState(
             offset = page.next ?: (offset + page.rawCount),
             more = page.hasMore && page.rawCount > 0,
             supported = page.supported,
+            canPostComment = page.canPostComment,
             loading = false,
             failed = false,
         )
@@ -49,6 +54,7 @@ internal class TrackComments(
     private val requests: TrackRequests,
     private val session: () -> String,
     private val fetch: suspend (SongModel, String, Int, Boolean, Boolean, String?) -> CommentPage,
+    private val publish: suspend (SongModel, String, String) -> CommentItemModel,
     private val allowFallback: Boolean = true,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
@@ -100,7 +106,7 @@ internal class TrackComments(
         val current = Key(track.songKey, session(), allowFallback)
         if (current != key) {
             countJob?.cancel()
-            state = CommentState(notes = state.notes, loading = opened)
+            state = CommentState(loading = opened)
             key = current
             requests.changeCommentSort()
         }
@@ -139,8 +145,8 @@ internal class TrackComments(
     }
 
     fun sort(value: String) {
-        if (!state.supported || state.sort == value || !ready) return
-        state = CommentState(sort = value, notes = state.notes, total = state.total, source = state.source, loading = true)
+        if (state.posting || !state.supported || state.sort == value || !ready) return
+        state = CommentState(sort = value, posted = state.posted, total = state.total, source = state.source, loading = true)
         requests.changeCommentSort()
     }
 
@@ -156,7 +162,7 @@ internal class TrackComments(
             val page = fetch(track, state.sort, state.offset, false, allowFallback, state.source)
             currentCoroutineContext().ensureActive()
             check(session() == current.session)
-            state = state.append(page)
+            state = state.append(page).copy(canPostComment = page.canPostComment && page.matchedSourceId == track.sourceId)
             cache.remove(current)
             saveCount(current)
             true
@@ -169,9 +175,41 @@ internal class TrackComments(
         }
     }
 
-    fun addNote(content: String) {
-        val clean = content.trim().ifEmpty { return }
-        val note = CommentItemModel("local-${System.nanoTime()}", "我的听歌随笔", clean, timeLabel = "刚刚")
-        state = state.copy(notes = listOf(note) + state.notes)
+    fun post(content: String) {
+        val track = song ?: return
+        val current = key ?: return
+        if (state.posting || !state.canPostComment || content.isBlank() || state.source != track.sourceId) return
+        if (current.session != session()) {
+            refresh()
+            return
+        }
+        state = state.copy(posting = true, postError = null)
+        scope.launch {
+            val result = try {
+                publish(track, content.trim(), current.session)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (key === current) {
+                    val message = (e as? CommentPostException)?.message ?: "未确认发表结果，请刷新评论"
+                    state = state.copy(posting = false, postError = message)
+                }
+                return@launch
+            }
+            cache.remove(current)
+            if (key !== current) return@launch
+            if (session() != current.session) {
+                state = state.copy(posting = false, postError = "账号已变化，请重新打开评论")
+                return@launch
+            }
+            val newItem = state.items.none { it.id == result.id }
+            state = state.copy(
+                items = listOf(result) + state.items.filterNot { it.id == result.id },
+                total = if (newItem) state.total?.plus(1) else state.total,
+                posting = false,
+                posted = state.posted + 1,
+            )
+            saveCount(current)
+        }
     }
 }

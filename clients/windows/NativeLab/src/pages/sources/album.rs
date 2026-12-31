@@ -178,7 +178,7 @@ impl Scene {
         // 3. 首屏加载态与空态重试卡片。
         if m.shell.busy && m.online.songs.is_empty() {
             let card = rect(X, t, w, 136.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(m.light, card)?;
             self.p.loading_full(
                 m,
                 card,
@@ -189,7 +189,7 @@ impl Scene {
         }
         if !m.shell.busy && m.online.songs.is_empty() {
             let card = rect(X, t, w, 114.);
-            self.detail_status_card(m, card)?;
+            self.detail_status_card(m.light, card)?;
             self.p.text(
                 "暂时未能加载到该专辑曲目，请返回重试",
                 rect(X + 20., t + 20., w - 40., 24.),
@@ -346,5 +346,48 @@ impl Scene {
             );
         }
         Ok(start + ROW_H * count as f32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::detail_hero::is_immersive_detail_page;
+    use super::{COVER_SIZE, ROW_H};
+    use crate::{
+        model::{Model, Page},
+        online::Shelf,
+    };
+
+    #[test]
+    fn album_and_playlist_pages_use_classic_horizontal_header_not_immersive_hero() {
+        assert_eq!(COVER_SIZE, 176.);
+        assert_eq!(ROW_H, 51.);
+
+        let mut m = Model::new();
+        m.page = Page::Album(0);
+        assert!(!is_immersive_detail_page(&m));
+        m.page = Page::Playlist(0);
+        assert!(!is_immersive_detail_page(&m));
+        m.page = Page::Artist(0);
+        assert!(is_immersive_detail_page(&m));
+
+        for (kind, ranking, expected) in [
+            ("album", false, false),
+            ("playlist", false, false),
+            ("liked", false, false),
+            ("artist", false, true),
+            ("artist", true, false),
+        ] {
+            m.page = Page::Remote;
+            m.shell.ranking = ranking;
+            let mut shelf = Shelf::default();
+            shelf.kind = kind.into();
+            m.shell.detail = Some(shelf);
+            assert_eq!(
+                is_immersive_detail_page(&m),
+                expected,
+                "kind={kind}, ranking={ranking}"
+            );
+        }
     }
 }

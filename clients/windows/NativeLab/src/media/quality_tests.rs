@@ -213,6 +213,7 @@ fn resumed_ticket_opens_only_the_last_track_and_obeys_pause_before_ready() {
         url: server.range.clone(),
         lrc: String::new(),
         quality: String::new(),
+        quality_label: String::new(),
         actual_quality: String::new(),
         is_preview: false,
         lx: false,

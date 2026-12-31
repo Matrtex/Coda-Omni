@@ -1,5 +1,6 @@
 // Symphonia 后台解码与 CPAL 原生输出控制句柄，设备回调无锁消费缓冲并保持无损时钟。
 
+pub use crate::failure::{Failure, Reason, SegmentError, Stage};
 use crate::backend::CpalBackend;
 use crate::input;
 use crate::playback::{play_with_backend, RecoveryConfig};
@@ -48,6 +49,12 @@ impl Drop for WorkerGuard {
 
 pub(crate) struct Controls {
     pub(crate) stopped: Arc<AtomicBool>,
+    #[cfg(debug_assertions)]
+    pub(crate) trace: Option<Arc<crate::segments::timing::Trace>>,
+    pub(crate) stream_url: Option<String>,
+    pub(crate) failure: std::sync::OnceLock<Failure>,
+    pub(crate) part: AtomicUsize,
+    pub(crate) measured_end: AtomicBool,
     paused: AtomicBool,
     gain: AtomicU32,
     seek_ms: AtomicU64,
@@ -67,6 +74,12 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             stopped: Arc::default(),
+            #[cfg(debug_assertions)]
+            trace: None,
+            stream_url: None,
+            failure: Default::default(),
+            part: AtomicUsize::new(0),
+            measured_end: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             gain: AtomicU32::new(0),
             seek_ms: AtomicU64::new(NO_SEEK),
@@ -102,9 +115,16 @@ impl Controls {
             .compare_exchange(target, NO_SEEK, AcqRel, Acquire);
     }
 
+    pub(crate) fn duration_ms(&self) -> u64 {
+        self.duration_ms.load(Acquire)
+    }
+
     pub(crate) fn set_duration_ms(&self, ms: u64) {
         self.duration_ms.store(ms, Release);
     }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn rendered_frames(&self) -> u64 { self.frames.load(Acquire) }
 
     pub(crate) fn callback_count(&self) -> u64 {
         self.callbacks.load(Relaxed)
@@ -141,8 +161,18 @@ impl Controls {
     }
 
     pub(crate) fn position_ms(&self) -> u64 {
+        if self.state.load(Acquire) == ENDED && self.measured_end.load(Acquire) {
+            return self.duration_ms();
+        }
+        if self.state.load(Acquire) == FAILED {
+            return self.frames_ms();
+        }
         let target = self.seek_ms.load(Acquire);
         if target != NO_SEEK {
+            // 仅暂时限制界面预览，保留原始定位意图直到目标片完成复测。
+            if self.stream_url.is_some() && self.duration_ms() > 0 {
+                return target.min(self.duration_ms());
+            }
             return target;
         }
         let anchor = self.resume_pos_ms.load(Acquire);
@@ -183,6 +213,7 @@ impl Controls {
     }
 
     pub(crate) fn finish_failed(&self) {
+        self.record(Stage::Output, Reason::Device, None);
         if !self.stopped.load(Acquire)
             && self
                 .state
@@ -208,6 +239,18 @@ pub struct Snapshot {
 }
 
 impl Player {
+    /// 首次在线解析期间并行初始化系统音频接口，不启动回调，不持有闲置声卡。
+    pub fn prime_output() {
+        static START: std::sync::Once = std::sync::Once::new();
+        START.call_once(|| {
+            let _ = thread::Builder::new().name("coda-output-probe".into()).spawn(|| {
+                use crate::backend::OutputBackend;
+                crate::rt::prefetch_rt_api();
+                let _ = CpalBackend::new().probe_format();
+            });
+        });
+    }
+
     pub fn open(source: &str, volume: f32) -> Option<Self> {
         let mut player = Self::prepare(source, volume)?;
         player.try_start().then_some(player)
@@ -215,12 +258,17 @@ impl Player {
 
     /// 只校验音源并建立独立控制状态，允许宿主在等待线程名额时暂停、定位或取消。
     pub fn prepare(source: &str, volume: f32) -> Option<Self> {
-        if !input::local_file(Path::new(source)) && !input::valid_ticket(source) {
+        if !input::local_file(Path::new(source)) && !input::valid_ticket(source) && crate::segments::base(source).is_none() {
             return None;
         }
         let player = Self {
             pending: Some(Arc::from(source)),
-            shared: Arc::new(Controls::default()),
+            shared: Arc::new(Controls {
+                #[cfg(debug_assertions)]
+                trace: crate::segments::base(source).and_then(|_| crate::segments::timing::take()),
+                stream_url: crate::segments::base(source).map(|_| source.to_owned()),
+                ..Controls::default()
+            }),
         };
         player.set_volume(volume);
         Some(player)
@@ -268,7 +316,7 @@ impl Player {
 
     pub fn seek(&self, ms: u64) {
         let duration = self.shared.duration_ms.load(Acquire);
-        let target = if duration > 0 {
+        let target = if duration > 0 && self.shared.stream_url.is_none() {
             ms.min(duration)
         } else {
             ms.min(NO_SEEK - 1)
@@ -277,6 +325,7 @@ impl Player {
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        let state = self.shared.state.load(Acquire);
         let position_ms = self.shared.position_ms();
         let duration_ms = self.shared.duration_ms.load(Acquire);
         Snapshot {
@@ -287,7 +336,7 @@ impl Player {
             } else {
                 duration_ms.max(position_ms)
             },
-            state: self.shared.state.load(Acquire),
+            state,
         }
     }
 }
@@ -296,6 +345,7 @@ impl Drop for Player {
     fn drop(&mut self) {
         // 不等网络或音频线程退出，已在读取的分段由超时收尾，设备回调立即静音。
         self.shared.stopped.store(true, Release);
+        if let Some(url) = &self.shared.stream_url { crate::segments::release(url); }
     }
 }
 
@@ -340,10 +390,10 @@ pub(crate) fn render<T: SizedSample + FromSample<f32>>(
             };
             *output = T::from_sample(safe);
         }
-        chunk.commit_all();
         state
             .frames
             .fetch_add((available / channels) as u64, Release);
+        chunk.commit_all();
     }
 }
 
@@ -416,6 +466,11 @@ impl<S: Source> Source for SharedDecoder<S> {
 fn play(source: &str, state: &Arc<Controls>) -> Result<(), ()> {
     let mut backend = CpalBackend::new();
     let failed = Arc::new(AtomicBool::default());
+    if state.stream_url.is_some() {
+        return play_with_backend(&mut backend, state, failed.clone(), RecoveryConfig::default(), || {
+            crate::segments::Segmented::open(source, state.clone())
+        });
+    }
     play_with_backend(
         &mut backend,
         state,

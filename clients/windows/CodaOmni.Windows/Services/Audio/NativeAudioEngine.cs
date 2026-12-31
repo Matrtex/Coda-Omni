@@ -114,10 +114,11 @@ public sealed class NativeAudioEngine
                     CompletePlayback();
                     return;
                 default:
+                    var failure = _native.TryGetFailure();
+                    var source = _source;
                     _native.Dispose();
                     _native = null;
-                    if (_source is not null) OpenSystemPlayer(_source, status.PositionMs);
-                    else CompletePlayback("无效的音频源");
+                    HandleNativeTerminalFailure(source, failure, status.PositionMs);
                     return;
             }
         }
@@ -127,6 +128,22 @@ public sealed class NativeAudioEngine
             ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
             : CurrentSong?.DurationMs ?? 0;
         ProgressUpdated?.Invoke(SampleInterpolatedPositionMs(position, total), total);
+    }
+
+    internal bool HasSystemPlayerForTest => _player is not null;
+    internal Uri? CurrentSourceForTest => _source;
+
+    internal void HandleNativeTerminalFailure(Uri? source, RustAudioSession.FailureSnapshot? failure, long positionMs)
+    {
+        if (RustAudioSession.IsSegmentedStreamUri(source))
+        {
+            // 原生句柄释放已撤销分段票据，严禁把已失效或撤销的分段票据回退给 WPF MediaPlayer。
+            _source = null;
+            CompletePlayback(RustAudioSession.FormatSegmentedFailure(failure, openRejected: false));
+            return;
+        }
+        if (source is not null) OpenSystemPlayer(source, positionMs);
+        else CompletePlayback("无效的音频源");
     }
 
     private void CompletePlayback(string? error = null)
@@ -294,11 +311,26 @@ public sealed class NativeAudioEngine
     {
         ReleaseSource();
         _source = sourceUri;
+        var isSegmented = RustAudioSession.IsSegmentedStreamUri(sourceUri);
         _native = RustAudioSession.TryOpen(sourceUri, _targetVolume);
+        if (_native is null)
+        {
+            if (isSegmented)
+            {
+                // 分段票据只能由原生分段解码器消费，打开失败或票据不可用时严禁悄悄回退 WPF MediaPlayer。
+                _source = null;
+                CompletePlayback(RustAudioSession.FormatSegmentedFailure(null, openRejected: true));
+                return;
+            }
+            IsPlaying = true;
+            _timer.Start();
+            PlayStateChanged?.Invoke(true);
+            OpenSystemPlayer(sourceUri, 0);
+            return;
+        }
         IsPlaying = true;
         _timer.Start();
         PlayStateChanged?.Invoke(true);
-        if (_native is null) OpenSystemPlayer(sourceUri, 0);
     }
 
     public void TogglePlayPause()

@@ -13,7 +13,11 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -45,7 +49,8 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-// 与 Windows ThemeWaveEffect.fx 1:1 对齐的 AGSL 像素着色器：2+3 阶切比雪夫 5 瓣不规则液态前沿 + 厚透镜折射 + RGB 色散 + 双层弯月高光。
+// 沿用 Windows 的液态波纹，靠近底栏和侧栏时收敛位移与色散，保护小图标和文字。
+// 2+3 阶切比雪夫 5 瓣不规则液态前沿 + 厚透镜折射 + RGB 色散 + 双层弯月高光。
 private const val THEME_WAVE_AGSL = """
 uniform shader oldTex;
 uniform shader newTex;
@@ -75,7 +80,10 @@ half4 main(float2 fragCoord) {
     float u = d * params2.x;
     float uu = u * u;
 
-    float env = exp2(-uu * 2.55);
+    float edge = params0.y - fragCoord.y;
+    if (params0.x > params0.y) edge = min(edge, fragCoord.x);
+    float optics = mix(0.055, 1.0, smoothstep(1.6, 2.45, edge * params2.x));
+    float env = exp2(-uu * 2.55) * optics;
     float slope = -u * env;
     float2 refractPx = dir * (slope * params2.y) + tang * (organicPx * env * params2.w);
     float2 basePx = fragCoord + refractPx;
@@ -89,12 +97,12 @@ half4 main(float2 fragCoord) {
     half3 oldRgb = half3(oldTex.eval(pR).r, oldTex.eval(pG).g, oldTex.eval(pB).b);
     half3 newRgb = half3(newTex.eval(pR).r, newTex.eval(pG).g, newTex.eval(pB).b);
 
-    float reveal = clamp(0.5 - d * revealSlope, 0.0, 1.0) * params4.w;
+    float reveal = clamp(0.5 - d * revealSlope * mix(3.0, 1.0, optics), 0.0, 1.0) * params4.w;
     half3 sceneRgb = mix(oldRgb, newRgb, half(reveal));
 
-    float crest = exp2(-uu * 42.0) * params1.w;
+    float crest = exp2(-uu * 42.0) * params1.w * optics;
     float uEcho = u + 0.38;
-    float echo = exp2(-uEcho * uEcho * 22.0);
+    float echo = exp2(-uEcho * uEcho * 22.0) * optics;
 
     half3 outRgb = sceneRgb + half3(params4.xyz) * half(env * 0.36 + echo * 0.48) + half3(half(crest));
     return half4(clamp(outRgb, half3(0.0), half3(1.0)), 1.0);
@@ -104,6 +112,7 @@ half4 main(float2 fragCoord) {
 sealed interface ThemeWaveStage {
     data object Idle : ThemeWaveStage
     data class FrozenOld(val oldBitmap: Bitmap) : ThemeWaveStage
+    data class InstantFade(val id: Int, val fromColor: Color) : ThemeWaveStage
     data class Animating(
         val id: Int,
         val origin: Offset,
@@ -120,7 +129,21 @@ class ThemeWaveController {
     private var nextWaveId = 0
 
     val isRunning: Boolean
-        get() = stage !is ThemeWaveStage.Idle
+        get() = stage is ThemeWaveStage.FrozenOld || stage is ThemeWaveStage.Animating
+
+    /** 零延迟主题过渡：跳过 GPU 回读与锁帧，在内存主题即时更新后叠加 160ms 轻量柔和渐变薄纱，不阻塞连续点击。 */
+    fun transitionInstant(fromColor: Color, reducedEffects: Boolean = false) {
+        if (reducedEffects) {
+            stage = ThemeWaveStage.Idle
+            return
+        }
+        nextWaveId += 1
+        stage = ThemeWaveStage.InstantFade(id = nextWaveId, fromColor = fromColor)
+    }
+
+    fun cancel() {
+        stage = ThemeWaveStage.Idle
+    }
 
     /** 按 Windows 端三阶段协议执行：锁旧帧 -> 静默切主题并等新帧合成 -> 780ms GPU 折射波扩散。 */
     suspend fun toggleWithWave(
@@ -135,7 +158,8 @@ class ThemeWaveController {
             applyTheme()
             return
         }
-        val oldBmp = runCatching { captureLayer.toImageBitmap().asAndroidBitmap().ensureSoftwareArgb() }.getOrNull()
+        val rawOld = runCatching { captureLayer.toImageBitmap().asAndroidBitmap() }.getOrNull()
+        val oldBmp = rawOld?.let { withContext(Dispatchers.Default) { runCatching { it.ensureSoftwareArgb() }.getOrNull() } }
         if (oldBmp == null || oldBmp.width <= 1 || oldBmp.height <= 1) {
             applyTheme()
             return
@@ -144,8 +168,8 @@ class ThemeWaveController {
         withFrameNanos { }
         applyTheme()
         withFrameNanos { }
-        withFrameNanos { }
-        val newBmp = runCatching { captureLayer.toImageBitmap().asAndroidBitmap().ensureSoftwareArgb() }.getOrNull()
+        val rawNew = runCatching { captureLayer.toImageBitmap().asAndroidBitmap() }.getOrNull()
+        val newBmp = rawNew?.let { withContext(Dispatchers.Default) { runCatching { it.ensureSoftwareArgb() }.getOrNull() } }
         if (newBmp == null || newBmp.width <= 1 || newBmp.height <= 1) {
             stage = ThemeWaveStage.Idle
             return
@@ -160,8 +184,16 @@ class ThemeWaveController {
         )
     }
 
-    internal fun finish() {
-        stage = ThemeWaveStage.Idle
+    internal fun finish(waveId: Int? = null) {
+        if (waveId == null || currentStageId() == waveId) {
+            stage = ThemeWaveStage.Idle
+        }
+    }
+
+    private fun currentStageId(): Int? = when (val s = stage) {
+        is ThemeWaveStage.Animating -> s.id
+        is ThemeWaveStage.InstantFade -> s.id
+        else -> null
     }
 }
 
@@ -181,12 +213,21 @@ fun ThemeWaveTransitionOverlay(controller: ThemeWaveController) {
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        is ThemeWaveStage.InstantFade -> {
+            val alpha = remember(s.id) { Animatable(0.32f) }
+            LaunchedEffect(s.id) {
+                alpha.snapTo(0.32f)
+                alpha.animateTo(0f, animationSpec = tween(durationMillis = 160, easing = indexEase))
+                controller.finish(s.id)
+            }
+            Box(modifier = Modifier.fillMaxSize().background(s.fromColor.copy(alpha = alpha.value)))
+        }
         is ThemeWaveStage.Animating -> {
             val progress = remember(s.id) { Animatable(0f) }
             LaunchedEffect(s.id) {
                 progress.snapTo(0f)
                 progress.animateTo(1f, animationSpec = tween(durationMillis = 780, easing = LinearEasing))
-                controller.finish()
+                controller.finish(s.id)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 AgslThemeWaveCanvas(stage = s, progress = progress.value)

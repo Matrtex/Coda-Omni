@@ -2,7 +2,7 @@
 use super::*;
 
 fn post(hwnd: HWND, kind: u32, key: u16, x: i32, y: i32) {
-    let dpi = unsafe { GetDpiForWindow(hwnd) } as i32;
+    let dpi = ui_scale::current() as i32;
     let coords = ((x * dpi / 96) & 65535) | ((y * dpi / 96) << 16);
     unsafe {
         PostMessageW(
@@ -50,6 +50,10 @@ fn window_messages_drive_real_frames() -> Result<()> {
             let click = |x, y| {
                 post(hwnd, WM_LBUTTONDOWN, 0, x, y);
                 post(hwnd, WM_LBUTTONUP, 0, x, y)
+            };
+            let command = |cmd| {
+                let r = m.hotspots.iter().find(|(_, a)| *a == Action::Do(cmd)).unwrap().0;
+                click(((r.left + r.right) * 0.5) as i32, ((r.top + r.bottom) * 0.5) as i32);
             };
             let handle = || {
                 let r = m
@@ -120,6 +124,22 @@ fn window_messages_drive_real_frames() -> Result<()> {
                 10 => {
                     assert!(m.light);
                     assert_eq!(m.wave.unwrap().2, 0.);
+                    command(shell::Cmd::Go(model::Page::Settings));
+                }
+                11 => {
+                    assert_eq!(m.page, model::Page::Settings);
+                    command(shell::Cmd::UiScale(75));
+                }
+                12 => {
+                    assert_eq!(ui_scale::current(), 72);
+                    command(shell::Cmd::UiScale(125));
+                }
+                13 => {
+                    assert_eq!(ui_scale::current(), 120);
+                    command(shell::Cmd::UiScale(0));
+                }
+                14 => {
+                    assert_eq!(m.shell.prefs.ui_scale, 0);
                     post(hwnd, WM_CLOSE, 0, 0, 0);
                 }
                 _ => return,
@@ -127,7 +147,7 @@ fn window_messages_drive_real_frames() -> Result<()> {
             state += 1;
         })?;
         CoUninitialize();
-        assert_eq!(state, 11);
+        assert_eq!(state, 15);
     }
     Ok(())
 }

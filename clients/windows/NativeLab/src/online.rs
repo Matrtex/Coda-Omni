@@ -5,8 +5,10 @@ mod artwork;
 mod cache;
 mod card_queue;
 mod catalog;
+mod install;
 mod challenge;
 mod comments;
+mod post_comment;
 mod content;
 mod discovery;
 pub(crate) mod engine;
@@ -16,6 +18,7 @@ mod local_auth;
 mod ops;
 mod pages;
 mod plugin_web_auth_window;
+mod prefetch;
 mod priority;
 mod process;
 mod proxy;
@@ -24,6 +27,7 @@ mod quality;
 mod release;
 mod results;
 mod session;
+mod playback_ticket;
 mod snapshot;
 mod transport;
 mod updates;
@@ -31,6 +35,7 @@ mod web_player;
 
 pub use artwork::CoverSize;
 pub(crate) use ops::LikeResult;
+pub(crate) use updates::friendly_update_error_message;
 pub use pages::DetailSnapshot;
 pub(crate) use priority::merge_active_order;
 pub use priority::sort_plugins_by_priority;
@@ -64,7 +69,7 @@ pub struct Plugin {
     pub icon: String,
     pub order: i32,
     methods: Vec<crate::signin::Method>,
-    package: String,
+    pub(crate) package: String,
     entry: String,
     pub(crate) web_url: String,
     pub(crate) web_title: String,
@@ -76,7 +81,6 @@ pub struct Plugin {
     pub native_addon_approved: bool,
     pub native_addon_error: String,
     pub(crate) password_mode: crate::signin::PasswordAccountMode,
-    pub(crate) password_requires_native_addon: bool,
     has_library: bool,
     owner: String,
     epoch: String,
@@ -118,7 +122,6 @@ impl Default for Plugin {
             native_addon_approved: false,
             native_addon_error: String::new(),
             password_mode: crate::signin::PasswordAccountMode::Phone,
-            password_requires_native_addon: false,
             has_library: false,
             owner: String::new(),
             epoch: String::new(),
@@ -136,10 +139,6 @@ impl Plugin {
 
     pub(crate) fn password_account_mode(&self) -> crate::signin::PasswordAccountMode {
         self.password_mode
-    }
-
-    pub(crate) fn password_needs_native_addon_approval(&self) -> bool {
-        self.has_native_addon && !self.native_addon_approved && self.password_requires_native_addon
     }
 
     pub fn auth_hint(&self) -> String {
@@ -176,6 +175,7 @@ pub struct DetailMeta {
     pub id: String,
     pub cover: String,
     pub bio: String,
+    pub evidence: crate::poster::ArtistEvidence,
 }
 
 #[derive(Clone, Default)]
@@ -194,6 +194,21 @@ pub struct Song {
     album_id: String,
     pub(crate) data: Value,
 }
+
+impl Song {
+    pub(crate) fn stream_data(&self) -> Option<&serde_json::Map<String, Value>> {
+        self.data.as_object().filter(|data| !data.is_empty())
+    }
+
+    pub(crate) fn sync_data(&mut self, data: Option<&serde_json::Map<String, Value>>) {
+        if let Some(data) = data {
+            if self.stream_data() != Some(data) {
+                self.data = Value::Object(data.clone());
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Shelf {
     pub artist: String,
@@ -209,6 +224,7 @@ pub struct Shelf {
     pub play_count: Option<u64>,
     pub personalized: bool,
     pub bio: String,
+    pub evidence: crate::poster::ArtistEvidence,
 }
 impl Shelf {
     pub fn artist_shelf(&self) -> Option<Self> {
@@ -363,6 +379,11 @@ impl Online {
         self.sign_in.as_ref().map(|v| (v.method, v.site_opened, &v.error, v.busy)).hash(h);
         self.current_preview.hash(h);
         self.current_actual_quality_id.hash(h);
+        self.current_quality_label.hash(h);
+        for option in &self.quality_options {
+            option.id.hash(h);
+            option.label.hash(h);
+        }
         self.loading_playback().hash(h);
         self.lx_status.hash(h);
         self.hub.hash(h);
@@ -418,6 +439,7 @@ pub struct Playback {
     pub lrc: String,
     pub quality: String,
     pub actual_quality: String,
+    pub quality_label: String,
     pub is_preview: bool,
     pub lx: bool,
     pub(crate) switching: bool,
@@ -426,6 +448,8 @@ pub struct Playback {
 
 #[derive(Default)]
 pub struct Online {
+    warm: Option<(usize, usize)>,
+    pub(crate) warm_queue: Option<(usize, u64, crate::media::PlayMode)>,
     direct: Option<card_queue::Request>,
     playing_card: Option<Shelf>,
     pub ready: bool,
@@ -445,6 +469,8 @@ pub struct Online {
     pub lx_status: String,
     pub plugins: Vec<Plugin>,
     pub catalog: Vec<Plugin>,
+    pub installing: std::collections::HashSet<String>,
+    pub failed_installs: std::collections::HashSet<String>,
     pub accepted: bool,
     pub hub: String,
     pub selected: String,
@@ -462,7 +488,7 @@ pub struct Online {
     pub results: Vec<Shelf>,
     pub detail_meta: Option<DetailMeta>,
     pub comments: Vec<CommentItem>,
-    pub local_notes: Vec<String>,
+    pub composer: post_comment::Composer,
     pub comment_total: usize,
     pub comments_latest: bool,
     pub comments_has_more: bool,
@@ -475,6 +501,8 @@ pub struct Online {
     pub supports_quality_switch: bool,
     pub current_quality_id: String,
     pub current_actual_quality_id: String,
+    pub current_quality_label: String,
+    pub pending_quality_label: Option<(String, String)>,
     pub current_preview: bool,
     pub page_total: Option<usize>,
     quality_state: quality::QualityState,
@@ -495,6 +523,7 @@ pub struct Online {
     flow_cover_probed: std::collections::HashSet<String>,
     flow_cover_resolved: Vec<(String, Vec<String>)>,
     playback: Option<Playback>,
+    archive_scope: Option<(String, String)>,
     lyrics: Option<String>,
     resolved: bool,
     keyword: String,
@@ -527,6 +556,15 @@ pub(super) fn normalize_image_url(raw: &str) -> String {
         upgraded = upgraded.replace("{w}", "600").replace("{h}", "600");
     }
     upgraded
+}
+
+/// 保留原始档位键，大小写不一致时只接受唯一匹配。
+pub(crate) fn declared_quality<'a>(rows: &'a [QualityOption], id: &str) -> Option<&'a QualityOption> {
+    rows.iter().find(|row| row.id == id).or_else(|| {
+        let mut matches = rows.iter().filter(|row| row.id.eq_ignore_ascii_case(id));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    })
 }
 
 fn valid_id(id: &str) -> bool {

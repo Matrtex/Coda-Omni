@@ -84,8 +84,9 @@ internal class SearchSession(private val main: CoroutineDispatcher = Dispatchers
     ) {
         val text = keyword.trim()
         if (text.isNotEmpty()) feed.recordSearch(text)
-        val order = accounts.filter { it.enabled }.mapIndexed { i, pf -> pf.sourceId.lowercase() to i }.toMap()
-        val primary = feed.primarySearchSource
+        val enabled = accounts.filter { it.enabled }
+        val order = enabled.mapIndexed { i, pf -> pf.sourceId.lowercase() to i }.toMap()
+        val primary = feed.primarySearchSource.ifBlank { enabled.firstOrNull()?.sourceId.orEmpty() }
         val tracks = if (source == "library") local + feed.library.likes + lists.flatMap { it.songs } else local.toList()
         val shelves = feed.library.playlists + lists.map {
             PlaylistItemModel(it.id, name = it.title, isCloud = false, trackCount = it.songs.size)

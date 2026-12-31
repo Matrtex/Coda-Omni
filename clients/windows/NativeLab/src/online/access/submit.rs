@@ -1,7 +1,10 @@
 // 通用登录请求体构造、敏感字节零化与两步 2FA 挑战/错误解析，复用于密码、短信与凭据提交。
 use super::{plain, verify};
-use crate::online::{engine::Task, string, transport::escape, Plugin, Result};
-use crate::signin::{Input, Method, SubmitError, SubmitOutcome};
+use crate::online::{array, engine::Task, string, transport::escape, Plugin, Result};
+use crate::signin::{
+    Input, Method, SubmitError, SubmitOutcome, TwoFactorChallenge, VerificationChannel,
+    VerificationTarget,
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -34,6 +37,15 @@ pub(in crate::online) enum Body<'a> {
         pending_token: Option<&'a str>,
         prefer_two_step: bool,
     },
+    TwoFactorSend {
+        pending_token: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        channel: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        challenge_action: Option<&'a str>,
+    },
     Local {
         uin: &'a str,
         session_token: &'a str,
@@ -51,13 +63,6 @@ pub(in crate::online) enum Body<'a> {
 pub(super) fn request<'a>(plugin: &Plugin, input: &'a Input) -> Result<(&'static str, Body<'a>)> {
     if !plugin.can_login || !plugin.methods.contains(&input.method) {
         return Err("插件未提供所选登录方式");
-    }
-    if input.method == Method::Password && plugin.password_needs_native_addon_approval() {
-        return Err(if !plugin.native_addon_error.is_empty() {
-            crate::signin::NATIVE_ADDON_TAMPER_NOTICE
-        } else {
-            crate::signin::NATIVE_ADDON_LOGIN_NOTICE
-        });
     }
     let account = input.account.trim();
     let country_code = input.country.as_str();
@@ -81,6 +86,20 @@ pub(super) fn request<'a>(plugin: &Plugin, input: &'a Input) -> Result<(&'static
             let email = account.contains('@').then_some(account);
             let pending = input.pending_token.trim();
             if !pending.is_empty() {
+                if let Some(send_req) = input.two_factor_send.as_ref() {
+                    let ch = send_req.channel.trim();
+                    let tid = send_req.target_id.trim();
+                    let act = send_req.action.trim();
+                    return Ok((
+                        "two-factor/send",
+                        Body::TwoFactorSend {
+                            pending_token: pending,
+                            channel: (!ch.is_empty()).then_some(ch),
+                            target_id: (!tid.is_empty()).then_some(tid),
+                            challenge_action: (!act.is_empty()).then_some(act),
+                        },
+                    ));
+                }
                 let code = input.secret.trim();
                 Ok((
                     "password",
@@ -123,6 +142,42 @@ pub(super) fn request<'a>(plugin: &Plugin, input: &'a Input) -> Result<(&'static
     }
 }
 
+fn parse_verification_channels(reply: &Value) -> Vec<VerificationChannel> {
+    array(&reply["verificationChannels"])
+        .take(12)
+        .filter_map(|item| {
+            let id = plain(&string(&item["id"]), 48);
+            if id.is_empty() {
+                return None;
+            }
+            let targets = array(&item["targets"])
+                .take(12)
+                .filter_map(|t| {
+                    let tid = plain(&string(&t["id"]), 48);
+                    let label = plain(&string(&t["label"]), 64);
+                    if tid.is_empty() || label.is_empty() {
+                        return None;
+                    }
+                    Some(VerificationTarget {
+                        id: tid,
+                        label,
+                        selected: t["selected"] == true,
+                    })
+                })
+                .collect();
+            Some(VerificationChannel {
+                id,
+                kind: plain(&string(&item["kind"]), 32),
+                label: plain(&string(&item["label"]), 48),
+                action_label: plain(&string(&item["actionLabel"]), 48),
+                active: item["active"] == true,
+                can_send: item["canSend"] == true,
+                targets,
+            })
+        })
+        .collect()
+}
+
 pub(super) fn interpret_reply(
     route: &str,
     reply: &Value,
@@ -147,17 +202,36 @@ pub(super) fn interpret_reply(
             });
         }
         let msg = plain(&string(&reply["message"]), 120);
-        return Ok(SubmitOutcome::TwoFactorRequired {
-            pending_token: token,
-            message: if msg.is_empty() {
-                crate::signin::TWO_FACTOR_DEFAULT_PROMPT.into()
-            } else {
-                msg
+        let delivery_state = plain(&string(&reply["deliveryState"]), 32).to_ascii_lowercase();
+        let code_sent = reply["codeSent"].as_bool();
+        let resend_cooldown_sec = reply["resendCooldownSec"]
+            .as_u64()
+            .map(|v| v.min(600) as u32)
+            .unwrap_or(0);
+        let is_retry_error = if route == "two-factor/send" {
+            code_sent == Some(false) || matches!(delivery_state.as_str(), "failed" | "rate_limited")
+        } else {
+            is_two_factor_step
+        };
+        return Ok(SubmitOutcome::TwoFactorRequired(Box::new(
+            TwoFactorChallenge {
+                pending_token: token,
+                message: if msg.is_empty() {
+                    crate::signin::TWO_FACTOR_DEFAULT_PROMPT.into()
+                } else {
+                    msg
+                },
+                is_retry_error,
+                active_channel: plain(&string(&reply["activeChannel"]), 48),
+                active_target_id: plain(&string(&reply["activeTargetId"]), 48),
+                delivery_state,
+                resend_cooldown_sec,
+                code_sent,
+                verification_channels: parse_verification_channels(reply),
             },
-            is_retry_error: is_two_factor_step,
-        });
+        )));
     }
-    if reply["ok"] == true && reply["loggedIn"] == true {
+    if route != "two-factor/send" && reply["ok"] == true && reply["loggedIn"] == true {
         return Ok(SubmitOutcome::Done);
     }
     let msg = plain(

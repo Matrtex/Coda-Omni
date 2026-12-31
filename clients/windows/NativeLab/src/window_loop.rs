@@ -13,7 +13,7 @@ use windows::{
         Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM},
         Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
         UI::{
-            HiDpi::{GetDpiForSystem, GetDpiForWindow},
+            HiDpi::GetDpiForSystem,
             Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT},
             Shell::{DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::*,
@@ -97,6 +97,9 @@ pub fn handle_wheel(
     };
     let dismissed =
         m.shell.panel.is_some_and(Panel::is_context_menu) && m.dismiss_track_menu_now();
+    if m.shell.edit == Some(Edit::Search) && m.mosaic.suggest.contains(m.cursor.0, m.cursor.1) {
+        return dismissed;
+    }
     if m.shell.edit == Some(Edit::Search)
         && m.mosaic.hot_strip_contains(m.cursor.0, m.cursor.1)
     {
@@ -217,6 +220,16 @@ pub fn ack_async_wake() {
     WAKE_PENDING.store(false, Ordering::Release);
 }
 
+/// 返回当前存活的主窗口句柄，供独立登录窗按父窗口物理矩形严格居中。
+pub fn main_hwnd() -> Option<HWND> {
+    let raw = WAKE_HWND.load(Ordering::Acquire);
+    if raw == 0 {
+        return None;
+    }
+    let hwnd = HWND(raw as *mut _);
+    unsafe { IsWindow(Some(hwnd)).as_bool().then_some(hwnd) }
+}
+
 /// 后台网络/封面解码完成时合并唤醒主窗口消息循环，消除 WaitMessage 空等延迟且空闲零开销。
 pub fn notify_async_ready() {
     let raw = WAKE_HWND.load(Ordering::Acquire);
@@ -268,6 +281,7 @@ pub fn timer_for_loop(hidden: bool, scene: Option<&Scene>, m: &Model) -> MainTim
             m.shell.scrolling.hold_remaining(),
             m.mosaic.suggest.debounce_pending(),
             m.next_lyric_wake(),
+            m.online.force_update_banner_remaining(),
             skip_rem,
         ]
         .into_iter()
@@ -530,7 +544,7 @@ pub fn handle_wm_size(hwnd: HWND) {
                 let now = (
                     client.right as u32,
                     client.bottom as u32,
-                    GetDpiForWindow(hwnd).max(96),
+                    crate::ui_scale::current(),
                     IsZoomed(hwnd).as_bool(),
                 );
                 if *ctx.size != now {

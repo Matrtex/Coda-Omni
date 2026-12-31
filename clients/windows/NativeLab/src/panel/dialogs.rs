@@ -270,7 +270,9 @@ pub(super) fn render_quit_body(
     c: u32,
     light: bool,
 ) -> Result<()> {
-    let remember = rect(x, t + 59., (w - 252.).max(68.), 30.);
+    let remember_w = (18. + p.measure_width("记住选择", 11.5, Text).ceil() + 6.)
+        .min((w - 220.).max(68.));
+    let remember = rect(x, t + 59., remember_w, 30.);
     let remember_action = Action::Do(Cmd::RememberClose);
     let (_, hover, press) = m.effect(crate::interactions::Kind::Button, remember_action, remember);
     if hover > 0.001 || press > 0.001 {
@@ -367,10 +369,7 @@ pub(super) fn render_confirm_body(
 ) -> Result<()> {
     let (info, cmd) = match panel {
         Panel::Delete(i) => ("只移除歌单，保留本地音乐文件。", Cmd::Delete(i)),
-        Panel::RemovePlugin(i) if m.shell.remove_target.as_ref().is_some_and(|(_, lx)| *lx) =>
-            ("将移除本机保存的 LX 脚本，原始文件会保留。", Cmd::Uninstall(i)),
-        Panel::RemovePlugin(i) => ("卸载后将无法继续使用此插件。", Cmd::Uninstall(i)),
-        _ => return Ok(()),
+        _ => return super::index_menu::index_confirmation(p, m, panel, x, w, t, c),
     };
     p.text(info, rect(x, t, w, 27.), 13., Text, c, 0.74)?;
     label(

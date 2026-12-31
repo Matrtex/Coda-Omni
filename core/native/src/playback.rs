@@ -1,6 +1,6 @@
 // 播放状态机与设备失效恢复循环，统一处理热插拔、默认设备变更、休眠唤醒与暂停拖动意图。
 
-use crate::audio::{Controls, DecodedPcm, SharedDecoder, NO_SEEK, OPENING, READY};
+use crate::audio::{Reason, Stage, Controls, DecodedPcm, SharedDecoder, NO_SEEK, OPENING, READY};
 use crate::backend::{BackendError, OutputBackend, OutputFormat, OutputStream, StreamSignal};
 use rodio::{source::UniformSourceIterator, Source};
 use rtrb::{Producer, RingBuffer};
@@ -207,7 +207,6 @@ struct Session<S: Source, B: OutputBackend> {
     decoder: Rc<RefCell<DecodedPcm<S>>>,
     samples: UniformSourceIterator<SharedDecoder<DecodedPcm<S>>>,
     current_format: OutputFormat,
-    total: u64,
     output: Option<ActiveOutput<B::Stream>>,
     block: Vec<f32>,
     exhausted: bool,
@@ -225,27 +224,37 @@ impl<S: Source, B: OutputBackend> Session<S, B> {
         );
     }
 
+    fn apply_seek(&mut self, target: u64) -> Result<(), ()> {
+        let position = Duration::from_millis(target);
+        let segmented = self.state.stream_url.is_some();
+        let actual = if segmented {
+            self.decoder.borrow_mut().try_seek(position).map_err(|_| ())?;
+            // 重建转换器，不能让定位前的缓存样本和旧跨度进入新输出。
+            self.samples = make_uniform(self.decoder.clone(), self.current_format).map_err(|_| ())?;
+            target.min(self.state.duration_ms())
+        } else if self.samples.try_seek(position).is_ok() {
+            target
+        } else {
+            self.state.finish_seek(target);
+            return Ok(());
+        };
+        let rate = self.current_format.sample_rate;
+        let frames = if segmented {
+            (actual * rate as u64).div_ceil(1000)
+        } else { frames_for_ms(actual, rate) };
+        self.state.set_clock(rate, frames, actual, self.output.is_none());
+        self.exhausted = false;
+        self.pending_rewind = false;
+        self.state.finish_seek(target);
+        Ok(())
+    }
+
     fn handle_seek(&mut self) -> Result<(), ()> {
-        let target = self.state.pending_seek();
         if self.state.is_paused() || self.output.is_none() {
             if let Some(out) = self.output.as_mut() {
                 out.needs_ack_gen = Some(self.state.begin_reset());
             }
-            if self.samples.try_seek(Duration::from_millis(target)).is_ok() {
-                let keep_anchor = self.output.is_none();
-                self.state.set_clock(
-                    self.current_format.sample_rate,
-                    frames_for_ms(target, self.current_format.sample_rate),
-                    target,
-                    keep_anchor,
-                );
-                self.exhausted = false;
-                if self.output.is_none() {
-                    self.pending_rewind = false;
-                }
-            }
-            self.state.finish_seek(target);
-            return Ok(());
+            return self.apply_seek(self.state.pending_seek());
         }
         let target_gen = self.state.begin_reset();
         let flush = {
@@ -271,18 +280,7 @@ impl<S: Source, B: OutputBackend> Session<S, B> {
                 }
             }
         }
-        let target = self.state.pending_seek();
-        if self.samples.try_seek(Duration::from_millis(target)).is_ok() {
-            self.state.set_clock(
-                self.current_format.sample_rate,
-                frames_for_ms(target, self.current_format.sample_rate),
-                target,
-                false,
-            );
-            self.exhausted = false;
-        }
-        self.state.finish_seek(target);
-        Ok(())
+        self.apply_seek(self.state.pending_seek())
     }
 
     fn handle_pause(&mut self) -> Result<(), ()> {
@@ -330,7 +328,7 @@ impl<S: Source, B: OutputBackend> Session<S, B> {
             drop(stream);
             return Ok(());
         }
-        let saved_ms = self.state.resume_anchor_or_frames();
+        let mut saved_ms = self.state.resume_anchor_or_frames();
         let mut need_rebuild = new_format != self.current_format;
         if self.pending_rewind {
             if self
@@ -341,6 +339,11 @@ impl<S: Source, B: OutputBackend> Session<S, B> {
             {
                 need_rebuild = true;
                 self.exhausted = false;
+                if self.state.stream_url.is_some() {
+                    saved_ms = saved_ms.min(self.state.duration_ms());
+                }
+            } else if self.state.stream_url.is_some() {
+                return Err(());
             }
             self.pending_rewind = false;
         }
@@ -444,13 +447,7 @@ impl<S: Source, B: OutputBackend> Session<S, B> {
             return Ok(false);
         }
         if at_end {
-            let pos = self.state.position_ms();
-            if self.failed.load(Acquire)
-                || pos == 0
-                || (self.total != 0 && pos.saturating_add(1500) < self.total)
-            {
-                return Err(());
-            }
+            self.state.check_end(self.failed.load(Acquire))?;
             sleep_for_recovery(self.cfg.end_grace, &self.state);
             if !self.state.running() {
                 return Ok(true);
@@ -495,7 +492,7 @@ where
     if !initial_format.is_valid() || !state.running() {
         return if state.running() { Err(()) } else { Ok(()) };
     }
-    let decoder = Rc::new(RefCell::new(DecodedPcm(open_decoder()?)));
+    let decoder = Rc::new(RefCell::new(DecodedPcm(open_decoder().map_err(|_| state.record(Stage::Decode, Reason::Open, None))?)));
     if !state.running() {
         return Ok(());
     }
@@ -508,7 +505,7 @@ where
     let (mut init_tx, init_rx) = RingBuffer::<f32>::new(init_capacity);
     let block_len = initial_format.channels * 1024;
     let mut block = Vec::with_capacity(block_len);
-    let prefill_target = ((initial_format.sample_rate as usize / 5) * initial_format.channels).min(init_capacity);
+    let prefill_target = ((initial_format.sample_rate as usize / if state.stream_url.is_some() { 50 } else { 5 }) * initial_format.channels).min(init_capacity);
     let mut exhausted = false;
     while !exhausted && state.running() && (init_capacity - init_tx.slots()) < prefill_target {
         let take = block_len.min(init_tx.slots());
@@ -542,7 +539,6 @@ where
         decoder,
         samples,
         current_format: initial_format,
-        total,
         output: Some(ActiveOutput {
             stream: init_stream,
             tx: init_tx,

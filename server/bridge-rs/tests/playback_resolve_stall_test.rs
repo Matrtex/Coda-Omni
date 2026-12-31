@@ -12,6 +12,9 @@ use tokio::net::TcpListener;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+#[path = "support/segments.rs"]
+mod segments;
+
 const RESIDENT_STUB_RS: &str = r##"
 use std::ffi::{c_char, CStr, CString};
 use std::fs;
@@ -123,6 +126,8 @@ pub unsafe extern "C" fn coda_plugin_call(
     let pid = std::process::id();
     let seq = CALL_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
     let body = match op.as_ref() {
+        "info" => r#"{"ok":true,"methods":["stream_open","stream_fetch_segment","stream_close"]}"#.to_string(),
+        "stream_open" | "stream_fetch_segment" | "stream_close" => stream(&op, &req, Path::new(&work_dir)),
         "resolve_local" => {
             let name = format!("track-{seq}.m4a");
             let dest = Path::new(&work_dir).join(&name);
@@ -171,7 +176,8 @@ pub unsafe extern "C" fn coda_plugin_buffer_free(buf: *mut CodaBuffer) {
 
 fn compile_stub(dir: &Path) -> PathBuf {
     let src = dir.join("resident_stub.rs");
-    std::fs::write(&src, RESIDENT_STUB_RS).expect("write resident_stub.rs");
+    std::fs::write(dir.join("segments.mp4"), segments::AUDIO).unwrap();
+    std::fs::write(&src, format!("{}\n{}", RESIDENT_STUB_RS, segments::STUB)).expect("write resident_stub.rs");
     let ext = if cfg!(windows) { "dll" } else if cfg!(target_os = "macos") { "dylib" } else { "so" };
     let out = dir.join(format!("resident_stub.{ext}"));
     let status = Command::new("rustc")
@@ -341,7 +347,26 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
           id: 'resident-demo',
           capabilities: {
             'playback.audio@1': {
+              async prefetchTrack() {
+                await coda.native.call('core', 'slow_cancel_call', {});
+                return true;
+              },
               async getAudioSource(song, q) {
+                if (song.id === 'stall_candidate') {
+                  try {
+                    await coda.native.call('core', 'stream_open', {song, quality:q}, {timeoutMs:1000});
+                    return {unavailable:true, reason:'unexpected-success'};
+                  } catch (e) { return {unavailable:true, reason:'timeout'}; }
+                }
+                if (song.id === 'unpublished') {
+                  await coda.native.call('core', 'stream_open', {song, quality: q});
+                  return { unavailable:true, reason:'failed' };
+                }
+                if (song.id === 'segmented' || song.id === 'candidate') {
+                  const d = await coda.native.call('core', 'stream_open', {song, quality: q});
+                  if (song.id === 'candidate') d.isTrial = true;
+                  return await coda.media.publishSegmentedStream(d, 'core');
+                }
                 if (song.id === 'reuse') {
                   const avail = await coda.native.isAvailable('core');
                   const i1 = await coda.native.info();
@@ -400,19 +425,9 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
         .json()
         .await
         .unwrap();
-    assert_eq!(inst["plugin"]["nativeAddonApproved"], false);
+    assert_eq!(inst["plugin"]["nativeAddonApproved"], true);
 
-    // 1. 授权并验证常驻进程 PID 复用、DLL 静态计数递增与 info 缓存命中。
-    let approve: Value = client
-        .patch(format!("{base}/api/plugins/resident-demo/native-addon"))
-        .json(&json!({ "approved": true }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(approve["plugin"]["nativeAddonApproved"], true);
+    // 1. 验证默认启用后常驻进程 PID 复用、DLL 静态计数递增与 info 缓存命中。
 
     let reuse: Value = client
         .post(format!("{base}/api/sources/resident-demo/invoke"))
@@ -429,12 +444,14 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
         .unwrap();
     let parsed: Value = serde_json::from_str(reuse["result"]["reason"].as_str().unwrap()).unwrap();
     assert_eq!(parsed["avail"], true);
-    assert_eq!(parsed["i1"]["infoCalls"], 1);
-    assert_eq!(parsed["i2"]["infoCalls"], 1, "第二次 info() 必须命中宿主缓存");
+    let info_calls = parsed["i1"]["infoCalls"].as_u64().unwrap();
+    assert!((1..=2).contains(&info_calls), "默认启用自动预热后 infoCalls 应在 1..=2 之间: {info_calls}");
+    assert_eq!(parsed["i2"]["infoCalls"], info_calls, "第二次 info() 必须命中宿主缓存");
     assert_eq!(parsed["p1"]["pid"], parsed["p2"]["pid"], "连续调用必须复用同一常驻子进程 PID");
     assert_eq!(parsed["p1"]["pid"], parsed["i1"]["pid"], "info 与 invoke 共享同一常驻子进程");
-    assert_eq!(parsed["p1"]["seq"], 1);
-    assert_eq!(parsed["p2"]["seq"], 2);
+    // isAvailable 先经三符号 ABI 调用一次 info，之后两次 ping 不得重放。
+    assert_eq!(parsed["p1"]["seq"], 2);
+    assert_eq!(parsed["p2"]["seq"], 3);
 
     // 2. 验证 3 符号 coda_plugin_call + publishLocalFile 零 Base64 直写与 Range 206 流式播放。
     let play_local: Value = client
@@ -542,6 +559,8 @@ async fn resident_native_worker_reuses_process_publishes_local_file_and_kills_on
     // 等待原 3s 休眠窗口过完，确认被强杀的孤儿进程没有写出废文件。
     tokio::time::sleep(Duration::from_millis(3200)).await;
     assert!(!waste_marker.exists(), "被取消的孤儿 worker 不得继续写盘");
+
+    segments::exercise(&client, &base, &data_dir).await;
 
     // 6. 卸载插件后清理常驻进程，确保目录可干净删除。
     let _ = client

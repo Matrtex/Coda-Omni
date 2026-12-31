@@ -36,7 +36,9 @@ impl Model {
         if !self.shell.prefs.audio_cache_enabled {
             return false;
         }
-        let Some((cache_key, quality, path)) = cache.lookup(&song.source, &song.id, preferred) else {
+        let scoped = self.online.cache_source(&song.source)
+            .and_then(|scope| cache.lookup(&scope, &song.id, preferred));
+        let Some((cache_key, quality, path)) = scoped else {
             return false;
         };
         let actual_quality = cache.lookup_actual_quality(&cache_key);
@@ -62,6 +64,18 @@ impl Model {
 
     /// 轮询缓存自愈回退、起播就绪后台写入缓存、诊断日志导出提示。
     pub(super) fn poll_cache_and_ops(&mut self) -> bool {
+        let current = self.media.current;
+        let stamp = (self.media.is_playback_started() && self.media.position >= 0.75)
+            .then_some((current, self.media.list_revision, self.media.mode));
+        if self.online.warm_queue != stamp {
+            self.online.warm_queue = stamp;
+            let next = stamp.and_then(|_| self.media.prefetch_target()).and_then(|i| {
+                let song = self.shell.streams.get(&i)?;
+                let quality = self.shell.prefs.platform_qualities.get(&song.source);
+                Some(((current, i), song, quality.map_or("", String::as_str)))
+            });
+            self.online.prefetch(next);
+        }
         let mut dirty = false;
         if let Some((idx, cache_key)) = self.media.take_cached_fallback() {
             if let Some(cache) = &self.shell.audio_cache {
@@ -94,9 +108,9 @@ impl Model {
                 self.shell.pending_cache.take()
             {
                 if idx == self.index() {
-                    if let Some(cache) = &self.shell.audio_cache {
+                    if let (Some(cache), Some(scope)) = (&self.shell.audio_cache, self.online.download_source(&source, &url)) {
                         cache.schedule_download(
-                            &source,
+                            &scope,
                             &id,
                             &quality,
                             &actual_quality,
@@ -119,6 +133,10 @@ impl Model {
         url: String,
         lx: bool,
     ) {
+        self.online.current_quality_label = self.online.pending_quality_label.take()
+            .filter(|(id, _)| id == &quality)
+            .map(|(_, label)| label)
+            .unwrap_or_default();
         self.online.current_quality_id = quality.clone();
         self.online.current_actual_quality_id = actual_quality.clone();
         self.online.current_preview = is_preview;
@@ -137,8 +155,9 @@ impl Model {
                 .map(|(_, s)| s)
                 .or_else(|| self.shell.streams.get(&active));
             if let (Some(cache), Some(song)) = (&self.shell.audio_cache, song) {
+                let Some(scope) = self.online.download_source(&song.source, &url) else { return; };
                 cache.schedule_download(
-                    &song.source,
+                    &scope,
                     &song.id,
                     &quality,
                     &actual_quality,

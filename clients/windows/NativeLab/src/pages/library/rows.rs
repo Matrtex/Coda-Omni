@@ -1,8 +1,8 @@
-// 资料库曲目按行排布。布局和命中使用固定槽位，动效只变换内容。
-use super::*;
+// 资料库曲目按行排布。布局和命中使用固定槽位，动效只变换内容；支持详情页自动反色色板。
+use super::{super::sources::shared::Palette, *};
 use windows_numerics::Matrix3x2;
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Group {
+pub(in crate::pages) enum Group {
     Selection,
     Remote,
     Recommended,
@@ -16,7 +16,7 @@ struct Grid {
 impl Grid {
     fn new(width: f32, top: f32, compact: bool) -> Self {
         let width = width + 28.;
-        let cols = (((width + 14.) / 440.).floor() as usize).clamp(2, 3);
+        let cols = (((width + 14.) / 440.).floor() as usize).clamp(2, 10);
         Self {
             cols,
             stride: width / cols as f32,
@@ -35,6 +35,16 @@ impl Grid {
 }
 impl Scene {
     pub(super) fn track_grid(&self, m: &mut Model, start: f32, group: Group) -> Result<f32> {
+        self.track_grid_themed(m, start, group, None)
+    }
+
+    pub(in crate::pages) fn track_grid_themed(
+        &self,
+        m: &mut Model,
+        start: f32,
+        group: Group,
+        pal: Option<Palette>,
+    ) -> Result<f32> {
         let n = match group {
             Group::Remote => m.online.songs.len(),
             Group::Recommended => m.online.recommend.len(),
@@ -60,26 +70,36 @@ impl Scene {
                 }
                 self.p
                     .matrix(transform(k, face.left - r.left * k, face.top - r.top * k) * old);
-                let row = self.library_row(m, r, cmd, h);
+                let row = self.library_row(m, r, cmd, h, pal);
                 self.p.matrix(old);
                 row?;
             } else {
-                self.library_row(m, r, cmd, h)?;
+                self.library_row(m, r, cmd, h, pal)?;
             }
         }
         Ok(start + n.div_ceil(grid.cols) as f32 * grid.row)
     }
-    fn library_row(&self, m: &mut Model, r: Rect, cmd: Cmd, h: f32) -> Result<()> {
+    fn library_row(&self, m: &mut Model, r: Rect, cmd: Cmd, h: f32, pal: Option<Palette>) -> Result<()> {
         let p = &self.p;
-        let c = ink(m);
+        let c = pal.map_or_else(|| ink(m), |v| v.primary);
+        let (default_sc, default_sa) = crate::view::sub_ink(m);
+        let sub_col = pal.map_or(default_sc, |v| v.primary);
+        let sub_a = pal.map_or(default_sa, |v| v.secondary_a);
+        let dur_col = pal.map_or(default_sc, |v| v.primary);
+        let dur_a = pal.map_or(default_sa, |v| v.tertiary_a);
+        let badge_col = pal.map_or(c, |v| v.badge);
+        let badge_a = pal.map_or(if m.light { 0.055 } else { 0.08 }, |v| v.badge_a);
+        let div_col = pal.map_or(c, |v| v.divider);
+        let div_a = pal.map_or(if m.light { 0.06 } else { 0.075 }, |v| v.divider_a);
+        let hover_col = pal.map_or(c, |v| v.hover);
+        let hover_a = pal.map_or(if m.light { 0.04 } else { 0.07 }, |v| v.hover_a);
         let height = r.bottom - r.top;
         let size = height - 12.;
         let art = rect(r.left + 6., r.top + 6., size, size);
         let x = art.right + 10.;
         let mid = (r.top + r.bottom) * 0.5;
-        let theme = if m.light { 0.04 } else { 0.07 };
         if h > 0.001 {
-            p.fill(r, 11., c, theme * h);
+            p.fill(r, 11., hover_col, hover_a * h);
         }
         let (title, artist, album, platform, duration, current) = match cmd {
             Cmd::Play(id) => {
@@ -136,15 +156,15 @@ impl Scene {
         p.text(
             &time(duration),
             rect(edge + 4., r.top, dx - 4., height),
-            11.5,
+            12.,
             Center,
-            c,
-            0.60,
+            dur_col,
+            dur_a,
         )?;
         if available > dx + badge_width + 114. && !platform.is_empty() {
             edge -= badge_width;
             let badge = rect(edge, mid - 8.5, badge_width, 17.);
-            p.fill(badge, 5., c, if m.light { 0.055 } else { 0.08 });
+            p.fill(badge, 5., badge_col, badge_a);
             p.text(&platform, badge, 10., Center, c, 0.8)?;
         }
         let over = inside(r, m.cursor.0, m.cursor.1);
@@ -188,10 +208,10 @@ impl Scene {
         p.text(
             &title,
             rect(x, mid - 19., width, 21.),
-            13.5,
-            Bold,
+            14.,
+            Semi,
             if current { 0xfa2d48 } else { c },
-            0.98,
+            1.,
         )?;
         let sub_r = rect(x, mid + 1., width, 18.);
         if let Cmd::Remote(i, rec) = cmd {
@@ -204,20 +224,20 @@ impl Scene {
             let link_album = s.album_shelf().is_some();
             let artist_t = artist.trim();
             let album_t = album.trim();
-            let seg = badges::subtitle_link_rects(p, sub_r, 11.5, artist_t, album_t, None);
+            let seg = badges::subtitle_link_rects(p, sub_r, 12., artist_t, album_t, None);
             if let (Some(hit), Some(draw)) = (seg.artist, seg.artist_draw) {
                 let hot = link_artist && inside(hit, m.cursor.0, m.cursor.1);
-                p.text(artist_t, draw, 11.5, Text, c, if hot { 0.96 } else { 0.77 })?;
+                p.text(artist_t, draw, 12., Text, if hot { c } else { sub_col }, if hot { 1. } else { sub_a })?;
                 if link_artist {
                     m.register(hit, Action::Do(Cmd::SongDetail(i, rec, true)));
                 }
             }
             if let Some(sep_r) = seg.sep {
-                p.text(" · ", sep_r, 11.5, Text, c, 0.77)?;
+                p.text(" · ", sep_r, 12., Text, sub_col, sub_a)?;
             }
             if let (Some(hit), Some(draw)) = (seg.album, seg.album_draw) {
                 let hot = link_album && inside(hit, m.cursor.0, m.cursor.1);
-                p.text(album_t, draw, 11.5, Text, c, if hot { 0.96 } else { 0.77 })?;
+                p.text(album_t, draw, 12., Text, if hot { c } else { sub_col }, if hot { 1. } else { sub_a })?;
                 if link_album {
                     m.register(hit, Action::Do(Cmd::SongDetail(i, rec, false)));
                 }
@@ -230,13 +250,13 @@ impl Scene {
             } else {
                 format!("{artist} · {album}")
             };
-            p.text(&sub, sub_r, 11.5, Text, c, 0.77)?;
+            p.text(&sub, sub_r, 12., Text, sub_col, sub_a)?;
         }
         p.fill(
             rect(x, r.bottom - 0.7, r.right - x, 0.7),
             0.,
-            c,
-            if m.light { 0.06 } else { 0.075 },
+            div_col,
+            div_a,
         );
         Ok(())
     }
@@ -253,4 +273,14 @@ fn playlist_grid_matches_reference_at_normal_and_wide_widths() {
     let wide = Grid::new(1500., 220., false);
     assert_eq!(wide.cols, 3);
     assert_eq!(wide.slot(3).top, 280.);
+}
+
+#[test]
+fn track_slots_use_extra_columns_without_overflow_on_4k() {
+    for (width, cols) in [(920., 2), (1280., 2), (1920., 3), (2560., 5), (3840., 8), (5120., 10)] {
+        let grid = Grid::new(width - X - 36., 120., false);
+        assert_eq!(grid.cols, cols);
+        assert!(grid.slot(cols - 1).right < width);
+        assert!(grid.slot(0).right < grid.slot(1).left);
+    }
 }

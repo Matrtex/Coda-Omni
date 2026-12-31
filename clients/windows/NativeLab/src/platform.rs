@@ -44,7 +44,7 @@ pub unsafe fn edit_brush(w: WPARAM) -> LRESULT {
 }
 unsafe fn margin(hwnd: HWND) -> i32 {
     if CUSTOM.get() && !IsZoomed(hwnd).as_bool() {
-        (crate::window_rect::SHADOW_MARGIN * GetDpiForWindow(hwnd).max(96) as f32 / 96.).round()
+        (crate::window_rect::SHADOW_MARGIN * crate::ui_scale::current() as f32 / 96.).round()
             as i32
     } else {
         0
@@ -112,7 +112,7 @@ pub unsafe fn tray_callback(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
 }
 unsafe fn field_font(kind: Edit, scale: i32) -> HFONT {
     CreateFontW(
-        if kind == Edit::Search {
+        if !kind.dialog() {
             -14 * scale / 96
         } else {
             -16 * scale / 96
@@ -146,9 +146,10 @@ impl Host {
         self.field = None;
         let mut r = RECT::default();
         GetClientRect(self.hwnd, &mut r)?;
-        let scale = GetDpiForWindow(self.hwnd).max(96) as i32;
-        FIELD_LIGHT.set(m.light);
-        let [x, y, width, h] = field_geometry(kind, r, scale, margin(self.hwnd));
+        let scale = crate::ui_scale::current() as i32;
+        FIELD_LIGHT.set(search::field_light(kind, m));
+        let [x, y, width, h] = search::active_geometry(kind, m, r, scale, margin(self.hwnd))
+            .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
         let proxy;
         let initial = match kind {
             Edit::Search => &m.shell.query,
@@ -158,7 +159,8 @@ impl Host {
                 proxy = m.online.proxy.address();
                 &proxy
             }
-            Edit::Create | Edit::Note(_) | Edit::LxUrl => "",
+            Edit::Comment(_) => &m.online.composer.draft,
+            Edit::Create | Edit::LxUrl => "",
         };
         // 无重定向窗口中的系统编辑框用分层子窗口呈现，保留系统选区和输入法。
         let mut style = WINDOW_EX_STYLE::default();
@@ -175,7 +177,7 @@ impl Host {
             width,
             h,
             Some(self.hwnd),
-            (kind != Edit::Search).then_some(HMENU(DIALOG_EDIT_ID as usize as *mut _)),
+            kind.dialog().then_some(HMENU(DIALOG_EDIT_ID as usize as *mut _)),
             None,
             None,
         )?;
@@ -193,7 +195,8 @@ impl Host {
             Some(WPARAM(font.0 as usize)),
             Some(LPARAM(1)),
         );
-        SendMessageW(field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        let start = if matches!(kind, Edit::Comment(_)) { initial.encode_utf16().count() } else { 0 };
+        SendMessageW(field, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(-1)));
         self.field = Some(Field {
             transparent,
             dpi: scale,
@@ -212,7 +215,7 @@ impl Host {
         };
         let hwnd = self.hwnd;
         let point = || {
-            let scale = 96. / GetDpiForWindow(hwnd).max(96) as f32;
+            let scale = 96. / crate::ui_scale::current() as f32;
             let inset = margin(hwnd) as f32;
             (
                 (msg.lParam.0 as i16 as f32 - inset) * scale,
@@ -239,7 +242,7 @@ impl Host {
                     }
                     let mut rc = RECT::default();
                     let out = GetClientRect(self.hwnd, &mut rc).is_ok() && {
-                        let s = 96. / GetDpiForWindow(self.hwnd).max(96) as f32;
+                        let s = 96. / crate::ui_scale::current() as f32;
                         let ins = margin(self.hwnd) as f32 * s;
                         x < 0. || y < 0. || x >= rc.right as f32 * s - ins * 2. || y >= rc.bottom as f32 * s - ins * 2.
                     };
@@ -258,10 +261,49 @@ impl Host {
             SendMessageW(field.hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
             return true;
         }
+        // Esc 收起后，只有再次点击、重新获焦或修改草稿才恢复联想。
+        if field.kind == Edit::Search
+            && msg.hwnd == field.hwnd
+            && msg.message == WM_LBUTTONDOWN
+            && m.mosaic.suggest.dismissed
+        {
+            m.mosaic.suggest.on_focus();
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
         if let Some(handled) = self.handle_search_key(msg, m) {
             return handled;
         }
         let field = self.field.as_ref().unwrap();
+        if let Edit::Comment(id) = field.kind {
+            let key = msg.hwnd == field.hwnd && msg.message == WM_KEYDOWN
+                && [VK_ESCAPE.0, VK_RETURN.0].contains(&(msg.wParam.0 as u16));
+            let click = msg.hwnd == self.hwnd && msg.message == WM_LBUTTONDOWN;
+            if !click && !key {
+                return false;
+            }
+            if composing(field.hwnd) {
+                return click;
+            }
+            let (x, y) = point();
+            if click && m.hit(x, y) == Some(Action::Do(Cmd::Input(field.kind))) {
+                let _ = SetFocus(Some(field.hwnd));
+                return true;
+            }
+            if id == m.index() && m.online.composer.writable {
+                let mut text = vec![0; GetWindowTextLengthW(field.hwnd) as usize + 1];
+                let n = GetWindowTextW(field.hwnd, &mut text);
+                m.online.composer.draft = String::from_utf16_lossy(&text[..n as usize]);
+                if key && msg.wParam.0 == VK_RETURN.0 as usize {
+                    m.command(Cmd::PostComment(id));
+                }
+            }
+            self.field = None;
+            m.shell.edit = None;
+            m.shell.edit_focused = false;
+            let _ = SetFocus(Some(self.hwnd));
+            // 点击外部仍交给正常的按下与抬起事件处理，圆钮与回车共用一个提交命令。
+            return key;
+        }
         if msg.hwnd == field.hwnd
             && msg.message == WM_KEYDOWN
             && [VK_ESCAPE.0, VK_RETURN.0].contains(&(msg.wParam.0 as u16))
@@ -287,7 +329,7 @@ impl Host {
             // 原生文字区之外的圆角和留白也属于输入框，点击只恢复焦点。
             let mut client = RECT::default();
             if GetClientRect(hwnd, &mut client).is_ok() {
-                let dip = 96. / GetDpiForWindow(hwnd).max(96) as f32;
+                let dip = 96. / crate::ui_scale::current() as f32;
                 let inset = 2 * margin(hwnd);
                 let size = |px| (px - inset) as f32 * dip;
                 let pill = crate::panel::input_pill(size(client.right), size(client.bottom));

@@ -1,4 +1,4 @@
-// 横屏播放舞台共用核心播控，支持封面流切歌和分栏歌词。
+// 横屏播放列表的可滑动封面流。
 
 package dev.codaomni.android.ui.nowplaying
 
@@ -16,15 +16,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -67,74 +64,10 @@ import androidx.compose.ui.zIndex
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.rememberCachedArtwork
-import dev.codaomni.shared.LyricCursorModel
-import dev.codaomni.shared.LyricLineModel
-import dev.codaomni.shared.LyricStatus
 import dev.codaomni.shared.SongModel
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-
-/** 横屏正在播放舞台：封面流与分栏歌词共用底部播放台。 */
-@Composable
-internal fun LandscapeNowPlayingStage(
-    song: SongModel,
-    artwork: ImageBitmap?,
-    queue: List<SongModel>,
-    currentQueueIndex: Int,
-    isPlaying: Boolean,
-    isLiked: Boolean,
-    isLyricsMode: Boolean,
-    lyricStatus: LyricStatus,
-    positionMs: Long,
-    deck: @Composable () -> Unit,
-    lyrics: List<LyricLineModel>,
-    cursor: LyricCursorModel,
-    lyricOffsetMs: Long,
-    onDismiss: () -> Unit,
-    onSelectQueueIndex: (Int) -> Unit,
-    onToggleLike: () -> Unit,
-    onToggleLyrics: () -> Unit,
-    onAdjustLyricOffset: (Long) -> Unit,
-    onSeek: (Long) -> Unit,
-) {
-    val tracks = remember(queue, song) { if (queue.isNotEmpty()) queue else listOf(song) }
-    val activeIdx = selectedCoverIndex(tracks, currentQueueIndex, song.songKey)
-
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().displayCutoutPadding()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (isLyricsMode) {
-                LandscapeSplitLyricsStage(
-                    song, artwork, isPlaying, isLiked, lyrics, cursor, lyricOffsetMs, lyricStatus, positionMs,
-                    onToggleLike, onToggleLyrics, onAdjustLyricOffset, onSeek,
-                )
-            } else {
-                LandscapePlaylistCoverFlow(
-                    tracks, activeIdx, artwork, onToggleLyrics,
-                    onSelectTrack = { index -> if (index in tracks.indices && index != activeIdx) onSelectQueueIndex(index) },
-                )
-                Box(
-                    Modifier.align(Alignment.TopEnd).padding(10.dp).size(44.dp).clickable(onClick = onToggleLike),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CodaSfIcon(
-                        if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline,
-                        contentDescription = "喜欢", tint = if (isLiked) Color(0xFFFA2D48) else Color.White, size = 22.dp,
-                    )
-                }
-            }
-            Box(
-                Modifier.align(Alignment.TopStart).padding(8.dp).size(44.dp).clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                CodaSfIcon(CodaSfGlyph.ChevronDown, contentDescription = "收起播放大屏", tint = Color.White, size = 18.dp)
-            }
-        }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-            deck()
-        }
-    }
-}
 
 /** 横屏 3D 播放列表封面流核心舞台：专辑自屏幕最左右边缘出发无缝环绕铺满全宽，90° 垂直玻璃镜面反射底板对齐 Windows 终版光学。 */
 @Composable

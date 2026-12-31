@@ -420,17 +420,6 @@ impl crate::view::Scene {
             m.register(hit, action);
         }
 
-        self.draw_search_suggestions(m, box_rect)?;
-        self.draw_hot_words(
-            m,
-            box_rect,
-            scope,
-            pal,
-            focused && !m.mosaic.search_blurred && !m.mosaic.suggest.visible(),
-            input_empty,
-            showing_results,
-        )?;
-
         if !showing_results && m.mosaic.count > 0 {
             let shuffle = shuffle_rect(self.w, self.h);
             self.gpu.surface(
@@ -465,7 +454,21 @@ impl crate::view::Scene {
             )?;
             m.register(shuffle, Action::Wall);
         }
-        Ok(())
+
+        // 下拉与热搜条共用输入框下方的空间，同一帧只绘制并注册其中一层。
+        if let Some(panel) = m.layout_search_suggestions(box_rect) {
+            self.draw_search_suggestions(m, panel)
+        } else {
+            self.draw_hot_words(
+                m,
+                box_rect,
+                scope,
+                pal,
+                focused && !m.mosaic.search_blurred,
+                input_empty,
+                showing_results,
+            )
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -479,8 +482,6 @@ impl crate::view::Scene {
         input_empty: bool,
         showing_results: bool,
     ) -> Result<()> {
-        m.mosaic.hot_rects.clear();
-        m.mosaic.hot_strip = None;
         let visible = should_show_hot_words(
             focused,
             input_empty,

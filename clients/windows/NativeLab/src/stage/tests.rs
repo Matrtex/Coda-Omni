@@ -212,14 +212,14 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
         selectable: true,
         ..Default::default()
     });
-    assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some("无损"));
+    assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some("无损 FLAC"));
     assert!(!controls::has_quality_menu(&m, true));
     m.online.qualities.push("lossless".into());
     m.online.supports_quality_switch = true;
     assert!(controls::has_quality_menu(&m, true));
     // 原始接口音质键（jyeffect/jymaster/sky/exhigh/flac24bit/aac-256/alac 等）无论是否已拉取目录均须中文显示。
     for (raw, expected) in [
-        ("jyeffect", "高清臻音"),
+        ("jyeffect", "音效"),
         ("jymaster", "母带"),
         ("sky", "全景声"),
         ("exhigh", "极高"),

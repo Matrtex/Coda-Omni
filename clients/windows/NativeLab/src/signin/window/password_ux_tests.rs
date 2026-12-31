@@ -1,6 +1,6 @@
-// 验证通用密码登录弹窗：按需隐显 +86 区号、动态邮箱输入切换、2FA 续验与原生扩展未授权前置拦截。
+// 验证通用密码登录弹窗：按需隐显 +86 区号、动态邮箱输入切换与 2FA 续验。
 use super::*;
-use crate::signin::{PasswordAccountMode, NATIVE_ADDON_LOGIN_NOTICE};
+use crate::signin::PasswordAccountMode;
 use windows::Win32::UI::Controls::EM_GETPASSWORDCHAR;
 
 #[test]
@@ -105,22 +105,117 @@ fn phone_mode_keeps_country_code_and_auto_hides_when_typing_email() -> WinResult
 }
 
 #[test]
-fn native_addon_unapproved_shows_upfront_notice_and_blocks_submission() -> WinResult<()> {
+fn password_dialog_opens_ready_for_input_without_manual_native_block() -> WinResult<()> {
     unsafe {
         let manual = ManualOptions {
             password_mode: PasswordAccountMode::Email,
-            native_addon_notice: NATIVE_ADDON_LOGIN_NOTICE.into(),
             ..Default::default()
         };
         let f = Form::new("原生扩展插件", "来源  demo\n插件  demo", &[Method::Password], &manual, true)?;
-        assert!(f.view.layout.is_blocked());
-        assert_eq!(f.view.invalid.get(), NOTICE);
-        assert_eq!(text(f.field(NOTICE)), NATIVE_ADDON_LOGIN_NOTICE);
-        assert_eq!(text(f.field(CANCEL)), "关闭");
-        assert!(!IsWindowEnabled(f.field(ACCOUNT)).as_bool());
-        assert!(!IsWindowEnabled(f.field(SECRET)).as_bool());
-        assert!(!IsWindowEnabled(f.field(SUBMIT)).as_bool());
-        assert!(f.input(&Method::Password, false, &TwoFactorState::default()).is_none());
+        assert_eq!(f.view.invalid.get(), 0);
+        assert_eq!(text(f.field(CANCEL)), "取消");
+        assert!(IsWindowEnabled(f.field(ACCOUNT)).as_bool());
+        assert!(IsWindowEnabled(f.field(SECRET)).as_bool());
+        assert!(IsWindowEnabled(f.field(SUBMIT)).as_bool());
+        set(f.field(ACCOUNT), "listener@example.test");
+        set(f.field(SECRET), "secret-pw");
+        let submitted = f.input(&Method::Password, false, &TwoFactorState::default()).unwrap();
+        assert_eq!(submitted.account, "listener@example.test");
+    }
+    Ok(())
+}
+
+#[test]
+fn two_factor_channels_render_resend_switch_and_masked_targets_generically() -> WinResult<()> {
+    use crate::signin::{TwoFactorChallenge, VerificationChannel, VerificationTarget};
+    unsafe {
+        let manual = ManualOptions {
+            password_mode: PasswordAccountMode::Email,
+            ..Default::default()
+        };
+        let f = Form::new("多渠道插件", "来源  demo\n插件  demo", &[Method::Password], &manual, true)?;
+        let base_height = f.view.total_height();
+
+        let mut tf = TwoFactorState::default();
+        tf.enter_challenge(
+            "listener@example.test".into(),
+            String::new(),
+            TwoFactorChallenge {
+                pending_token: "tok-ch-1".into(),
+                message: "已向受信任设备发送验证码".into(),
+                active_channel: "trusted_device".into(),
+                delivery_state: "sent".into(),
+                resend_cooldown_sec: 60,
+                code_sent: Some(true),
+                verification_channels: vec![
+                    VerificationChannel {
+                        id: "trusted_device".into(),
+                        kind: "device_push".into(),
+                        label: "受信任设备推送".into(),
+                        action_label: "重新发送至设备".into(),
+                        active: true,
+                        can_send: true,
+                        targets: vec![],
+                    },
+                    VerificationChannel {
+                        id: "sms".into(),
+                        kind: "sms".into(),
+                        label: "手机短信验证码".into(),
+                        action_label: "发送短信验证码".into(),
+                        active: false,
+                        can_send: true,
+                        targets: vec![
+                            VerificationTarget {
+                                id: "1".into(),
+                                label: "+86 ••• •••• ••11".into(),
+                                selected: false,
+                            },
+                            VerificationTarget {
+                                id: "2".into(),
+                                label: "+86 ••• •••• ••22".into(),
+                                selected: false,
+                            },
+                        ],
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+        f.apply_two_factor_state(&tf, "", false);
+        assert!(f.view.total_height() > base_height);
+        assert_eq!(text(f.field(TF_RESEND)), "重新发送至设备");
+        assert_eq!(text(f.field(TF_SWITCH_BASE)), "发送短信验证码");
+        assert!(!IsWindowVisible(f.field(TF_TARGET_BASE)).as_bool());
+
+        // 冷却期间重发被禁用且文案切换为倒计时，但切换至短信渠道仍可点击。
+        f.sync_two_factor_cooldown(false, 45);
+        assert!(!IsWindowEnabled(f.field(TF_RESEND)).as_bool());
+        assert_eq!(text(f.field(TF_RESEND)), "45 秒后重发");
+        assert!(f.two_factor_send_input(TF_RESEND, &tf, 45).is_none());
+        let switch_in = f.two_factor_send_input(TF_SWITCH_BASE, &tf, 45).unwrap();
+        let req = switch_in.two_factor_send.as_ref().unwrap();
+        assert_eq!(req.channel, "sms");
+        assert_eq!(req.action, "switch_channel");
+
+        // 切换至短信渠道后展示两个脱敏号码选择器，点击第二个号码携带 targetId="2"。
+        tf.active_channel = "sms".into();
+        tf.active_target_id = "1".into();
+        tf.verification_channels[0].active = false;
+        tf.verification_channels[1].active = true;
+        tf.verification_channels[1].targets[0].selected = true;
+        f.apply_two_factor_state(&tf, "已发送短信验证码", false);
+        assert_eq!(text(f.field(TF_TARGET_BASE)), "+86 ••• •••• ••11");
+        assert_eq!(text(f.field(TF_TARGET_BASE + 1)), "+86 ••• •••• ••22");
+        assert!(f.two_factor_send_input(TF_TARGET_BASE, &tf, 45).is_none());
+        let target_in = f.two_factor_send_input(TF_TARGET_BASE + 1, &tf, 45).unwrap();
+        assert_eq!(target_in.two_factor_send.as_ref().unwrap().target_id, "2");
+
+        // 退出 2FA 后恢复原始高度并隐藏全部渠道控件。
+        tf.reset();
+        f.apply_two_factor_state(&tf, "挑战已失效", true);
+        assert_eq!(f.view.total_height(), base_height);
+        assert!(!IsWindowVisible(f.field(TF_RESEND)).as_bool());
+        assert!(!IsWindowVisible(f.field(TF_TARGET_BASE)).as_bool());
     }
     Ok(())
 }

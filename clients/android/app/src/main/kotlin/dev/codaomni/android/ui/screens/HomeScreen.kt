@@ -1,54 +1,81 @@
-// Android 主页视图：零跳动复用全局原子缓存态、动态声源轨道、分组我的歌单、为你专属推荐歌单与编辑精选。
+// Android 主页视图：Apple HIG 大标题与平台切换、清晰视觉节奏的歌单与精选货架、零跳动全局缓存态。
 
 package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.AppleMusicEditorialRow
 import dev.codaomni.android.ui.components.AppleMusicSquareDiscoveryRow
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
+import dev.codaomni.android.ui.components.HomeLayout
+import dev.codaomni.android.ui.components.LocalHomeLayout
 import dev.codaomni.android.ui.components.HomeFeedSkeleton
 import dev.codaomni.android.ui.components.HomeMoreSectionFooter
 import dev.codaomni.android.ui.components.HomeSectionHeader
-import dev.codaomni.android.ui.components.HomeUserPlaylistsSection
+import dev.codaomni.android.ui.components.ProfileSubpage
 import dev.codaomni.android.ui.components.HorizontalAlbumRow
 import dev.codaomni.android.ui.components.HorizontalPlaylistRow
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.LocalMotion
+import dev.codaomni.android.ui.components.appPageTransition
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
+import dev.codaomni.android.ui.components.iosTactileClickable
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.SongModel
 
-internal val HomeGutter = 18.dp
+internal val HomeGutter = 20.dp
+private val HomeSectionGap = 28.dp
+private val HomeShelfHeaderGap = 12.dp
 
-// 首页横向列表一直延伸到安全区末端。只有非横滚行需要固定的尾侧边距。
+/** 计算首页顶部大标题滚动吸顶收起进度（0 = 展开大标题，1 = 收起为顶栏紧凑标题）。 */
+internal fun homeHeaderCollapseProgress(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffsetPx: Int,
+    collapseRangePx: Float,
+): Float {
+    if (firstVisibleItemIndex > 0) return 1f
+    if (collapseRangePx <= 1f) return if (firstVisibleItemScrollOffsetPx > 0) 1f else 0f
+    return (firstVisibleItemScrollOffsetPx.toFloat() / collapseRangePx).coerceIn(0f, 1f)
+}
+
+// 首页横向列表一直延伸到安全区末端。非横滚行统一保留两侧标准边距。
 private fun LazyListScope.insetItem(key: String, content: @Composable () -> Unit) {
-    item(key = key) { Box(Modifier.padding(end = HomeGutter)) { content() } }
+    item(key = key, contentType = key) { Box(Modifier.padding(horizontal = HomeGutter)) { content() } }
 }
 
 @Composable
@@ -61,25 +88,32 @@ fun HomeScreen(
     activePlaylistKey: String?,
     isPlaying: Boolean,
     isLight: Boolean,
-    onSelectSource: (String) -> Unit,
     onRetry: () -> Unit,
     onPlayTracks: (List<SongModel>, Int, String?) -> Unit,
-
     onEnqueueNext: (SongModel) -> Unit,
-
     onOpenPlatforms: () -> Unit,
-    onImportLocalAudio: () -> Unit,
+    onNavigate: (ProfileSubpage) -> Unit,
+    onProfile: () -> Unit,
+    recentTracks: List<SongModel> = emptyList(),
+    collection: MutableState<HomeCollectionSection?> = remember { mutableStateOf(null) },
 ) {
+    val header = dev.codaomni.android.ui.components.LocalLandscapeHeader.current
+    val twoColumns = useTwoColumns()
     val spec = LiquidGlassSpec.of(isLight)
     val selectedSourceId = feedState.homeSourceId
     val bundle = feedState.homeBundle
     val userPlaylists = feedState.homeUserPlaylists
     val loadingFeed = feedState.homeLoading
 
-    var openedSection by remember { mutableStateOf<HomeCollectionSection?>(null) }
+    var openedSection by collection
     SyncLiquidGlassScroll(homeListState)
-    val scrollPadding = rememberPageScrollPadding()
-
+    val layout = LocalHomeLayout.current.current
+    val scrollPadding = rememberPageScrollPadding(extraTop = when (layout) {
+        HomeLayout.E -> 116.dp
+        HomeLayout.F -> 74.dp
+        HomeLayout.G -> 126.dp
+    })
+    val recent = if (selectedSourceId == "aggregate") recentTracks else recentTracks.filter { it.sourceId == selectedSourceId }
     BackHandler(enabled = openedSection != null) { openedSection = null }
 
     val allMerged = if (selectedSourceId == "aggregate") localTracks + bundle.tracks else bundle.tracks
@@ -98,67 +132,59 @@ fun HomeScreen(
     val visibleTracks = allMerged
     val hasAnyContent = visibleTracks.isNotEmpty() || userPlaylists.isNotEmpty() || recommendedPlaylists.isNotEmpty() || bundle.albums.isNotEmpty()
 
-    val railSpecs = remember(authPlatforms) {
-        buildList {
-            add(PlatformRailSpec("aggregate", "全部"))
-            authPlatforms.filter { it.enabled }.forEach { pf ->
-                add(PlatformRailSpec(pf.sourceId, pf.shortName.ifBlank { pf.name }, pf.iconUrl, pf.brandColor, pf.glyph))
-            }
-        }
+    val openPlaylists = {
+        if (userPlaylists.isEmpty()) onProfile()
+        else openedSection = HomeCollectionSection.MY_PLAYLISTS
     }
-
-    // 详情与分组全屏均采用叠加层：主页纵向及全部横向货架状态 100% 保活，返回零重刷
+    // 详情与分组全屏均采用叠加层：主页纵向及全部横向货架状态 100% 保活，返回零重刷。
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = homeListState,
-            modifier = Modifier.fillMaxSize().padding(start = HomeGutter),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = scrollPadding,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-        // 无数据和刷新时仍保留同一个选择条，进度线只占用标签下方原有的间距。
-        if (railSpecs.size > 1) {
-            item(key = "platform-rail") {
-                Box(Modifier.fillMaxWidth().height(36.dp)) {
-                    HomePlatformRail(
-                        railSpecs = railSpecs,
-                        selectedSourceId = selectedSourceId,
-                        spec = spec,
-                        onSelect = onSelectSource,
+            item(key = "home-magazine", contentType = "home-magazine") {
+                Column(Modifier.fillMaxWidth().padding(bottom = HomeSectionGap)) {
+                    HomeShowcase(
+                        layout, feedState, visibleTracks, recent, userPlaylists, recommendedPlaylists, spec,
+                        activeSongKey, activePlaylistKey, isPlaying,
+                        onPlay = { tracks, index -> onPlayTracks(tracks, index, null) },
+                        onOpenAll = openPlaylists,
+                        onOpenAlbums = { openedSection = HomeCollectionSection.ALBUMS },
+                        onNavigate = onNavigate,
+                        fullBleed = true,
                     )
                     if (feedState.homeRefreshing) {
-                        LinearProgressIndicator(
-                            color = spec.foregroundInk.copy(alpha = 0.72f),
-                            trackColor = spec.surfaceCardBg,
-                            modifier = Modifier.padding(end = HomeGutter).fillMaxWidth()
-                                .offset(y = 40.dp).height(2.dp).clip(IosSquircleShape(99.dp)),
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(start = HomeGutter, top = 12.dp, end = HomeGutter)
+                            .height(2.dp), color = spec.foregroundInk, trackColor = spec.surfaceCardBg)
+                    }
+                }
+            }
+
+            if (feedState.home.failed) {
+                insetItem(key = "home-retry") {
+                    HomeRetryBanner(spec = spec, onRetry = onRetry)
+                }
+            }
+
+            if ((header == null || !hasAnyContent) && (feedState.library.syncing || loadingFeed)) {
+                insetItem(key = "home-library-sync") {
+                    Box(modifier = Modifier.padding(bottom = 12.dp)) {
+                        LibrarySyncStatus(
+                            syncing = true,
+                            spec = spec,
+                            loading = authPlatforms.none { it.enabled && it.loggedIn && it.hasLibrary },
                         )
                     }
                 }
             }
-        }
-        if (selectedSourceId == "aggregate") {
-            insetItem(key = "home-local") {
-                TextButton(onClick = onImportLocalAudio) {
-                    Text("导入本机音乐", color = spec.foregroundInk)
+
+            if (loadingFeed && !hasAnyContent) {
+                insetItem(key = "home-loading") {
+                    HomeFeedSkeleton(isLight = isLight)
                 }
-            }
-        }
-        if (feedState.home.failed) {
-            insetItem(key = "home-retry") {
-                TextButton(onClick = onRetry) { Text("部分推荐加载失败，点此重试", color = spec.foregroundInk) }
-            }
-        }
-        if (feedState.library.syncing || loadingFeed) {
-            insetItem(key = "home-library-sync") {
-                LibrarySyncStatus(true, spec, loading = authPlatforms.none { it.enabled && it.loggedIn && it.hasLibrary })
-            }
-        }
-        if (loadingFeed && !hasAnyContent) {
-            insetItem(key = "home-loading") {
-                HomeFeedSkeleton(isLight = isLight)
-            }
-        } else {
-            if (!hasAnyContent) {
+            } else if (!hasAnyContent) {
                 insetItem(key = "home-empty") {
                     HomeEmptyStateCard(
                         hasInstalledPlatforms = authPlatforms.isNotEmpty(),
@@ -166,28 +192,61 @@ fun HomeScreen(
                         spec = spec,
                         onOpenPlatforms = onOpenPlatforms,
                         onRetry = onRetry,
-                        onImportLocalAudio = onImportLocalAudio,
+                        onOpenLocal = { onNavigate(ProfileSubpage.LOCAL) },
                     )
                 }
             } else {
-                if (userPlaylists.isNotEmpty()) {
-                    item(key = "my-playlists-section") {
-                        HomeUserPlaylistsSection(
-                            playlists = userPlaylists,
-                            activePlaylistKey = activePlaylistKey,
-                            isPlaying = isPlaying,
-                            isLight = isLight,
-                            onOpenAll = { openedSection = HomeCollectionSection.MY_PLAYLISTS },
-                            onOpenPlaylist = { feedState.details.playlist(it) },
-                            onPlayPlaylist = { feedState.details.play(it.target()) },
-                        )
+                if (visibleTracks.isNotEmpty()) {
+                    item(key = "editorial-section", contentType = "editorial-section") {
+                        Column(
+                            modifier = Modifier.padding(start = HomeGutter, bottom = HomeSectionGap),
+                            verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
+                        ) {
+                            HomeSectionHeader(
+                                title = if (layout == HomeLayout.F) "编辑精选" else "为你精选",
+                                countBadge = null,
+                                spec = spec,
+                                modifier = Modifier.padding(end = HomeGutter),
+                            ) {
+                                openedSection = HomeCollectionSection.FEATURED
+                            }
+                            if (layout == HomeLayout.F) {
+                                QuickEditorial(visibleTracks, activeSongKey, isPlaying, spec, selectedSourceId) {
+                                    onPlayTracks(visibleTracks, it, null)
+                                }
+                            } else AppleMusicEditorialRow(
+                                songs = visibleTracks,
+                                activeSongKey = activeSongKey,
+                                isPlaying = isPlaying,
+                                isLight = isLight,
+                                onPlay = { idx -> onPlayTracks(visibleTracks, idx, null) },
+                                persistKey = "home:featured",
+                            )
+                        }
+                    }
+                }
+
+                if (layout != HomeLayout.E || recent.isNotEmpty()) {
+                    item(key = "my-playlists", contentType = "my-playlists") {
+                        Box(Modifier.padding(start = HomeGutter, bottom = HomeSectionGap)) {
+                            MagazinePlaylists(feedState, userPlaylists, activePlaylistKey, isPlaying, spec,
+                                onOpenAll = openPlaylists, onNavigate = onNavigate)
+                        }
                     }
                 }
 
                 if (recommendedPlaylists.isNotEmpty()) {
-                    item(key = "recommended-playlists-section") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HomeSectionHeader(recommendPlaylistTitle, recommendedPlaylists.size.toString(), spec) {
+                    item(key = "recommended-playlists-section", contentType = "recommended-playlists-section") {
+                        Column(
+                            modifier = Modifier.padding(start = HomeGutter, bottom = HomeSectionGap),
+                            verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
+                        ) {
+                            HomeSectionHeader(
+                                title = recommendPlaylistTitle,
+                                countBadge = recommendedPlaylists.size.toString(),
+                                spec = spec,
+                                modifier = Modifier.padding(end = HomeGutter),
+                            ) {
                                 openedSection = HomeCollectionSection.RECOMMEND_PLAYLISTS
                             }
                             HorizontalPlaylistRow(
@@ -203,29 +262,19 @@ fun HomeScreen(
                     }
                 }
 
-                if (visibleTracks.isNotEmpty()) {
-                    item(key = "editorial-section") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HomeSectionHeader("为你精选", null, spec) {
-                                openedSection = HomeCollectionSection.FEATURED
-                            }
-                            AppleMusicEditorialRow(
-                                songs = visibleTracks,
-                                activeSongKey = activeSongKey,
-                                isPlaying = isPlaying,
-                                isLight = isLight,
-                                onPlay = { idx -> onPlayTracks(visibleTracks, idx, null) },
-                                persistKey = "home:featured",
-                            )
-                        }
-                    }
-                }
-
-                if (bundle.albums.isNotEmpty()) {
-                    item(key = "albums-section") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HomeSectionHeader("热门新碟唱片", bundle.albums.size.toString(), spec) {
-                                openedSection = HomeCollectionSection.DISCOVERY
+                if (bundle.albums.isNotEmpty() && layout != HomeLayout.F) {
+                    item(key = "albums-section", contentType = "albums-section") {
+                        Column(
+                            modifier = Modifier.padding(start = HomeGutter, bottom = HomeSectionGap),
+                            verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
+                        ) {
+                            HomeSectionHeader(
+                                title = "热门新碟唱片",
+                                countBadge = bundle.albums.size.toString(),
+                                spec = spec,
+                                modifier = Modifier.padding(end = HomeGutter),
+                            ) {
+                                openedSection = HomeCollectionSection.ALBUMS
                             }
                             HorizontalAlbumRow(
                                 albums = bundle.albums,
@@ -238,11 +287,19 @@ fun HomeScreen(
                             )
                         }
                     }
-                } else if (visibleTracks.isNotEmpty()) {
-                    item(key = "discovery-section") {
+                } else if (bundle.albums.isEmpty() && visibleTracks.isNotEmpty()) {
+                    item(key = "discovery-section", contentType = "discovery-section") {
                         val discoveryTracks = if (visibleTracks.size > 4) visibleTracks.drop(4) else visibleTracks
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HomeSectionHeader("热门唱片与发现", null, spec) {
+                        Column(
+                            modifier = Modifier.padding(start = HomeGutter, bottom = HomeSectionGap),
+                            verticalArrangement = Arrangement.spacedBy(HomeShelfHeaderGap),
+                        ) {
+                            HomeSectionHeader(
+                                title = "热门唱片与发现",
+                                countBadge = null,
+                                spec = spec,
+                                modifier = Modifier.padding(end = HomeGutter),
+                            ) {
                                 openedSection = HomeCollectionSection.DISCOVERY
                             }
                             AppleMusicSquareDiscoveryRow(
@@ -263,13 +320,19 @@ fun HomeScreen(
                 if (visibleTracks.isNotEmpty()) {
                     val previewPicks = visibleTracks.take(6)
                     insetItem(key = "picks-header") {
-                        HomeSectionHeader("为你挑选", if (visibleTracks.size > 6) visibleTracks.size.toString() else null, spec) {
-                            openedSection = HomeCollectionSection.PICKS
+                        Box(modifier = Modifier.padding(bottom = 8.dp)) {
+                            HomeSectionHeader(
+                                title = "为你挑选",
+                                countBadge = if (visibleTracks.size > 6) "${visibleTracks.size} 首" else null,
+                                spec = spec,
+                            ) {
+                                openedSection = HomeCollectionSection.PICKS
+                            }
                         }
                     }
 
-                    itemsIndexed(previewPicks, key = { idx, song -> "pick-${song.songKey}-$idx" }) { idx, song ->
-                        Box(Modifier.padding(end = HomeGutter)) {
+                    adaptiveRows(previewPicks, twoColumns, key = { idx, song -> "pick-${song.songKey}-$idx" }) { idx, song ->
+                        Box(Modifier.padding(start = if (!twoColumns || idx % 2 == 0) HomeGutter else 0.dp, end = HomeGutter)) {
                             TrackItemRow(
                                 song = song,
                                 isActive = activeSongKey == song.songKey,
@@ -287,23 +350,40 @@ fun HomeScreen(
 
                     if (visibleTracks.size > previewPicks.size) {
                         insetItem(key = "picks-more-cta") {
-                            HomeMoreSectionFooter(
-                                label = "查看全部 ${visibleTracks.size} 首精选推荐",
-                                spec = spec,
-                                onClick = { openedSection = HomeCollectionSection.PICKS },
-                            )
+                            Box(modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)) {
+                                HomeMoreSectionFooter(
+                                    label = "查看全部 ${visibleTracks.size} 首精选推荐",
+                                    spec = spec,
+                                    onClick = { openedSection = HomeCollectionSection.PICKS },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        }
 
-        openedSection?.let { activeSection ->
+        if (header != null && openedSection == null) header(null)
+        BackHandler(enabled = openedSection != null) { openedSection = null }
+        val motion = LocalMotion.current
+        AnimatedContent(
+            targetState = openedSection,
+            transitionSpec = {
+                appPageTransition(
+                    motion = motion,
+                    isPush = targetState != null,
+                    hasInitialContent = initialState != null,
+                    hasTargetContent = targetState != null,
+                )
+            },
+            label = "homeCollectionNav",
+        ) { activeSection ->
+            if (activeSection == null) return@AnimatedContent
             val sectionTitle = when (activeSection) {
                 HomeCollectionSection.MY_PLAYLISTS -> "我的歌单"
                 HomeCollectionSection.RECOMMEND_PLAYLISTS -> recommendPlaylistTitle
-                HomeCollectionSection.FEATURED -> "为你精选"
+                HomeCollectionSection.FEATURED -> if (layout == HomeLayout.F) "编辑精选" else "为你精选"
+                HomeCollectionSection.ALBUMS -> if (layout == HomeLayout.F) "新碟上架" else "热门新碟唱片"
                 HomeCollectionSection.DISCOVERY -> "热门唱片与发现"
                 HomeCollectionSection.PICKS -> "为你挑选"
             }
@@ -314,6 +394,9 @@ fun HomeScreen(
             }
             HomeCollectionScreen(
                 section = activeSection,
+                albums = bundle.albums,
+                onOpenAlbum = { feedState.details.album(it) },
+                onPlayAlbum = { feedState.details.play(it.target()) },
                 title = sectionTitle,
                 playlists = if (activeSection == HomeCollectionSection.MY_PLAYLISTS) userPlaylists else recommendedPlaylists,
                 tracks = sectionTracks,
@@ -328,5 +411,33 @@ fun HomeScreen(
                 onEnqueueNext = onEnqueueNext,
             )
         }
+    }
+}
+
+@Composable
+private fun HomeRetryBanner(spec: LiquidGlassSpec, onRetry: () -> Unit) {
+    val shape = IosSquircleShape(14.dp)
+    val fill = if (spec.isLight) Color(0x08141518) else Color(0x12FFFFFF)
+    val stroke = if (spec.isLight) Color(0x10141518) else Color(0x16FFFFFF)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 14.dp)
+            .clip(shape)
+            .background(fill)
+            .border(0.5.dp, stroke, shape)
+            .iosTactileClickable(pressedScale = 0.98f, onClick = onRetry)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CodaSfIcon(glyph = CodaSfGlyph.Refresh, tint = spec.secondaryInk, size = 14.dp)
+        Text(
+            text = "部分推荐加载失败，轻点重试",
+            color = spec.secondaryInk,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

@@ -255,7 +255,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "coda-bridge"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -264,6 +264,7 @@ dependencies = [
  "bytes",
  "cbc",
  "cipher",
+ "coda-native",
  "ctr",
  "des",
  "ecb",
@@ -272,6 +273,7 @@ dependencies = [
  "hex",
  "hmac",
  "http",
+ "libc",
  "md-5",
  "num-bigint",
  "qrcode",
@@ -288,9 +290,14 @@ dependencies = [
  "url",
  "urlencoding",
  "uuid",
+ "windows-sys 0.61.2",
  "x25519-dalek",
  "zip",
 ]
+
+[[package]]
+name = "coda-native"
+version = "0.1.0"
 
 [[package]]
 name = "compression-codecs"

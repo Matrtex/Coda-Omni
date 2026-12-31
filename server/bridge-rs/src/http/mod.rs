@@ -14,11 +14,13 @@ mod liked_time;
 mod media;
 pub mod media_blob;
 mod media_comments;
+mod post_comment;
 mod media_detail_page;
 mod media_lyrics;
 mod media_match;
 mod media_playback;
 mod media_quality;
+mod quality_labels;
 mod media_recommend;
 mod media_search;
 pub mod network;
@@ -270,6 +272,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/sources/{id}/auth/sms/send", post(auth::send_sms_code))
         .route("/api/sources/{id}/auth/sms/login", post(auth::sms_login))
         .route("/api/sources/{id}/auth/password", post(auth::password_login))
+        .route("/api/sources/{id}/auth/two-factor/send", post(auth::two_factor_send))
         .route("/api/sources/{id}/auth/local-accounts", get(auth::get_local_accounts))
         .route("/api/sources/{id}/auth/local-quick", post(auth::local_quick_login))
         .route("/api/sources/{id}/auth/cookie", post(auth::cookie_login))
@@ -284,7 +287,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/comments", post(media_comments::resolve_comments))
         .route(
             "/api/tracks/{source}/{id}/comments",
-            get(media_comments::get_track_comments),
+            get(media_comments::get_track_comments).post(post_comment::post_comment),
         )
         .route("/api/detail", post(media::resolve_detail))
         .route("/api/detail/page", post(media_detail_page::resolve_detail_page))
@@ -294,6 +297,8 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/playback/resolve", post(media_playback::resolve_playback))
         .route("/api/playback/qualities", post(media_quality::resolve_track_qualities))
         .route("/api/lyrics/resolve", post(media_lyrics::resolve_lyrics))
+        .route("/api/playback/prefetch", post(crate::runtime::segments::prefetch))
+        .route("/api/proxy/stream/{ticket}/{*part}", get(crate::runtime::segments::serve).delete(crate::runtime::segments::close))
         .route("/api/proxy/audio", get(proxy::proxy_audio))
         .route("/api/proxy/image", get(proxy::proxy_image))
         .route("/api/sync", get(sync::pull_sync).put(sync::push_sync))

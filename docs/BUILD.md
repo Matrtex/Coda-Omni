@@ -49,7 +49,7 @@ PYTHONPATH=clients/linux/src python -m unittest discover -s clients/linux/tests 
 PYTHONPATH=clients/linux/src python -m coda_omni_linux.app
 ```
 
-## 4. Android 与 Wear OS 原生端（`clients/android/` · JDK 17 + Android SDK 35 + Gradle 8.10+）
+## 4. Android 与 Wear OS 原生端（`clients/android/` · JDK 21 + Android SDK 36 + Gradle 8.10+）
 
 ```bash
 cd clients/android

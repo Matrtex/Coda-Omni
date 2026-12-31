@@ -5,6 +5,7 @@ use std::cell::OnceCell;
 type Gradient = ID2D1LinearGradientBrush;
 pub(super) struct Brushes {
     card: OnceCell<Gradient>,
+    thumb: OnceCell<Gradient>,
     artist_shadow: OnceCell<ID2D1RadialGradientBrush>,
     likes: OnceCell<(Gradient, ID2D1PathGeometry)>,
     rim: [OnceCell<Gradient>; 2],
@@ -38,6 +39,7 @@ impl Brushes {
             artist_shadow: OnceCell::new(),
             likes: OnceCell::new(),
             card: OnceCell::new(),
+            thumb: OnceCell::new(),
             rim: [OnceCell::new(), OnceCell::new()],
             hud: [OnceCell::new(), OnceCell::new()],
             scroll_fade: [OnceCell::new(), OnceCell::new()],
@@ -123,6 +125,30 @@ impl Brushes {
 
 // WPF 的描边路径向内收半个线宽，渐变端点随当前控件尺寸变化。
 impl Paint {
+    pub(crate) fn switch_thumb(&self, x: f32, y: f32) -> Result<()> {
+        let slot = &self.surfaces.thumb;
+        if slot.get().is_none() {
+            let _ = slot.set(gradient(
+                &self.dc,
+                [(0., 0xffffffff), (0.58, 0xfffbfbfd), (1., 0xffd8dae0)],
+            )?);
+        }
+        let brush = slot.get().expect("thumb brush initialized");
+        unsafe {
+            brush.SetStartPoint(Vector2 { X: x, Y: y - 9. });
+            brush.SetEndPoint(Vector2 { X: x, Y: y + 9. });
+            self.dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: x, Y: y },
+                    radiusX: 9.,
+                    radiusY: 9.,
+                },
+                brush,
+            );
+        }
+        Ok(())
+    }
+
     fn rim(&self, r: Rect, radius: f32, width: f32, brush: &Gradient) -> Result<()> {
         let d = width * 0.5;
         let inner = Rect {
@@ -166,6 +192,35 @@ impl Paint {
                 Y: r.bottom,
             });
             self.dc.FillRectangle(&r, brush);
+        }
+        Ok(())
+    }
+
+    /// 沉浸式详情页顶缘自定义主色滚动羽化，确保滚动时顶栏平滑融入封面主色画布而非回落纯黑白。
+    pub fn scroll_fade_color(&self, r: Rect, base_rgb: u32, opacity: f32) -> Result<()> {
+        let opacity = opacity.clamp(0., 1.);
+        if opacity <= 0.001 || r.right <= r.left || r.bottom <= r.top {
+            return Ok(());
+        }
+        let rgb = base_rgb & 0x00ff_ffff;
+        let stops = [
+            (0.00, 0xff00_0000 | rgb),
+            (0.54, 0xf600_0000 | rgb),
+            (0.78, 0xaa00_0000 | rgb),
+            (1.00, rgb),
+        ];
+        let brush = gradient(&self.dc, stops)?;
+        unsafe {
+            brush.SetOpacity(opacity);
+            brush.SetStartPoint(Vector2 {
+                X: r.left,
+                Y: r.top,
+            });
+            brush.SetEndPoint(Vector2 {
+                X: r.left,
+                Y: r.bottom,
+            });
+            self.dc.FillRectangle(&r, &brush);
         }
         Ok(())
     }

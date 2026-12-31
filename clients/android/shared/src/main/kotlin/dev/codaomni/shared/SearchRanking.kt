@@ -59,7 +59,11 @@ fun SearchBundleResult.ranked(
         ) { matchTier(it.name, q) },
         albums = rank(
             albums.filter { !library && accepts(it.sourceId) }, { it.sourceId }, { it.albumKey },
-        ) { matchTier(it.name, q) },
+        ) { album ->
+            val fields = album.artistName.split('/', '、', ',', '，', '&') + album.name
+            if (words.all { word -> fields.any { searchText(it) == word } }) 0
+            else fields.minOf { matchTier(it, q) }
+        },
     )
 }
 

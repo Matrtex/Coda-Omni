@@ -298,6 +298,7 @@ fn grain(dc: &ID2D1DeviceContext, light: bool, poster: bool) -> Result<ID2D1Bitm
 pub struct Icons {
     factory: ID2D1Factory,
     shapes: RefCell<HashMap<&'static str, ID2D1PathGeometry>>,
+    marker_stroke: ID2D1StrokeStyle,
     brush: ID2D1SolidColorBrush,
     noise: RefCell<[Option<ID2D1BitmapBrush>; 2]>,
     poster: RefCell<[Option<ID2D1BitmapBrush>; 2]>,
@@ -308,6 +309,7 @@ impl Icons {
         let factory = unsafe { dc.GetFactory()? };
         let brush = unsafe { dc.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)? };
         Ok(Self {
+            marker_stroke: round_stroke(&factory)?,
             factory,
             shapes: RefCell::new(HashMap::new()),
             brush,
@@ -339,6 +341,50 @@ impl Icons {
         let created = grain(dc, light, poster)?;
         slot.borrow_mut()[idx] = Some(created.clone());
         Ok(created)
+    }
+
+    // 歌词配色使用细线日月。月亮沿用现有主题轮廓，只描边，避免字体或彩色表情回退。
+    pub(crate) fn lyric_marker(
+        &self,
+        dc: &ID2D1DeviceContext,
+        cx: f32,
+        cy: f32,
+        moon: bool,
+        color: D2D1_COLOR_F,
+    ) -> Result<()> {
+        unsafe {
+            self.brush.SetColor(&color);
+            if moon {
+                let shape = self.shape("themeDark")?;
+                let mut old = Matrix3x2::default();
+                dc.GetTransform(&mut old);
+                dc.SetTransform(&(transform(0.8, cx - 9.6, cy - 9.6) * old));
+                dc.DrawGeometry(&shape, &self.brush, 1.6, Some(&self.marker_stroke));
+                dc.SetTransform(&old);
+            } else {
+                let disc = D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: 3.,
+                    radiusY: 3.,
+                };
+                dc.DrawEllipse(&disc, &self.brush, 1.25, None);
+                for i in 0..8 {
+                    let (dy, dx) = (std::f32::consts::FRAC_PI_4 * i as f32).sin_cos();
+                    let pt = |r| Vector2 {
+                        X: cx + r * dx,
+                        Y: cy + r * dy,
+                    };
+                    dc.DrawLine(
+                        pt(5.1),
+                        pt(6.5),
+                        &self.brush,
+                        1.25,
+                        Some(&self.marker_stroke),
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn poster(&self, dc: &ID2D1DeviceContext, r: Rect, light: bool, opacity: f32) {

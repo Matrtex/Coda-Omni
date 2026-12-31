@@ -30,6 +30,18 @@ class CommentPageTest {
     }
 
     @Test
+    fun publishingRequiresConfirmedOnlineItem() {
+        val item = JSONObject().put("id", "one").put("content", "你好")
+        val response = JSONObject().put("ok", true).put("comment", item)
+        assertEquals("你好", postedComment(200, item, "").content)
+        assertEquals("one", postedComment(200, response, "https://test.invalid").id)
+        assertEquals("请先登录该平台账号后再发表评论",
+            runCatching { postedComment(401, response, "https://test.invalid") }.exceptionOrNull()?.message)
+        assertTrue(runCatching { postedComment(200, JSONObject().put("ok", true), "") }.isFailure)
+        assertTrue(runCatching { postedComment(200, response.put("ok", false), "https://test.invalid") }.isFailure)
+    }
+
+    @Test
     fun checksOriginalArtistAndVersion() {
         val song = SongModel("a", "one", "标题", "原声歌手", durationMs = 180000)
         val hit = song.copy(id = "b", sourceId = "two")

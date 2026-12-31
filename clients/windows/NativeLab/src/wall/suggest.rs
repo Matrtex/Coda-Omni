@@ -85,11 +85,6 @@ impl SuggestState {
         !self.dismissed && !self.items.is_empty()
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_panel_rect_for_test(&mut self, r: Option<Rect>) {
-        self.panel_rect = r;
-    }
-
     pub fn debounce_pending(&self) -> Option<Duration> {
         let since = self.pending_since?;
         if self.dismissed || self.draft.trim().is_empty() {
@@ -373,36 +368,45 @@ pub(crate) fn refresh_suggestions(m: &mut Model, force: bool) {
     }
 }
 
-impl Scene {
-    /// 在搜索胶囊正下方绘制统一液态玻璃联想下拉菜单，隐藏或无匹配时零 GPU 绘制成本。
-    pub(super) fn draw_search_suggestions(
-        &mut self,
-        m: &mut Model,
-        box_rect: Rect,
-    ) -> Result<()> {
-        let focused = matches!(m.page, Page::Wall | Page::Search)
-            && m.shell.edit == Some(Edit::Search)
-            && !m.mosaic.search_blurred;
-        if !focused {
-            m.mosaic.suggest.panel_rect = None;
-            m.mosaic.suggest.row_rects.clear();
-            return Ok(());
+impl Model {
+    pub(crate) fn layout_search_suggestions(&mut self, box_rect: Rect) -> Option<Rect> {
+        self.mosaic.hot_rects.clear();
+        self.mosaic.hot_strip = None;
+        self.mosaic.suggest.panel_rect = None;
+        self.mosaic.suggest.row_rects.clear();
+        if !matches!(self.page, Page::Wall | Page::Search)
+            || self.shell.edit != Some(Edit::Search)
+            || self.mosaic.search_blurred
+        {
+            return None;
         }
-        refresh_suggestions(m, false);
-        if !m.mosaic.suggest.visible() {
-            m.mosaic.suggest.panel_rect = None;
-            m.mosaic.suggest.row_rects.clear();
-            return Ok(());
+        refresh_suggestions(self, false);
+        if !self.mosaic.suggest.visible() {
+            return None;
         }
-        let items = m.mosaic.suggest.items.clone();
-        let selected = m.mosaic.suggest.selected;
-        let width = (box_rect.right - box_rect.left).max(240.);
-        let height = 12. + items.len() as f32 * ROW_H;
-        let drop_rect = rect(box_rect.left, box_rect.bottom + 8., width, height);
-        m.mosaic.suggest.panel_rect = Some(drop_rect);
-        m.mosaic.suggest.row_rects.clear();
-        m.register(drop_rect, Action::Do(Cmd::Block));
 
+        // 联想可能在热搜条淡入或拖动中途到达，首帧即停止动画和旧手势。
+        self.mosaic.cancel_hot();
+        self.mosaic.hot_max = 0.;
+        self.mosaic.reveal.words = 0.;
+        let suggest = &mut self.mosaic.suggest;
+        let width = (box_rect.right - box_rect.left).max(240.);
+        let height = 12. + suggest.items.len() as f32 * ROW_H;
+        let drop_rect = rect(box_rect.left, box_rect.bottom + 8., width, height);
+        suggest.panel_rect = Some(drop_rect);
+        for idx in 0..suggest.items.len() {
+            let y = drop_rect.top + 6. + idx as f32 * ROW_H;
+            let row = rect(drop_rect.left + 8., y, width - 16., ROW_H - 2.);
+            suggest.row_rects.push((idx, row));
+        }
+        self.register(drop_rect, Action::Do(Cmd::Block));
+        Some(drop_rect)
+    }
+}
+
+impl Scene {
+    pub(super) fn draw_search_suggestions(&mut self, m: &Model, drop_rect: Rect) -> Result<()> {
+        let suggest = &m.mosaic.suggest;
         let light = m.light;
         self.gpu
             .surface(drop_rect, 18., light, 1., Variant::Panel, 0.)?;
@@ -411,12 +415,9 @@ impl Scene {
         let sel_bg_a = if light { 0.085 } else { 0.14 };
         let hov_bg_a = if light { 0.05 } else { 0.085 };
 
-        let x = drop_rect.left + 8.;
-        let rw = (width - 16.).max(1.);
-        for (idx, item) in items.iter().enumerate() {
-            let row = rect(x, drop_rect.top + 6. + idx as f32 * ROW_H, rw, ROW_H - 2.);
-            m.mosaic.suggest.row_rects.push((idx, row));
-            let is_sel = selected == Some(idx);
+        for &(idx, row) in &suggest.row_rects {
+            let item = &suggest.items[idx];
+            let is_sel = suggest.selected == Some(idx);
             let is_hov = inside(row, m.cursor.0, m.cursor.1);
             if is_sel || is_hov {
                 self.p

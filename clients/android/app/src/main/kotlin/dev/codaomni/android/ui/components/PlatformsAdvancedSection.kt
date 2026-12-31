@@ -2,27 +2,17 @@
 
 package dev.codaomni.android.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonColors
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,125 +31,49 @@ fun PlatformsAdvancedSection(
     lxScriptInput: String,
     onLxScriptChange: (String) -> Unit,
     plugins: List<PluginSummaryModel>,
-    isLight: Boolean,
     spec: LiquidGlassSpec,
-    fieldColors: TextFieldColors,
-    primaryBtnColors: ButtonColors,
-    secondaryBtnColors: ButtonColors,
     onPushSync: () -> Unit,
     onPullSync: () -> Unit,
     onInstallPluginUrl: (String) -> Unit,
     bridge: dev.codaomni.shared.BridgeApiClient,
     onTogglePluginMode: (PluginSummaryModel) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = bridgeUrlInput,
-                onValueChange = onBridgeUrlChange,
-                placeholder = { Text("可选：局域网/自托管 Bridge 地址（留空即端上沙盒运行）") },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                shape = IosSquircleShape(14.dp),
-                colors = fieldColors,
-            )
-            Button(
-                onClick = onConnectBridge,
-                shape = IosSquircleShape(99.dp),
-                colors = primaryBtnColors,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp),
-            ) { Text("连接", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, softWrap = false) }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .iosLiquidGlass(
-                    cornerRadius = 18.dp,
-                    tintAlpha = if (isLight) 0.80f else 0.36f,
-                    elevation = if (isLight) 8.dp else 6.dp,
-                    isLight = isLight,
-                )
-                .padding(14.dp),
-        ) {
-            Text("开放跨端同步（需连接 Bridge）", color = spec.foregroundInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            if (syncStatus.isNotEmpty()) {
-                Text(syncStatus, color = spec.secondaryInk, fontSize = 11.5.sp)
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onPushSync,
-                    shape = IosSquircleShape(99.dp),
-                    colors = primaryBtnColors,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier.height(34.dp),
-                ) { Text("推送喜欢 ($likedCount)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
-                Button(
-                    onClick = onPullSync,
-                    shape = IosSquircleShape(99.dp),
-                    colors = secondaryBtnColors,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier.height(34.dp),
-                ) { Text("拉取合并快照", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().platformGlass(spec).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("跨端同步", color = spec.foregroundInk, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text("连接自托管 Bridge 后可同步收藏，留空使用本机沙盒。", color = spec.secondaryInk, fontSize = 13.sp)
+            PlatformField(bridgeUrlInput, onBridgeUrlChange, "Bridge 地址", spec)
+            if (syncStatus.isNotBlank()) Text(syncStatus, color = spec.secondaryInk, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlatformPill("连接", spec, onClick = onConnectBridge)
+                PlatformPill("推送喜欢 ($likedCount)", spec, accent = false, onClick = onPushSync)
+                PlatformPill("拉取合并快照", spec, accent = false, onClick = onPullSync)
             }
         }
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = pluginUrlInput,
-                onValueChange = onPluginUrlChange,
-                placeholder = { Text(".codaplugin 下载链接...") },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                shape = IosSquircleShape(14.dp),
-                colors = fieldColors,
-            )
-            Button(
-                onClick = {
-                    if (pluginUrlInput.isNotBlank()) {
-                        onInstallPluginUrl(pluginUrlInput.trim())
-                        onPluginUrlChange("")
-                    }
-                },
-                shape = IosSquircleShape(99.dp),
-                colors = secondaryBtnColors,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp),
-            ) { Text("装包", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+        Column(Modifier.fillMaxWidth().platformGlass(spec).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("手动安装", color = spec.foregroundInk, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            PlatformField(pluginUrlInput, onPluginUrlChange, ".codaplugin 下载链接", spec)
+            PlatformPill("安装插件", spec, pluginUrlInput.isNotBlank()) {
+                onInstallPluginUrl(pluginUrlInput.trim())
+                onPluginUrlChange("")
+            }
+            LxScriptSection(bridge, lxScriptInput, onLxScriptChange, spec)
         }
-
-        LxScriptSection(bridge, lxScriptInput, onLxScriptChange, spec, fieldColors, secondaryBtnColors)
-
-        plugins.forEach { p ->
-            val itemShape = IosSquircleShape(14.dp)
+        plugins.forEach { plugin ->
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(itemShape)
-                    .background(spec.surfaceCardBg)
-                    .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, itemShape) else Modifier)
-                    .padding(12.dp),
+                Modifier.fillMaxWidth().platformGlass(spec).padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("${p.name} v${p.version}", color = spec.foregroundInk, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                    Text("模式：${p.mode} · ${if (p.active) "运行中" else "未激活"}", color = spec.secondaryInk, fontSize = 11.5.sp)
+                Column(Modifier.weight(1f)) {
+                    Text("${plugin.name} v${plugin.version}", color = spec.foregroundInk,
+                        fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("${plugin.mode} · ${if (plugin.active) "运行中" else "未激活"}",
+                        color = spec.secondaryInk, fontSize = 13.sp)
                 }
-                Button(
-                    onClick = { onTogglePluginMode(p) },
-                    shape = IosSquircleShape(99.dp),
-                    colors = secondaryBtnColors,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(34.dp),
-                ) {
-                    Text(if (p.mode == "enabled") "仅换源" else "全启用", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
-                }
+                PlatformPill(if (plugin.mode == "enabled") "仅换源" else "全启用", spec) { onTogglePluginMode(plugin) }
             }
         }
     }

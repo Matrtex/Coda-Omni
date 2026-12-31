@@ -206,7 +206,7 @@ pub(super) fn render_cached_static(
         return Ok(());
     }
 
-    let scale = scene.gpu.scale().max(1.0);
+    let scale = scene.gpu.scale();
     let px_w = (w * scale).round().max(1.0) as u32;
     let px_h = (h * scale).round().max(1.0) as u32;
     let hot_start = m.hotspots.len();

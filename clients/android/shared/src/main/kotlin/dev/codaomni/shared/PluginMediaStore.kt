@@ -32,6 +32,37 @@ internal class PluginMediaStore(
     private val staging = linkedMapOf<String, StagingEntry>()
     private val ready = linkedMapOf<String, ReadyEntry>()
 
+    private val streams = mutableMapOf<String, SegmentedPlayback>()
+
+    fun takePart(url: String): File = synchronized(lock) {
+        val entry = ready.entries.firstOrNull { it.value.file.toURI().toString() == url }
+            ?: error("分片不属于当前插件")
+        val file = entry.value.file
+        require(file.isFile && file.canonicalFile == File(rootDir.canonicalFile, file.name))
+        require(!java.nio.file.Files.isSymbolicLink(file.toPath()) && file.length() == entry.value.size)
+        ready.remove(entry.key)
+        file
+    }
+
+    fun publish(host: QuickJsPluginHost, args: JSONObject): JSONObject = synchronized(streams) {
+        host.checkCurrent()
+        val d = args.getJSONObject("descriptor")
+        val stream = SegmentedPlayback(host, this, host.plugin.sourceId, args.get("moduleId") as String, d)
+        require(streams.size < 8 && stream.id !in streams)
+        val receipt = stream.publish()
+        streams[stream.id] = stream
+        receipt
+    }
+
+    fun forget(stream: SegmentedPlayback) = synchronized(streams) {
+        streams.values.remove(stream)
+    }
+
+    fun closeStreams() {
+        val closing = synchronized(streams) { streams.values.toList().also { streams.clear() } }
+        closing.forEach { it.close() }
+    }
+
     fun handleSyncOp(op: String, p: JSONObject): Any? = when (op) {
         "media_blob_create" -> create(
             mimeType = p.optString("mimeType").ifBlank { null },

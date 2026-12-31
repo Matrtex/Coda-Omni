@@ -26,9 +26,9 @@ internal fun parseTrackQualityOption(obj: JSONObject?, source: QualityTierOption
     if (obj == null) return null
     val id = obj.optCleanString("id").ifBlank { obj.optCleanString("quality") }
     if (id.isEmpty()) return null
-    val label = MusicFormatters.qualityName(
-        id, obj.optCleanString("label"), obj.optCleanString("title"), source?.label,
-    )
+    val declared = obj.optCleanString("label").displayHint(id)
+        ?: obj.optCleanString("title").displayHint(id)
+        ?: source?.takeIf { it.hasDeclaredLabel }?.label
     val bitrate = obj.optInt("bitrateKbps", source?.bitrateKbps ?: 0)
     val tag = obj.optCleanString("badge")
         .ifBlank { obj.optCleanString("tag") }
@@ -42,7 +42,8 @@ internal fun parseTrackQualityOption(obj: JSONObject?, source: QualityTierOption
     val reason = rawReason ?: if (!available || !selectable) "暂不可用" else null
     return QualityTierOption(
         id = id,
-        label = label,
+        label = declared ?: MusicFormatters.qualityName(id),
+        hasDeclaredLabel = declared != null,
         tag = tag,
         available = available,
         selectable = selectable,
@@ -62,7 +63,7 @@ private fun JSONArray?.parseTiers(source: Map<String, QualityTierOption> = empty
                 else -> continue
             }
             val id = row.optCleanString("id").ifEmpty { row.optCleanString("quality") }
-            parseTrackQualityOption(row, source[id] ?: source.values.firstOrNull { it.id.equals(id, true) })?.let { add(it) }
+            parseTrackQualityOption(row, source[id] ?: source.values.singleOrNull { it.id.equals(id, true) })?.let { add(it) }
         }
     }.distinctBy { it.id }
 }
@@ -143,7 +144,7 @@ internal fun TrackQualitiesModel.playbackTiers(preferred: String, vip: Boolean):
         val first = preferred.ifBlank { "lossless" }
         return buildList {
             add(first)
-            if (MusicFormatters.qualityName(first) in listOf("Hi-Res", "母带", "高清臻音", "全景声")) add("lossless")
+            if (MusicFormatters.isAboveLossless(first)) add("lossless")
             if (first != "standard") add("standard")
         }
     }

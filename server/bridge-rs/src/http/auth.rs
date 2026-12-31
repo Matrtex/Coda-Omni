@@ -4,10 +4,7 @@ use super::{err_resp, ok, BridgeState};
 use crate::runtime::plugin_manager::{LoginAttempt, LoginFailure};
 use crate::domain::auth_store::{render_qr_png_base64, render_qr_svg};
 use crate::domain::models::{ActiveSourceSummary, PluginEnableMode};
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
-use axum::response::Response;
-use axum::Json;
+use axum::{extract::{Path, State}, http::StatusCode, response::Response, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -17,16 +14,11 @@ fn extract_string_map(val: &Value) -> HashMap<String, String> {
     let mut out = HashMap::new();
     if let Some(obj) = val.as_object() {
         for (k, v) in obj {
-            if let Some(s) = v.as_str() {
-                out.insert(k.clone(), s.to_string());
-            } else if !v.is_null() {
-                out.insert(k.clone(), v.to_string());
-            }
+            if let Some(s) = v.as_str() { out.insert(k.clone(), s.to_string()); }
+            else if !v.is_null() { out.insert(k.clone(), v.to_string()); }
         }
-    } else if let Some(s) = val.as_str() {
-        if !s.trim().is_empty() {
-            out.insert("cookie".to_string(), s.trim().to_string());
-        }
+    } else if let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        out.insert("cookie".to_string(), s.to_string());
     }
     out
 }
@@ -69,11 +61,13 @@ async fn finalize_login_session(
     creds: HashMap<String, String>,
     fallback_nickname: Option<String>,
     fallback_avatar: Option<String>,
-) -> Result<(Option<Value>, Option<Value>), &'static str> {
-    if let Err(LoginFailure::Retry(e)) = login.invoke("restoreSession", &[json!(creds)]).await {
-        return Err(e);
-    }
+) -> Result<Option<(Option<Value>, Option<Value>)>, &'static str> {
+    let restoration = login.invoke("restoreSession", &[json!(creds)]).await;
+    if let Err(LoginFailure::Retry(e)) = restoration { return Err(e); }
     let (mut profile, membership) = login.profile(&creds).await?;
+    if restoration.as_ref().is_ok_and(restore::rejected) && !restore::confirmed(profile.as_ref(), membership.as_ref()) {
+        return Ok(None);
+    }
     let fb_nick = fallback_nickname.filter(|s| !s.trim().is_empty());
     let fb_av = fallback_avatar.filter(|s| !s.trim().is_empty());
     match profile.as_mut() {
@@ -90,20 +84,23 @@ async fn finalize_login_session(
         _ => {}
     }
     login.commit(creds, profile.clone(), membership.clone(), None)?;
-    Ok((profile, membership))
+    Ok(Some((profile, membership)))
 }
 
-#[cfg(test)]
-#[path = "login_race.rs"]
-mod login_race;
-#[path = "auth_direct.rs"]
-mod direct;
-#[path = "restore.rs"]
-mod restore;
-#[path = "web_grant.rs"]
-mod web_grant;
+fn expired_session() -> Response {
+    use axum::response::IntoResponse;
+    (StatusCode::UNAUTHORIZED, Json(json!({
+        "ok": false, "loggedIn": false, "status": "expired",
+        "error": "登录会话已失效，请重新登录", "message": "登录会话已失效，请重新登录"
+    }))).into_response()
+}
+
+#[cfg(test)] #[path = "login_race.rs"] mod login_race;
+#[path = "auth_direct.rs"] mod direct;
+#[path = "restore.rs"] mod restore;
+#[path = "web_grant.rs"] mod web_grant;
 pub(crate) use web_grant::origin as web_grant_origin;
-pub(crate) use direct::PasswordLoginBody;
+pub(crate) use direct::{PasswordLoginBody, TwoFactorSendBody};
 pub use restore::restore_saved_sessions;
 pub(super) use restore::restore_package;
 
@@ -184,6 +181,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         "sms": inspect.get("sms").and_then(|v| v.as_bool()).unwrap_or(false),
         "password": inspect.get("password").and_then(|v| v.as_bool()).unwrap_or(false),
         "twoStep": inspect.get("twoStep").and_then(|v| v.as_bool()).unwrap_or(false),
+        "twoStepSendMethod": inspect.get("twoStepSendMethod").cloned().unwrap_or(Value::Null),
         "passwordAccountKind": inspect.get("passwordAccountKind").cloned().unwrap_or(Value::Null),
         "requiresCountryCode": inspect.get("requiresCountryCode").cloned().unwrap_or(Value::Null),
         "passwordRequiresNativeAddon": inspect.get("passwordRequiresNativeAddon").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -321,7 +319,8 @@ pub(crate) async fn poll_qr_login(
     if status == "confirmed" || status == "success" {
         let creds = raw.get("credentials").map(extract_string_map).unwrap_or_default();
         let (profile, membership) = match finalize_login_session(&login, creds, nickname.clone(), avatar).await {
-            Ok(info) => info,
+            Ok(Some(info)) => info,
+            Ok(None) => return expired_session(),
             Err(e) => return login_error(e),
         };
         let resolved_nick = profile
@@ -416,6 +415,14 @@ pub(crate) async fn password_login(
     Json(body): Json<PasswordLoginBody>,
 ) -> Response {
     direct::handle_password_login(&st, &id, body).await
+}
+
+pub(crate) async fn two_factor_send(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<TwoFactorSendBody>,
+) -> Response {
+    direct::handle_two_factor_send(&st, &id, body).await
 }
 
 pub(crate) async fn get_local_accounts(
@@ -539,7 +546,7 @@ pub(crate) async fn cookie_login(
 
     let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
     match login.invoke("restoreSession", &[creds_val]).await {
-        Ok(value) if value != false && value["ok"] != false => {}
+        Ok(value) if !restore::rejected(&value) => {}
         Err(LoginFailure::Retry(e)) => return login_error(e),
         _ => return err_resp(StatusCode::UNAUTHORIZED, "恢复登录会话失败"),
     }

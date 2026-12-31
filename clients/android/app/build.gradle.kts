@@ -18,16 +18,23 @@ val syncRobolectricSdks by tasks.registering(Sync::class) {
 android {
     namespace = "dev.codaomni.android"
     compileSdk = 36
+    // 通用调用库还携带过时架构，避免系统误判这些设备也能运行脚本引擎。
+    packaging.jniLibs.excludes += setOf("lib/armeabi/**", "lib/mips/**", "lib/mips64/**")
     defaultConfig {
         applicationId = "dev.codaomni.android"
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.1.21"
+        versionCode = 22
+        versionName = "0.1.22"
+        buildConfigField("boolean", "SEGMENT_TIMING", (project.findProperty("segmentTiming") == "true").toString())
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+    lint {
+        disable += "NullSafeMutableLiveData"
     }
     testOptions.unitTests {
         isIncludeAndroidResources = true
@@ -102,5 +109,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
+    implementation("io.github.kyant0:backdrop:1.0.6")
+    implementation("io.github.kyant0:capsule:2.1.3")
 }

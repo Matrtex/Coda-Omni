@@ -110,3 +110,24 @@ Coda-Omni/
 
 ## 4. 开放跨端数据同步架构
 Coda-Omni 统一定义 `SyncSnapshot`（v1）开放 JSON 快照契约，覆盖「我喜欢」、自建歌单、听歌记录、界面与音质偏好、用户插件源列表与播放检查点，通过 `server/bridge` 与 `server/bridge-rs` 的 `/api/sync` 以及本地 JSON 导入/导出实现全平台无缝同步。
+
+---
+
+## 5. 分段点播时间轴、片时钟与错误分类共享契约
+
+1. **单一无平台契约核心（`core/native`，`default-features = false`）**
+   - 关闭默认 `playback` 特性后，`core/native` 仅依赖 Rust 标准库（零外部 crate），集中定义：
+     - `timeline`：纳秒级累计时长、按源采样率四舍五入的半开区间定位（`locate`）、同清单刷新（`refresh`）、按已消费后缀校验帧数与末包补齐（`verify`）、排空后终态与 `1500 ms` 估时保护（`after_drain`），以及统一 `#CODA-REMEASURE:1` 与九位小数 `#EXTINF` 的 HLS 清单编解码。
+     - `fragment_clock`：无平台 I/O 的单音轨 fMP4 `moov`/`moof`/`mdat` 盒头与采样表时长核对，严格执行 `5 ms + 0.5 / scale` 容差、单片 `<= 600 s` 及样本总字节与 `mdat` 精确一致的坏片拒收规则。
+     - `failure`：封闭的 `Stage` / `Reason` / `Failure`、`SegmentError`（`fetch` / `timeout` / `clock`）、固定响应头 `x-coda-segment-error` 及 HTTP 状态码分类映射。
+   - 共享样本唯一真源位于 `core/native/tests/fixtures/timeline.csv`（23 组向量）与 `silent.mp4`，严禁复制到其他模块；各端测试均按相对路径直接读取。
+2. **依赖方向与跨端隔离**
+   - **Rust 单向复用**：`server/bridge-rs` 通过路径依赖引入 `coda-native`（`default-features = false`），仅在宿主侧保留 `open_plain` 防链接文件门禁与 Axum `IntoResponse` 响应封装；`clients/windows/NativeLab` 使用 `coda-native` 默认 `playback` 特性复用解码、状态机与输出管线。禁止反向依赖或向 `core/native` 引入平台/网络/插件代码。
+   - **Android Kotlin 离线独立适配与 Media3 真实接入**：
+     - `clients/android/shared` 通过 `SegmentContract.kt`、`FragmentClock.kt`、`SegmentedPlayback.kt` 与 `StreamAccess.kt` 以纯 Kotlin 与 JVM 标准库离线独立实现同一契约，不耦合 Rust/JNI 工具链；`StreamResourceException` 不挂载原始底层网络异常以避免票据与回环地址进入日志/异常链，`fetchWhenAvailable` 的队列锁等待可取消且受总等待上限约束。
+     - `clients/android/app` 播放器生产路径通过 `PlaybackCoordinator.kt`（分段流跳播不按过期 `durationMs` 夹逼、切档取消严格传播 `CancellationException`）、`CodaPlaybackService.kt` + `StreamReplacement.kt`（切档候选流复用同一分段定位与就绪校验）、`StreamSourceFactory.kt`（`SegmentLoadErrorPolicy` 对确定性 `502` 不重试、瞬态错误有界重试、传输中断独立归类为 `Fetch/ShortRead`）、`SegmentedForwardingPlayer.kt` / `SegmentedStreamSession.kt` / `SegmentedPlaybackErrors.kt`（按 `#CODA-REMEASURE:1` 提交前按原目标刷新重选、提交后回填不倒跳、`SegmentedAudioSink` 终态后缀帧校验与 IPC 脱敏透传）及 `PlaybackCoordinatorBinding.kt`（结构化 `stage`/`reason`/`frameDelta` 诊断与精准提示）真实消费上述契约。
+   - **商业平台与 Hub 边界**：所有商业平台特有协议解析、加解密解码与第三方实现仅存在于外部插件与 Hub 仓库；主仓仅承载通用、平台无关的播放契约与宿主安全边界。
+3. **兼容性、已知边界与回退策略**
+   - **向后兼容**：无可识别 fMP4 初始化时钟的旧素材继续沿用原描述符估算时长、不输出 `#CODA-REMEASURE:1`，客户端跳过额外清单刷新与分片探测并保留原有 `1500 ms` 提前结束防线；旧宿主未返回 `x-coda-segment-error` 或返回未知值时，客户端按普通 `Fetch / Rejected` 降级处理；Android `StreamResourceException` 继承 `IOException`，保持 Media3 及既有调用方兼容。
+   - **已知边界**：跳过未测量前缀的远跳（如 `cold_far`）在未拉取前缀片前不冒充精确、沿用初始估时，提交前清单漂移按原目标重选，提交后后台回填不导致已推进进度倒跳，后缀校验仅验证实际消费片段；输出设备探活（`output`）仅适用于播放器输出层，不由 Bridge 或本地代理宿主覆盖；Android JVM 单测在 Robolectric 下用轻量音频渲染器替代缺失的硬件 `MediaCodec`，真机/模拟器 Media3 与 `AudioTrack` 路径由 `SegmentedMedia3IsolatedTest` 独立复跑验证。
+   - **分步回退**：按「`core/native` 纯核心 -> `server/bridge-rs` 适配 -> `clients/android/shared` 宿主与错误边界 -> `clients/android/app` 播放器真实接入 -> 隔离测试与文档」拆分独立本地提交，可按提交逆序 `git revert` 逐层回退，亦可保留任一前置阶段而不影响普通 URL / Blob 播放链路。

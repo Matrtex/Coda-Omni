@@ -91,20 +91,7 @@ fn inline_panel_ownership_distinguishes_stage_and_floating_bar() {
 }
 
 #[test]
-fn comment_entry_parser_and_height_estimator_preserve_notes_and_wrapping() {
-    let note =
-        inline_comments::parse_comment_entry("我的听歌笔记 · 仅本机可见    晚风很好听", true);
-    assert_eq!(note.author, "我的听歌笔记");
-    assert_eq!(note.subtitle, Some("仅本机可见"));
-    assert_eq!(note.body, "晚风很好听");
-    assert_eq!(note.initial, '笔');
-
-    let remote = inline_comments::parse_comment_entry("星海旅人    前奏一响就回到夏天", false);
-    assert_eq!(remote.author, "星海旅人");
-    assert_eq!(remote.subtitle, None);
-    assert_eq!(remote.body, "前奏一响就回到夏天");
-    assert_eq!(remote.initial, '星');
-
+fn comment_height_and_like_count_match_stage_width() {
     let short_h = inline_comments::estimate_comment_body_height("好听", 480.);
     let long_h = inline_comments::estimate_comment_body_height(
         &"旋律像海风一样吹过整片海岸".repeat(6),
@@ -145,7 +132,6 @@ fn stage_inline_comments_and_queue_preserve_controls_scrolling_hover_and_exit() 
         }
         m.media.current = 0;
         m.media.duration = 215.;
-        m.submit(Edit::Note(0), "夜色里循环的一首");
 
         m.click(Action::Stage);
         m.tick(0.5);
@@ -155,11 +141,8 @@ fn stage_inline_comments_and_queue_preserve_controls_scrolling_hover_and_exit() 
 
         // 1. 切换到内联评论：show_panel 会触发 request_comments 清空旧列表，随后模拟异步评论到达。
         m.command(Cmd::Pop(Panel::Comments));
-        assert_eq!(
-            m.online.local_notes.len(),
-            1,
-            "打开评论面板不应清除当前曲目的本机笔记"
-        );
+        assert!(!m.online.composer.writable);
+        m.online.composer.writable = true;
         m.online.comment_total = 16;
         m.online.comments = (0..16)
             .map(|i| crate::online::CommentItem {
@@ -212,12 +195,8 @@ fn stage_inline_comments_and_queue_preserve_controls_scrolling_hover_and_exit() 
                 .find(|(_, a)| *a == Action::Do(Cmd::Comments(true)))
                 .map(|(r, _)| *r)
                 .expect("缺少最新排序按钮");
-            let note_count = m
-                .hotspots
-                .iter()
-                .filter(|(_, a)| *a == Action::Do(Cmd::Input(Edit::Note(0))))
-                .count();
-            assert_eq!(note_count, 2, "底部听歌感受输入条与圆形发送键均应可点击");
+            assert!(m.hotspots.iter().any(|(_, a)| *a == Action::Do(Cmd::Input(Edit::Comment(0)))));
+            assert!(m.hotspots.iter().any(|(_, a)| *a == Action::Do(Cmd::PostComment(0))));
             assert!(hot_rect.left >= right_col.left && latest_rect.right <= right_col.right);
             assert!(m.shell.panel_limit > 0., "长评论列表应计算出正滚动上限");
         }
@@ -435,7 +414,7 @@ fn stage_cover_has_no_click_to_pause_and_quality_label_never_flashes_auto() {
     // 解析完成后平滑切到真实音质展示。
     m.online.current_quality_id = "jyeffect".into();
     let (resolved, _, _, _) = quality_trigger_width(&m, id, true, true);
-    assert_eq!(resolved, "云音乐 · 高清臻音");
+    assert_eq!(resolved, "云音乐 · 音效");
 
     // 切歌时静默解析，不写入「正在解析播放地址…」弹窗状态。
     m.online.resolve_song(song, "", false);

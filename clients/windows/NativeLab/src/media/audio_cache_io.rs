@@ -74,10 +74,12 @@ pub(super) fn download_ticket_atomic(
     url: &str,
     cancel: &AtomicBool,
 ) -> Option<(String, u64)> {
-    let (port, path) = parse_loopback_url(url)?;
+    let archive = coda_native::segments::base(url).map(|root| format!("{root}/archive.mp4"));
+    let limit = if archive.is_some() { 512 * 1024 * 1024 } else { MAX_SINGLE_TRACK_BYTES };
+    let (port, path) = parse_loopback_url(archive.as_deref().unwrap_or(url))?;
     fs::create_dir_all(dir).ok()?;
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(if archive.is_some() { 120 } else { 15 })));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let req = format!(
         "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept-Encoding: identity\r\n\r\n"
@@ -116,7 +118,11 @@ pub(super) fn download_ticket_atomic(
             }
         }
     }
-    if content_length.is_some_and(|n| n == 0 || n > MAX_SINGLE_TRACK_BYTES) {
+    if archive.is_some() && (content_length.is_none() || chunked ||
+        !content_type.split(';').next()?.trim().eq_ignore_ascii_case("audio/mp4")) {
+        return None;
+    }
+    if content_length.is_some_and(|n| n == 0 || n > limit) {
         return None;
     }
 
@@ -149,7 +155,7 @@ pub(super) fn download_ticket_atomic(
                         return None;
                     }
                     written = written.saturating_add(n as u64);
-                    if written > MAX_SINGLE_TRACK_BYTES {
+                    if written > limit {
                         return None;
                     }
                     file.write_all(&buf[..n]).ok()?;
@@ -168,7 +174,7 @@ pub(super) fn download_ticket_atomic(
                     break;
                 }
                 written = written.saturating_add(n as u64);
-                if written > MAX_SINGLE_TRACK_BYTES {
+                if written > limit {
                     return None;
                 }
                 file.write_all(&buf[..n]).ok()?;

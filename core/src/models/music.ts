@@ -33,7 +33,7 @@ export const QUALITY_DISPLAY_NAME: Record<Quality, string> = {
   exhigh: '极高',
   lossless: '无损',
   hires: 'Hi-Res',
-  jyeffect: '高清臻音',
+  jyeffect: '音效',
   sky: '全景声',
   jymaster: '母带',
 };
@@ -46,6 +46,26 @@ export const EXTRA_QUALITY_DISPLAY_NAME: Record<string, string> = {
   alac: '无损',
   trial: '试听',
   preview: '试听',
+  '128k': '标准',
+  low: '标准',
+  '192k': '较高',
+  medium: '较高',
+  high: '极高',
+  '320k': '极高',
+  hq: '极高',
+  sq: '无损',
+  flac: '无损',
+  hr: 'Hi-Res',
+  'hi-res': 'Hi-Res',
+  hi_res: 'Hi-Res',
+  flac24bit: 'Hi-Res',
+  effect: '音效',
+  surround: '音效',
+  atmos: '全景声',
+  dolby: '全景声',
+  spatial: '全景声',
+  immersive: '全景声',
+  master: '母带',
 };
 
 /** 返回可识别标准或扩展音质键的规范中文名，未知键返回 null */
@@ -53,7 +73,8 @@ export function getKnownQualityDisplayName(quality?: string): string | null {
   const key = quality?.trim() ?? '';
   if (!key) return null;
   const lower = key.toLowerCase();
-  return QUALITY_DISPLAY_NAME[lower as Quality] ?? EXTRA_QUALITY_DISPLAY_NAME[lower] ?? null;
+  if (Object.hasOwn(QUALITY_DISPLAY_NAME, lower)) return QUALITY_DISPLAY_NAME[lower as Quality];
+  return Object.hasOwn(EXTRA_QUALITY_DISPLAY_NAME, lower) ? EXTRA_QUALITY_DISPLAY_NAME[lower]! : null;
 }
 
 /** 将标准或扩展音质键解析为用户可读展示名 */
@@ -149,7 +170,9 @@ export interface PageResult<T> {
 export interface AudioSource {
   url: string;
   quality?: Quality | string;
-  /** 实际下发的音频档位（如请求 alac 但实际降档返回 aac-256） */
+  /** 目录未提供名称时使用的回执标签 */
+  qualityLabel?: string;
+  /** 实际下发的音频档位，可能低于请求档位 */
   actualQuality?: Quality | string;
   /** 是否为试听片段 */
   isTrial?: boolean;
@@ -158,6 +181,12 @@ export interface AudioSource {
   trialDurationMs?: number;
   title?: string;
   format?: string;
+  mimeType?: string;
+  totalDurationSec?: number;
+  bitrateKbps?: number;
+  sampleRateHz?: number;
+  bitDepth?: number;
+  codec?: string;
   /** 码率（单位可为 bps 或 kbps） */
   bitrate?: number;
   /** 文件大小（字节） */
@@ -433,7 +462,7 @@ export function formatKbps(rawBitrate?: number): string | null {
   return `${text} kbps`;
 }
 
-function isValidCatalogLabel(id: string, rawLabel?: string): string | null {
+export function qualityLabelHint(id: string, rawLabel?: string): string | null {
   const label = rawLabel?.trim() ?? '';
   if (!label) return null;
   const trimmedId = id.trim();
@@ -443,10 +472,19 @@ function isValidCatalogLabel(id: string, rawLabel?: string): string | null {
     /^[\x00-\x7f]+$/.test(label);
   if (isAsciiPlaceholder) return null;
   if (label.includes('试听') || /trial|preview/i.test(label)) return null;
-  return getKnownQualityDisplayName(label) ?? label;
+  return label;
 }
 
-/** 生成统一音质展示标签（试听标志 > 可识别 actualQuality > 可识别回执档 > 过滤占位 ID 后的有效目录标签） */
+/** 优先精确匹配。只有大小写变体唯一时才允许回退，保留插件原始请求键。 */
+export function findDeclaredQuality<T extends { id: string }>(rows: readonly T[], id: string): T | undefined {
+  const key = id.trim();
+  const exact = rows.find((q) => q.id === key);
+  if (exact) return exact;
+  const matches = rows.filter((q) => q.id.toLowerCase() === key.toLowerCase());
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** 同一档优先采用插件名称，试听和明确的实际降档保留真实播放状态。 */
 export function formatQualityLabel(
   quality: Quality | string,
   options?: {
@@ -456,6 +494,8 @@ export function formatQualityLabel(
     sizeBytes?: number;
     durationMs?: number;
     brandName?: string;
+    qualityLabel?: string;
+    qualities?: readonly SourceQualityDescriptor[];
   }
 ): string {
   if (options?.isTrial) {
@@ -465,9 +505,15 @@ export function formatQualityLabel(
   const logicalKey = quality.trim();
   const knownActual = getKnownQualityDisplayName(actualKey);
   const knownLogical = getKnownQualityDisplayName(logicalKey);
-  const validBrand = isValidCatalogLabel(logicalKey || actualKey, options?.brandName);
+  const rows = options?.qualities ?? [];
+  const logical = findDeclaredQuality(rows, logicalKey);
+  const actual = actualKey ? findDeclaredQuality(rows, actualKey) : undefined;
+  const declared = qualityLabelHint(logicalKey, logical?.label) ?? qualityLabelHint(logicalKey, options?.brandName);
+  const receipt = qualityLabelHint(logicalKey, options?.qualityLabel);
   const fallbackLogical = logicalKey && /[^\x00-\x7f]/.test(logicalKey) ? logicalKey : null;
-  const displayName = knownActual ?? knownLogical ?? validBrand ?? fallbackLogical ?? '未知音质';
+  const actualName = actual ? qualityLabelHint(actualKey, actual.label) : null;
+  const downgrade = knownActual !== knownLogical ? knownActual : null;
+  const displayName = actualName ?? downgrade ?? declared ?? receipt ?? knownLogical ?? fallbackLogical ?? '未知音质';
 
   const direct = formatKbps(options?.bitrate);
   if (direct) return `${displayName} · ${direct}`;

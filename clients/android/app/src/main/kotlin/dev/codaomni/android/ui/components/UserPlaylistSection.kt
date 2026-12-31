@@ -1,8 +1,10 @@
-// Android 跨平台用户歌单分组展示组件：极简 Apple Music 杂志风轻盈文字分组标签（零厚重实色胶囊堆叠）与大屏分区标题。
+// Android 跨平台用户歌单分组展示组件：极简 Apple Music 杂志风轻盈文字分组标签与清晰分区节奏。
 
 package dev.codaomni.android.ui.components
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -24,24 +26,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.PlaylistGroupSection
-import dev.codaomni.shared.PlaylistItemModel
-import dev.codaomni.shared.groupUserPlaylistsByPlatform
 
-/** 极简杂志风歌单分组文字标签栏：单平台隐藏重复平台红标，选中态使用柔和细指示条替代刺眼实心色块。 */
+/** 极简杂志风歌单分组文字标签栏：单平台隐藏重复平台标签，选中态使用柔和细指示条替代刺眼实心色块。 */
 @Composable
 fun PlaylistGroupFilterBar(
     groups: List<PlaylistGroupSection>,
@@ -94,18 +92,16 @@ private fun EditorialGroupTab(
     spec: LiquidGlassSpec,
     onClick: () -> Unit,
 ) {
-    val labelColor by animateColorAsState(
-        targetValue = if (selected) spec.foregroundInk else spec.secondaryInk.copy(alpha = 0.72f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "groupTabInk",
+    // 只插值选中程度，切换主题的第一帧直接使用新色板，避免波纹截到旧前景色。
+    val selection by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(180),
+        label = "selection",
     )
-    val countColor by animateColorAsState(
-        targetValue = if (selected) spec.secondaryInk else spec.mutedInk.copy(alpha = 0.75f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "groupTabCountInk",
-    )
+    val labelColor = lerp(spec.mutedInk.copy(alpha = 0.72f), spec.foregroundInk, selection)
+    val countColor = lerp(spec.mutedInk.copy(alpha = 0.62f), spec.secondaryInk, selection)
     val indicatorWidth by animateDpAsState(
-        targetValue = if (selected) 18.dp else 0.dp,
+        targetValue = if (selected) 20.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "groupTabBarW",
     )
@@ -124,15 +120,17 @@ private fun EditorialGroupTab(
             Text(
                 text = label,
                 color = labelColor,
-                fontSize = 13.5.sp,
+                fontSize = 14.sp,
+                letterSpacing = (-0.1).sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
             )
             Text(
                 text = count.toString(),
                 color = countColor,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Normal,
+                style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
             )
         }
@@ -140,69 +138,14 @@ private fun EditorialGroupTab(
         Box(
             modifier = Modifier
                 .width(indicatorWidth)
-                .height(2.2.dp)
+                .height(2.4.dp)
                 .clip(RoundedCornerShape(99.dp))
                 .background(if (selected) spec.foregroundInk else Color.Transparent),
         )
     }
 }
 
-/** 主页「我的歌单」分组货架：极简轻盈文字标签切组，点击标题进入全屏分组大屏。 */
-@Composable
-fun HomeUserPlaylistsSection(
-    playlists: List<PlaylistItemModel>,
-    activePlaylistKey: String?,
-    isPlaying: Boolean,
-    isLight: Boolean,
-    onOpenAll: () -> Unit,
-    onOpenPlaylist: (PlaylistItemModel) -> Unit,
-    onPlayPlaylist: (PlaylistItemModel) -> Unit,
-) {
-    val spec = LiquidGlassSpec.of(isLight)
-    val groups = remember(playlists) { groupUserPlaylistsByPlatform(playlists) }
-    var selectedGroupKey by remember { mutableStateOf("all") }
-
-    LaunchedEffect(groups) {
-        if (selectedGroupKey != "all" && groups.none { it.key == selectedGroupKey }) {
-            selectedGroupKey = "all"
-        }
-    }
-
-    val visiblePlaylists = remember(groups, selectedGroupKey) {
-        if (selectedGroupKey == "all") {
-            groups.flatMap { it.playlists }
-        } else {
-            groups.firstOrNull { it.key == selectedGroupKey }?.playlists.orEmpty()
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HomeSectionHeader("我的歌单", playlists.size.toString(), spec, onClick = onOpenAll)
-
-        if (groups.size > 1) {
-            PlaylistGroupFilterBar(
-                groups = groups,
-                totalCount = playlists.size,
-                selectedGroupKey = selectedGroupKey,
-                spec = spec,
-                onSelectGroup = { selectedGroupKey = it },
-                persistKey = "home:my-playlists-groups",
-            )
-        }
-
-        HorizontalPlaylistRow(
-            playlists = visiblePlaylists,
-            activePlaylistKey = activePlaylistKey,
-            isPlaying = isPlaying,
-            isLight = isLight,
-            onOpenPlaylist = onOpenPlaylist,
-            onPlayPlaylist = onPlayPlaylist,
-            persistKey = "home:my-playlists:$selectedGroupKey",
-        )
-    }
-}
-
-/** 全屏「我的歌单」分组区块标题行：极简标题 + 轻量化数字计数（无多余平台方标）。 */
+/** 全屏「我的歌单」分组区块标题行：极简标题 + 轻量化等宽数字计数。 */
 @Composable
 fun PlaylistGroupSectionHeader(
     section: PlaylistGroupSection,
@@ -230,6 +173,7 @@ fun PlaylistGroupSectionHeader(
             color = spec.mutedInk,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
+            style = TextStyle(fontFeatureSettings = "tnum"),
         )
     }
 }

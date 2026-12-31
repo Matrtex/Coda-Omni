@@ -152,7 +152,7 @@ impl Online {
         self.comment_count_requested.as_deref()
     }
 
-    fn record_comment_count(&mut self, key: &str, count: usize) {
+    pub(super) fn record_comment_count(&mut self, key: &str, count: usize) {
         if count == 0 {
             return;
         }
@@ -222,8 +222,10 @@ impl Online {
     }
 
     pub fn comments(&mut self, song: Song, latest: bool) {
+        if self.composer.sending { return; }
         self.cancel(Group::Comments);
         self.comments.clear();
+        self.composer.writable = false;
         self.comments_latest = latest;
         self.comments_has_more = false;
         self.comments_loading_more = false;
@@ -248,6 +250,7 @@ impl Online {
                 if !o.quality_state.matches_or_empty(&active_key) {
                     return;
                 }
+                o.composer.writable = root["canPostComment"] == true && root["matchedSourceId"].is_null();
                 let mut list = Vec::new();
                 append_dedup(&mut list, items);
                 let effective_total = total.max(list.len());

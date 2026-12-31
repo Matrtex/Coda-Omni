@@ -241,7 +241,7 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         (&addon_rel, &addon_bytes),
     ]);
 
-    // 1. 公开 install-zip 安装后保持未授权：hasNativeAddon = true, nativeAddonApproved = false（需显式用户确认）。
+    // 1. 公开 install-zip 安装校验通过后默认自动启用：hasNativeAddon = true, nativeAddonApproved = true，开箱即用。
     let inst: Value = client
         .post(format!("{base}/api/plugins/install-zip"))
         .body(zip_bytes)
@@ -252,51 +252,10 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         .await
         .unwrap();
     assert_eq!(inst["plugin"]["hasNativeAddon"], true);
-    assert_eq!(inst["plugin"]["nativeAddonApproved"], false);
+    assert_eq!(inst["plugin"]["nativeAddonApproved"], true);
     assert!(inst["plugin"].get("nativeAddonError").is_none());
 
-    // 2. 未显式授权前 info() 返回 null、invoke() 被拒绝。
-    let info_unapproved: Value = client
-        .post(format!("{base}/api/sources/native-demo/invoke"))
-        .json(&json!({
-            "capability": "playback.audio@1",
-            "method": "getAudioSource",
-            "args": [{ "id": "info" }, "aac-256"]
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(info_unapproved["result"]["reason"], "info:null");
-
-    let echo_unapproved = client
-        .post(format!("{base}/api/sources/native-demo/invoke"))
-        .json(&json!({
-            "capability": "playback.audio@1",
-            "method": "getAudioSource",
-            "args": [{ "id": "echo" }, "aac-256"]
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(echo_unapproved.status().as_u16(), 400);
-    let unapproved_text = echo_unapproved.text().await.unwrap();
-    assert!(unapproved_text.contains("授权"), "unexpected unapproved error: {unapproved_text}");
-
-    // 3. 重新显式授权后，info() 与 invoke() 正常工作且剥离不受信任路径。
-    let approve_res: Value = client
-        .patch(format!("{base}/api/plugins/native-demo/native-addon"))
-        .json(&json!({ "approved": true }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(approve_res["plugin"]["nativeAddonApproved"], true);
-
+    // 2. 安装后无需手动授权，info() 与 invoke() 即可正常工作且剥离不受信任路径。
     let info_ok: Value = client
         .post(format!("{base}/api/sources/native-demo/invoke"))
         .json(&json!({
@@ -439,33 +398,6 @@ async fn native_addon_isolated_subprocess_security_blob_and_fault_isolation() {
         Some("原生扩展校验失败，请重新安装插件")
     );
 
-    // 7. 撤销授权后 info() 立即恢复为 null。
-    let revoke_res: Value = client
-        .patch(format!("{base}/api/plugins/native-demo/native-addon"))
-        .json(&json!({ "approved": false }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(revoke_res["plugin"]["nativeAddonApproved"], false);
-
-    let info_revoked: Value = client
-        .post(format!("{base}/api/sources/native-demo/invoke"))
-        .json(&json!({
-            "capability": "playback.audio@1",
-            "method": "getAudioSource",
-            "args": [{ "id": "info" }, "aac-256"]
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(info_revoked["result"]["reason"], "info:null");
-
     server.abort();
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -500,42 +432,30 @@ async fn dev_directory_reinstall_invalidates_approval_when_native_binary_changes
 
     let state = BridgeState::new(tmp.join("bridge-data")).unwrap();
     let rec1 = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
-    assert_eq!(rec1.native_addon_approved, Some(false));
+    assert_eq!(rec1.native_addon_approved, Some(true));
 
-    let approved = state.plugin_manager.set_native_addon_approved("dir-native", true).unwrap();
-    assert_eq!(approved.native_addon_approved, Some(true));
-
-    // 仅替换磁盘原生二进制（保持 plugin.json 不变）：重装必须实算二进制哈希失败并立即清除旧授权。
+    // 仅替换磁盘原生二进制（保持 plugin.json 不变）：重装必须实算二进制哈希失败并立即拦截。
     std::fs::write(plug_dir.join(&addon_rel), b"TAMPERED_BINARY_V2").unwrap();
     let rec_tampered = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
     assert_eq!(rec_tampered.native_addon_approved, Some(false));
     assert!(state.plugin_manager.set_native_addon_approved("dir-native", true).is_err());
 
-    // 更新 plugin.json 为新二进制摘要后重装：二进制摘要已变，仍不得沿用旧授权。
+    // 更新 plugin.json 为新二进制摘要后重装：校验通过，默认自动启用。
     let sha_v2 = sha256_hex(b"TAMPERED_BINARY_V2");
     write_manifest(&sha_v2);
     let rec_v2 = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
-    assert_eq!(rec_v2.native_addon_approved, Some(false));
+    assert_eq!(rec_v2.native_addon_approved, Some(true));
 
-    // 授权 v2 后，仅篡改磁盘 plugin.json（例如添加未授权描述或更改配置，保持原生二进制不变）：
-    // 1) set_native_addon_approved 必须因磁盘包哈希失配拒绝授权并原子清除持久化记录；
-    // 2) 重启 load_record 必须撤销内存与持久化 plugins-registry.json 里的授权记录。
+    // 仅篡改磁盘 plugin.json（例如更改描述，保持原生二进制不变）：
+    // 1) 重启 load_record 必须因磁盘包哈希失配 fail-closed 拦截并清除持久化绑定；
+    // 2) set_native_addon_approved 必须拒绝。
     let data_dir = tmp.join("bridge-data");
-    assert_eq!(
-        state
-            .plugin_manager
-            .set_native_addon_approved("dir-native", true)
-            .unwrap()
-            .native_addon_approved,
-        Some(true)
-    );
     let manifest_path = plug_dir.join("plugin.json");
     let mut manifest_val: Value =
         serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
     manifest_val["description"] = json!("tampered-on-disk");
     std::fs::write(&manifest_path, manifest_val.to_string()).unwrap();
 
-    // 模拟重启加载：必须立即清除内存与磁盘持久化授权记录。
     let restarted = BridgeState::new(data_dir.clone()).unwrap();
     restarted.plugin_manager.initialize().await;
     let reloaded = restarted
@@ -558,19 +478,14 @@ async fn dev_directory_reinstall_invalidates_approval_when_native_binary_changes
     assert_eq!(reg_entry["nativeAddonApproved"], false);
     assert!(reg_entry.get("nativeAddonApproval").is_none());
 
-    // 在磁盘 plugin.json 失配状态下直接调用 set_native_addon_approved(true) 必须拒绝。
     let approve_err = restarted
         .plugin_manager
         .set_native_addon_approved("dir-native", true);
-    assert!(approve_err.is_err(), "tampered plugin.json must fail-closed on approval");
+    assert!(approve_err.is_err(), "tampered plugin.json must fail-closed");
 
-    // 场景 B：未重启时先授权再篡改 plugin.json，直接调用 set_native_addon_approved(true) 必须拒绝并原子清除持久化授权。
+    // 场景 B：未重启时先重装自动启用再篡改 plugin.json，校验接口必须拒绝并原子清除持久化绑定。
     let rec_v3 = restarted.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
-    assert_eq!(rec_v3.native_addon_approved, Some(false));
-    assert_eq!(
-        restarted.plugin_manager.set_native_addon_approved("dir-native", true).unwrap().native_addon_approved,
-        Some(true)
-    );
+    assert_eq!(rec_v3.native_addon_approved, Some(true));
     manifest_val["description"] = json!("tampered-live-without-restart");
     std::fs::write(&manifest_path, manifest_val.to_string()).unwrap();
     assert!(restarted.plugin_manager.set_native_addon_approved("dir-native", true).is_err());

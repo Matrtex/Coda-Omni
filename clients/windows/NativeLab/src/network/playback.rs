@@ -15,6 +15,8 @@ impl Model {
         let Some(i) = self.media.take_pending_stream() else {
             return;
         };
+        #[cfg(debug_assertions)]
+        coda_native::segments::timing::begin();
         let Some(song) = self.shell.streams.get(&i).cloned() else {
             self.media.stream_failed("音乐来源暂不可用，请稍后重试");
             return;
@@ -53,9 +55,11 @@ impl Model {
 
     pub(crate) fn accept_resolution(&mut self, mut p: Playback) {
         let Some((i, quality)) = self.matching_resolution(&p) else {
+            coda_native::segments::release(&p.url);
             return;
         };
         if let Some(requested) = quality {
+            self.online.pending_quality_label = Some((requested.clone(), p.quality_label));
             self.online.status.clear();
             self.media
                 .switch_quality_with_actual(&p.url, requested, p.actual_quality, p.is_preview, p.lx);
@@ -74,7 +78,9 @@ impl Model {
             return;
         }
         self.online.activate_playback(&mut p);
-        let song = p.song;
+        let mut song = p.song;
+        // 等待解析期间可能完成了会话恢复或歌单导入。
+        song.sync_data(self.media.stream_data(i));
         if !song.cover.is_empty() {
             self.media.set_stream_cover(i, &song.cover);
             self.shell.set_cover(i, song.cover.clone());

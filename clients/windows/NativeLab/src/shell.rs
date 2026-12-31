@@ -23,6 +23,9 @@ pub use tween::{Marquee, Tween};
 pub enum Panel {
     Quit,
     Qr,
+    ScaleMenu,
+    ClearCache,
+    Logout(usize),
     PlatformQuality,
     PlatformActions,
     Queue,
@@ -35,7 +38,6 @@ pub enum Panel {
     Add(usize),
     Delete(usize),
     RemovePlugin(usize),
-    NativeAddon(usize),
     Disclaimer,
     AppUpdate,
     Flip,
@@ -49,13 +51,18 @@ impl Panel {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Edit {
-    Note(usize),
+    Comment(usize),
     Proxy,
     Search,
     Create,
     Rename(usize),
     Hub,
     LxUrl,
+}
+impl Edit {
+    pub fn dialog(self) -> bool {
+        !matches!(self, Self::Search | Self::Comment(_))
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Cmd {
@@ -115,6 +122,10 @@ pub enum Cmd {
     Desktop,
     DesktopStyle(prefs::DesktopLyricsStyle),
     DesktopColorPreset(prefs::DesktopLyricsPreset),
+    DesktopOrb(prefs::DesktopLyricsPreset, bool),
+    Appearance(bool),
+    SourceHandle(usize),
+    ToggleDisabled,
     DesktopFontScale(u16),
     Minimize,
     Maximize,
@@ -149,10 +160,10 @@ pub enum Cmd {
     Choose(Option<usize>),
     Refresh,
     RetryForceUpdate,
+    DismissForceUpdateBanner,
     ToggleAdvanced,
     Install(usize),
     Uninstall(usize),
-    SetNativeAddon(usize, bool),
     Enable(usize),
     Auth(usize),
     LoginMethod(Option<usize>),
@@ -166,7 +177,9 @@ pub enum Cmd {
     Shelf(usize, bool),
     Quality(usize),
     Comments(bool),
+    PostComment(usize),
     Preferences(u8),
+    UiScale(u16),
     AnimationFps(crate::gpu::AnimationFps),
     CloudPlaylistReadOnly,
     ExportLogs,
@@ -182,6 +195,7 @@ pub struct Shell {
     pub detail_zone: Option<Rect>,
     pub advanced_sources: bool,
     pub editing_source: Option<String>,
+    pub index: crate::pages::index::State,
     pub platform_anchor: Option<Rect>,
     pub track_menu_anchor: Option<(f32, f32)>,
     pub track_menu_rect: Option<Rect>,
@@ -249,7 +263,6 @@ pub struct Shell {
     pub selection: Vec<usize>,
     pub pending_lx_url: bool,
     pub remove_target: Option<(String, bool)>,
-    pub native_addon_target: Option<(String, String, bool)>,
     pub pending_files: std::collections::VecDeque<PathBuf>,
     pub pending_install: Option<String>,
     pub previous_count: usize,
@@ -281,6 +294,7 @@ impl Shell {
         .iter()
         .any(|v| v.active())
             || self.droplet.moving()
+            || self.index.moving()
             || self.micro.moving()
             || self.scrolling.moving()
             || self.ttl > 0.
@@ -373,6 +387,7 @@ impl Model {
     fn enter_page(&mut self, page: Page) {
         if page != self.page {
             self.online.cancel_images();
+            self.online.dismiss_force_update_banner();
         }
         self.shell.cached = None;
         self.shell.favorites_cache = None;
@@ -386,6 +401,7 @@ impl Model {
         self.shell.old_likes_scope = None;
         self.shell.flow_wheel = 0.;
         self.shell.focus = None;
+        self.shell.index = Default::default();
         self.scroll = 0.;
         self.target = 0.;
         self.hide_panel();
@@ -429,17 +445,17 @@ impl Model {
         }
         if let Panel::RemovePlugin(i) = p {
             self.shell.remove_target = self.online.plugins.get(i).map(|v| (v.id.clone(), v.lx));
-        } else if let Panel::NativeAddon(i) = p {
-            self.shell.native_addon_target = self
-                .online
-                .plugins
-                .get(i)
-                .filter(|v| !v.lx && v.has_native_addon)
-                .map(|v| (v.id.clone(), v.name.clone(), !v.native_addon_approved));
+        }
+        if self.shell.panel.is_none() && matches!(self.page,Page::Settings|Page::Sources) {
+            self.shell.index.restore_focus=self.shell.focus;
         }
         self.shell.panel = Some(p);
         self.shell.leaving = false;
-        self.shell.focus = None;
+        self.shell.focus = if self.shell.focus.is_some() && matches!(p,Panel::ClearCache|Panel::Logout(_)|Panel::RemovePlugin(_)) {
+            Some(Action::Do(Cmd::Dismiss))
+        } else {
+            None
+        };
         match p {
             Panel::Quit => self.shell.remember_close = false,
             Panel::Quality => self.request_qualities(),
@@ -512,7 +528,7 @@ impl Model {
         false
     }
     pub fn update_shell(&mut self, dt: f32) -> bool {
-        let mut dirty = self.update_online();
+        let mut dirty = self.update_online() | self.shell.index.tick(dt);
         if self.online.release.exit {
             self.shell.pending = Some(Cmd::Exit);
         }

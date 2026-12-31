@@ -41,6 +41,7 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
         it.enabled && (sourceId.isBlank() || sourceId.equals("aggregate", true) || it.sourceId.equals(sourceId, true))
     }
     val order = targets.mapIndexed { i, rec -> rec.sourceId.lowercase() to i }.toMap()
+    val primary = targets.firstOrNull()?.sourceId
     val mergeLock = Mutex()
     var snapshot = SearchBundleResult()
     val jobs = targets.map { rec ->
@@ -85,7 +86,7 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
             if (bundle.songs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty()) return@async
             mergeLock.withLock {
                 currentCoroutineContext().ensureActive()
-                snapshot = (snapshot + bundle).ranked(kw, sourceId, order)
+                snapshot = (snapshot + bundle).ranked(kw, sourceId, order, primary)
                 onPartial(snapshot)
             }
         }
@@ -321,7 +322,7 @@ internal fun parseAlbumSummaryJson(a: JSONObject?, fallbackSource: String): Albu
         name = name,
         artistName = artistName.ifEmpty { "未知歌手" },
         coverUrl = DirectHttp.normalizeHttpsUrl(a.optString("coverUrl").ifBlank { a.optString("picUrl") }.ifBlank { null }),
-        publishDate = a.optString("publishDate", ""),
+        publishDate = a.optCleanString("publishDate").ifBlank { a.musicYear()?.toString().orEmpty() },
         trackCount = a.optInt("trackCount", 0),
         artistId = a.optString("artistId", ""),
     )

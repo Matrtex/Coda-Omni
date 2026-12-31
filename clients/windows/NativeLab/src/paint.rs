@@ -60,10 +60,13 @@ pub fn transform(scale: f32, x: f32, y: f32) -> Matrix3x2 {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Font {
+    Mono,
+    Semi,
     Text,
     Bold,
     Center,
     CenterBold,
+    DetailTitle,
     Paragraph,
     CardTitle,
     Icon,
@@ -77,6 +80,7 @@ pub struct Paint {
     pub local_theme: Option<bool>,
     pub(crate) depth: Depth,
     pub(crate) carousel_optics: crate::pages::carousel::optics::Cache,
+    pub(crate) poster: crate::poster::WordmarkCache,
     wave_recording: Cell<bool>,
     wave_blocked: Cell<bool>,
     wave_safe_x: Cell<(f32, f32)>,
@@ -85,6 +89,7 @@ pub struct Paint {
     brush: ID2D1SolidColorBrush,
     image_brush: ID2D1BitmapBrush1,
     surfaces: surfaces::Brushes,
+    pub(crate) lyric_orbs: RefCell<HashMap<[u32; 3], ID2D1RadialGradientBrush>>,
     factory: IDWriteFactory,
     texts: text::TextCache,
     lyrics: lyrics::LyricsPaint,
@@ -111,6 +116,7 @@ impl Paint {
             Ok(Self {
                 depth: Depth::new(dc)?,
                 carousel_optics: crate::pages::carousel::optics::Cache::new(dc)?,
+                poster: crate::poster::WordmarkCache::default(),
                 wave_recording: Cell::new(false),
                 wave_blocked: Cell::new(false),
                 wave_safe_x: Cell::new((f32::NEG_INFINITY, f32::INFINITY)),
@@ -125,6 +131,7 @@ impl Paint {
                 brush: dc.CreateSolidColorBrush(&rgba(0, 1.), None)?,
                 image_brush,
                 surfaces: surfaces::Brushes::new(),
+                lyric_orbs: RefCell::default(),
                 texts: text::TextCache::new(factory.clone()),
                 factory,
                 lyrics,
@@ -133,6 +140,10 @@ impl Paint {
                 push_layers: Cell::new(0),
             })
         }
+    }
+
+    pub(crate) fn dw_factory(&self) -> &IDWriteFactory {
+        &self.factory
     }
 
     pub(crate) fn ramp(&self) -> Result<&[ID2D1SolidColorBrush]> {
@@ -242,6 +253,9 @@ impl Paint {
     }
     pub fn clear(&self, col: u32, a: f32) {
         unsafe { self.dc.Clear(Some(&rgba(col, a))) }
+    }
+    pub(crate) fn lyric_marker(&self, x: f32, y: f32, moon: bool, color: u32) -> Result<()> {
+        self.icons.lyric_marker(&self.dc, x, y, moon, rgba(color, 0.9))
     }
     pub fn poster_grain(&self, r: Rect, light: bool, opacity: f32) {
         self.icons.poster(&self.dc, r, light, opacity)

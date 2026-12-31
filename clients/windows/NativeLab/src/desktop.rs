@@ -1,11 +1,13 @@
 // 独立透明桌面歌词窗，跟随当前时间轴和主题，支持经典/左侧鱼眼切换、边缘缩放、滚轮字号与锁定穿透。
 
 mod contrast;
+pub(crate) use contrast::animations;
 mod fisheye;
 mod input;
 mod layout;
 mod menu;
 mod render;
+pub(crate) mod theme;
 
 use crate::{
     model::{Action, Model},
@@ -521,7 +523,7 @@ impl Overlay {
             bounds,
             pos,
             &frame,
-            m.shell.prefs.desktop_color_preset,
+            m.shell.prefs.lyric_pair().map(|preset| preset.tones(m)),
             moved || display_changed || changed || reset,
             interval,
         );

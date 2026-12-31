@@ -33,7 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AccountLibraryState
+import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.groupPaper
 
 @Composable
 internal fun LibrarySyncStatus(syncing: Boolean, spec: LiquidGlassSpec, loading: Boolean = false) {
@@ -123,7 +125,12 @@ internal fun LikeControls(
         )
         Column {
             TextButton(onClick = { expanded = true }) { Text("${library.sort.label} ▾", color = spec.activeAccent) }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                shape = IosSquircleShape(16.dp),
+                containerColor = spec.groupPaper,
+            ) {
                 LikeSort.entries.forEach { order ->
                     DropdownMenuItem(text = { Text(order.label) }, onClick = { library.select(order); expanded = false })
                 }

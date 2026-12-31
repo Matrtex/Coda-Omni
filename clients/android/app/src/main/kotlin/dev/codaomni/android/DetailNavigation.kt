@@ -6,15 +6,23 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.codaomni.android.playback.PlaybackCoordinator
+import dev.codaomni.android.ui.screens.ArtistTitleEntry
 import dev.codaomni.shared.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal fun AlbumItemModel.target() = DetailTarget(sourceId, id, name, DetailKind.ALBUM, coverUrl, artistName, artistId, trackCount)
-internal fun PlaylistItemModel.target() = DetailTarget(sourceId, id, name, DetailKind.PLAYLIST, coverUrl, count = trackCount)
+internal fun AlbumItemModel.target() = DetailTarget(
+    sourceId, id, name, DetailKind.ALBUM, coverUrl, artistName, artistId, trackCount, publishDate,
+)
+internal fun PlaylistItemModel.target() =
+    DetailTarget(sourceId, id, name, DetailKind.PLAYLIST, coverUrl, count = trackCount, playlist = this)
 
 internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
     private val bridge = bridge
@@ -35,26 +43,46 @@ internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
         else -> meta?.total ?: target.count
     }
 
+    var artistReady by mutableStateOf(false)
+        private set
+    var supplementFailed by mutableStateOf(false)
+        private set
+
     suspend fun fillArtist() {
-        val current = meta ?: return
-        if (current.cover != null && current.description.isNotBlank()) return
+        if (artistReady) return
         try {
-            val info = reader.artistMetadata() ?: return
-            meta = current.copy(
-                cover = info.cover ?: current.cover, referer = info.referer ?: current.referer,
-                description = current.description.ifBlank { info.description }, name = info.name,
-            )
+            supplementArtist()
+            artistReady = true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // 补图失败时保留已加载的作品与分页位置。
+            supplementFailed = true
+            artistReady = true
         }
+    }
+
+    private suspend fun supplementArtist() {
+        val current = meta ?: return
+        if (current.cover != null && current.description.isNotBlank()) return
+        val info = reader.artistMetadata() ?: return
+        meta = current.copy(
+            cover = info.cover ?: current.cover, referer = info.referer ?: current.referer,
+            description = current.description.ifBlank { info.description }, name = info.name,
+            aliases = (current.aliases + info.aliases).distinct(),
+            music = current.music.copy(
+                tags = (current.music.tags + info.music.tags).distinct(),
+                genres = (current.music.genres + info.music.genres).distinct(),
+                subtitle = current.music.subtitle.ifBlank { info.music.subtitle },
+            ),
+        )
     }
 
     suspend fun retryEmpty() {
         mutex.withLock {
             if (songs.isNotEmpty() || albums.isNotEmpty() || (next == 0 && !error)) return
             reader = DetailReader(bridge, target)
+            artistReady = false
+            supplementFailed = false
             meta = null
             error = false
             next = 0
@@ -65,7 +93,10 @@ internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
     suspend fun load(offset: Int) = mutex.withLock {
         if (offset != next) return@withLock
         try {
+            val version = bridge.playbackGeneration.value
             val page = reader.read(offset)
+            currentCoroutineContext().ensureActive()
+            if (target.kind == DetailKind.ALBUM) check(version == bridge.playbackGeneration.value)
             val tracks = (songs + page.songs).distinctBy { it.songKey }
             val records = (albums + page.albums).distinctBy { it.albumKey }
             check(page.next == null || tracks.size > songs.size || records.size > albums.size)
@@ -75,19 +106,26 @@ internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
             error = false
             next = page.next
         } catch (e: CancellationException) {
-            throw e
+            if (target.kind != DetailKind.ALBUM) throw e
+            currentCoroutineContext().ensureActive()
+            error = true
         } catch (_: Exception) {
             error = true
         }
     }
 }
 
-internal class DetailEntry(val rows: DetailRows, val albums: DetailRows? = null, val expanded: Boolean = false)
+internal class DetailEntry(val rows: DetailRows, val albums: DetailRows? = null, val expanded: Boolean = false) {
+    val titleEntry = if (!expanded && albums != null) ArtistTitleEntry() else null
+}
 
 internal class DetailNavigation {
     val stack = mutableStateListOf<DetailEntry>()
     private var generation = 0L
     private var playRequest = 0L
+    private var albumLoad: Job? = null
+    private data class RecentAlbum(val rows: DetailRows, val version: Long, val until: Long)
+    private val recentAlbums = linkedMapOf<Pair<String, String>, RecentAlbum>()
     lateinit var bridge: BridgeApiClient
     lateinit var playback: PlaybackCoordinator
     lateinit var scope: CoroutineScope
@@ -95,10 +133,45 @@ internal class DetailNavigation {
 
     fun clear() {
         generation++
+        recentAlbums.clear()
+        closeDetails()
+    }
+
+    fun closeDetails() {
+        albumLoad?.cancel()
         stack.clear()
     }
 
-    fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+    fun back() {
+        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+        loadVisibleAlbum()
+    }
+
+    // 播放入口和详情共用同源读取器及其互斥锁，失败和空结果不跨入口保留。
+    private fun rowsFor(target: DetailTarget): DetailRows {
+        if (target.kind != DetailKind.ALBUM) return DetailRows(target, bridge)
+        val key = target.source to target.id
+        val version = bridge.playbackGeneration.value
+        val now = android.os.SystemClock.elapsedRealtime()
+        recentAlbums.values.removeAll {
+            it.version != version || it.until <= now || it.rows.error ||
+                (it.rows.next == null && it.rows.songs.isEmpty()) || it.rows.songs.size > 100
+        }
+        recentAlbums[key]?.let { return it.rows }
+        val rows = DetailRows(target, bridge)
+        recentAlbums[key] = RecentAlbum(rows, version, now + 30_000L)
+        if (recentAlbums.size > 8) recentAlbums.remove(recentAlbums.keys.first())
+        return rows
+    }
+
+    // 从点击即启动首批读取，退出立即取消，不等待出场动画销毁旧页面。
+    private fun loadVisibleAlbum() {
+        albumLoad?.cancel()
+        val rows = stack.lastOrNull()?.rows ?: return
+        if (rows.target.kind != DetailKind.ALBUM || rows.next != 0 || rows.error) return
+        albumLoad = scope.launch(start = CoroutineStart.UNDISPATCHED) { rows.load(0) }
+    }
+
     fun artist(source: String, id: String, name: String) = open(DetailTarget(source, id, name, DetailKind.ARTIST_SONGS))
     fun artist(item: ArtistItemModel) =
         open(DetailTarget(item.sourceId, item.id, item.name, DetailKind.ARTIST_SONGS, item.avatarUrl, count = item.musicSize))
@@ -110,13 +183,14 @@ internal class DetailNavigation {
         if (!target.valid) return playback.showToast("缺少同源详情 ID")
         dismissPlayer()
         val albums = if (target.kind == DetailKind.ARTIST_SONGS) DetailRows(target.copy(kind = DetailKind.ARTIST_ALBUMS), bridge) else null
-        stack.add(DetailEntry(DetailRows(target, bridge), albums))
+        stack.add(DetailEntry(rowsFor(target), albums))
+        loadVisibleAlbum()
     }
 
     fun play(target: DetailTarget) {
         if (!target.valid) return playback.showToast("缺少同源详情 ID")
         if (playback.activePlaylistKey == target.key) return playback.togglePlayPause()
-        play(DetailRows(target, bridge))
+        play(rowsFor(target))
     }
 
     fun play(rows: DetailRows, index: Int = 0, append: Boolean = false) {

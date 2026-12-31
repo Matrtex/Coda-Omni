@@ -54,6 +54,8 @@ struct BlobStoreInner {
 }
 
 pub struct MediaBlobStore {
+    work: Mutex<HashMap<String, std::sync::Arc<crate::runtime::owned_dir::OwnedDir>>>,
+    pub(crate) streams: crate::runtime::segments::Streams,
     root_dir: PathBuf,
     max_single_bytes: u64,
     max_total_bytes: u64,
@@ -152,11 +154,10 @@ impl MediaBlobStore {
         staging_ttl: Duration,
     ) -> Result<Self, String> {
         let root_dir = data_dir.join("media-blobs");
-        if root_dir.exists() {
-            let _ = fs::remove_dir_all(&root_dir);
-        }
-        fs::create_dir_all(&root_dir).map_err(|e| format!("初始化音频 Blob 目录失败: {e}"))?;
+        local_work::prepare_root(&root_dir)?;
         Ok(Self {
+            work: Default::default(),
+            streams: Default::default(),
             root_dir,
             max_single_bytes,
             max_total_bytes,
@@ -500,6 +501,7 @@ impl MediaBlobStore {
     }
 
     pub fn purge_plugin(&self, plugin_id: &str) {
+        self.streams.stop_plugin(plugin_id);
         let Ok(mut inner) = self.inner.lock() else { return };
         inner.staging.retain(|_, b| {
             let keep = b.owner_plugin_id != plugin_id;

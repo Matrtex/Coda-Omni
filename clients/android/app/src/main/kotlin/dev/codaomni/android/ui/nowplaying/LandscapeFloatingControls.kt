@@ -4,20 +4,20 @@ package dev.codaomni.android.ui.nowplaying
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,96 +34,71 @@ import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
-import dev.codaomni.shared.LyricCursorModel
-import dev.codaomni.shared.LyricLineModel
-import dev.codaomni.shared.LyricStatus
 import dev.codaomni.shared.SongModel
 
-/** 横屏切入歌词模式时的左右分栏 Apple Music 风格舞台。 */
 @Composable
 internal fun LandscapeSplitLyricsStage(
     song: SongModel,
     artwork: ImageBitmap?,
-    isPlaying: Boolean,
     isLiked: Boolean,
-    lyrics: List<LyricLineModel>,
-    cursor: LyricCursorModel,
-    lyricOffsetMs: Long,
-    lyricStatus: LyricStatus,
-    positionMs: Long,
+    palette: NowPlayingAccentPalette,
+    artworkGesture: Modifier,
+    onDismiss: () -> Unit,
     onToggleLike: () -> Unit,
-    onBackToCoverFlow: () -> Unit,
-    onAdjustLyricOffset: (Long) -> Unit,
-    onSeek: (Long) -> Unit,
+    onQueue: () -> Unit,
+    queueOpen: Boolean,
+    deck: @Composable () -> Unit,
+    lyrics: @Composable () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .displayCutoutPadding()
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column(
-            modifier = Modifier
-                .weight(0.38f)
-                .fillMaxHeight()
-                .padding(top = 16.dp),
+            Modifier.weight(0.46f).fillMaxHeight().wrapContentWidth().widthIn(max = 480.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
-            val coverShape = IosSquircleShape(18.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1f, fill = false).size(148.dp)
-                    .shadow(18.dp, coverShape, clip = false, spotColor = Color.Black.copy(alpha = 0.45f))
-                    .clip(coverShape)
-                    .background(Color(0xFF1A1C24))
-                    .clickable(onClick = onBackToCoverFlow),
+            BoxWithConstraints(
+                Modifier.weight(1f).fillMaxWidth().then(artworkGesture),
                 contentAlignment = Alignment.Center,
             ) {
-                if (artwork != null) {
-                    Image(bitmap = artwork, contentDescription = song.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = Color.White.copy(alpha = 0.40f), size = 48.dp)
+                val side = minOf(maxWidth - 96.dp, maxHeight - 6.dp, 340.dp).coerceAtLeast(0.dp)
+                val shape = IosSquircleShape(minOf(20.dp, side * 0.14f))
+                Box(
+                    Modifier.size(side).shadow(16.dp, shape, clip = false).clip(shape)
+                        .background(Color(0xFF1A1C24)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (artwork != null) {
+                        Image(artwork, song.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    } else {
+                        CodaSfIcon(CodaSfGlyph.MusicNote, tint = Color.White.copy(alpha = 0.40f), size = side * 0.32f)
+                    }
                 }
+                NowPlayingGlassIconOrb(
+                    CodaSfGlyph.ChevronDown, "收起播放大屏", palette, onDismiss, Modifier.align(Alignment.TopStart),
+                )
+                PlayerFavoriteButton(isLiked, palette.deckInk, onToggleLike, Modifier.align(Alignment.TopEnd))
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Column(modifier = Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(song.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    dev.codaomni.android.SongLinks(song, Color.White.copy(alpha = 0.72f), 13.sp)
-                }
-                IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
-                    CodaSfIcon(
-                        glyph = if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline,
-                        contentDescription = "喜欢",
-                        tint = if (isLiked) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.88f),
-                        size = 19.dp,
-                    )
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(0.62f)
-                .fillMaxHeight(),
-        ) {
-            NowPlayingLyricsPanel(
-                lyrics = lyrics,
-                cursor = cursor,
-                status = lyricStatus,
-                positionMs = positionMs,
-                isPlaying = isPlaying,
-                lyricOffsetMs = lyricOffsetMs,
-                onAdjustLyricOffset = onAdjustLyricOffset,
-                onSeek = onSeek,
+            val scale = LocalDensity.current.fontScale
+            Text(
+                song.title, color = Color.White, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = minOf(18f, 22f / scale).sp,
             )
+            dev.codaomni.android.SongLinks(song, palette.subtitleAccent, minOf(13f, 16f / scale).sp, centered = true)
+            deck()
+        }
+        Column(Modifier.weight(0.54f).fillMaxHeight()) {
+            if (queueOpen) return@Column
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("歌词", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                NowPlayingGlassIconOrb(CodaSfGlyph.Queue, "打开待播队列", palette, onQueue)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(start = 4.dp)) { lyrics() }
         }
     }
 }

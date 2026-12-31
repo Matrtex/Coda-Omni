@@ -411,3 +411,72 @@ module.exports.activate = function (coda) {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn ordinary_restore_distinguishes_rejection_from_transport_failure() {
+    let dir = std::env::temp_dir().join(format!("coda-restore-{}", uuid::Uuid::new_v4()));
+    let state = BridgeState::new(dir).unwrap();
+    let app = create_router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let manifest = json!({
+        "coda":1,"id":"sample","name":"恢复测试","version":"1.0.0","main":"main.js",
+        "sources":[{"id":"demo","name":"离线测试"}]
+    }).to_string();
+    let script = r#"
+module.exports.activate = coda => coda.sources.register({
+  id: 'demo',
+  capabilities: {'auth@1': {
+    restoreSession(c) { return false; },
+    getProfile(c) { return c.cookie ? null : {nickname:'匿名占位'}; },
+    getMembership() { return null; },
+    checkLogin() { return {status:'confirmed',nickname:'旧昵称',credentials:{cookie:'bad'}}; },
+    passwordLogin() { return {ok:true,nickname:'旧昵称',credentials:{cookie:'bad'}}; }
+  }}
+});
+"#;
+    let install = |js: &str| client.post(format!("{base}/plugins/install-zip"))
+        .body(build_zip(&[("plugin.json", &manifest), ("main.js", js)]));
+    let auth = format!("{base}/sources/demo/auth");
+    let status = || async {
+        client.get(format!("{auth}/state")).send().await.unwrap().json::<Value>().await.unwrap()
+    };
+    state.auth_store.save("demo", [("cookie".into(), "old".into())].into(),
+        Some(json!({"nickname":"缓存","avatarUrl":"cached"})), Some(json!({"isVip":true})));
+    let timeout = script.replace("return false;", "throw Error('timeout');");
+    assert!(install(&timeout).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], true);
+
+    assert!(install(script).send().await.unwrap().status().is_success());
+    let expired = status().await;
+    assert_eq!(expired["loggedIn"], false);
+    assert!(expired["profile"].is_null() && expired["membership"].is_null());
+    assert!(state.auth_store.get("demo").is_none());
+    assert_eq!(state.auth_store.list_ids(), ["demo"]);
+    let summary: Value = client.get(format!("{base}/auth/summary")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(summary["platforms"][0]["auth"]["loggedIn"], false);
+    for (path, body) in [("qr/poll", json!({"key":"k"})), ("password", json!({"account":"a","password":"p"}))] {
+        let response = client.post(format!("{auth}/{path}")).json(&body).send().await.unwrap();
+        assert_eq!(response.status().as_u16(), 401);
+        assert_eq!(response.json::<Value>().await.unwrap()["loggedIn"], false);
+        assert!(state.auth_store.get("demo").is_none());
+    }
+
+    // 超时既不误清有效会话，也不能把已暂停的登录重新激活。
+    assert!(install(&timeout).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], false);
+    let live = script.replace("c.cookie ? null", "c.cookie ? {userId:'live'}");
+    assert!(install(&live).send().await.unwrap().status().is_success());
+    let verified = status().await;
+    assert_eq!(verified["profile"]["userId"], "live");
+    assert!(verified["membership"].is_null());
+    let refused = script.replace("return false;", "return {ok:false};");
+    assert!(install(&refused).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], false);
+    let retry = script.replace("return false;", "return c.cookie === 'old';");
+    assert!(install(&retry).send().await.unwrap().status().is_success());
+    assert_eq!(status().await["loggedIn"], true);
+    server.abort();
+}

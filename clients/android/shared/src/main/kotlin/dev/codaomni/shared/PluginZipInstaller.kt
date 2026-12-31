@@ -2,6 +2,7 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,6 +31,7 @@ data class InstalledLocalPlugin(
     val localesJson: String,
     val stateId: String = id,
     val packageName: String = name,
+    val nativeFingerprint: String = "",
 ) {
     val enabled: Boolean get() = mode != "disabled"
     val iconUrl: String? get() = iconPath?.takeIf { File(it).let { f -> f.isFile && f.length() > 0L } }?.let { "file://$it" }
@@ -92,6 +94,7 @@ internal object PluginZipInstaller {
                         overseas = o.optBoolean("overseas", false),
                         order = o.optInt("order", 100),
                         sha256 = o.optString("sha256", ""),
+                        nativeFingerprint = o.optString("nativeFingerprint", ""),
                         mode = o.optString("mode", "enabled"),
                         dirPath = dir,
                         stateId = o.optString("stateId", o.optString("id")),
@@ -128,6 +131,7 @@ internal object PluginZipInstaller {
                     .put("overseas", p.overseas)
                     .put("order", p.order)
                     .put("sha256", p.sha256)
+                    .put("nativeFingerprint", p.nativeFingerprint)
                     .put("mode", p.mode)
                     .put("dirPath", p.dirPath)
                     .put("localesJson", p.localesJson),
@@ -144,6 +148,7 @@ internal object PluginZipInstaller {
         expectedId: String? = null,
         expectedVersion: String? = null,
         requireUpgrade: Boolean = false,
+        nativeVariant: Boolean = false,
         hooks: PluginInstallHooks = PluginInstallHooks(),
     ): InstalledLocalPlugin {
         if (!CommunityPluginDiscovery.isValidSha256Hex(expectedSha256)) {
@@ -156,32 +161,39 @@ internal object PluginZipInstaller {
             addAll(CommunityPluginDiscovery.deriveFallbackDownloadUrls(primary))
         }
         var lastError: Throwable? = null
+        val retryBackoffsMs = longArrayOf(400L, 1_000L)
         for (target in candidates) {
             if (!CommunityPluginDiscovery.isSafeCatalogUrl(target, allowLoopback)) {
                 throw IllegalStateException("插件下载地址不受信任，已拒绝安装")
             }
-            val resp = DirectHttp.sendSafeCatalog(
-                url = target,
-                allowLoopback = allowLoopback,
-                connectTimeoutMs = 12_000,
-                readTimeoutMs = 25_000,
-                progress = progress,
-            )
-            if (resp != null && resp.code in 200..299 && resp.bytes.isNotEmpty()) {
-                return installFromZipBytes(
-                    storage = storage,
-                    zipBytes = resp.bytes,
-                    expectedSha256 = expectedSha256,
-                    expectedId = expectedId,
-                    expectedVersion = expectedVersion,
-                    requireSha256 = true,
-                    requireUpgrade = requireUpgrade,
-                    hooks = hooks,
+            for (attempt in 0..retryBackoffsMs.size) {
+                val resp = DirectHttp.sendSafeCatalog(
+                    url = target,
+                    allowLoopback = allowLoopback,
+                    connectTimeoutMs = 15_000,
+                    readTimeoutMs = 45_000,
+                    progress = progress,
                 )
+                if (resp != null && resp.code in 200..299 && resp.bytes.isNotEmpty()) {
+                    return installFromZipBytes(
+                        storage = storage,
+                        zipBytes = resp.bytes,
+                        expectedSha256 = expectedSha256,
+                        expectedId = expectedId,
+                        expectedVersion = expectedVersion,
+                        requireSha256 = true,
+                        requireUpgrade = requireUpgrade,
+                        nativeVariant = nativeVariant,
+                        hooks = hooks,
+                    )
+                }
+                lastError = IllegalStateException(
+                    if (resp == null) "下载插件包失败：$target" else "插件包下载返回异常状态 HTTP ${resp.code}",
+                )
+                val retryable = resp == null || resp.code >= 500 || resp.code == 429
+                if (!retryable || attempt == retryBackoffsMs.size) break
+                delay(retryBackoffsMs[attempt])
             }
-            lastError = IllegalStateException(
-                if (resp == null) "下载插件包失败：$target" else "插件包下载返回异常状态 HTTP ${resp.code}",
-            )
         }
         throw lastError ?: IllegalStateException("下载插件包失败：$url")
     }
@@ -206,18 +218,19 @@ internal object PluginZipInstaller {
         expectedVersion: String? = null,
         requireSha256: Boolean = false,
         requireUpgrade: Boolean = false,
+        nativeVariant: Boolean = false,
         hooks: PluginInstallHooks = PluginInstallHooks(),
     ): InstalledLocalPlugin {
         val gate = PluginStorageGate.forStorage(storage)
         return gate.mutex.withLock {
             gate.requireReady(storage)
-            installLocked(storage, zipBytes, expectedSha256, expectedId, expectedVersion, requireSha256, requireUpgrade, hooks)
+            installLocked(storage, zipBytes, expectedSha256, expectedId, expectedVersion, requireSha256, requireUpgrade, nativeVariant, hooks)
         }
     }
 
     private suspend fun installLocked(
         storage: DirectStorage, zipBytes: ByteArray, expectedSha256: String?, expectedId: String?,
-        expectedVersion: String?, requireSha256: Boolean, requireUpgrade: Boolean, hooks: PluginInstallHooks,
+        expectedVersion: String?, requireSha256: Boolean, requireUpgrade: Boolean, nativeVariant: Boolean, hooks: PluginInstallHooks,
     ): InstalledLocalPlugin {
         val actualSha = DirectHttp.sha256Hex(zipBytes)
         val expected = expectedSha256?.trim()?.lowercase().orEmpty()
@@ -279,7 +292,7 @@ internal object PluginZipInstaller {
         if (expectedVersion != null) {
             val cmp = compareSemverStrict(manifestVersion, expectedVersion)
                 ?: throw IllegalStateException("插件包版本号格式无效，已拒绝安装")
-            if (cmp != 0) {
+            if (cmp != 0 || manifestVersion != expectedVersion) {
                 throw IllegalStateException("插件包版本（$manifestVersion）与目录声明版本（$expectedVersion）不一致，已拒绝安装")
             }
         }
@@ -294,17 +307,21 @@ internal object PluginZipInstaller {
 
         val existing = loadInstalledPlugins(storage).toMutableList()
         val existingPkg = existing.firstOrNull { it.id == pluginId }
+        if (nativeVariant || (requireSha256 && !existingPkg?.nativeFingerprint.isNullOrEmpty())) {
+            check(expected.isNotEmpty())
+            manifest.requireAndroidModule(storage, entries)
+        }
         if (requireUpgrade) {
             val localVer = existingPkg?.version
                 ?: throw IllegalStateException("插件已在更新途中被卸载，已中止覆盖")
             val diff = compareSemverStrict(manifestVersion, localVer)
                 ?: throw IllegalStateException("插件版本号格式无效，已拒绝升级")
-            if (diff <= 0) {
+            if (diff < 0 || (diff == 0 && !existingPkg.needsRepair(manifestVersion, nativeVariant, storage.nativeAbi()))) {
                 throw IllegalStateException("插件包版本未高于本机已安装版本，已保留本机插件")
             }
-        } else if (expectedVersion != null && existingPkg != null) {
+        } else if ((expectedVersion != null || requireSha256) && existingPkg != null) {
             val diff = compareSemverStrict(manifestVersion, existingPkg.version)
-            if (diff != null && diff < 0) {
+            if (diff == null || diff < 0 || (diff == 0 && manifestVersion != existingPkg.version)) {
                 throw IllegalStateException("插件包版本低于已安装版本，已保留本机插件")
             }
         }
@@ -382,6 +399,7 @@ internal object PluginZipInstaller {
                 overseas = manifest.optBoolean("overseas", false),
                 order = manifest.optInt("order", 100),
                 sha256 = actualSha,
+                nativeFingerprint = NativeModule.fingerprint(expected, manifest, manifestBytes, entries.getValue(entryFile)),
                 mode = "enabled",
                 dirPath = pluginDir.absolutePath,
                 localesJson = localesJson,
@@ -462,7 +480,8 @@ internal object PluginZipInstaller {
             for (i in 0 until arr.length()) {
                 val row = arr.optJSONObject(i) ?: error("插件目录条目无效")
                 val id = row.optCleanString("id")
-                val dl = resolveRelativeUrl(normalized, row.optCleanString("url"))
+                val selected = row.selectPackage(normalized, storage.nativeAbi(), allowLoopback) ?: continue
+                val dl = selected.url
                 if (!CommunityPluginDiscovery.isValidPluginId(id) ||
                     !CommunityPluginDiscovery.isSafeCatalogUrl(dl, allowLoopback)
                 ) {
@@ -479,16 +498,13 @@ internal object PluginZipInstaller {
                         }
                     }
                 }
-                val rawSha = row.optString("sha256").trim()
-                if (!CommunityPluginDiscovery.isValidSha256Hex(rawSha)) {
-                    error("目录条目缺少有效的 64 位 SHA-256 摘要")
-                }
                 val resolvedIcon = resolveRelativeUrl(normalized, row.optString("iconUrl"))
                 val safeIcon = resolvedIcon.takeIf {
                     it.isNotBlank() && CommunityPluginDiscovery.isSafeCatalogUrl(it, allowLoopback)
                 }
                 val minVer = row.optString("minVersion").trim()
-                val updateAvail = inst != null && compareSemver(ver, inst.version) > 0
+                val updateAvail = inst != null && (compareSemver(ver, inst.version) > 0 ||
+                    inst.needsRepair(ver, selected.native, storage.nativeAbi()))
                 val belowMin = inst != null && minVer.isNotEmpty() && compareSemver(minVer, inst.version) > 0
                 val forceUpd = updateAvail || belowMin
                 val reqFlag = forceUpd || row.optBoolean("required", false) || row.optBoolean("forceUpdate", false)
@@ -505,7 +521,8 @@ internal object PluginZipInstaller {
                         iconUrl = safeIcon,
                         authBadges = badges,
                         url = dl,
-                        sha256 = rawSha,
+                        sha256 = selected.sha,
+                        nativeVariant = selected.native,
                         order = row.optInt("order", 100),
                         installed = inst != null,
                         updateAvailable = updateAvail,
@@ -518,11 +535,13 @@ internal object PluginZipInstaller {
                 )
             }
         }.distinctBy { it.id }.sortedWith(compareBy({ it.order }, { it.id }))
+
         syncInstalledOrders(storage, items)
         return BootstrapCatalogModel(
             configured = true,
             repoUrl = normalized,
             catalogName = catalogName,
+            error = if (items.isEmpty() && arr.length() > 0) "没有适用于当前架构且通过校验的插件变体" else null,
             items = items,
             discoveryMode = "custom",
             disclaimerAccepted = CommunityPluginDiscovery.isDisclaimerAccepted(storage),
@@ -560,18 +579,6 @@ internal object PluginZipInstaller {
             saveInstalledPlugins(storage, updated)
         }
         return changed
-    }
-
-    fun parseSemverSegments(raw: String): List<Long>? {
-        val core = raw.trim().trimStart('v', 'V').substringBefore('-').substringBefore('+')
-        if (core.isEmpty()) return null
-        val parts = core.split('.')
-        val out = ArrayList<Long>(parts.size)
-        for (seg in parts) {
-            if (seg.isEmpty() || !seg.all(Char::isDigit)) return null
-            out.add(seg.toLongOrNull() ?: return null)
-        }
-        return out.takeIf { it.isNotEmpty() }
     }
 
     fun compareSemverStrict(a: String, b: String): Int? {

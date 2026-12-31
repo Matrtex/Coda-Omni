@@ -2,6 +2,8 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.compactGlass
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -16,7 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -109,6 +110,7 @@ internal fun AudioOutputPickerDropdown(
         modifier = modifier,
         enter = expandVertically(
             expandFrom = Alignment.Bottom,
+            clip = false,
             animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
         ) + scaleIn(
             initialScale = 0.92f,
@@ -117,6 +119,7 @@ internal fun AudioOutputPickerDropdown(
         ) + fadeIn(tween(150)),
         exit = shrinkVertically(
             shrinkTowards = Alignment.Bottom,
+            clip = false,
             animationSpec = tween(150),
         ) + fadeOut(tween(130)),
     ) {
@@ -124,13 +127,14 @@ internal fun AudioOutputPickerDropdown(
             modifier = Modifier
                 .padding(horizontal = 28.dp)
                 .widthIn(min = 232.dp, max = 268.dp)
-                .verticalScroll(rememberScrollState())
                 .iosLiquidGlass(
                     cornerRadius = 20.dp,
                     tintAlpha = 0.90f,
                     elevation = 22.dp,
                     isLight = panel.isLight,
                 )
+                .clip(IosSquircleShape(20.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -185,7 +189,7 @@ internal fun AudioOutputPickerDropdown(
                             .fillMaxWidth()
                             .clip(IosSquircleShape(12.dp))
                             .background(if (dev.isActive) panel.activeAccent.copy(alpha = 0.16f) else Color.Transparent)
-                            .clickable {
+                            .iosTactileClickable {
                                 if (!dev.isActive) {
                                     if (!OemMediaCompat.openSystemAudioOutputSwitcher(context)) {
                                         OemMediaCompat.openSoundOrVolumePanel(context)
@@ -239,9 +243,9 @@ internal fun AudioOutputPickerDropdown(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(IosSquircleShape(99.dp))
+                        .compactGlass(panel.isLight)
                         .background(panel.activeAccent.copy(alpha = 0.16f))
-                        .clickable {
+                        .iosTactileClickable {
                             if (!OemMediaCompat.openSystemAudioOutputSwitcher(context)) {
                                 OemMediaCompat.openSoundOrVolumePanel(context)
                             }
@@ -261,9 +265,9 @@ internal fun AudioOutputPickerDropdown(
                 }
                 Box(
                     modifier = Modifier
-                        .clip(IosSquircleShape(99.dp))
+                        .compactGlass(panel.isLight)
                         .background(panel.activeAccent.copy(alpha = 0.11f))
-                        .clickable {
+                        .iosTactileClickable {
                             OemMediaCompat.openBluetoothSettings(context)
                             onDismiss()
                         }

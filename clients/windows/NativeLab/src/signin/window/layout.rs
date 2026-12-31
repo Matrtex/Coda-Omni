@@ -11,8 +11,8 @@ pub(super) const PREFIX: i32 = 205;
 pub(super) const PASSWORD_WARNING: i32 = 206;
 const SS_OWNERDRAW: u32 = 13;
 const BODY: i32 = 100;
-const MARGIN: i32 = 24;
-const INNER: i32 = WIDTH - MARGIN * 2;
+pub(super) const MARGIN: i32 = 24;
+pub(super) const INNER: i32 = WIDTH - MARGIN * 2;
 pub(super) const CLOSE_RECT: [i32; 4] = [WIDTH - MARGIN - 30, 17, 30, 30];
 
 #[derive(Clone)]
@@ -95,14 +95,9 @@ pub(super) struct Layout {
     pub hint: String,
     pub notice_tall: bool,
     pub password_mode: PasswordAccountMode,
-    pub blocked_notice: String,
 }
 
 impl Layout {
-    pub fn is_blocked(&self) -> bool {
-        !self.blocked_notice.is_empty()
-    }
-
     pub fn new(method: &Method, count: usize, manual: &ManualOptions) -> Self {
         let mut controls = vec![];
         let mut add = |id, label: String, area| controls.push(Control { id, label, area });
@@ -112,11 +107,6 @@ impl Layout {
             manual.password_mode
         } else {
             PasswordAccountMode::Phone
-        };
-        let blocked_notice = if *method == Method::Password {
-            manual.native_addon_notice.trim().to_owned()
-        } else {
-            String::new()
         };
         let (title, icon, confirm, default_hint) = match method {
             Method::Sms => (
@@ -146,8 +136,6 @@ impl Layout {
         };
         let hint = if *method == Method::Manual && !manual.hint.trim().is_empty() {
             manual.hint.trim().to_owned()
-        } else if !blocked_notice.is_empty() {
-            blocked_notice.clone()
         } else {
             default_hint.to_owned()
         };
@@ -229,12 +217,7 @@ impl Layout {
             );
         }
         let btn_y = y + notice_h + 26;
-        let cancel_label = if blocked_notice.is_empty() {
-            "取消"
-        } else {
-            "关闭"
-        };
-        add(CANCEL, cancel_label.into(), [MARGIN, btn_y, 124, 42]);
+        add(CANCEL, "取消".into(), [MARGIN, btn_y, 124, 42]);
         add(
             SUBMIT,
             confirm.into(),
@@ -248,7 +231,6 @@ impl Layout {
             hint,
             notice_tall,
             password_mode,
-            blocked_notice,
         }
     }
 }
@@ -257,10 +239,16 @@ pub(crate) fn px(dip: i32, dpi: u32) -> i32 {
     (dip * dpi as i32 + 48) / 96
 }
 
-pub(crate) unsafe fn work_area() -> WinResult<(RECT, u32)> {
-    let mut point = POINT::default();
-    GetCursorPos(&mut point)?;
-    let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+pub(crate) fn centered_origin(anchor: RECT, work: RECT, w: i32, h: i32) -> (i32, i32) {
+    // 严格按父主窗口物理矩形几何中心水平和垂直居中，仅在超出当前显示器工作区时做边界钳制。
+    let ideal_x = anchor.left + (anchor.right - anchor.left - w) / 2;
+    let ideal_y = anchor.top + (anchor.bottom - anchor.top - h) / 2;
+    let max_x = (work.right - w).max(work.left);
+    let max_y = (work.bottom - h).max(work.top);
+    (ideal_x.clamp(work.left, max_x), ideal_y.clamp(work.top, max_y))
+}
+
+unsafe fn monitor_work_and_dpi(monitor: HMONITOR) -> WinResult<(RECT, u32)> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -273,6 +261,36 @@ pub(crate) unsafe fn work_area() -> WinResult<(RECT, u32)> {
     Ok((info.rcWork, x.max(96)))
 }
 
+pub(crate) unsafe fn work_area_for_rect(bounds: RECT) -> Option<RECT> {
+    let monitor = MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST);
+    monitor_work_and_dpi(monitor).ok().map(|(work, _)| work)
+}
+
+pub(crate) unsafe fn anchor_work_area() -> WinResult<(RECT, RECT, u32)> {
+    if let Some(main) = crate::window_loop::main_hwnd() {
+        if IsWindowVisible(main).as_bool() && !IsIconic(main).as_bool() {
+            let mut parent = RECT::default();
+            if GetWindowRect(main, &mut parent).is_ok()
+                && parent.right > parent.left
+                && parent.bottom > parent.top
+            {
+                let monitor = MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST);
+                let (work, dpi) = monitor_work_and_dpi(monitor)?;
+                return Ok((parent, work, dpi));
+            }
+        }
+    }
+    let (work, dpi) = work_area()?;
+    Ok((work, work, dpi))
+}
+
+pub(crate) unsafe fn work_area() -> WinResult<(RECT, u32)> {
+    let mut point = POINT::default();
+    GetCursorPos(&mut point)?;
+    let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+    monitor_work_and_dpi(monitor)
+}
+
 impl View {
     pub(super) fn inset(&self) -> i32 {
         if self.framed.get() {
@@ -280,6 +298,10 @@ impl View {
         } else {
             0
         }
+    }
+
+    pub(super) fn total_height(&self) -> i32 {
+        self.layout.height + self.tf_panel.borrow().extra_height
     }
 
     pub(super) fn effective_area(&self, c: &Control) -> Option<[i32; 4]> {
@@ -291,7 +313,11 @@ impl View {
                 return Some([MARGIN, c.area[1], INNER, c.area[3]]);
             }
         }
-        Some(c.area)
+        let mut area = c.area;
+        if matches!(c.id, NOTICE | PASSWORD_WARNING | CANCEL | SUBMIT) {
+            area[1] += self.tf_panel.borrow().extra_height;
+        }
+        Some(area)
     }
 
     unsafe fn place_control(&self, hwnd: HWND, c: &Control, dpi: u32, line_h: i32, font: Option<HFONT>) {
@@ -431,12 +457,13 @@ impl View {
         let px = |d| px(d, dpi);
         let inset = self.inset();
         let w = px(WIDTH + inset * 2);
-        let h = px(self.layout.height + inset * 2);
-        let (mut x, mut y) = (anchor.left, anchor.top);
-        if center {
-            x += (anchor.right - x - w).max(0) / 2;
-            y += (anchor.bottom - y - h).max(0) / 2;
-        }
+        let h = px(self.total_height() + inset * 2);
+        let (x, y) = if center {
+            let work = work_area_for_rect(anchor).unwrap_or(anchor);
+            centered_origin(anchor, work, w, h)
+        } else {
+            (anchor.left, anchor.top)
+        };
         self.dpi.set(dpi);
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         SetWindowPos(hwnd, None, x, y, w, h, flags)?;
@@ -482,6 +509,7 @@ impl View {
         for c in &self.layout.controls {
             self.place_control(hwnd, c, dpi, line_h, Some(font));
         }
+        self.place_tf_slots(hwnd, dpi, Some(font));
         if !previous.is_invalid() {
             let _ = DeleteObject(previous.into());
         }
@@ -498,6 +526,19 @@ impl View {
     pub(super) unsafe fn redraw_children(&self, hwnd: HWND) {
         for c in &self.layout.controls {
             if let Ok(child) = GetDlgItem(Some(hwnd), c.id) {
+                if self.framed.get() {
+                    let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
+                }
+                let _ = RedrawWindow(
+                    Some(child),
+                    None,
+                    None,
+                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW,
+                );
+            }
+        }
+        for slot in &self.tf_panel.borrow().slots {
+            if let Ok(child) = GetDlgItem(Some(hwnd), slot.id) {
                 if self.framed.get() {
                     let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
                 }

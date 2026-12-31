@@ -61,13 +61,16 @@ data class FluidColors(
     }
 }
 
+private val artworkSizes = intArrayOf(96, 160, 256, 512, 768, 1024, 1536)
+private data class MemoryKey(val url: String, val referer: String, val size: Int)
+
 object ArtworkCache {
     private const val BROWSER_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-    private val memoryCache = object : LruCache<String, Bitmap>(
+    private val memoryCache = object : LruCache<MemoryKey, Bitmap>(
         (Runtime.getRuntime().maxMemory() / 8).coerceIn(8L shl 20, 48L shl 20).toInt(),
     ) {
-        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+        override fun sizeOf(key: MemoryKey, value: Bitmap) = value.allocationByteCount
     }
     private val requests = SharedRequests<Bitmap?>(CoroutineScope(SupervisorJob() + Dispatchers.IO))
     private val visible = Semaphore(4)
@@ -81,12 +84,12 @@ object ArtworkCache {
     }
 
     fun getCachedBitmap(url: String?, referer: String? = null, size: Int = 1024): Bitmap? =
-        url?.let { memoryCache.get(artworkKey(it, referer, size)) }
+        url?.let { memoryCache.get(MemoryKey(it, referer.orEmpty(), size)) }
 
     fun preview(url: String?, referer: String?): Bitmap? {
         if (url.isNullOrBlank()) return null
-        for (size in listOf(1024, 768, 512, 256, 160, 96)) {
-            getCachedBitmap(url, referer, size)?.let { return it }
+        for (i in artworkSizes.indices.reversed()) {
+            getCachedBitmap(url, referer, artworkSizes[i])?.let { return it }
         }
         return null
     }
@@ -96,13 +99,20 @@ object ArtworkCache {
         BitmapFactory.decodeStream(it, null, options)
         if (options.outWidth <= 0 || options.outHeight <= 0) return null
         options.inJustDecodeBounds = false
+        val longest = maxOf(options.outWidth, options.outHeight)
         val sample = sampleSize(options.outWidth, options.outHeight, size)
         if (preview != null && maxOf(options.outWidth, options.outHeight) > 320) {
             options.inSampleSize = sampleSize(options.outWidth, options.outHeight, 160)
             it.channel.position(0)
             BitmapFactory.decodeStream(it, null, options)?.let(preview)
         }
+        // 二次幂采样后再由解码器缩到目标档位，避免将近两倍边长的原图常驻显存。
         options.inSampleSize = sample
+        if (longest / sample > size && size > 0) {
+            options.inDensity = longest / sample
+            options.inTargetDensity = size
+            options.inScaled = true
+        }
         it.channel.position(0)
         BitmapFactory.decodeStream(it, null, options)
     }
@@ -154,10 +164,15 @@ object ArtworkCache {
         onPreview: ((Bitmap) -> Unit)? = null,
     ): Bitmap? {
         if (url.isNullOrBlank()) return null
-        val key = artworkKey(url, referer, size)
+        val key = MemoryKey(url, referer.orEmpty(), size)
         memoryCache.get(key)?.let { return it }
-        return requests.await(key) {
-            fun fetch(): Bitmap? = memoryCache.get(key) ?: load(url, referer, size, key, onPreview)?.also { memoryCache.put(key, it) }
+        // 只有磁盘读写才需要摘要，在共享请求的后台线程计算。
+        return requests.await("$size:${url.length}:$url${key.referer}") {
+            fun fetch(): Bitmap? = memoryCache.get(key) ?: load(url, referer, size, artworkKey(url, referer, size), onPreview)
+                ?.also {
+                    it.prepareToDraw()
+                    memoryCache.put(key, it)
+                }
             try {
                 when {
                     playback -> fetch()
@@ -308,7 +323,7 @@ fun rememberCachedArtwork(
     wall: Boolean = false,
 ): ImageBitmap? {
     val px = with(LocalDensity.current) { targetDp.dp.roundToPx() }
-    val size = listOf(96, 160, 256, 512, 768, 1024, 1536).firstOrNull { it >= px } ?: 1536
+    val size = artworkSizes.firstOrNull { it >= px } ?: 1536
     var bmp by remember(urlString, referer, size) {
         mutableStateOf((ArtworkCache.getCachedBitmap(urlString, referer, size)
             ?: ArtworkCache.preview(urlString, referer))?.asImageBitmap())

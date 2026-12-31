@@ -48,6 +48,13 @@ internal fun dualPackage(): ByteArray {
               }},
               'catalog@1': {getPlaylistDetail() {return {songs:[song]};}}
             };
+            if (id === 'alpha') capabilities['coda.comments@1'] = {
+              getComments() { return {items: [], total: 0}; },
+              postComment({trackId, content, replyToCommentId}) {
+                if (!session) throw Error('no session');
+                return {id:trackId + '-' + replyToCommentId, content, user:{nickname:session}, time:1};
+              }
+            };
             if (id === 'alpha') capabilities['library@1'] = {
               getUserLibrary() {return {playlists:[{id:session, name:session}], likedSongs:[song]};}
             };
@@ -74,6 +81,22 @@ class PluginAlignmentTest {
         val qr = engine.createQrLogin(source, key)!!
         assertTrue(qr.imageBase64!!.startsWith("data:image/jpeg"))
         return engine.pollQrLogin(source, qr.key)!!
+    }
+
+    @Test
+    fun localCommentPostingUsesOnlyTheSelectedAccount() = runBlocking {
+        engine.installPluginZipBytes(dualPackage())
+        val client = BridgeApiClient(storage = storage)
+        val song = SongModel("song", "alpha", "标题")
+        assertTrue(client.fetchCommentPage(song).canPostComment)
+        assertFalse(client.fetchCommentPage(song.copy(sourceId = "beta")).canPostComment)
+        assertEquals("请先登录该平台账号后再发表评论",
+            runCatching { client.postComment(song, "测试") }.exceptionOrNull()?.message)
+        assertEquals("confirmed", login("alpha", "one").status)
+        val posted = client.postComment(song, " 中文 ", "reply")
+        assertEquals("song-reply", posted.id)
+        assertEquals("中文", posted.content)
+        assertEquals("one", posted.nickname)
     }
 
     @Test

@@ -205,6 +205,11 @@ pub const CODA_SHIM_JS: &str = r#"
   var meta = rpc.syncCall('get_manifest_info', {});
   var sources = {};
 
+  function postCapability(caps) {
+    return ['coda.comments@1', 'comments@1'].find(function (key) {
+      return caps[key] && typeof caps[key].postComment === 'function';
+    }) || '';
+  }
   function createCodaHost() {
     return {
       version: '0.2.0',
@@ -215,7 +220,7 @@ pub const CODA_SHIM_JS: &str = r#"
           sources[def.id] = { id: def.id, capabilities: caps, getAvailability: def.getAvailability };
           rpc.syncCall('register_source', {
             id: def.id,
-            capabilities: Object.keys(caps),
+            capabilities: Object.keys(caps), postCapability: postCapability(caps),
             foreignSongs: !!(caps['playback.audio@1'] && caps['playback.audio@1'].foreignSongs)
           });
           return {
@@ -223,7 +228,7 @@ pub const CODA_SHIM_JS: &str = r#"
             changed: function () {
               rpc.syncCall('register_source', {
                 id: def.id,
-                capabilities: Object.keys(sources[def.id].capabilities || {}),
+                capabilities: Object.keys(sources[def.id].capabilities || {}), postCapability: postCapability(caps),
                 foreignSongs: !!(sources[def.id].capabilities['playback.audio@1'] && sources[def.id].capabilities['playback.audio@1'].foreignSongs)
               });
             }
@@ -348,6 +353,7 @@ pub const CODA_SHIM_JS: &str = r#"
         uuid: function () { return rpc.syncCall('crypto_uuid', {}); }
       },
       media: {
+        publishSegmentedStream: function (d, m) { return rpc.asyncCall('media_stream_publish', { descriptor: d, moduleId: m }); },
         createAudioBlob: function (o) { var opts = o || {}; return rpc.syncCall('media_blob_create', { mimeType: opts.mimeType || null, ext: opts.ext || null }); },
         appendAudioChunk: function (handle, chunk) { return rpc.syncCall('media_blob_append', { handle: String(handle), data: rpc.toHostBytes(chunk) }); },
         finishAudioBlob: function (handle) { return rpc.syncCall('media_blob_finish', { handle: String(handle) }); },
@@ -373,7 +379,7 @@ pub const CODA_SHIM_JS: &str = r#"
       native: {
         isAvailable: function (m) { return rpc.asyncCall('native_is_available', { moduleId: m || null }); },
         info: function () { return rpc.asyncCall('native_info', {}); },
-        call: function (m, op, params, o) { var opts = o || {}; return rpc.asyncCall('native_call', { moduleId: String(m || ''), method: String(op || ''), params: params === undefined ? {} : params, timeoutMs: opts.timeoutMs || null }); },
+        call: function (m, op, params, o) { var opts = o || {}; return rpc.asyncCall('native_call', { moduleId: m, method: op, params: params === undefined ? {} : params, timeoutMs: opts.timeoutMs || null }); },
         invoke: function (method, params, o) {
           var opts = o || {};
           return rpc.asyncCall('native_invoke', {
@@ -445,7 +451,7 @@ pub const CODA_SHIM_JS: &str = r#"
         openExternal: function () { return Promise.resolve(); },
         toast: function (t) { rpc.syncCall('log', { level: 'info', args: ['[Toast] ' + String(t)] }); }
       },
-      device: { platform: meta.platform, osVersion: 'Coda-Omni-Rust/0.1.21', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
+      device: { platform: meta.platform, osVersion: 'Coda-Omni-Rust/0.1.22', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
       i18n: {
         language: function () { return 'zh-Hans'; },
         text: function (key, values) {
@@ -528,10 +534,15 @@ pub const CODA_SHIM_JS: &str = r#"
     }
     var auth = src.capabilities['auth@1'];
     var authorizeUrl = typeof auth.webLoginAuthorizeUrl === 'string' ? auth.webLoginAuthorizeUrl.trim() : '';
+    var tf = auth.twoFactorChallenge && typeof auth.twoFactorChallenge === 'object' ? auth.twoFactorChallenge : null;
     var twoStepBeginMethod = typeof auth.beginTwoStepLogin === 'function' ? 'beginTwoStepLogin'
       : (typeof auth.storeLoginBegin === 'function' ? 'storeLoginBegin' : null);
-    var twoStepVerifyMethod = typeof auth.verifyTwoStepLogin === 'function' ? 'verifyTwoStepLogin'
-      : (typeof auth.storeLoginVerify === 'function' ? 'storeLoginVerify' : null);
+    var twoStepVerifyMethod = (tf && typeof tf.verifyMethod === 'string' && typeof auth[tf.verifyMethod] === 'function') ? tf.verifyMethod
+      : (typeof auth.verifyTwoStepLogin === 'function' ? 'verifyTwoStepLogin'
+        : (typeof auth.storeLoginVerify === 'function' ? 'storeLoginVerify' : null));
+    var twoStepSendMethod = (tf && typeof tf.sendMethod === 'string' && typeof auth[tf.sendMethod] === 'function') ? tf.sendMethod
+      : (typeof auth.sendTwoFactorCode === 'function' ? 'sendTwoFactorCode'
+        : (typeof auth.storeLoginSendCode === 'function' ? 'storeLoginSendCode' : null));
     var hasTwoStep = !!(twoStepBeginMethod && twoStepVerifyMethod);
     var hasPasswordLogin = typeof auth.passwordLogin === 'function';
     var hasSms = typeof auth.sendSmsCode === 'function' && typeof auth.smsLogin === 'function';
@@ -561,6 +572,7 @@ pub const CODA_SHIM_JS: &str = r#"
         twoStep: hasTwoStep,
         twoStepBeginMethod: twoStepBeginMethod,
         twoStepVerifyMethod: twoStepVerifyMethod,
+        twoStepSendMethod: twoStepSendMethod,
         passwordAccountKind: passwordAccountKind,
         requiresCountryCode: requiresCountryCode,
         passwordRequiresNativeAddon: passwordRequiresNativeAddon,
@@ -575,12 +587,9 @@ pub const CODA_SHIM_JS: &str = r#"
         webLoginTokenLabel: auth.webLoginTokenLabel || null,
         loginButtonLabel: auth.loginButtonLabel || null,
         qrChannels: Array.isArray(auth.qrChannels) ? auth.qrChannels : [],
-        hasProfile: typeof auth.getProfile === 'function',
-        hasMembership: typeof auth.getMembership === 'function',
-        hasValidate: typeof auth.validate === 'function',
-        hasRestoreSession: typeof auth.restoreSession === 'function',
-        hasLogout: typeof auth.logout === 'function',
-        hasRevoke: typeof auth.revoke === 'function',
+        hasProfile: typeof auth.getProfile === 'function', hasMembership: typeof auth.getMembership === 'function',
+        hasValidate: typeof auth.validate === 'function', hasRestoreSession: typeof auth.restoreSession === 'function',
+        hasLogout: typeof auth.logout === 'function', hasRevoke: typeof auth.revoke === 'function',
         hasLibrary: !!(src.capabilities['library@1']),
         supportsSetLiked: typeof (src.capabilities['library@1'] || {}).setLiked === 'function'
       }

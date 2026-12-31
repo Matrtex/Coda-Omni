@@ -20,12 +20,29 @@ class DiagnosticPrivacyTest {
         LocalDiagnostics.record(DiagnosticEvent.PLUGIN, true, version = "1.20.3")
         LocalDiagnostics.record(DiagnosticEvent.WALL_PAGE, false, cursor = 23)
         LocalDiagnostics.record(DiagnosticEvent.FORMAT_ERROR, true)
+        LocalDiagnostics.record(
+            DiagnosticEvent.FORMAT_ERROR,
+            false,
+            stage = PlaybackStage.Duration,
+            reason = PlaybackReason.ClockRejected,
+        )
+        LocalDiagnostics.record(
+            DiagnosticEvent.DECODER_ERROR,
+            false,
+            stage = PlaybackStage.Decode,
+            reason = PlaybackReason.FrameMismatch,
+            deltaFrames = -4096L,
+        )
         val report = LocalDiagnostics.export()
         secrets.forEach { assertFalse(report.contains(it)) }
         assertFalse(report.contains("secret"))
+        assertFalse(report.contains("127.0.0.1"))
+        assertFalse(report.contains("/api/proxy/stream/"))
         assertTrue(report.contains("version=1.20.3"))
         assertTrue(report.contains("direct WALL_PAGE") && report.contains("cursor=23"))
         assertTrue(report.contains("bridge FORMAT_ERROR") && report.contains("durationMs="))
+        assertTrue(report.contains("stage=Duration reason=ClockRejected"))
+        assertTrue(report.contains("stage=Decode reason=FrameMismatch frameDelta=-4096"))
         assertTrue(report.trim().lines().size == 241)
     }
 

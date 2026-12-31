@@ -1,4 +1,4 @@
-// Android 端本地 QuickJS 插件沙盒宿主 API 垫片（与 server/bridge-rs 及 Apple JSC 严格对齐同一 .codaplugin 协议）。
+// Android 端本地 QuickJS 插件沙盒宿主 API 垫片（与 server/bridge-rs 及其他宿主 严格对齐同一 .codaplugin 协议）。
 
 package dev.codaomni.shared
 
@@ -382,6 +382,7 @@ internal object PluginShimJs {
         uuid: function () { return rpc.syncCall('crypto_uuid', {}); }
       },
       media: {
+        publishSegmentedStream: function (d, m) { return rpc.asyncCall('media_stream_publish', { descriptor: d, moduleId: m }); },
         createAudioBlob: function (o) { var opts = o || {}; return rpc.syncCall('media_blob_create', { mimeType: opts.mimeType || null, ext: opts.ext || null }); },
         appendAudioChunk: function (handle, chunk) { return rpc.syncCall('media_blob_append', { handle: String(handle), data: rpc.toHostBytes(chunk) }); },
         finishAudioBlob: function (handle) { return rpc.syncCall('media_blob_finish', { handle: String(handle) }); },
@@ -404,26 +405,9 @@ internal object PluginShimJs {
         }
       },
       native: {
-        info: function () { return rpc.asyncCall('native_info', {}); },
-        invoke: function (method, params, o) {
-          var opts = o || {};
-          return rpc.asyncCall('native_invoke', {
-            method: String(method || ''),
-            params: params === undefined ? {} : params,
-            inputBlobUrl: opts.inputBlobUrl || null,
-            timeoutMs: opts.timeoutMs || null
-          });
-        },
-        invokeToBlob: function (method, params, o) {
-          var opts = o || {};
-          return rpc.asyncCall('native_invoke_blob', {
-            method: String(method || ''),
-            params: params === undefined ? {} : params,
-            mimeType: opts.mimeType || null,
-            ext: opts.ext || null,
-            inputBlobUrl: opts.inputBlobUrl || null,
-            timeoutMs: opts.timeoutMs || null
-          });
+        isAvailable: function (m) { return rpc.asyncCall('native_is_available', { moduleId: m || null }); },
+        call: function (m, op, params, o) {
+          return rpc.asyncCall('native_call', {moduleId: m, method: op, params: params === undefined ? {} : params, timeoutMs: (o || {}).timeoutMs || 15000});
         }
       },
       codec: {
@@ -476,7 +460,7 @@ internal object PluginShimJs {
         openExternal: function () { return Promise.resolve(); },
         toast: function (t) { rpc.syncCall('log', { level: 'info', args: ['[Toast] ' + String(t)] }); }
       },
-      device: { platform: 'android', osVersion: 'Coda-Omni-Android/0.1.21', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
+      device: { platform: 'android', osVersion: 'Coda-Omni-Android/0.1.22', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
       i18n: {
         language: function () { return 'zh-Hans'; },
         text: function (key, values) {
@@ -553,42 +537,7 @@ internal object PluginShimJs {
     return JSON.stringify({ ok: result === undefined ? null : result });
   };
 
-  globalThis.__codaInspectAuth = async function (sourceId) {
-    var src = sources[sourceId];
-    if (!src || !src.capabilities || !src.capabilities['auth@1']) {
-      return JSON.stringify({ ok: { supported: false } });
-    }
-    var auth = src.capabilities['auth@1'];
-    var authorizeUrl = typeof auth.webLoginAuthorizeUrl === 'string' ? auth.webLoginAuthorizeUrl.trim() : '';
-    return JSON.stringify({
-      ok: {
-        supported: true,
-        qr: typeof auth.createQr === 'function' && typeof auth.checkLogin === 'function',
-        sms: typeof auth.sendSmsCode === 'function' && typeof auth.smsLogin === 'function',
-        password: typeof auth.passwordLogin === 'function',
-        localQuick: typeof auth.detectLocalAccounts === 'function' && typeof auth.localQuickLogin === 'function',
-        cookie: typeof auth.restoreSession === 'function' || typeof auth.credentialLogin === 'function',
-        webLogin: !!(authorizeUrl || auth.webLoginUrl),
-        webLoginAuthorizeUrl: authorizeUrl || null,
-        webLoginUrl: auth.webLoginUrl || null,
-        webLoginTitle: auth.webLoginTitle || null,
-        webLoginHint: auth.webLoginHint || null,
-        webLoginExtractScript: auth.webLoginExtractScript || null,
-        webLoginTokenLabel: auth.webLoginTokenLabel || null,
-        loginButtonLabel: auth.loginButtonLabel || null,
-        qrChannels: Array.isArray(auth.qrChannels) ? auth.qrChannels : [],
-        hasProfile: typeof auth.getProfile === 'function',
-        hasMembership: typeof auth.getMembership === 'function',
-        hasValidate: typeof auth.validate === 'function',
-        hasRestoreSession: typeof auth.restoreSession === 'function',
-        hasCredentialLogin: typeof auth.credentialLogin === 'function',
-        hasLogout: typeof auth.logout === 'function',
-        hasRevoke: typeof auth.revoke === 'function',
-        hasLibrary: !!(src.capabilities['library@1']),
-        supportsSetLiked: typeof (src.capabilities['library@1'] || {}).setLiked === 'function'
-      }
-    });
-  };
+${PluginShimAuthJs.INSPECT_AUTH_JS}
 })();
 """.trimIndent()
 }

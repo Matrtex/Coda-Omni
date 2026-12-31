@@ -400,3 +400,41 @@ fn locked_dwell_shows_unlock_icon_after_400ms_and_hides_immediately_on_leave() {
     assert!(!unlock_button_at(24., 22.));
     assert!(!unlock_button_at(0., 60.));
 }
+
+#[test]
+#[ignore = "需要 Windows 隐藏分层窗与 DirectWrite"]
+fn theme_switch_repaints_once_without_resetting_either_overlay() -> Result<()> {
+    use crate::shell::DesktopLyricsPreset;
+    let mut m = bilingual();
+    m.media.seek(4.5);
+    for style in [DesktopLyricsStyle::Classic, DesktopLyricsStyle::LeftFisheye] {
+        m.shell.prefs.desktop_style = style;
+        m.shell.prefs.desktop_color_preset = DesktopLyricsPreset::Silver;
+        let mut win = Overlay::open(None, style, None)?;
+        let (work, dpi) = monitor_work_and_dpi(win.anchor);
+        match style {
+            DesktopLyricsStyle::Classic => {
+                win.canvas = Some(Canvas::new(dpi, layout::width_limit(work, dpi))?);
+            }
+            DesktopLyricsStyle::LeftFisheye => {
+                win.fisheye.canvas = Some(fisheye::render::FisheyeCanvas::new_configured(
+                    dpi, work, None, 1.0,
+                )?);
+            }
+        }
+        win.update(&m, false, 0, 0, false, false, false)?;
+        let progress = win.frame.progress;
+        for preset in DesktopLyricsPreset::ALL.into_iter().skip(1) {
+            let before = win.clock;
+            m.command(Cmd::DesktopColorPreset(preset));
+            win.update(&m, false, 0, 0, false, false, false)?;
+            let after = win.clock;
+            assert!(after > before);
+            assert_eq!(win.frame.progress, progress);
+            std::thread::sleep(Duration::from_millis(40));
+            win.update(&m, false, 0, 0, false, false, false)?;
+            assert_eq!(win.clock, after, "{style:?} {preset:?}");
+        }
+    }
+    Ok(())
+}

@@ -63,6 +63,13 @@ async fn dispatch_async(
     if cancel.as_deref().is_some_and(CallCancel::is_cancelled) {
         return Err(("cancelled", "当前曲目请求已取消".to_string()));
     }
+    // 预热可执行 JS 和网络元数据请求，不能让取消令牌进入前台常驻进程。
+    if cancel.as_ref().is_some_and(|c| c.warming) {
+        if op == "native_is_available" { return Ok(Value::Bool(false)); }
+        if op.starts_with("native_") || op == "media_stream_publish" {
+            return Err(("unsupported_op", "预热不能占用播放原生进程".into()));
+        }
+    }
     match op {
         "sleep" => {
             let ms = args.get("ms").and_then(|v| v.as_u64()).unwrap_or(0).min(30_000);
@@ -79,9 +86,10 @@ async fn dispatch_async(
         }
         "qplug_http" => run_qplug_http(state, args).await,
         "lx_http" => run_lx_http(state, args).await,
-        "native_is_available" => crate::runtime::native_addon::handle_native_is_available(state).await,
+        "native_is_available" => crate::runtime::native_addon::handle_native_is_available(state, args, cancel).await,
         "native_info" => crate::runtime::native_addon::handle_native_info(state, cancel).await,
-        "native_call" => crate::runtime::native_addon::handle_native_call(state, args, cancel).await,
+        "media_stream_publish" => super::segments::publish(state, args, cancel).await,
+        "native_call" => super::segments::dispatch(state, args, cancel).await,
         "native_invoke" => {
             crate::runtime::native_addon::handle_native_invoke(state, args, false, cancel).await
         }

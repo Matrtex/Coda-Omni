@@ -327,45 +327,38 @@ impl Scene {
         Ok(start + rest as f32 * EXTRA_SONG_ROW_H + 8.)
     }
 
-    /// 仅当曲目携带真实 `popularity (1..=100)` 时在红心与时长列左侧渲染克制微热度条；缺省不占位。
+    /// 仅当曲目携带真实 `popularity (1..=100)` 时在红心左侧渲染 6 根克制圆角竖向微柱热度条（零动画、零数字文字）。
     fn draw_popularity_bar(
         &self,
         right: f32,
         cy: f32,
         score: u8,
         pal: Palette,
-        show_number: bool,
+        _show_number: bool,
     ) -> Result<f32> {
-        let clamped = score.min(100);
-        let bar_w = if show_number { 34. } else { 24. };
-        let bar_h = 4.2;
-        let num_w = if show_number { 22. } else { 0. };
-        let gap = if show_number { 5. } else { 0. };
-        let total_w = bar_w + gap + num_w + 8.;
-        let bar_x = right - total_w + 2.;
-        let bar_y = cy - bar_h * 0.5;
-        self.p.fill(
-            rect(bar_x, bar_y, bar_w, bar_h),
-            bar_h * 0.5,
-            pal.divider,
-            (pal.divider_a * 2.4).min(0.24),
-        );
-        let fill_w = (bar_w * (clamped as f32 / 100.0)).max(bar_h);
-        self.p.fill(
-            rect(bar_x, bar_y, fill_w, bar_h),
-            bar_h * 0.5,
-            0xfa2d48,
-            0.78,
-        );
-        if show_number {
-            self.p.text(
-                &clamped.to_string(),
-                rect(bar_x + bar_w + gap, cy - 8., num_w, 16.),
-                10.5,
-                Text,
-                pal.tertiary,
-                pal.tertiary_a,
-            )?;
+        let clamped = score.min(100) as f32 / 100.0;
+        const BARS: usize = 6;
+        let bar_w = 2.2;
+        let gap = 1.8;
+        let cluster_w = BARS as f32 * bar_w + (BARS - 1) as f32 * gap;
+        let total_w = cluster_w + 10.0;
+        let start_x = right - total_w + 2.0;
+        let base_y = cy + 6.0;
+        let lit_exact = clamped * BARS as f32;
+
+        for idx in 0..BARS {
+            let h = 5.2 + (idx as f32 / (BARS - 1) as f32) * 6.8;
+            let bx = start_x + idx as f32 * (bar_w + gap);
+            let by = base_y - h;
+            let frac = (lit_exact - idx as f32).clamp(0.0, 1.0);
+            let alpha = if frac >= 0.75 {
+                pal.primary_a * 0.78
+            } else if frac >= 0.25 {
+                pal.primary_a * 0.44
+            } else {
+                pal.primary_a * 0.16
+            };
+            self.p.fill(rect(bx, by, bar_w, h), bar_w * 0.5, pal.primary, alpha);
         }
         Ok(total_w)
     }

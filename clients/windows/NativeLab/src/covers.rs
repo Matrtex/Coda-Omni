@@ -22,7 +22,9 @@ use windows::Win32::{Graphics::Imaging::*, System::Com::*};
 
 const MAX_AUDIO: u64 = 256 * 1024 * 1024;
 const MAX_IMAGE: usize = 8 * 1024 * 1024;
-const MAX_PIXELS: u64 = 12 * 1024 * 1024;
+const MAX_EDGE: u32 = 12_288;
+// 兼容高像素原图歌手肖像（如 4843×3934≈19MP、全画幅 24~60MP 摄影原图），同时阻断解压炸弹。
+const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 const MAX_MISSES: usize = 4096;
 const DECODE_WORKERS: usize = 3;
 const CHANNEL_CAPACITY: usize = 24;
@@ -38,6 +40,7 @@ pub struct Pixels {
 pub struct Decoded {
     pub pixels: Pixels,
     pub sample: Option<Arc<crate::album::Sample>>,
+    pub mood_grid: Option<Arc<crate::poster::CoverGrid>>,
 }
 
 enum LoadError {
@@ -288,13 +291,14 @@ impl Worker {
                         let Ok((id, path, hero)) = job else {
                             break;
                         };
-                        // 哈希键对应一次性墙面与列表缩略图，只有实际曲目才保留舞台采样。
+                        // 哈希键对应一次性墙面与列表缩略图，只有实际曲目才保留舞台采样；24×24 情绪色格仅 ~1.7 KB，统一顺手提取。
                         let outcome = load(&factory, &path, hero).map(|pixels| Decoded {
                             sample: if id >> 62 == 0 {
                                 crate::album::Sample::from_pixels(&factory, &pixels).map(Arc::new)
                             } else {
                                 None
                             },
+                            mood_grid: crate::poster::CoverGrid::from_pixels(&pixels).map(Arc::new),
                             pixels,
                         });
                         if out_tx.send((id, path, outcome)).is_err() {
@@ -477,7 +481,7 @@ fn decode_frame(factory: &IWICImagingFactory, bytes: &[u8], hero: bool) -> Optio
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h).ok()?;
         let side = w.min(h);
-        if side == 0 || w.max(h) > 8192 || w as u64 * h as u64 > MAX_PIXELS {
+        if side == 0 || w.max(h) > MAX_EDGE || w as u64 * h as u64 > MAX_PIXELS {
             return None;
         }
         let converter = factory.CreateFormatConverter().ok()?;

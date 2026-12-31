@@ -24,13 +24,16 @@ pub fn media_key(msg: &MSG, m: &mut Model) -> bool {
 
 pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
     let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+    let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+    if crate::pages::index::keyboard(m, key, shift) {
+        return true;
+    }
     if matches!(
         m.shell.panel,
-        Some(Panel::PlatformQuality | Panel::PlatformActions | Panel::Qr)
+        Some(Panel::ScaleMenu | Panel::PlatformQuality | Panel::PlatformActions | Panel::Qr)
     ) {
         match key {
             VK_TAB | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT => {
-                let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
                 m.move_menu_focus(matches!(key, VK_UP | VK_LEFT) || (key == VK_TAB && shift));
                 return true;
             }
@@ -59,8 +62,7 @@ pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
                 .iter()
                 .position(|(_, a)| Some(*a) == m.shell.focus)
                 .unwrap_or(n - 1);
-            let inverse = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
-            let step = if inverse { n - 1 } else { 1 };
+            let step = if shift { n - 1 } else { 1 };
             m.shell.focus = Some(m.hotspots[(prev + step) % n].1);
         }
         VK_RETURN

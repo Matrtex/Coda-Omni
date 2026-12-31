@@ -29,32 +29,43 @@ impl DesktopLyricsStyle {
     }
 }
 
-/// 桌面悬浮歌词配色预设，默认暖金护眼，兼顾杂乱桌面图标与极简纯白审美。
+/// 兼容旧版配色标识，缺失字段默认采用无彩色灰白。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesktopLyricsPreset {
     #[default]
-    WarmGold,
-    PureMoon,
-    ClearCyan,
+    #[serde(alias = "pure_moon")]
+    Silver,
+    #[serde(alias = "warm_gold")]
+    Ember,
+    Sakura,
+    Grove,
+    #[serde(alias = "clear_cyan")]
+    Ocean,
+    Iris,
+    AlbumDynamic,
 }
 
 impl DesktopLyricsPreset {
-    pub const ALL: [Self; 3] = [Self::WarmGold, Self::PureMoon, Self::ClearCyan];
+    pub const ALL: [Self; 7] = [
+        Self::Silver,
+        Self::Ember,
+        Self::Sakura,
+        Self::Grove,
+        Self::Ocean,
+        Self::Iris,
+        Self::AlbumDynamic,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::WarmGold => "暖金护眼",
-            Self::PureMoon => "纯净月白",
-            Self::ClearCyan => "清透青金",
-        }
-    }
-
-    pub fn swatch(self) -> u32 {
-        match self {
-            Self::WarmGold => 0xffe48f,
-            Self::PureMoon => 0xffffff,
-            Self::ClearCyan => 0x7cffee,
+            Self::Silver => "极简灰白",
+            Self::Ember => "晨曦暖金",
+            Self::Sakura => "珊瑚樱粉",
+            Self::Grove => "森林翡翠",
+            Self::Ocean => "海洋冰蓝",
+            Self::Iris => "丁香紫霞",
+            Self::AlbumDynamic => "跟随封面",
         }
     }
 }
@@ -86,6 +97,8 @@ pub struct Prefs {
     pub pinned: bool,
     pub desktop: bool,
     pub desktop_style: DesktopLyricsStyle,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desktop_pair: Option<[DesktopLyricsPreset; 2]>,
     pub desktop_color_preset: DesktopLyricsPreset,
     pub desktop_font_scale: f32,
     pub desktop_fisheye_size: Option<(u16, u16)>,
@@ -99,11 +112,21 @@ pub struct Prefs {
     pub show_lyrics: bool,
     pub favorites_sort: crate::media::FavoriteSort,
     pub eco_glass: bool,
+    #[serde(deserialize_with = "read_ui_scale")]
+    pub ui_scale: u16,
     pub animation_fps: crate::gpu::AnimationFps,
     pub play_mode: Option<crate::media::PlayMode>,
     pub search_history: Vec<String>,
     pub audio_cache_enabled: bool,
     pub audio_cache_max_mb: u32,
+}
+
+fn read_ui_scale<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .as_u64()
+        .and_then(|n| u16::try_from(n).ok())
+        .map_or(0, crate::ui_scale::normalize))
 }
 
 impl Default for Prefs {
@@ -117,7 +140,8 @@ impl Default for Prefs {
             pinned: false,
             desktop: false,
             desktop_style: DesktopLyricsStyle::Classic,
-            desktop_color_preset: DesktopLyricsPreset::WarmGold,
+            desktop_pair: None,
+            desktop_color_preset: DesktopLyricsPreset::default(),
             desktop_font_scale: 1.0,
             desktop_fisheye_size: None,
             hotkeys: false,
@@ -129,6 +153,7 @@ impl Default for Prefs {
             primary_source: String::new(),
             source_order: Vec::new(),
             favorites_sort: Default::default(),
+            ui_scale: 0,
             animation_fps: Default::default(),
             play_mode: None,
             search_history: Vec::new(),
@@ -147,6 +172,17 @@ impl Model {
 
     pub(super) fn handle_settings_extra_cmd(&mut self, c: Cmd) -> bool {
         match c {
+            Cmd::UiScale(pct) => {
+                if self.shell.panel == Some(super::Panel::ScaleMenu) {
+                    self.hide_panel();
+                }
+                let pct = crate::ui_scale::normalize(pct);
+                if self.shell.prefs.ui_scale != pct {
+                    self.shell.prefs.ui_scale = pct;
+                    self.save();
+                }
+                true
+            }
             Cmd::ExportLogs => {
                 self.shell.notice("正在后台导出脱敏诊断日志…");
                 self.online.export_diagnostics();
@@ -165,11 +201,13 @@ impl Model {
                     );
                 }
                 self.save();
-                self.shell.notice(if self.shell.prefs.audio_cache_enabled {
-                    "已开启音频磁盘缓存"
-                } else {
-                    "已关闭音频磁盘缓存"
-                });
+                if self.page != crate::model::Page::Settings {
+                    self.shell.notice(if self.shell.prefs.audio_cache_enabled {
+                        "已开启音频磁盘缓存"
+                    } else {
+                        "已关闭音频磁盘缓存"
+                    });
+                }
                 true
             }
             Cmd::AudioCacheCap(mb) => {
@@ -190,22 +228,41 @@ impl Model {
                 if self.shell.prefs.desktop_style != style {
                     self.shell.prefs.desktop_style = style;
                     self.save();
-                    self.shell.notice(match style {
-                        DesktopLyricsStyle::Classic => "桌面歌词已切换为经典居中模式",
-                        DesktopLyricsStyle::LeftFisheye => "桌面歌词已切换为左侧鱼眼模式",
-                    });
+                    if self.page != crate::model::Page::Settings {
+                        self.shell.notice(match style {
+                            DesktopLyricsStyle::Classic => "桌面歌词已切换为经典居中模式",
+                            DesktopLyricsStyle::LeftFisheye => "桌面歌词已切换为左侧鱼眼模式",
+                        });
+                    }
                 }
                 true
             }
-            Cmd::DesktopColorPreset(preset) => {
+            Cmd::DesktopColorPreset(preset) | Cmd::DesktopOrb(preset, _) => {
                 if self.shell.panel == Some(super::Panel::DesktopLyricsMenu) {
                     self.dismiss_track_menu_now();
                 }
-                if self.shell.prefs.desktop_color_preset != preset {
-                    self.shell.prefs.desktop_color_preset = preset;
+                let p = &mut self.shell.prefs;
+                let before = p.lyric_pair();
+                if preset == DesktopLyricsPreset::AlbumDynamic {
+                    p.desktop_pair = Some(p.fixed_pair());
+                    p.desktop_color_preset = preset;
+                } else {
+                    let pair = if let Cmd::DesktopOrb(_, right) = c {
+                        let mut pair = p.fixed_pair();
+                        pair[right as usize] = preset;
+                        pair
+                    } else {
+                        [preset; 2]
+                    };
+                    p.desktop_color_preset = pair[0];
+                    p.desktop_pair = (pair[0] != pair[1]).then_some(pair);
+                }
+                if before != p.lyric_pair() {
                     self.save();
-                    self.shell
-                        .notice(format!("桌面歌词配色已切换为「{}」", preset.label()));
+                    if self.page != crate::model::Page::Settings {
+                        self.shell
+                            .notice(format!("桌面歌词配色已切换为「{}」", preset.label()));
+                    }
                 }
                 true
             }
@@ -217,12 +274,15 @@ impl Model {
                 if (self.shell.prefs.desktop_font_scale - next).abs() > 0.001 {
                     self.shell.prefs.desktop_font_scale = next;
                     self.save();
-                    self.shell
-                        .notice(format!("桌面歌词字号已调为 {}%", (next * 100.0).round() as u32));
+                    self.shell.notice(format!(
+                        "桌面歌词字号已调为 {}%",
+                        (next * 100.0).round() as u32
+                    ));
                 }
                 true
             }
             Cmd::AudioCacheClear => {
+                self.hide_panel();
                 if let Some(cache) = &self.shell.audio_cache {
                     cache.clear();
                 }
@@ -265,6 +325,29 @@ impl Model {
                 true
             }
             _ => false,
+        }
+    }
+}
+
+// 老版只有整卡字段。跟随封面期间保留上一次手选的两侧，方便退出后继续混搭。
+impl Prefs {
+    pub fn fixed_pair(&self) -> [DesktopLyricsPreset; 2] {
+        use DesktopLyricsPreset::*;
+        self.desktop_pair
+            .filter(|v| !v.contains(&AlbumDynamic))
+            .unwrap_or_else(|| {
+                [if self.desktop_color_preset == AlbumDynamic {
+                    Silver
+                } else {
+                    self.desktop_color_preset
+                }; 2]
+            })
+    }
+    pub fn lyric_pair(&self) -> [DesktopLyricsPreset; 2] {
+        if self.desktop_color_preset == DesktopLyricsPreset::AlbumDynamic {
+            [DesktopLyricsPreset::AlbumDynamic; 2]
+        } else {
+            self.fixed_pair()
         }
     }
 }

@@ -31,7 +31,11 @@ internal class PluginStorageGate private constructor(val unavailable: Boolean = 
         // 另一个引擎可能正在换包，不能把进行中的意图当作崩溃遗留。
         if (!mutex.tryLock()) return
         try {
-            recoverLocked(storage)
+            if (recoverLocked(storage)) runCatching {
+                val root = PluginInstallJournal.root(storage).absoluteFile.checkedNode(true)
+                NativeWorkspace.sweep(root)
+                LegacyNativeWorkspace.startup(storage, root)
+            }
         } finally {
             mutex.unlock()
         }

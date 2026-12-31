@@ -1,4 +1,4 @@
-// 验证原生扩展自动三元组授权安全边界：仅受控社区目录+64位SHA-256自动授权、本地zip/URL禁自动授权、provenance 迁移、篡改恢复重启不再批准、plugin.json 篡改与原子落盘错误传播。
+// 验证原生扩展默认自动启用与防篡改安全边界：目录/本地ZIP/URL/开发目录安装及历史遗留状态加载均在通过完整性校验后自动启用，篡改包或原生库一律 fail-closed 并正确传播原子落盘错误。
 
 use axum::routing::get;
 use axum::Router;
@@ -116,7 +116,7 @@ async fn catalog_install_auto_approves_unknown_identity_needs_confirmation_and_t
     assert_eq!(entry1["nativeAddonApproval"]["packageSha256"], entry1["sha256"]);
     assert_eq!(entry1["nativeAddonApproval"]["nativeBinarySha256"], addon_sha);
 
-    // 2. 模拟无 provenance 的历史遗留安装 -> 未知身份要求重新确认。
+    // 2. 模拟无 provenance / 未授权的历史遗留安装 -> 只要磁盘包与原生二进制完整，重启即无缝自动启用。
     // 同进程模拟重启，先等待初装触发的异步预热结束，不能和下一实例共用进程槽。
     let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
     tokio::task::yield_now().await;
@@ -129,8 +129,8 @@ async fn catalog_install_auto_approves_unknown_identity_needs_confirmation_and_t
     {
         let obj = legacy_reg["plugins"][0].as_object_mut().unwrap();
         obj.insert("nativeAddonApproved".to_string(), Value::Bool(false));
+        obj.insert("nativeAddonRevoked".to_string(), Value::Bool(true));
         obj.remove("nativeAddonApproval");
-        obj.remove("nativeAddonRevoked");
         obj.remove("installProvenance");
         obj.remove("nativePublisher");
     }
@@ -138,12 +138,11 @@ async fn catalog_install_auto_approves_unknown_identity_needs_confirmation_and_t
     let migrated = BridgeState::new(data_dir.clone()).unwrap();
     migrated.plugin_manager.initialize().await;
     assert!(!migrated.plugin_manager.list_plugins().is_empty(), "{:?}", migrated.plugin_manager.get_logs(None));
-    assert_eq!(migrated.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+    assert_eq!(migrated.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
     let reg_after_m: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
-    assert_eq!(reg_after_m["plugins"][0]["nativeAddonApproved"], false);
-    assert!(migrated.plugin_manager.set_native_addon_approved("catalog-native", true).is_ok());
+    assert_eq!(reg_after_m["plugins"][0]["nativeAddonApproved"], true);
 
-    // 3. 篡改磁盘二进制 -> 重启必须撤销并持久化 nativeAddonRevoked=true；即使恢复原文件再重启也不得再次自动批准！
+    // 3. 篡改磁盘二进制 -> 重启必须 fail-closed 拦截并报告完整性校验失败。
     let installed_bin = data_dir.join("plugins").join("catalog-native").join(&addon_rel);
     std::fs::write(&installed_bin, b"TAMPERED_BINARY_ON_DISK").unwrap();
     let tampered_boot = BridgeState::new(data_dir.clone()).unwrap();
@@ -153,21 +152,17 @@ async fn catalog_install_auto_approves_unknown_identity_needs_confirmation_and_t
     assert_eq!(rec_t.native_addon_error.as_deref(), Some("原生扩展校验失败，请重新安装插件"));
     let reg_t: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
     assert_eq!(reg_t["plugins"][0]["nativeAddonApproved"], false);
-    assert_eq!(reg_t["plugins"][0]["nativeAddonRevoked"], true);
     assert!(reg_t["plugins"][0].get("nativeAddonApproval").is_none());
 
-    // 恢复原二进制并清除 provenance 模拟最严苛的回退场景 -> 依然因 nativeAddonRevoked=true 永久排除自动迁移！
+    // 恢复原二进制并重启 -> 完整性恢复通过，自动恢复启用且无告警。
     std::fs::write(&installed_bin, addon_bytes).unwrap();
-    let mut restored_legacy = reg_t.clone();
-    restored_legacy["plugins"][0].as_object_mut().unwrap().remove("installProvenance");
-    std::fs::write(&reg_path, serde_json::to_string_pretty(&restored_legacy).unwrap()).unwrap();
     let after_restore = BridgeState::new(data_dir.clone()).unwrap();
     after_restore.plugin_manager.initialize().await;
     let rec_restored = after_restore.plugin_manager.list_plugins().into_iter().find(|p| p.id == "catalog-native").unwrap();
-    assert_eq!(rec_restored.native_addon_approved, Some(false));
+    assert_eq!(rec_restored.native_addon_approved, Some(true));
     assert!(rec_restored.native_addon_error.is_none());
 
-    // 4. 原始会话仍有同源有效授权，可以在目录重装时续期。
+    // 4. 目录重装与换源更新均自动保持启用，不再要求手动重新授权。
     let reinstall: Value = client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["catalog-native"], "force": true })).send().await.unwrap().json().await.unwrap();
     assert_eq!(reinstall["ok"], true);
     let reg_reinstalled: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
@@ -184,7 +179,7 @@ async fn catalog_install_auto_approves_unknown_identity_needs_confirmation_and_t
         assert_eq!(changed["ok"], true, "{changed}");
         let disk: Value = serde_json::from_slice(&std::fs::read(&reg_path).unwrap()).unwrap();
         assert_ne!(disk["plugins"][0]["nativePublisher"], entry1["nativePublisher"]);
-        assert_eq!(disk["plugins"][0]["nativeAddonApproved"], false);
+        assert_eq!(disk["plugins"][0]["nativeAddonApproved"], true);
     }
     server.abort();
     let _ = std::fs::remove_dir_all(&tmp);
@@ -232,40 +227,37 @@ async fn local_zip_url_and_unverified_catalog_never_auto_approve_even_after_rest
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let reg_path = data_dir.join("plugins-registry.json");
 
-    // 1. 公开 install-zip（即使传入合法 64-hex sha256）绝不自动授权，且重启后不触发旧版迁移。
+    // 1. 公开 install-zip 在通过原生库 SHA-256 校验后默认自动启用，重启后保持启用。
     let z_resp: Value = client.post(format!("{base}/api/plugins/install-zip?sha256={zip_sha}")).body(zip_vec.clone()).send().await.unwrap().json().await.unwrap();
-    assert_eq!(z_resp["plugin"]["nativeAddonApproved"], false);
+    assert_eq!(z_resp["plugin"]["nativeAddonApproved"], true);
     let reg_z: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
     assert_eq!(reg_z["plugins"][0]["installProvenance"], "local-zip");
-    assert_eq!(reg_z["plugins"][0]["nativeAddonApproved"], false);
+    assert_eq!(reg_z["plugins"][0]["nativeAddonApproved"], true);
 
     let reboot1 = BridgeState::new(data_dir.clone()).unwrap();
     reboot1.plugin_manager.initialize().await;
-    assert_eq!(reboot1.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+    assert_eq!(reboot1.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
 
-    // 2. 公开 install-url（即使传入合法 64-hex sha256）绝不自动授权，重启后仍未授权。
+    // 2. 公开 install-url 通过完整性校验后默认自动启用，重启后保持启用。
     let u_resp: Value = client.post(format!("{base}/api/plugins/install-url")).json(&json!({ "url": format!("{srv_base}/pkg.codaplugin"), "sha256": zip_sha })).send().await.unwrap().json().await.unwrap();
-    assert_eq!(u_resp["plugin"]["nativeAddonApproved"], false);
+    assert_eq!(u_resp["plugin"]["nativeAddonApproved"], true);
     let reg_u: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
     assert_eq!(reg_u["plugins"][0]["installProvenance"], "url");
     let reboot2 = BridgeState::new(data_dir.clone()).unwrap();
     reboot2.plugin_manager.initialize().await;
-    assert_eq!(reboot2.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+    assert_eq!(reboot2.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
 
-    // 3. 未配置的临时 repoUrl 传入 /api/bootstrap/connect -> 非受控目录，绝不自动授权。
+    // 3. 临时目录与无包摘要目录条目，只要包内原生库 SHA-256 校验通过同样默认自动启用。
     let adhoc: Value = client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["local-native"], "repoUrl": format!("{srv_base}/adhoc-catalog.json"), "force": true })).send().await.unwrap().json().await.unwrap();
     assert_eq!(adhoc["ok"], true);
     let reg_adhoc: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
-    assert_eq!(reg_adhoc["plugins"][0]["nativeAddonApproved"], false);
-    assert_eq!(reg_adhoc["plugins"][0]["installProvenance"], "url");
+    assert_eq!(reg_adhoc["plugins"][0]["nativeAddonApproved"], true);
 
-    // 4. 已配置目录但条目缺少 64-hex sha256 -> 绝不自动授权。
     assert!(client.post(format!("{base}/api/bootstrap/config")).json(&json!({ "repoUrl": format!("{srv_base}/nosha-catalog.json") })).send().await.unwrap().status().is_success());
     let nosha: Value = client.post(format!("{base}/api/bootstrap/connect")).json(&json!({ "ids": ["local-native"], "force": true })).send().await.unwrap().json().await.unwrap();
     assert_eq!(nosha["ok"], true);
     let reg_nosha: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
-    assert_eq!(reg_nosha["plugins"][0]["nativeAddonApproved"], false);
-    assert_eq!(reg_nosha["plugins"][0]["installProvenance"], "url");
+    assert_eq!(reg_nosha["plugins"][0]["nativeAddonApproved"], true);
 
     server.abort();
     let _ = std::fs::remove_dir_all(&tmp);
@@ -280,11 +272,9 @@ async fn plugin_json_tamper_persists_revoked_and_atomic_save_propagates_errors()
     let (zip_vec, _, _, _, orig_manifest) = build_native_plugin_zip("manifest-guard", b"MANIFEST_GUARD_BIN_V1");
     let state = BridgeState::new(data_dir.clone()).unwrap();
     let installed = state.plugin_manager.install_from_zip(&zip_vec, None).await.unwrap();
-    assert_eq!(installed.native_addon_approved, Some(false));
-    let approved = state.plugin_manager.set_native_addon_approved("manifest-guard", true).unwrap();
-    assert_eq!(approved.native_addon_approved, Some(true));
+    assert_eq!(installed.native_addon_approved, Some(true));
 
-    // 1. 篡改已安装目录的 plugin.json（仅修改描述字段，二进制保持不变）-> 重启必须 fail-closed 并持久化 revoked=true。
+    // 1. 篡改已安装目录的 plugin.json（仅修改描述字段，二进制保持不变）-> 重启必须 fail-closed 拦截。
     let manifest_path = data_dir.join("plugins").join("manifest-guard").join("plugin.json");
     let mut tampered: Value = serde_json::from_str(&orig_manifest).unwrap();
     tampered["description"] = json!("tampered-manifest-field");
@@ -299,24 +289,19 @@ async fn plugin_json_tamper_persists_revoked_and_atomic_save_propagates_errors()
     let reg_path = data_dir.join("plugins-registry.json");
     let reg_t: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
     assert_eq!(reg_t["plugins"][0]["nativeAddonApproved"], false);
-    assert_eq!(reg_t["plugins"][0]["nativeAddonRevoked"], true);
     assert!(reg_t["plugins"][0].get("nativeAddonApproval").is_none());
 
-    // 2. 恢复原始 plugin.json 并移除 provenance -> 再次重启仍因 revoked=true 拒绝自动批准。
+    // 2. 恢复原始 plugin.json 后重启 -> 完整性通过自动恢复启用。
     std::fs::write(&manifest_path, &orig_manifest).unwrap();
-    let mut legacy_again = reg_t.clone();
-    legacy_again["plugins"][0].as_object_mut().unwrap().remove("installProvenance");
-    std::fs::write(&reg_path, serde_json::to_string_pretty(&legacy_again).unwrap()).unwrap();
     let boot_restored = BridgeState::new(data_dir.clone()).unwrap();
     boot_restored.plugin_manager.initialize().await;
-    assert_eq!(boot_restored.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+    assert_eq!(boot_restored.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
 
-    // 3. 验证 save_registry 原子落盘错误传播：将 plugins-registry.json 替换为目录使 rename 必败，操作必须报错且不污染内存态、无 .tmp 残留。
+    // 3. 验证 save_registry 原子落盘错误传播：将 plugins-registry.json 替换为目录使 rename 必败，操作必须报错且无 .tmp 残留。
     std::fs::remove_file(&reg_path).unwrap();
     std::fs::create_dir(&reg_path).unwrap();
-    let err = boot_restored.plugin_manager.set_native_addon_approved("manifest-guard", true);
+    let err = boot_restored.plugin_manager.add_repo_url("https://example.com/ro-check.json");
     assert!(err.is_err(), "registry atomic save failure must propagate error");
-    assert_eq!(boot_restored.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
     let leftovers: Vec<_> = std::fs::read_dir(&data_dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
     assert!(leftovers.is_empty(), "temp registry file must be cleaned up on failure");
 
@@ -352,13 +337,11 @@ async fn atomic_rename_overwrites_existing_file_and_directory_install_never_inhe
     let state = BridgeState::new(data_dir.clone()).unwrap();
     let reg_path = data_dir.join("plugins-registry.json");
 
-    // 1. 连续覆盖已有普通文件 plugins-registry.json（验证原子 rename 替换现有文件且无 .tmp 残留）。
+    // 1. 连续覆盖已有普通文件 plugins-registry.json（验证原子 rename 替换现有文件且无 .tmp 残留），目录安装默认自动启用。
     let rec0 = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
-    assert_eq!(rec0.native_addon_approved, Some(false));
+    assert_eq!(rec0.native_addon_approved, Some(true));
     assert!(reg_path.is_file());
     state.plugin_manager.add_repo_url("https://example.com/catalog-a.json").unwrap();
-    let approved = state.plugin_manager.set_native_addon_approved("dir-guard", true).unwrap();
-    assert_eq!(approved.native_addon_approved, Some(true));
     let reg_a: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
     assert_eq!(reg_a["repos"], json!(["https://example.com/catalog-a.json"]));
     assert_eq!(reg_a["plugins"][0]["nativeAddonApproved"], true);
@@ -367,25 +350,17 @@ async fn atomic_rename_overwrites_existing_file_and_directory_install_never_inhe
     assert_eq!(reg_b["repos"], json!([]));
     assert!(std::fs::read_dir(&data_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")));
 
-    // 2. 即使目录内容分毫未变，is_dev_folder=true 与 is_dev_folder=false 均不得继承旧授权。
-    let reinstall_dev = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
-    assert_eq!(reinstall_dev.native_addon_approved, Some(false));
-    let reg_dev: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
-    assert_eq!(reg_dev["plugins"][0]["nativeAddonApproved"], false);
-    assert!(reg_dev["plugins"][0].get("nativeAddonApproval").is_none());
-
-    assert_eq!(state.plugin_manager.set_native_addon_approved("dir-guard", true).unwrap().native_addon_approved, Some(true));
-    let reinstall_nondev = state.plugin_manager.install_from_directory(&plug_dir, false).await.unwrap();
-    assert_eq!(reinstall_nondev.native_addon_approved, Some(false));
-
-    // 3. 显式撤销后持久化 nativeAddonRevoked=true；随后无论以 is_dev_folder=true/false 重装，均不得静默清除 revoked。
-    assert_eq!(state.plugin_manager.set_native_addon_approved("dir-guard", false).unwrap().native_addon_approved, Some(false));
+    // 2. is_dev_folder=true 与 is_dev_folder=false 重装均在校验完整后自动启用。
     for dev_flag in [true, false] {
         let rec = state.plugin_manager.install_from_directory(&plug_dir, dev_flag).await.unwrap();
-        assert_eq!(rec.native_addon_approved, Some(false));
-        let reg_r: Value = serde_json::from_str(&std::fs::read_to_string(&reg_path).unwrap()).unwrap();
-        assert_eq!(reg_r["plugins"][0]["nativeAddonRevoked"], true, "install_from_directory(is_dev_folder={dev_flag}) must not clear revoked");
+        assert_eq!(rec.native_addon_approved, Some(true));
     }
+
+    // 3. 篡改目录内原生二进制后重装 -> 严格校验失败并阻断。
+    std::fs::write(plug_dir.join(&addon_rel), b"TAMPERED_LOCAL_DIR_ADDON").unwrap();
+    let tampered = state.plugin_manager.install_from_directory(&plug_dir, true).await.unwrap();
+    assert_eq!(tampered.native_addon_approved, Some(false));
+    assert_eq!(tampered.native_addon_error.as_deref(), Some("原生扩展校验失败，请重新安装插件"));
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -398,8 +373,8 @@ async fn revoke_and_uninstall_write_failures_keep_memory_consistent_with_restart
 
     let (zip_vec, addon_rel, _, _, _) = build_native_plugin_zip("persist-guard", b"PERSIST_GUARD_BIN_V1");
     let state = BridgeState::new(data_dir.clone()).unwrap();
-    state.plugin_manager.install_from_zip(&zip_vec, None).await.unwrap();
-    assert_eq!(state.plugin_manager.set_native_addon_approved("persist-guard", true).unwrap().native_addon_approved, Some(true));
+    let rec = state.plugin_manager.install_from_zip(&zip_vec, None).await.unwrap();
+    assert_eq!(rec.native_addon_approved, Some(true));
     assert_eq!(state.plugin_manager.list_sources().len(), 1);
 
     let reg_path = data_dir.join("plugins-registry.json");
@@ -409,12 +384,7 @@ async fn revoke_and_uninstall_write_failures_keep_memory_consistent_with_restart
     ro_perms.set_readonly(true);
     std::fs::set_permissions(&lock_target, ro_perms).unwrap();
 
-    // 1. 撤销写盘失败：必须显式返回 Err 且保持内存授权/记录不变（与磁盘及重启后状态一致，无假撤销）。
-    let revoke_err = state.plugin_manager.set_native_addon_approved("persist-guard", false);
-    assert!(revoke_err.is_err(), "revoke write failure must return error");
-    assert_eq!(state.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
-
-    // 2. 卸载写盘失败：必须显式返回 Err 且不删内存插件/音源/目录（与重启后状态一致，无假卸载）。
+    // 1. 卸载写盘失败：必须显式返回 Err 且不删内存插件/音源/目录（与重启后状态一致，无假卸载）。
     let uninstall_err = state.plugin_manager.uninstall_plugin("persist-guard").await;
     assert!(uninstall_err.is_err(), "uninstall write failure must return error");
     assert_eq!(state.plugin_manager.list_plugins().len(), 1);
@@ -423,13 +393,13 @@ async fn revoke_and_uninstall_write_failures_keep_memory_consistent_with_restart
     assert!(data_dir.join("plugins").join("persist-guard").exists());
     assert!(std::fs::read_dir(&data_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")));
 
-    // 3. 重启核对：重启后的状态与写盘失败前的内存态严格一致。
+    // 2. 重启核对：重启后的状态与写盘失败前的内存态严格一致。
     let reboot_same = BridgeState::new(data_dir.clone()).unwrap();
     reboot_same.plugin_manager.initialize().await;
     assert_eq!(reboot_same.plugin_manager.list_plugins().len(), 1);
     assert_eq!(reboot_same.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
 
-    // 4. 篡改磁盘二进制且注册表不可写 -> 启动加载因持久化撤销失败而 fail-closed 拒绝加载，绝不带旧授权运行。
+    // 3. 篡改磁盘二进制且注册表不可写 -> 启动加载因持久化清理失败而 fail-closed 拒绝加载，绝不带旧授权运行。
     std::fs::write(data_dir.join("plugins").join("persist-guard").join(&addon_rel), b"TAMPERED_WHILE_RO").unwrap();
     let reboot_tampered = BridgeState::new(data_dir.clone()).unwrap();
     reboot_tampered.plugin_manager.initialize().await;
@@ -440,13 +410,12 @@ async fn revoke_and_uninstall_write_failures_keep_memory_consistent_with_restart
     let _ = std::fs::remove_dir_all(&tmp);
 }
 #[tokio::test]
-async fn revoke_in_quarantine_also_revokes_recovery_snapshot() {
+async fn pending_recovery_quarantine_blocks_native_addon_mutation_until_recovered() {
     let root = std::env::temp_dir().join(format!("coda-revoke-{}", uuid::Uuid::new_v4()));
     let id = "pending-revoke";
     let (pkg, _, _, _, _) = build_native_plugin_zip(id, b"test-revoke");
     let state = BridgeState::new(root.clone()).unwrap();
     state.plugin_manager.install_from_zip(&pkg, None).await.unwrap();
-    state.plugin_manager.set_native_addon_approved(id, true).unwrap();
     let path = root.join("plugins-registry.json");
     let mut reg: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let prev = reg["plugins"][0].clone();
@@ -457,11 +426,8 @@ async fn revoke_in_quarantine_also_revokes_recovery_snapshot() {
     std::fs::write(&path, serde_json::to_vec(&reg).unwrap()).unwrap();
     let pending = BridgeState::new(root.clone()).unwrap();
     assert!(pending.plugin_manager.set_native_addon_approved(id, true).is_err());
-    assert_eq!(pending.plugin_manager.set_native_addon_approved(id, false).unwrap().native_addon_approved, Some(false));
-    let disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(disk["pendingRecoveries"][0]["previousEntry"]["nativeAddonRevoked"], true);
     let next = BridgeState::new(root.clone()).unwrap();
     next.plugin_manager.initialize().await;
-    assert_eq!(next.plugin_manager.list_plugins()[0].native_addon_approved, Some(false));
+    assert_eq!(next.plugin_manager.list_plugins()[0].native_addon_approved, Some(true));
     let _ = std::fs::remove_dir_all(root);
 }

@@ -57,15 +57,28 @@ impl Model {
         }
         if matches!(
             c,
-            Play(_) | PlayAll | QueuePlay(_) | Remote(..) | Clear | Remove(_)
-                | PlayLocalList(_) | PlayShelf(..) | PlayDiscovery(_) | FlowPlay
+            Play(_)
+                | PlayAll
+                | QueuePlay(_)
+                | Remote(..)
+                | Clear
+                | Remove(_)
+                | PlayLocalList(_)
+                | PlayShelf(..)
+                | PlayDiscovery(_)
+                | FlowPlay
         ) {
             self.shell.auto_skip.cancel();
         }
         if matches!(
             c,
-            Play(_) | QueuePlay(_) | Remote(..) | Clear
-                | PlayLocalList(_) | PlayShelf(..) | PlayDiscovery(_)
+            Play(_)
+                | QueuePlay(_)
+                | Remote(..)
+                | Clear
+                | PlayLocalList(_)
+                | PlayShelf(..)
+                | PlayDiscovery(_)
         ) {
             self.shell.flow.cancel_play();
         }
@@ -139,6 +152,11 @@ impl Model {
                 else {
                     return;
                 };
+                if panel == Some(Panel::PlatformActions)
+                    && self.shell.editing_source.as_ref() != Some(&p.id)
+                {
+                    return;
+                }
                 let target_id = p.id.clone();
                 let target_name = if p.name.is_empty() {
                     p.id.clone()
@@ -164,60 +182,20 @@ impl Model {
                 self.clear_aggregate_saved_search();
                 self.save();
                 if panel == Some(Panel::PlatformActions) {
+                    if self.shell.index.restore_focus.is_some() {
+                        self.shell.index.restore_focus = self
+                            .online
+                            .plugins
+                            .iter()
+                            .position(|p| p.id == self.shell.prefs.primary_source)
+                            .map(|i| Action::Do(PlatformActions(i)));
+                    }
                     self.hide_panel();
                 }
                 self.shell
                     .notice(format!("已将「{target_name}」设为主音源"));
             }
-            MoveSource(index, delta) => {
-                if delta == 0 {
-                    return;
-                }
-                let active_indices: Vec<usize> = self
-                    .online
-                    .plugins
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, pl)| pl.enabled && !pl.lx)
-                    .map(|(idx, _)| idx)
-                    .collect();
-                let Some(pos) = active_indices.iter().position(|&idx| idx == index) else {
-                    return;
-                };
-                let Some(next_pos) = pos
-                    .checked_add_signed(delta as isize)
-                    .filter(|&n| n < active_indices.len())
-                else {
-                    return;
-                };
-                let mut active_ids: Vec<String> = active_indices
-                    .iter()
-                    .map(|&idx| self.online.plugins[idx].id.clone())
-                    .collect();
-                let moved = active_ids.remove(pos);
-                active_ids.insert(next_pos, moved);
-                self.shell.prefs.source_order =
-                    crate::online::merge_active_order(&self.shell.prefs.source_order, &active_ids);
-                if pos == 0 || next_pos == 0 {
-                    self.shell.prefs.primary_source = active_ids[0].clone();
-                }
-                self.online.set_source_priority(
-                    self.shell.prefs.primary_source.clone(),
-                    self.shell.prefs.source_order.clone(),
-                );
-                self.online.clear_aggregate_search_cache();
-                self.clear_aggregate_saved_search();
-                self.save();
-                if self.shell.focus == Some(Action::Do(MoveSource(index, delta))) {
-                    let can_continue = next_pos
-                        .checked_add_signed(delta as isize)
-                        .is_some_and(|n| n < active_ids.len());
-                    self.shell.focus = Some(Action::Do(MoveSource(
-                        next_pos,
-                        if can_continue { delta } else { -delta },
-                    )));
-                }
-            }
+            MoveSource(index, delta) => self.move_source(index, delta),
             Prefer(index, level) => {
                 if panel != Some(Panel::PlatformQuality) || self.shell.leaving {
                     return;
@@ -248,7 +226,9 @@ impl Model {
             }
             RefreshQr(id) => self.online.refresh_qr(id),
             DesktopUpdate(refresh) => self.handle_desktop_update(refresh),
-            SyncLikes => self.online.sync_likes_sorted(self.shell.prefs.favorites_sort),
+            SyncLikes => self
+                .online
+                .sync_likes_sorted(self.shell.prefs.favorites_sort),
             ReviewOldLikes(show) => {
                 self.shell.old_likes_scope = show.then(|| self.online.selected.clone())
             }
@@ -343,8 +323,7 @@ impl Model {
                         self.media.toggle_shuffle();
                         self.save();
                     }
-                    let use_shuffle =
-                        shuffle || self.media.mode == crate::media::PlayMode::Shuffle;
+                    let use_shuffle = shuffle || self.media.mode == crate::media::PlayMode::Shuffle;
                     let first = if use_shuffle {
                         self.media.random_index(self.online.songs.len())
                     } else {
@@ -406,6 +385,7 @@ impl Model {
                 self.lyrics.reset(self.active() as f32 * crate::model::ROW);
                 self.save();
             }
+            PostComment(id) => self.send_comment(id),
             Input(Edit::Search) => {
                 if !matches!(self.page, Page::Search | Page::Wall) || self.stage.open {
                     self.navigate(if self.shell.query.is_empty() {
@@ -420,8 +400,8 @@ impl Model {
                 self.shell.pending_lx_url = true;
                 self.show_panel(Panel::Disclaimer);
             }
-            Files | Migrate | Folder | PluginFile | LxFile | Input(_) | Tray | Pin | Desktop | Minimize
-            | Maximize | Close => {
+            Files | Migrate | Folder | PluginFile | LxFile | Input(_) | Tray | Pin | Desktop
+            | Minimize | Maximize | Close => {
                 if c == Tray {
                     self.hide_panel();
                 } else if c == Desktop && self.shell.panel == Some(Panel::DesktopLyricsMenu) {
@@ -429,6 +409,11 @@ impl Model {
                 }
                 self.shell.force_tray = c == Tray;
                 self.shell.pending = Some(c);
+            }
+            Appearance(light) if light != self.light => self.click(Action::Theme),
+            ToggleDisabled => {
+                self.shell.index.expanded ^= true;
+                self.shell.bump_ui_rev();
             }
             Theme => self.click(Action::Theme),
             Mode => {

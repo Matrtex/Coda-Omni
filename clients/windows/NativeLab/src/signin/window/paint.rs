@@ -14,7 +14,9 @@ use windows::Win32::{
 };
 use windows_numerics::Matrix3x2;
 
+mod buttons;
 mod web;
+use buttons::ButtonTier;
 
 pub(crate) struct Canvas {
     target: ID2D1DCRenderTarget,
@@ -70,49 +72,6 @@ impl Canvas {
             error,
             light,
         })
-    }
-
-    unsafe fn button(
-        &self,
-        label: &str,
-        area: Rect,
-        primary: bool,
-        hover: bool,
-        state: u32,
-    ) -> WinResult<()> {
-        let (w, h) = (area.right, area.bottom);
-        let fg = self.fg;
-        let selected = state & ODS_SELECTED.0 != 0;
-        let focus = state & ODS_FOCUS.0 != 0;
-        let disabled = state & ODS_DISABLED.0 != 0;
-        let alpha = match (primary, selected, disabled) {
-            (true, _, true) => 0.48,
-            (true, true, _) => 0.77,
-            (true, _, _) if hover => 0.9,
-            (true, _, _) => 1.,
-            (false, true, _) => 0.17,
-            _ if hover => 0.12,
-            _ => 0.07,
-        };
-        let r = rect(1., 1., w - 2., h - 2.);
-        self.shape(r, h / 2., fg, alpha, 0.)?;
-        if !primary {
-            let edge_a = if self.light { 0.14 } else { 0.16 };
-            self.shape(r, h / 2., fg, edge_a, 1.)?;
-        }
-        let ink = if primary { self.bg } else { fg };
-        if focus {
-            self.shape(rect(4., 4., w - 8., h - 8.), h / 2., ink, 0.65, 1.25)?;
-        }
-        self.label(
-            label,
-            area,
-            13.5,
-            if primary { BOLD } else { REGULAR },
-            (ink, if disabled { 0.55 } else { 1. }),
-            CENTER,
-            false,
-        )
     }
 
     pub unsafe fn brush(&self, dc: HDC, edit: bool) -> LRESULT {
@@ -458,9 +417,28 @@ impl View {
                     )
                 }
                 SUBMIT | CANCEL | SEND | PASTE | OPEN_WEB => {
-                    let primary = id == SUBMIT;
+                    let tier = if id == SUBMIT {
+                        ButtonTier::Primary
+                    } else {
+                        ButtonTier::Secondary
+                    };
                     let hover = self.hovered.get() == item.hwndItem && !disabled;
-                    c.button(&label, area, primary, hover, item.itemState.0)
+                    c.button_v2(&label, area, tier, hover, item.itemState.0)
+                }
+                _ if is_tf_button(id) => {
+                    let slot_info = self
+                        .tf_panel
+                        .borrow()
+                        .slots
+                        .iter()
+                        .find(|s| s.id == id)
+                        .map(|s| (s.is_target, s.selected));
+                    let tier = match slot_info {
+                        Some((true, sel)) => ButtonTier::Chip(sel),
+                        _ => ButtonTier::Link,
+                    };
+                    let hover = self.hovered.get() == item.hwndItem && !disabled;
+                    c.button_v2(&label, area, tier, hover, item.itemState.0)
                 }
                 _ => c.label(&label, area, 13., BOLD, (fg, 0.92), LEFT, false),
             }

@@ -192,7 +192,7 @@ pub(super) fn render_quality_body(
         let row = rect(x, *t, w, 29.);
         if row.bottom > start && row.top < r.bottom {
             let can_click = item.cmd_index.is_some();
-            let opacity = if can_click { 1. } else { 0.45 };
+            let opacity = if can_click || item.selected { 1. } else { 0.45 };
             let (face, hover, press) = if let Some(cmd_idx) = item.cmd_index {
                 let (_, h, pr) = m.effect(Kind::Row, Action::Do(Cmd::Quality(cmd_idx)), row);
                 (scaled(row, 1. - 0.015 * pr, 0.), h, pr)
@@ -455,7 +455,7 @@ pub(super) fn render_comments_body(
 ) -> Result<()> {
     let (c, alpha) = glass::ink(light, false);
     let (sub, sub_a) = glass::ink(light, true);
-    if m.online.comments.is_empty() && m.online.local_notes.is_empty() {
+    if m.online.comments.is_empty() {
         p.text(
             if m.online.loading_comments() {
                 "正在加载歌曲评论…"
@@ -470,21 +470,10 @@ pub(super) fn render_comments_body(
         )?;
         return Ok(());
     }
-    let note_count = m.online.local_notes.len();
-    let total = note_count + m.online.comments.len();
-    for idx in 0..total {
+    for idx in 0..m.online.comments.len() {
         if *t < r.bottom && *t + 76. > start {
-            let (author, body, avatar_url) = if idx < note_count {
-                let raw = &m.online.local_notes[idx];
-                if let Some((head, body)) = raw.split_once("    ") {
-                    (head.trim().to_string(), body.trim().to_string(), String::new())
-                } else {
-                    ("我的听歌笔记".to_string(), raw.trim().to_string(), String::new())
-                }
-            } else {
-                let item = &m.online.comments[idx - note_count];
-                (item.author.clone(), item.body.clone(), item.avatar.clone())
-            };
+            let item = &m.online.comments[idx];
+            let (author, body, avatar_url) = (item.author.clone(), item.body.clone(), item.avatar.clone());
             let avatar = rect(x, *t + 4., 32., 32.);
             let mut drew_photo = false;
             if !avatar_url.is_empty() {

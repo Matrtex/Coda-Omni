@@ -10,7 +10,6 @@ use crate::{
     paint::{inside, rect, rgba, Font::*, Paint, Rect},
     shell::Cmd,
     view::{ink, Scene},
-    widgets::water_card,
 };
 use windows::{
     core::Result,
@@ -18,29 +17,48 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-pub(super) const WORKSPACE_LEFT: f32 = 240.;
+pub(in crate::pages) const WORKSPACE_LEFT: f32 = 240.;
 
-/// 对齐 CodaTheme / CodaThemeLight 的文本与表层视觉令牌。
+/// 对齐 CodaTheme / CodaThemeLight 与封面主色自动反色的文本及表层视觉令牌。
 #[derive(Clone, Copy)]
-pub(super) struct Palette {
-    pub(super) primary: u32,
-    pub(super) primary_a: f32,
-    pub(super) secondary: u32,
-    pub(super) secondary_a: f32,
-    pub(super) tertiary: u32,
-    pub(super) tertiary_a: f32,
-    pub(super) divider: u32,
-    pub(super) divider_a: f32,
-    pub(super) hover: u32,
-    pub(super) hover_a: f32,
-    pub(super) badge: u32,
-    pub(super) badge_a: f32,
-    pub(super) input: u32,
-    pub(super) input_a: f32,
+pub(in crate::pages) struct Palette {
+    pub(in crate::pages) primary: u32,
+    pub(in crate::pages) primary_a: f32,
+    pub(in crate::pages) secondary: u32,
+    pub(in crate::pages) secondary_a: f32,
+    pub(in crate::pages) tertiary: u32,
+    pub(in crate::pages) tertiary_a: f32,
+    pub(in crate::pages) divider: u32,
+    pub(in crate::pages) divider_a: f32,
+    pub(in crate::pages) hover: u32,
+    pub(in crate::pages) hover_a: f32,
+    pub(in crate::pages) badge: u32,
+    pub(in crate::pages) badge_a: f32,
+    pub(in crate::pages) input: u32,
+    pub(in crate::pages) input_a: f32,
 }
 
 impl Palette {
-    pub(super) fn of(light: bool) -> Self {
+    pub(in crate::pages) fn from_detail_tone(tone: &crate::poster::DetailTonePalette) -> Self {
+        Self {
+            primary: tone.ink_primary,
+            primary_a: tone.ink_primary_a,
+            secondary: tone.ink_secondary,
+            secondary_a: tone.ink_secondary_a,
+            tertiary: tone.ink_tertiary,
+            tertiary_a: tone.ink_tertiary_a,
+            divider: tone.divider,
+            divider_a: tone.divider_a,
+            hover: tone.hover,
+            hover_a: tone.hover_a,
+            badge: tone.badge,
+            badge_a: tone.badge_a,
+            input: tone.input,
+            input_a: tone.input_a,
+        }
+    }
+
+    pub(in crate::pages) fn of(light: bool) -> Self {
         if light {
             Self {
                 primary: 0x141518,
@@ -92,7 +110,8 @@ pub(super) fn wpf_responsive_columns(
         return lo;
     }
     let cols = ((available_width + 14.) / target_item_width).floor() as usize;
-    cols.clamp(lo, hi)
+    let wide = (available_width / (target_item_width * 1.3)).ceil() as usize;
+    cols.clamp(lo, hi.max(wide))
 }
 
 /// 解析平台展示名称，严格遵循插件运行时清单。
@@ -175,7 +194,7 @@ pub(super) fn artist_more_label(total: usize, shown: usize, unit: &str, full_uni
 }
 
 /// 估算多行中文/英文混排文本所需高度，供专辑简介与歌手简介卡自适应布局。
-pub(super) fn wrapped_text_height(
+pub(in crate::pages) fn wrapped_text_height(
     text: &str,
     width: f32,
     font_size: f32,
@@ -261,6 +280,26 @@ impl Scene {
         text: &str,
         cmd: Cmd,
     ) -> Result<()> {
+        let (bg, fg) = if m.light {
+            (0x141518, 0xffffff)
+        } else {
+            (0xf4f5f8, 0x0e0f12)
+        };
+        self.primary_play_pill_themed(m, r, text, cmd, bg, fg, !m.light)
+    }
+
+    /// 支持封面点缀色联动与自动反色的主播放胶囊按钮。
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::pages) fn primary_play_pill_themed(
+        &self,
+        m: &mut Model,
+        r: Rect,
+        text: &str,
+        cmd: Cmd,
+        bg: u32,
+        fg: u32,
+        edge_highlight: bool,
+    ) -> Result<()> {
         if r.bottom <= 0. || r.top >= self.h {
             return Ok(());
         }
@@ -268,16 +307,11 @@ impl Scene {
         m.register(r, action);
         let (face, hover, press) = m.effect(Kind::Button, action, r);
         let scale = (face.right - face.left) / (r.right - r.left).max(1.);
-        let (bg, fg) = if m.light {
-            (0x141518, 0xffffff)
-        } else {
-            (0xf4f5f8, 0x0e0f12)
-        };
         let opacity = 1. - 0.06 * hover - 0.12 * press;
         let radius = (face.bottom - face.top) * 0.5;
         self.p.fill(face, radius, bg, opacity);
-        if !m.light {
-            self.p.edge(face, radius, 0xffffff, 0.08 * opacity);
+        if edge_highlight {
+            self.p.edge(face, radius, 0xffffff, 0.10 * opacity);
         }
         let text_w = estimate_text_width(text, 13.5);
         let icon_s = 12. * scale;
@@ -401,9 +435,9 @@ impl Scene {
         }
     }
 
-    /// 详情页通用水波玻璃状态卡片（加载态 / 空态）。
-    pub(super) fn detail_status_card(&self, m: &Model, r: Rect) -> Result<()> {
-        water_card(&self.p, m, r, 16.)
+    /// 卡片底色跟随内容文字的明暗来源，避免封面反色与系统主题冲突。
+    pub(in crate::pages) fn detail_status_card(&self, light: bool, r: Rect) -> Result<()> {
+        self.p.water(r, 16., light, 0.7)
     }
 
     /// 详情页统一按需分页页脚：距底 360 DIP 自动预取、紧凑加载条或手动「加载更多」按钮。

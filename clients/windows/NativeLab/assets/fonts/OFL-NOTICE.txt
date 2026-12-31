@@ -1,0 +1,16 @@
+Coda-Omni Windows Poster Art-Typography Embedded Fonts (SIL Open Font License 1.1)
+
+All bundled display fonts in this directory are sourced directly from Google Fonts
+(https://github.com/google/fonts/tree/main/ofl) under the SIL Open Font License 1.1:
+
+1. AbrilFatface-Regular.ttf   - TypeTogether (SIL OFL 1.1)
+2. Audiowide-Regular.ttf      - Brian J. Bonislawsky / Astigmatic (SIL OFL 1.1)
+3. BlackOpsOne-Regular.ttf    - James Grieshaber (SIL OFL 1.1)
+4. Bungee-Regular.ttf         - David Jonathan Ross (SIL OFL 1.1)
+5. CinzelDecorative-Bold.ttf  - Natanael Gama (SIL OFL 1.1)
+6. Monoton-Regular.ttf        - Vernon Adams (SIL OFL 1.1)
+7. PirataOne-Regular.ttf      - Rodrigo Fuenzalida & Nicolas Massi (SIL OFL 1.1)
+8. PoiretOne-Regular.ttf      - Denis Masharov (SIL OFL 1.1)
+9. SedgwickAveDisplay-Regular.ttf - Kimberly Geswein (SIL OFL 1.1)
+
+Full SIL OFL 1.1 terms: https://openfontlicense.org/open-font-license-official-text/

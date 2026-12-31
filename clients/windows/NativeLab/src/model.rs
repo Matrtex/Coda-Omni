@@ -92,6 +92,7 @@ pub use crate::stage::LyricsState;
 #[derive(Default)]
 pub struct Model {
     pub shell: crate::shell::Shell,
+    pub(crate) lyric_album: crate::desktop::theme::AlbumColor,
     pub online: crate::online::Online,
     fixture: bool,
     pub media: Media,
@@ -311,6 +312,7 @@ impl Model {
                 if self.stage.open {
                     self.request_qualities();
                     self.prefetch_stage_comment_count();
+                    self.ensure_stage_lyrics();
                 }
             }
             Action::Grab => {
@@ -363,7 +365,7 @@ impl Model {
             _ => {}
         }
         if old != self.index() {
-            self.online.local_notes.clear();
+            self.online.reset_composer();
             self.shell.micro.interrupt(old, self.crossfade);
             self.previous = old;
             self.crossfade = 0.;
@@ -445,6 +447,7 @@ impl Model {
         .iter()
         .any(|v| v.active())
             || s.droplet.moving()
+            || s.index.moving()
             || s.micro.high_refresh_moving()
             || s.scrolling.high_refresh_moving()
             || (s.grace > 0. && s.grace < 0.19)
@@ -502,8 +505,9 @@ impl Model {
         }
         dirty |= self.update_shell(dt);
         dirty |= self.poll_auto_skip();
+        dirty |= self.online.expire_force_update_banner(Instant::now());
         if old != self.index() {
-            self.online.local_notes.clear();
+            self.online.reset_composer();
             self.up(0., 0., true);
             self.shell.micro.interrupt(old, self.crossfade);
             self.previous = old;

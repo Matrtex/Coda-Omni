@@ -1,72 +1,22 @@
 // 平台偏好和更多操作跟随触发按钮，弹出时不改变卡片高度或列表滚动位置。
+use super::index_menu::{compact, source_items};
 use super::*;
 use crate::online::QualityOption;
 use crate::pages::hub::selected;
+use crate::pages::index;
 
 const ROW: f32 = 43.;
 const HEADER: f32 = 40.;
 const FOOT: f32 = 36.;
 
-fn can_set_primary(m: &Model, i: usize) -> bool {
+pub(super) fn can_set_primary(m: &Model, i: usize) -> bool {
     m.online
         .plugins
         .get(i)
         .is_some_and(|p| p.enabled && !p.lx && m.online.primary_source_id() != Some(p.id.as_str()))
 }
 
-fn has_native_addon_toggle(m: &Model, i: usize) -> bool {
-    m.online
-        .plugins
-        .get(i)
-        .is_some_and(|p| p.enabled && !p.lx && p.has_native_addon && p.native_addon_error.is_empty())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_native_addon_body(
-    p: &Paint,
-    m: &mut Model,
-    i: usize,
-    x: f32,
-    w: f32,
-    t: f32,
-    c: u32,
-) -> Result<()> {
-    let (_, name, next_approved) = m
-        .shell
-        .native_addon_target
-        .clone()
-        .unwrap_or_else(|| (String::new(), "当前插件".into(), true));
-    let lines = if next_approved {
-        [
-            format!("「{name}」包含原生扩展模块，将在独立隔离进程中运行。"),
-            "请确认信任此插件来源后再启用；插件更新或内容变更后将自动重置，需重新授权。".into(),
-        ]
-    } else {
-        [
-            format!("停用后将禁止「{name}」调用原生扩展模块，插件其余功能不受影响。"),
-            "后续可随时在此卡片重新确认启用；插件更新或变更后同样需要重新授权。".into(),
-        ]
-    };
-    p.wrapped(&lines[0], rect(x, t, w, 38.), 13., c, 0.88)?;
-    p.wrapped(&lines[1], rect(x, t + 42., w, 40.), 12., c, 0.68)?;
-    label(
-        p,
-        m,
-        rect(x + w - 196., t + 96., 86., 34.),
-        "取消",
-        Cmd::Dismiss,
-    )?;
-    primary(
-        p,
-        m,
-        rect(x + w - 100., t + 96., 100., 34.),
-        if next_approved { "确认启用" } else { "确认停用" },
-        Cmd::SetNativeAddon(i, next_approved),
-    )?;
-    Ok(())
-}
-
-fn anchored(w: f32, h: f32, anchor: Rect, width: f32, height: f32) -> Rect {
+pub(super) fn anchored(w: f32, h: f32, anchor: Rect, width: f32, height: f32) -> Rect {
     let width = width.min((w - 24.).max(1.));
     let x = (anchor.right - width).clamp(12., (w - width - 12.).max(12.));
     let up = anchor.top - 20.;
@@ -145,7 +95,30 @@ impl Model {
                 rows = self.online.sign_in.as_ref().unwrap().plugin.methods().len();
                 entries.extend((0..rows).map(|i| (i, Cmd::LoginMethod(Some(i)))));
             }
-            Some(Panel::Qr | Panel::PlatformActions) => {
+            Some(Panel::ScaleMenu) => {
+                entries.extend(
+                    crate::ui_scale::OPTIONS
+                        .iter()
+                        .enumerate()
+                        .map(|(n, v)| (n, Cmd::UiScale(v.0))),
+                );
+            }
+            Some(Panel::PlatformActions) => {
+                if let Some(i) = self
+                    .online
+                    .plugins
+                    .iter()
+                    .position(|p| Some(&p.id) == self.shell.editing_source.as_ref())
+                {
+                    entries.extend(
+                        source_items(self, i)
+                            .into_iter()
+                            .enumerate()
+                            .map(|(n, (_, c))| (n, c)),
+                    );
+                }
+            }
+            Some(Panel::Qr) => {
                 for (_, action) in &self.hotspots {
                     if let Action::Do(
                         cmd @ (Cmd::LoginMethod(_)
@@ -154,7 +127,6 @@ impl Model {
                         | Cmd::RefreshQr(_)
                         | Cmd::SetPrimarySource(_)
                         | Cmd::Enable(_)
-                        | Cmd::Pop(Panel::NativeAddon(_))
                         | Cmd::Pop(Panel::RemovePlugin(_))),
                     ) = *action
                     {
@@ -195,6 +167,12 @@ impl Model {
 
 impl Scene {
     pub(super) fn platform_menu_rect(&self, m: &Model, panel: Panel) -> Option<(usize, Rect)> {
+        if panel == Panel::ScaleMenu && m.page == Page::Settings {
+            return Some((
+                0,
+                compact(self.w, self.h, m.shell.platform_anchor?, 200., 332.),
+            ));
+        }
         if m.page != Page::Sources {
             return None;
         }
@@ -212,8 +190,16 @@ impl Scene {
                 HEADER + FOOT + ROW * (p.levels.len() + 1).min(8) as f32,
             ),
             Panel::PlatformActions => {
-                let rows = 2 + usize::from(can_set_primary(m, i)) + usize::from(has_native_addon_toggle(m, i));
-                (156., 12. + rows as f32 * 38.)
+                return Some((
+                    i,
+                    compact(
+                        self.w,
+                        self.h,
+                        anchor,
+                        268.,
+                        82. + 32. * source_items(m, i).len() as f32,
+                    ),
+                ));
             }
             _ => return None,
         };
@@ -243,7 +229,6 @@ impl Scene {
         m.register(r, Action::Do(Cmd::Block));
         self.gpu.surface(r, 18., m.light, k, Variant::Panel, 0.)?;
         self.p.layer(r, 18., k)?;
-        let c = ink(m);
         self.p
             .fill(r, 18., if m.light { 0xffffff } else { 0x1a1b20 }, 0.64);
         let mut hovered_tip = None;
@@ -256,45 +241,7 @@ impl Scene {
                 Err(e) => Err(e),
             }
         } else {
-            let enabled = m.online.plugins[i].enabled;
-            let danger = if m.light { 0xcc2539 } else { 0xff606e };
-            let primary_col = if m.light { 0xd97706 } else { 0xffb340 };
-            let mut items = Vec::with_capacity(4);
-            if can_set_primary(m, i) {
-                items.push(("设为主音源", Cmd::SetPrimarySource(i), primary_col));
-            }
-            if has_native_addon_toggle(m, i) {
-                let approved = m.online.plugins[i].native_addon_approved;
-                items.push((
-                    if approved { "停用原生扩展" } else { "启用原生扩展" },
-                    Cmd::Pop(Panel::NativeAddon(i)),
-                    c,
-                ));
-            }
-            items.push((
-                if enabled {
-                    "停用平台"
-                } else {
-                    "启用平台"
-                },
-                Cmd::Enable(i),
-                c,
-            ));
-            items.push(("卸载插件", Cmd::Pop(Panel::RemovePlugin(i)), danger));
-            for (n, (name, cmd, tint)) in items.into_iter().enumerate() {
-                let item = rect(
-                    r.left + 6.,
-                    r.top + 6. + n as f32 * 38.,
-                    r.right - r.left - 12.,
-                    38.,
-                );
-                let a = Action::Do(cmd);
-                let (face, h, d) = m.effect(Kind::Row, a, item);
-                self.p.fill(face, 12., c, 0.06 * h + 0.1 * d);
-                self.p.text(name, face, 13., Center, tint, 0.94)?;
-                m.register(item, a);
-            }
-            Ok(())
+            self.index_menu(m, i, r, panel)
         };
         self.p.pop();
         if let Some((anchor, tip)) = hovered_tip {
@@ -312,7 +259,7 @@ impl Scene {
         let top = r.top + HEADER;
         let bottom = r.bottom - FOOT;
         self.p.text(
-            &format!("{} · 播放音质", p.name),
+            &format!("QUALITY   {}", p.name),
             rect(r.left + 17., r.top + 4., w - 34., 34.),
             12.,
             Bold,
@@ -377,7 +324,14 @@ impl Scene {
                     0.062 * h + 0.07 * d
                 },
             );
-            let single = detail.is_empty() || detail == name;
+            let empty = detail.is_empty() || detail == name;
+            let inline = !empty
+                && enabled
+                && self.p.measure_width(name, 13., Text)
+                    + self.p.measure_width(&detail, 11.5, Mono)
+                    + 84.
+                    < w;
+            let single = empty || inline;
             self.p.text(
                 name,
                 rect(
@@ -391,7 +345,16 @@ impl Scene {
                 c,
                 a * 0.94,
             )?;
-            if !single {
+            if inline {
+                index::right(
+                    &self.p,
+                    &detail,
+                    rect(face.left + 12., face.top, w - 64., ROW),
+                    11.5,
+                    Mono,
+                    index::muted(m),
+                )?;
+            } else if !single {
                 self.p.text(
                     &detail,
                     rect(face.left + 12., face.top + 21., w - 64., 18.),
@@ -405,7 +368,7 @@ impl Scene {
                 crate::glyphs::draw_checkmark(
                     &self.p.dc,
                     rect(face.right - 25., face.top + 16., 12., 11.),
-                    rgba(c, 0.92),
+                    rgba(index::red(m), 1.),
                 )?;
             }
         }
@@ -502,37 +465,17 @@ mod tests {
     }
 
     #[test]
-    fn native_addon_toggle_and_dialog_only_appear_for_declared_plugins() {
+    fn overflow_menu_never_includes_manual_native_addon_toggle() {
         let mut m = Model::new();
-        let mut plain_plugin = crate::online::Plugin::default();
-        plain_plugin.id = "plain".into();
-        plain_plugin.name = "纯脚本插件".into();
-        plain_plugin.enabled = true;
         let mut native_plugin = crate::online::Plugin::default();
         native_plugin.id = "native-pack".into();
         native_plugin.name = "原生扩展插件".into();
         native_plugin.enabled = true;
         native_plugin.has_native_addon = true;
         native_plugin.native_addon_approved = false;
-        m.online.plugins.push(plain_plugin);
         m.online.plugins.push(native_plugin);
 
-        assert!(!has_native_addon_toggle(&m, 0));
-        assert!(has_native_addon_toggle(&m, 1));
-        m.show_panel(Panel::NativeAddon(1));
-        assert_eq!(
-            m.shell.native_addon_target,
-            Some(("native-pack".into(), "原生扩展插件".into(), true))
-        );
-        m.online.plugins[1].native_addon_approved = true;
-        m.show_panel(Panel::NativeAddon(1));
-        assert_eq!(
-            m.shell.native_addon_target,
-            Some(("native-pack".into(), "原生扩展插件".into(), false))
-        );
-
-        // 磁盘哈希校验失败时，不再展示启停开关（引导用户重新安装）。
-        m.online.plugins[1].native_addon_error = "原生扩展校验失败，请重新安装插件".into();
-        assert!(!has_native_addon_toggle(&m, 1));
+        let items = source_items(&m, 0);
+        assert!(items.iter().all(|(label, _)| !label.contains("原生扩展")));
     }
 }

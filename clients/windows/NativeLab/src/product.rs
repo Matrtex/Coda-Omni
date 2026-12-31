@@ -50,6 +50,7 @@ impl Paths {
 
 /// 钳制数值型偏好字段，避免手改或异常配置导致越界偏移或非有限数。
 fn sanitize_prefs(mut prefs: Prefs) -> Prefs {
+    prefs.ui_scale = crate::ui_scale::normalize(prefs.ui_scale);
     prefs.offset = prefs.offset.clamp(-120, 120);
     if !prefs.seconds.is_finite() || prefs.seconds < 0.0 {
         prefs.seconds = 0.0;
@@ -88,6 +89,7 @@ fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
     take(&map, "pinned", &mut prefs.pinned);
     take(&map, "desktop", &mut prefs.desktop);
     take(&map, "desktop_style", &mut prefs.desktop_style);
+    take(&map, "desktop_pair", &mut prefs.desktop_pair);
     take(&map, "desktop_color_preset", &mut prefs.desktop_color_preset);
     take(&map, "desktop_font_scale", &mut prefs.desktop_font_scale);
     take(&map, "desktop_fisheye_size", &mut prefs.desktop_fisheye_size);
@@ -100,6 +102,7 @@ fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
     take(&map, "compact", &mut prefs.compact);
     take(&map, "show_lyrics", &mut prefs.show_lyrics);
     take(&map, "favorites_sort", &mut prefs.favorites_sort);
+    take(&map, "ui_scale", &mut prefs.ui_scale);
     take(&map, "eco_glass", &mut prefs.eco_glass);
     take(&map, "audio_cache_enabled", &mut prefs.audio_cache_enabled);
     take(&map, "audio_cache_max_mb", &mut prefs.audio_cache_max_mb);
@@ -200,6 +203,7 @@ mod tests {
         let raw = br#"{
             "dark": false,
             "offset": 9999,
+            "ui_scale": 175,
             "seconds": -42.5,
             "source": "itunes",
             "favorites_sort": "futureSortMode",
@@ -209,6 +213,7 @@ mod tests {
         let prefs = parse_preferences_tolerant(raw);
         assert!(!prefs.dark);
         assert_eq!(prefs.offset, 120);
+        assert_eq!(prefs.ui_scale, 175);
         assert_eq!(prefs.seconds, 0.0);
         assert_eq!(prefs.source, "itunes");
         assert_eq!(prefs.favorites_sort, crate::media::FavoriteSort::AddedDesc);
@@ -237,7 +242,7 @@ mod tests {
         let parsed = parse_preferences_tolerant(mixed_valid_style);
         assert!(parsed.desktop);
         assert_eq!(parsed.desktop_style, DesktopLyricsStyle::LeftFisheye);
-        assert_eq!(parsed.desktop_color_preset, DesktopLyricsPreset::ClearCyan);
+        assert_eq!(parsed.desktop_color_preset, DesktopLyricsPreset::Ocean);
         assert!((parsed.desktop_font_scale - 1.25).abs() < 1e-5);
         assert_eq!(parsed.desktop_fisheye_size, Some((480, 340)));
         assert!(!parsed.tray);
@@ -257,7 +262,7 @@ mod tests {
         assert!(fallback.desktop);
         assert_eq!(fallback.source, "itunes");
         assert_eq!(fallback.desktop_style, DesktopLyricsStyle::Classic);
-        assert_eq!(fallback.desktop_color_preset, DesktopLyricsPreset::WarmGold);
+        assert_eq!(fallback.desktop_color_preset, DesktopLyricsPreset::Silver);
         assert!((fallback.desktop_font_scale - 1.60).abs() < 1e-5);
         assert_eq!(fallback.desktop_fisheye_size, Some((260, 2400)));
     }

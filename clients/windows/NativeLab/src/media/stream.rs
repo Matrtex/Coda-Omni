@@ -35,6 +35,7 @@ pub(super) fn parse_stream_key(key: &str) -> Option<(&str, &str, bool)> {
 }
 
 pub(super) fn valid_ticket(url: &str) -> bool {
+    if coda_native::segments::base(url).is_some() { return true; }
     let Some((port, ticket)) = url
         .strip_prefix("http://127.0.0.1:")
         .and_then(|s| s.split_once("/api/proxy/audio?ticket="))
@@ -109,6 +110,15 @@ impl Media {
         }
         if dirty {
             self.changed();
+        }
+    }
+
+    pub fn set_stream_data(&mut self, i: usize, data: &Map<String, Value>) {
+        if let Some(stream) = self.streams.get_mut(&i) {
+            if stream.data.as_ref() != Some(data) {
+                stream.data = Some(data.clone());
+                self.changed();
+            }
         }
     }
 
@@ -208,6 +218,19 @@ impl Media {
         Some(i)
     }
 
+    pub(crate) fn prefetch_target(&self) -> Option<usize> {
+        use super::PlayMode;
+        if self.mode == PlayMode::RepeatOne {
+            return None;
+        }
+        if let Some(&i) = self.play_next_queue.iter().find(|&&i| i != self.current && self.available(i)) {
+            return Some(i);
+        }
+        if self.mode == PlayMode::Shuffle || self.queue.len() < 2 { return None; }
+        let pos = self.queue.iter().position(|&i| i == self.current)?;
+        self.queue.get(pos + 1).copied().or_else(|| (self.mode == PlayMode::RepeatAll).then(|| self.queue[0]))
+    }
+
     pub fn is_playback_started(&self) -> bool {
         self.playing && self.started && self.player.is_some()
     }
@@ -228,6 +251,7 @@ impl Media {
         }
         self.started = false;
         self.player = None;
+        self.duration = 0.0;
         self.cached_fallback = Some((idx, cache_key));
         if self.playing {
             self.status = "缓存已失效，正在回退在线播放…".into();
@@ -344,6 +368,10 @@ impl Media {
             };
             stream.url = String::new();
             stream.lyrics = Arc::from("");
+            // 暂停来源时仅保留允许跨会话使用的参数，丢弃运行期凭据。
+            stream.data = stream.data.take().and_then(|data| {
+                super::playlist_sanitize::sanitize_data_map(Some(&Value::Object(data)))
+            });
             stream.suspended = true;
             if self.pending_stream == Some(i) {
                 self.pending_stream = None;

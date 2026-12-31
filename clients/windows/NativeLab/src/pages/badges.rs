@@ -173,7 +173,9 @@ pub(crate) fn responsive_columns(width: f32, target: f32, min: usize, max: usize
     if target <= 0. {
         return min;
     }
-    ((width / target).floor() as usize).clamp(min, max)
+    // 超宽窗口按列宽上限继续扩列，避免单张封面随视口无限放大。
+    let wide = (width / (target * 1.3)).ceil() as usize;
+    ((width / target).floor() as usize).clamp(min, max.max(wide))
 }
 
 fn cover_key(url: &str) -> usize {

@@ -100,7 +100,7 @@ pub(crate) fn valid_ticket(url: &str) -> bool {
         && ticket.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-fn build_agent() -> Agent {
+pub(crate) fn build_agent() -> Agent {
     let config = Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
@@ -289,7 +289,7 @@ impl Prefetcher {
                         if st.shutdown || stopped.load(Ordering::Acquire) {
                             return;
                         }
-                        let req = st.desired.pop_front().unwrap();
+                        let Some(req) = st.desired.pop_front() else { continue };
                         st.in_flight = Some(req.0);
                         req
                     };

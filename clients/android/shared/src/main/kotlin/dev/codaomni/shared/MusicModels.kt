@@ -78,6 +78,7 @@ data class PlaylistItemModel(
     val isCloud: Boolean = true,
     val groupName: String = "",
     val isSubscribed: Boolean = false,
+    val music: DetailMusicInfo = DetailMusicInfo(),
 ) {
     val playlistKey: String get() = "$sourceId:$id"
 
@@ -171,6 +172,7 @@ data class AlbumDetailModel(
     val company: String = "",
     val description: String = "",
     val tracks: List<SongModel> = emptyList(),
+    val music: DetailMusicInfo = DetailMusicInfo(),
 )
 
 data class ArtistItemModel(
@@ -196,6 +198,7 @@ data class ArtistDetailModel(
     val albumSize: Int = 0,
     val hotSongs: List<SongModel> = emptyList(),
     val albums: List<AlbumItemModel> = emptyList(),
+    val music: DetailMusicInfo = DetailMusicInfo(),
 )
 
 data class AppUpdateInfoModel(
@@ -227,6 +230,7 @@ data class LyricLineModel(
     val translation: String? = null,
     val romanization: String? = null,
     val isSecondaryAgent: Boolean = false,
+    val isBacking: Boolean = false,
     val synced: Boolean = true,
 )
 
@@ -254,6 +258,7 @@ data class QualityTierOption(
     val reason: String? = null,
     val bitrateKbps: Int = 0,
     val requiresVip: Boolean = false,
+    val hasDeclaredLabel: Boolean = true,
 )
 
 data class TrackQualitiesModel(
@@ -267,27 +272,9 @@ data class TrackQualitiesModel(
         get() = if (supportsQualitySwitch && qualities.size > 1 && qualities.any { it.available && it.selectable }) qualities else emptyList()
 
     fun currentLabel(id: String, fallback: String, actualId: String = ""): String {
-        if (fallback.startsWith("试听")) return fallback
+        val display = playingQuality(id, fallback, actualId)
         val suffix = if (fallback.endsWith(" kbps")) fallback.substringAfterLast(" · ", "") else ""
-        fun withSuffix(name: String): String = if (suffix.isBlank()) name else "$name · $suffix"
-        val actual = actualId.trim()
-        MusicFormatters.knownQualityName(actual)?.let { return withSuffix(it) }
-        MusicFormatters.knownQualityName(id)?.let { return withSuffix(it) }
-        fun validTierLabel(target: String): String? {
-            if (target.isBlank()) return null
-            val tier = qualities.firstOrNull { it.id == target }
-                ?: qualities.firstOrNull { it.id.equals(target, true) }
-                ?: return null
-            val label = tier.label.trim()
-            if (label.isEmpty()) return null
-            if (label.equals(tier.id.trim(), true) && label.all { it.code < 128 }) return null
-            val low = label.lowercase(Locale.US)
-            if (label.contains("试听") || low.contains("trial") || low.contains("preview")) return null
-            return MusicFormatters.knownQualityName(label) ?: label
-        }
-        validTierLabel(actual)?.let { return withSuffix(it) }
-        validTierLabel(id)?.let { return withSuffix(it) }
-        return fallback
+        return if (suffix.isEmpty()) display.label else "${display.label} · $suffix"
     }
 }
 
@@ -347,6 +334,15 @@ enum class LoopMode {
 }
 
 object MusicFormatters {
+    private val upperTiers = mapOf(
+        "Hi-Res" to listOf("hires", "hr", "hi-res", "hi_res", "flac24bit"),
+        "音效" to listOf("jyeffect", "effect", "surround"),
+        "全景声" to listOf("sky", "atmos", "dolby", "spatial", "immersive"),
+        "母带" to listOf("jymaster", "master"),
+    )
+
+    internal fun isAboveLossless(id: String): Boolean = upperTiers.values.any { id.trim().lowercase(Locale.US) in it }
+
     private val qualityNames = buildMap {
         fun names(label: String, vararg ids: String) = ids.forEach { put(it, label) }
         names("标准", "standard", "128k", "low")
@@ -355,10 +351,7 @@ object MusicFormatters {
         names("极高", "exhigh", "high", "320k", "hq")
         names("无损", "alac", "lossless", "sq", "flac")
         names("试听", "trial", "preview")
-        names("Hi-Res", "hires", "hr", "hi-res", "hi_res", "flac24bit")
-        names("高清臻音", "jyeffect", "effect", "surround")
-        names("全景声", "sky", "atmos", "dolby", "spatial", "immersive")
-        names("母带", "jymaster", "master")
+        upperTiers.forEach { (label, ids) -> ids.forEach { put(it, label) } }
     }
 
     fun knownQualityName(id: String): String? =
@@ -394,8 +387,8 @@ object MusicFormatters {
         }
     }
 
-    fun formatQualityLabel(quality: String, bitrate: Double? = null): String {
-        val baseName = qualityName(quality)
+    fun formatQualityLabel(quality: String, bitrate: Double? = null, hint: String? = null): String {
+        val baseName = hint ?: qualityName(quality)
         if (bitrate != null && bitrate > 0.0) {
             val kbps = if (bitrate > 10000.0) bitrate / 1000.0 else bitrate
             val rounded = round(kbps * 10.0) / 10.0

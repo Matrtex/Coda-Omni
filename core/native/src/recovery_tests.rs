@@ -137,6 +137,7 @@ impl Drop for MockStream {
 struct MockBackend {
     probes: VecDeque<Result<OutputFormat, BackendError>>,
     default_format: OutputFormat,
+    accelerated: bool,
     counters: MockCounters,
 }
 
@@ -145,6 +146,7 @@ impl MockBackend {
         Self {
             probes: VecDeque::new(),
             default_format,
+            accelerated: false,
             counters: MockCounters::default(),
         }
     }
@@ -173,7 +175,8 @@ impl OutputBackend for MockBackend {
         let playing_bg = playing.clone();
         let stop_bg = stop.clone();
         let state_bg = state.clone();
-        let chunk_samples = (format.sample_rate as usize / 100).max(1) * format.channels;
+        let accelerated = self.accelerated;
+        let chunk_samples = if accelerated { 8192 } else { (format.sample_rate as usize / 100).max(1) } * format.channels;
         let worker = thread::spawn(move || {
             let mut local_reset_gen = 0u64;
             let mut scratch = vec![0f32; chunk_samples];
@@ -187,7 +190,7 @@ impl OutputBackend for MockBackend {
                         &mut local_reset_gen,
                     );
                 }
-                thread::sleep(Duration::from_millis(5));
+                thread::sleep(Duration::from_millis(if accelerated { 1 } else { 5 }));
             }
         });
         Ok(MockStream {
@@ -443,3 +446,6 @@ fn non_seekable_source_recovers_across_format_switch() {
     assert_eq!(counters.opens.load(SeqCst), 2);
     assert_eq!(worker.join().unwrap(), Ok(()));
 }
+
+#[path = "stream_tests.rs"]
+mod streams;

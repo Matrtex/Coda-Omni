@@ -18,8 +18,8 @@ const DIV_H: f32 = 9.;
 const SCALE_ROW_H: f32 = 34.;
 
 pub(super) fn desktop_lyrics_menu_dimensions() -> (f32, f32) {
-    // 2 样式行 + 分隔线 + 3 配色预设行 + 分隔线 + 字号三档行 + 分隔线 + 开关行
-    (MENU_W, MENU_PAD * 2. + ROW_H * 6. + SCALE_ROW_H + DIV_H * 3.)
+    let rows = 3 + DesktopLyricsPreset::ALL.len();
+    (MENU_W, MENU_PAD * 2. + ROW_H * rows as f32 + SCALE_ROW_H + DIV_H * 3.)
 }
 
 pub(super) fn desktop_lyrics_menu_bounds(scene_w: f32, scene_h: f32, m: &Model) -> Rect {
@@ -114,14 +114,14 @@ pub(super) fn render_desktop_lyrics_menu(scene: &mut Scene, m: &mut Model) -> Re
     );
     y += DIV_H;
 
-    // 2. 歌词配色预设（暖金护眼 / 纯净月白 / 清透青金）
-    let active_preset = m.shell.prefs.desktop_color_preset;
+    // 2. 与设置页共用主题色
+    let pair = m.shell.prefs.lyric_pair();
     for preset in DesktopLyricsPreset::ALL {
         let row = rect(row_x, y, row_w, ROW_H);
         let action = Action::Do(Cmd::DesktopColorPreset(preset));
         let (_, hover, press) = m.effect(Kind::Row, action, row);
         let face = scaled(row, 1. - 0.012 * press, 0.);
-        let selected = active_preset == preset;
+        let selected = pair == [preset; 2];
         if selected || hover > 0.001 || press > 0.001 {
             let base_a = if selected {
                 if light { 0.08 } else { 0.12 }
@@ -130,8 +130,11 @@ pub(super) fn render_desktop_lyrics_menu(scene: &mut Scene, m: &mut Model) -> Re
             };
             p.fill(face, 8., fg, base_a + hover_a * hover + 0.05 * press);
         }
+        if !selected && pair.contains(&preset) {
+            p.text(if pair[0] == preset {"深底"} else {"浅底"}, rect(face.right-41., face.top, 37., ROW_H), 11., Center, 0xfa2d48, 1.)?;
+        }
         let dot = rect(face.left + 12., face.top + (ROW_H - 9.) * 0.5, 9., 9.);
-        p.fill(dot, 4.5, preset.swatch(), 0.98);
+        p.fill(dot, 4.5, preset.tones(m).high, 0.98);
         p.edge(dot, 4.5, fg, if light { 0.24 } else { 0.30 });
         p.text(
             preset.label(),

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +36,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.LocalLandscapeHeader
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.LocalPane
 import dev.codaomni.android.SearchSession
@@ -91,8 +94,9 @@ internal fun SearchScreen(
     onPlayList: (List<SongModel>, Int, String?) -> Unit,
 
     onEnqueueNext: (SongModel) -> Unit,
-
+    innerFrame: Modifier = Modifier,
 ) {
+    val twoColumns = useTwoColumns()
     val spec = LiquidGlassSpec.of(isLight)
     val scope = rememberCoroutineScope()
     val store = dev.codaomni.android.LocalActions.current?.store
@@ -194,11 +198,39 @@ internal fun SearchScreen(
                 if (keyword.isNotBlank()) submit(sid)
             },
             persistKey = "search:platforms",
+            overArtwork = wallVisible,
             primarySource = feedState.primarySearchSource,
             onSetPrimary = { id ->
                 feedState.setSearchPriority(id)
                 onShowToast(if (feedState.primarySearchSource.isEmpty()) "已取消搜索主源" else "已设为搜索主源")
                 if (session.submitted && selectedSourceId == "aggregate") submit(selectedSourceId)
+            },
+        )
+    }
+
+    val header = LocalLandscapeHeader.current
+    @Composable
+    fun SearchBarSlot() {
+        AlbumSearchBar(
+            keyword = keyword,
+            hasResults = hasResults,
+            showRefresh = wallVisible && feedState.details.stack.isEmpty(),
+            spec = controls,
+            onKeywordChange = onKeywordChange,
+            onClearSearch = {
+                composing = false
+                focused = false
+                onClearSearch()
+                focus.clearFocus(force = true)
+            },
+            onFocus = { focused = it },
+            onComposing = { composing = it },
+            onSearch = { submit(selectedSourceId) },
+            onRefresh = {
+                feedState.shuffleWall()
+                scope.launch {
+                    feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords, force = true)
+                }
             },
         )
     }
@@ -227,33 +259,17 @@ internal fun SearchScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // 标题栏已有渐变，仅在输入框和标签内衬底，保留控件之间的封面。
+            if (header != null) header { SearchBarSlot() }
+            // 标题栏已有渐变，仅在输入框和标签内衬底，保留控件之间的封面；宽屏下居中限宽避免拉伸过长。
             Column(
                 modifier = Modifier
+                    .fillMaxWidth().then(innerFrame)
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .widthIn(max = 720.dp)
                     .fillMaxWidth()
-                    .padding(top = topInset, start = 18.dp, end = 18.dp, bottom = if (showWallBrowse) 16.dp else 8.dp),
+                    .padding(top = if (header == null) topInset else 0.dp, start = 18.dp, end = 18.dp, bottom = if (showWallBrowse) 16.dp else 8.dp),
             ) {
-                AlbumSearchBar(
-                    keyword = keyword,
-                    hasResults = hasResults,
-                    showRefresh = wallVisible && feedState.details.stack.isEmpty(),
-                    spec = controls,
-                    onKeywordChange = onKeywordChange,
-                    onClearSearch = {
-                        composing = false
-                        focus.clearFocus()
-                        onClearSearch()
-                    },
-                    onFocus = { focused = it },
-                    onComposing = { composing = it },
-                    onSearch = { submit(selectedSourceId) },
-                    onRefresh = {
-                        feedState.shuffleWall()
-                        scope.launch {
-                            feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords, force = true)
-                        }
-                    },
-                )
+                if (header == null) SearchBarSlot()
 
                 if (!hasResults && LocalPane.current.height >= 132.dp) {
                     Column(Modifier.padding(bottom = bottomInset).verticalScroll(rememberScrollState())) {
@@ -284,7 +300,7 @@ internal fun SearchScreen(
             }
 
             if (hasResults) {
-                Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                Column(Modifier.fillMaxSize().then(innerFrame).padding(horizontal = 18.dp)) {
                     if (streamingMore) {
                         LinearProgressIndicator(
                             color = spec.foregroundInk.copy(alpha = 0.72f),
@@ -315,8 +331,7 @@ internal fun SearchScreen(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         focus.clearFocus()
                                         if (!playlist.isCloud && store != null) {
-                                            store.selected = playlist.id
-                                            store.open = true
+                                            store.openPlaylist(playlist.id)
                                         } else feedState.details.playlist(playlist)
                                      }.padding(12.dp),
                                 )
@@ -363,7 +378,7 @@ internal fun SearchScreen(
                             item(key = "search-songs-hdr") {
                                 HomeSectionHeader("单曲", results.size.toString(), spec) {}
                             }
-                            itemsIndexed(results, key = { _, song -> "sr-${song.songKey}" }) { idx, song ->
+                            adaptiveRows(results, twoColumns, key = { _, song -> "sr-${song.songKey}" }) { idx, song ->
                                 TrackItemRow(
                                     song = song,
                                     isActive = activeSongKey == song.songKey,

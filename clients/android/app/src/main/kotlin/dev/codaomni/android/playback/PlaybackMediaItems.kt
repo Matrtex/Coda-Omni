@@ -3,9 +3,12 @@
 package dev.codaomni.android.playback
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import dev.codaomni.shared.SongModel
+
+internal const val EXTRA_TRACK_REQUEST_GEN = "coda.requestGen"
 
 internal fun syncOemBrowsableQueue(tracks: List<SongModel>) {
     OemPlaybackBridge.hasQueue = tracks.size > 1
@@ -29,7 +32,14 @@ internal fun syncOemBrowsableQueue(tracks: List<SongModel>) {
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun buildMediaItem(song: SongModel, playUri: Uri, coverBytes: ByteArray?, mimeType: String? = null, cacheToken: String? = null): MediaItem {
+internal fun buildMediaItem(
+    song: SongModel,
+    playUri: Uri,
+    coverBytes: ByteArray?,
+    mimeType: String? = null,
+    cacheToken: String? = null,
+    requestGen: Long = -1L,
+): MediaItem {
     val metaBuilder = MediaMetadata.Builder()
         .setTitle(song.title)
         .setDisplayTitle(song.title)
@@ -47,6 +57,9 @@ internal fun buildMediaItem(song: SongModel, playUri: Uri, coverBytes: ByteArray
     }
     if (coverBytes != null) {
         metaBuilder.setArtworkData(coverBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+    }
+    if (requestGen >= 0L) {
+        metaBuilder.setExtras(Bundle().apply { putLong(EXTRA_TRACK_REQUEST_GEN, requestGen) })
     }
     return MediaItem.Builder()
         .setMediaId(song.songKey)

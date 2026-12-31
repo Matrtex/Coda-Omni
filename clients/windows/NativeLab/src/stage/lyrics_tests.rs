@@ -527,3 +527,45 @@ fn stage_lyrics_loading_transitions_cleanly_to_loaded_or_unavailable() {
         lyrics::LyricsEmptyState::Unavailable
     );
 }
+
+#[test]
+fn paused_restored_track_loads_and_applies_lyrics_on_first_stage_open() {
+    use crate::{model::LyricsState, online::{Plugin, Song}};
+    let mut m = Model::new();
+    m.online.ready = true;
+    let mut plugin = Plugin::default();
+    plugin.id = "alpha".into();
+    plugin.name = "Alpha".into();
+    plugin.enabled = true;
+    m.online.plugins.push(plugin);
+    let mut song = Song::default();
+    song.id = "paused-1".into();
+    song.source = "alpha".into();
+    song.title = "静止旋律".into();
+    song.artist = "测试歌手".into();
+    song.album = "测试专辑".into();
+    let id = m.media.prepare_stream(
+        "5:alpha:paused-1",
+        Track {
+            path: std::path::PathBuf::new(),
+            title: "静止旋律".into(),
+            artist: "测试歌手".into(),
+            album: "测试专辑".into(),
+            duration: 210.0,
+        },
+    );
+    m.media.queue = vec![id];
+    m.media.current = id;
+    m.shell.streams.insert(id, song.clone());
+    assert!(m.shell.current.is_none() && !m.playing());
+
+    // 暂停态首次打开舞台：即使 shell.current 为空，也应处于加载态并在歌词返回后立刻应用。
+    m.click(Action::Stage);
+    assert!(m.stage.open);
+    let key = m.track_lyrics_key(id);
+    assert_eq!(m.lyrics_state(), LyricsState::Loading(key));
+    m.online.set_lyrics_for_test("[00:05.00]暂停也能看见歌词\n");
+    assert!(m.update_online());
+    assert!(!m.playing());
+    assert!(!m.online.has_unapplied_lyrics());
+}

@@ -1,4 +1,5 @@
 // 卸载意图同时保存会话来源与旧包清单，正常提交和重启恢复共用同一条幂等清理路径。
+use super::reports_revocation;
 use super::{parse_and_validate_manifest, PluginManager, PluginMetadataEntry, PluginMetadataFile};
 use crate::domain::{
     auth_store::SavedAuthSession, session_scope::Scope, SessionOwner, UninstallCleanup,
@@ -87,6 +88,36 @@ impl PluginManager {
             .is_some_and(|slot| self.permits_session(source, &slot.entry, saved))
     }
 
+    // 等待插件唤醒或登录任务结束后再次核对会话，防止旧请求在新账号下发表。
+    pub(crate) async fn invoke_post_comment(
+        &self,
+        source: &str,
+        capability: &str,
+        args: Value,
+        scope: &Scope,
+    ) -> Result<Option<Value>, String> {
+        let rt = self.get_source_runtime(source).ok_or("comment_unsupported")?;
+        let slot = self.slot(&rt.plugin_id)?;
+        let (_access, actor) = slot.acquire(self, source, capability, "postComment").await?;
+        let saved = self.auth_store.get(source).ok_or("login_required")?;
+        if !self.permits_session(source, &slot.entry, &saved) || !scope.current() {
+            return Err("login_required".into());
+        }
+        if !self.get_source_runtime(source).is_some_and(|s| s.post_capability == capability) {
+            return Err("comment_unsupported".into());
+        }
+        let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
+        let session = slot.session_call(self, source, &actor, scope);
+        let result = actor
+            .invoke_with_session(source, capability, "postComment", &[args], cookies, Some(session))
+            .await;
+        if reports_revocation(&result) {
+            // 执行器已在发送回执前完成撤权，旧实例或旧代次会改报切号。
+            return Ok(None);
+        }
+        result.map(Some)
+    }
+
     // 取得宿主后再核对身份和会话代次。校验与调用使用同一个 actor，避免等待中来源被接管。
     pub(crate) async fn invoke_saved_auth(
         &self,
@@ -103,9 +134,36 @@ impl PluginManager {
         }
         let creds = serde_json::to_value(saved.credentials).map_err(|e| e.to_string())?;
         let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
-        actor
-            .invoke_capability_with_cookies(source, "auth@1", method, &[creds], cookies)
-            .await
+        if !matches!(method, "getProfile" | "getMembership") {
+            return actor.invoke_capability_with_cookies(source, "auth@1", method, &[creds], cookies).await;
+        }
+        let session = slot.session_call(self, source, &actor, scope);
+        let result = actor
+            .invoke_with_session(source, "auth@1", method, &[creds], cookies, Some(session))
+            .await;
+        if reports_revocation(&result) {
+            return Err("login_required".into());
+        }
+        result
+    }
+
+    // 仅用于会话恢复阶段对已保存凭据执行只读身份探活，不依赖当前确认态也不触发撤权。
+    pub(crate) async fn invoke_restore_probe(
+        &self,
+        source: &str,
+        method: &str,
+        scope: &Scope,
+    ) -> Result<Value, String> {
+        let rt = self.get_source_runtime(source).ok_or("音源未启用")?;
+        let slot = self.slot(&rt.plugin_id)?;
+        let (_access, actor) = slot.acquire(self, source, "auth@1", method).await?;
+        let saved = self.auth_store.for_restore(source).ok_or("会话已退出")?;
+        if !self.permits_session(source, &slot.entry, &saved) || !scope.current() {
+            return Err("插件归属或账号已变更，禁止传递旧会话".into());
+        }
+        let creds = serde_json::to_value(saved.credentials).map_err(|e| e.to_string())?;
+        let cookies = crate::runtime::cookie_jar::CookieCallScope::live(Some(scope.clone()));
+        actor.invoke_capability_with_cookies(source, "auth@1", method, &[creds], cookies).await
     }
 
     pub(crate) fn has_uninstall_target(&self, id: &str) -> bool {

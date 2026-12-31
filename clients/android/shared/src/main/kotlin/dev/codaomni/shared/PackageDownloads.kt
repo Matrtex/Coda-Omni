@@ -40,6 +40,7 @@ suspend fun BridgeApiClient.downloadPackages(
                     expectedId = entry.id,
                     expectedVersion = entry.version,
                     requireUpgrade = entry.installed,
+                    nativeVariant = entry.nativeVariant,
                 ) { bytes, size ->
                     if (size > 0) progress(state.copy(fraction = (bytes.toFloat() / size).coerceIn(0f, 1f)))
                 }

@@ -228,49 +228,6 @@ impl Online {
         });
     }
 
-    pub fn install(&mut self, index: usize) {
-        let Some(plugin) = self.catalog.get(index) else {
-            return;
-        };
-        if !self.accepted {
-            self.status = "请先阅读并接受第三方插件使用说明".into();
-            return;
-        }
-        if plugin.installed && !plugin.update {
-            self.status = "当前插件已安装".into();
-            return;
-        }
-        let id = plugin.id.clone();
-        let hub = self.hub.clone();
-        self.updates.catalog_gen = self.updates.catalog_gen.wrapping_add(1);
-        self.status = "正在下载并校验插件…".into();
-        self.submit(Group::Mutation, move |task| {
-            let mut body = json!({
-                "ids": [id],
-                "force": false,
-                "acceptDisclaimer": false
-            });
-            if !hub.is_empty() {
-                body["repoUrl"] = json!(hub);
-            }
-            let root = task.http.post("/api/bootstrap/connect", &body)?;
-            if root["ok"] == false
-                || !array(&root["installed"]).any(|v| v == &id)
-                || array(&root["failed"]).any(|x| x["id"] == id)
-            {
-                return Err("插件服务未确认安装，请检查目录或版本");
-            }
-            let stale = root["stale"] == true;
-            task.deliver(move |o| {
-                o.mutated(if stale {
-                    "插件已安装（本次使用缓存目录）"
-                } else {
-                    "插件已安装"
-                })
-            })
-        });
-    }
-
     pub fn import(&mut self, path: PathBuf) -> bool {
         if !self.ready {
             return false;
@@ -323,18 +280,6 @@ impl Online {
         self.submit(Group::Mutation, move |task| {
             task.http.json("PATCH", &path, &body)?;
             task.deliver(|o| o.mutated("插件状态已更新"))
-        });
-    }
-
-    pub fn set_native_addon_approved(&mut self, index: usize, approved: bool) {
-        let Some(p) = self.plugins.get(index).filter(|p| !p.lx && p.has_native_addon) else { return };
-        let path = format!("/api/plugins/{}/native-addon", escape(&p.package));
-        let body = json!({ "approved": approved });
-        self.submit(Group::Mutation, move |task| {
-            let root = task.http.json("PATCH", &path, &body)?;
-            if !root["plugin"]["id"].is_string() { return Err("插件服务未确认原生扩展授权状态"); }
-            let msg = if approved { "已启用原生扩展模块授权" } else { "已停用原生扩展模块授权" };
-            task.deliver(move |o| o.mutated(msg))
         });
     }
 

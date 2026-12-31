@@ -327,7 +327,7 @@ object OemMediaCompat {
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
         val hasChannel = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             nm?.getNotificationChannel(OemPlaybackBridge.PLAYBACK_CHANNEL_ID) != null
-        val intent = if (hasChannel && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm?.areNotificationsEnabled() == true) {
+        val intent = if (hasChannel && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.areNotificationsEnabled()) {
             Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                 putExtra(Settings.EXTRA_CHANNEL_ID, OemPlaybackBridge.PLAYBACK_CHANNEL_ID)

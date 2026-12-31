@@ -8,7 +8,8 @@ use super::{
     SubmitOutcome, TwoFactorState,
 };
 use layout::*;
-pub(crate) use layout::{px, work_area};
+use two_factor::*;
+pub(crate) use layout::{anchor_work_area, centered_origin, px};
 pub(crate) use paint::Canvas;
 use std::{
     cell::{Cell, RefCell},
@@ -44,6 +45,7 @@ const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_POPUP.0 | WS_SYSMENU.0 | WS_CLIPCHIL
 
 struct View {
     layout: Layout,
+    tf_panel: RefCell<TwoFactorPanel>,
     canvas: Canvas,
     chrome: RefCell<Option<chrome::ChromeSurface>>,
     framed: Cell<bool>,
@@ -107,7 +109,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             if ScreenToClient(h, &mut pt).as_bool() {
                 let scale = 96.0 / v.dpi.get().max(96) as f32;
                 let (lx, ly) = (pt.x as f32 * scale - v.inset() as f32, pt.y as f32 * scale - v.inset() as f32);
-                if lx < 0.0 || ly < 0.0 || lx > WIDTH as f32 || ly > v.layout.height as f32 {
+                if lx < 0.0 || ly < 0.0 || lx > WIDTH as f32 || ly > v.total_height() as f32 {
                     return LRESULT(HTNOWHERE as isize);
                 }
                 let [cx, cy, cw, ch] = CLOSE_RECT.map(|n| n as f32);
@@ -128,7 +130,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             let id = (w.0 & 0xffff) as i32;
             let code = (w.0 >> 16) as u32;
             if code == BN_CLICKED
-                && matches!(id, CANCEL | CLOSE_BTN | SUBMIT | SEND | PASTE | OPEN_WEB)
+                && (matches!(id, CANCEL | CLOSE_BTN | SUBMIT | SEND | PASTE | OPEN_WEB)
+                    || is_tf_button(id))
             {
                 v.action.set(if id == CLOSE_BTN { CANCEL } else { id });
             } else if matches!(code, EN_SETFOCUS | EN_KILLFOCUS) {
@@ -138,7 +141,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 if id == ACCOUNT {
                     v.sync_country_visibility(h);
                 }
-                if !v.layout.is_blocked() && v.invalid.replace(0) != 0 {
+                if v.invalid.replace(0) != 0 {
                     if let Ok(notice) = GetDlgItem(Some(h), NOTICE) {
                         set(notice, &v.layout.hint);
                     }
@@ -256,7 +259,7 @@ impl Form {
         }) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
             return Err(Error::from_thread());
         }
-        let (work, dpi) = work_area()?;
+        let (anchor, _work, dpi) = anchor_work_area()?;
         let method = methods.first().ok_or_else(Error::empty)?;
         let layout = Layout::new(method, methods.len(), manual);
         let accounts = methods
@@ -266,7 +269,8 @@ impl Form {
         let country_hidden = !layout.password_mode.shows_country_code();
         let view = Box::new(View {
             canvas: Canvas::new(light, layout.icon)?, chrome: RefCell::new(None),
-            framed: Cell::new(framed), layout, name: name.to_string(),
+            framed: Cell::new(framed), layout, tf_panel: RefCell::new(TwoFactorPanel::default()),
+            name: name.to_string(),
             identity: identity.to_string(), web_url: manual.web_url.clone(), accounts,
             action: Cell::new(0), hovered: Cell::default(), focus: Cell::default(),
             tooltip: Cell::default(), details: HSTRING::from(format!("{name}\n{identity}")),
@@ -279,7 +283,7 @@ impl Form {
         // 不跨线程绑定主窗 owner HWND，避免隐式 AttachThreadInput 死锁；唤回改由异步 WM_RAISE 驱动。
         let hwnd = CreateWindowExW(
             ex_style, class, w!("Coda-Omni  ·  插件登录"), STYLE,
-            work.left, work.top, 1, 1, None, None, Some(instance.into()), None,
+            anchor.left, anchor.top, 1, 1, None, None, Some(instance.into()), None,
         )?;
         let form = Self { hwnd, view };
         // View 装箱后地址固定。销毁 HWND 前解除关联，回调只借用共享引用。
@@ -287,6 +291,9 @@ impl Form {
         crate::window_rect::apply_dwm_chrome(hwnd, !light, framed);
         for c in &form.view.layout.controls {
             c.create(hwnd, framed)?;
+        }
+        if *method == Method::Password {
+            create_tf_button_pool(hwnd, framed)?;
         }
         if let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
             for label in &form.view.accounts {
@@ -297,10 +304,7 @@ impl Form {
             }
             SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
         }
-        form.view.resize(hwnd, GetDpiForWindow(hwnd).max(96), work, true)?;
-        if form.view.layout.is_blocked() {
-            form.apply_blocked_ui();
-        }
+        form.view.resize(hwnd, GetDpiForWindow(hwnd).max(dpi), anchor, true)?;
         Ok(form)
     }
 
@@ -340,6 +344,7 @@ impl Form {
                 PASTE => PASTE,
                 OPEN_WEB => OPEN_WEB,
                 CANCEL | CLOSE_BTN => CANCEL,
+                id if is_tf_button(id) => id,
                 _ => SUBMIT,
             }),
             VK_TAB => {
@@ -367,10 +372,10 @@ impl Form {
                 return Err(CLOSED);
             }
             if matches!(msg.message, WM_MOUSEMOVE | WM_MOUSELEAVE)
-                && matches!(
+                && (matches!(
                     GetDlgCtrlID(msg.hwnd),
                     SEND | CANCEL | PASTE | SUBMIT | OPEN_WEB | CLOSE_BTN
-                )
+                ) || is_tf_button(GetDlgCtrlID(msg.hwnd)))
             {
                 let hovered = &self.view.hovered;
                 if msg.message == WM_MOUSEMOVE && hovered.get() != msg.hwnd {
@@ -411,14 +416,10 @@ impl Form {
         recv: mpsc::Receiver<std::result::Result<SubmitOutcome, SubmitError>>,
     ) -> Result<Choice> {
         let method = methods.first().ok_or(FAILED)?;
-        let start = if self.view.layout.is_blocked() {
-            CANCEL
-        } else {
-            match method {
-                Method::Account(..) => LIST,
-                Method::Manual => SECRET,
-                _ => ACCOUNT,
-            }
+        let start = match method {
+            Method::Account(..) => LIST,
+            Method::Manual => SECRET,
+            _ => ACCOUNT,
         };
         let _guard = active::register(source_id, self.hwnd);
         let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
@@ -428,49 +429,25 @@ impl Form {
         self.view.focus.set(self.field(start));
         self.view.repaint_chrome(self.hwnd);
         self.view.redraw_children(self.hwnd);
-        let mut pending = None::<bool>;
+        let mut pending = None::<u8>;
         let mut cooldown = None::<Instant>;
+        let mut tf_cooldown = None::<(Instant, u64)>;
         let mut two_factor = TwoFactorState::default();
         let mut last_account = (String::new(), String::new());
         let mut last = None;
+        let mut last_tf = None;
         let mut closed = false;
         while active_fn() && IsWindow(Some(self.hwnd)).as_bool() {
-            if let Some(sms) = pending {
+            if let Some(kind) = pending {
                 match recv.try_recv() {
-                    Ok(Ok(SubmitOutcome::Done)) if !sms => return Ok(Choice::Done),
+                    Ok(Ok(SubmitOutcome::Done)) if kind == 0 => return Ok(Choice::Done),
                     Ok(_) if closed => return Err(CLOSED),
                     Ok(reply) => {
                         pending = None;
-                        match reply {
-                            Ok(SubmitOutcome::Done) => {
-                                self.busy(false, two_factor.is_active());
-                                cooldown = Some(Instant::now());
-                                self.status("验证码已发送，请输入收到的短信验证码。", 0);
-                                let _ = SetFocus(Some(self.field(SECRET)));
-                            }
-                            Ok(outcome @ SubmitOutcome::TwoFactorRequired { .. }) => {
-                                let (msg, is_retry) = match &outcome {
-                                    SubmitOutcome::TwoFactorRequired {
-                                        message,
-                                        is_retry_error,
-                                        ..
-                                    } => (message.clone(), *is_retry_error),
-                                    SubmitOutcome::Done => (String::new(), false),
-                                };
-                                two_factor.apply_outcome(&last_account.0, &last_account.1, &outcome);
-                                self.busy(false, two_factor.is_active());
-                                self.apply_two_factor_ui(true, &msg, is_retry);
-                            }
-                            Err(err) => {
-                                let reset = two_factor.apply_error(&err);
-                                self.busy(false, two_factor.is_active());
-                                if reset {
-                                    self.apply_two_factor_ui(false, &err.message, true);
-                                } else {
-                                    self.status(&err.message, if sms { ACCOUNT } else { SECRET });
-                                }
-                            }
-                        }
+                        self.handle_submit_reply(
+                            kind, reply, &mut two_factor, &last_account,
+                            &mut cooldown, &mut tf_cooldown, &mut last_tf,
+                        );
                     }
                     Err(mpsc::TryRecvError::Empty) => (),
                     _ => return Err(FAILED),
@@ -482,14 +459,12 @@ impl Form {
                 last = Some((seconds, clickable));
                 let sms = self.field(SEND);
                 let _ = EnableWindow(sms, clickable);
-                set(
-                    sms,
-                    &if seconds == 0 {
-                        "获取验证码".into()
-                    } else {
-                        format!("{seconds} 秒后重发")
-                    },
-                );
+                set(sms, &if seconds == 0 { "获取验证码".into() } else { format!("{seconds} 秒后重发") });
+            }
+            let tf_seconds = tf_cooldown.map_or(0, |(at, dur)| dur.saturating_sub(at.elapsed().as_secs()));
+            if *method == Method::Password && two_factor.is_active() && last_tf != Some((tf_seconds, pending.is_none())) {
+                last_tf = Some((tf_seconds, pending.is_none()));
+                self.sync_two_factor_cooldown(pending.is_some(), tf_seconds);
             }
             let action = self.action()?;
             if action == CANCEL {
@@ -513,6 +488,13 @@ impl Form {
                     SendMessageW(secret, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
                     SendMessageW(secret, WM_PASTE, None, None);
                     SendMessageW(secret, EM_EMPTYUNDOBUFFER, None, None);
+                } else if *method == Method::Password && is_tf_button(action) {
+                    if let Some(input) = self.two_factor_send_input(action, &two_factor, tf_seconds) {
+                        self.busy(true, true);
+                        self.status("正在发送验证码…", 0);
+                        pending = Some(2);
+                        send.try_send(input).map_err(|_| FAILED)?;
+                    }
                 } else if action == SUBMIT || (action == SEND && clickable && *method == Method::Sms) {
                     if start == LIST {
                         let idx = SendMessageW(self.field(LIST), LB_GETCURSEL, None, None).0 as usize;
@@ -526,7 +508,7 @@ impl Form {
                         self.clear();
                         self.busy(true, two_factor.is_active());
                         self.status(if input.send_sms { "正在发送验证码…" } else { "正在验证…" }, 0);
-                        pending = Some(input.send_sms);
+                        pending = Some(if input.send_sms { 1 } else { 0 });
                         send.try_send(input).map_err(|_| FAILED)?;
                     }
                 }

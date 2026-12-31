@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn dialog_text_stays_centered_inside_the_pill_at_mixed_dpi() {
-    for dpi in [96, 120, 144, 168, 192] {
+    for dpi in [72, 82, 86, 96, 106, 120, 144, 168, 192] {
         let scale = dpi as f32 / 96.;
         for inset in [0, (10. * scale).round() as i32] {
             let client = RECT {
@@ -100,19 +100,81 @@ fn playlist_edit_survives_theme_changes_and_submits_only_on_enter() -> Result<()
 
 #[test]
 fn search_field_stays_inside_capsule_across_mixed_dpi() {
-    for dpi in [96, 120, 144, 168, 192] {
+    for dpi in [72, 82, 86, 96, 106, 120, 144, 168, 192] {
         for inset in [0, (10. * dpi as f32 / 96.).round() as i32] {
             let scale = dpi as f32 / 96.;
             let width = (1280. * scale) as i32 + inset * 2;
             let [x, y, w, h] = search_geometry(width, dpi, inset);
-            let r = crate::wall::hub::search_input_rect(1280.);
+            let r = crate::wall::hub::search_input_rect((width - inset * 2) as f32 / scale);
             assert!(((x - inset) as f32 - r.left * scale).abs() <= 0.51);
-            assert!(((x + w - inset) as f32 - r.right * scale).abs() <= 1.01);
+            assert!(((x + w - inset) as f32 - r.right * scale).abs() <= 0.51);
             assert!(
                 (y - inset) as f32 >= r.top * scale && ((y + h - inset) as f32) <= r.bottom * scale
             );
         }
     }
+}
+
+#[test]
+fn search_dropdown_consumes_padding_selection_and_outside_clicks() -> Result<()> {
+    unsafe {
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!("Search"),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            1280,
+            820,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let mut host = Host::new(hwnd);
+        let mut m = Model::new();
+        m.page = model::Page::Wall;
+        m.shell.prefs.search_history = vec!["晴天".into()];
+        m.online.hot_words = vec!["动漫".into()];
+        let pill = crate::wall::hub::search_pill_rect(1280.);
+        let x = pill.left + 60.;
+        for outside in [true, false] {
+            host.field(Edit::Search, &m)?;
+            m.shell.edit = Some(Edit::Search);
+            let panel = m.layout_search_suggestions(pill).unwrap();
+            assert!(host.handle_search_click(x, panel.top + 2., &mut m));
+            assert!(host.field.is_some() && m.shell.query.is_empty());
+            if outside {
+                let edit = host.field.as_ref().unwrap().hwnd;
+                let mut msg = MSG {
+                    hwnd: edit,
+                    message: WM_KEYDOWN,
+                    wParam: WPARAM(VK_ESCAPE.0 as usize),
+                    ..Default::default()
+                };
+                assert!(host.editing(&msg, &mut m));
+                host.sync_field(&mut m);
+                assert!(m.layout_search_suggestions(pill).is_none());
+                msg.message = WM_LBUTTONDOWN;
+                assert!(!host.editing(&msg, &mut m));
+                assert!(m.layout_search_suggestions(pill).is_some());
+                m.register(crate::paint::rect(280., 92., 90., 26.), Action::Wall);
+                assert!(host.handle_search_click(300., 105., &mut m));
+                assert_eq!(m.page, model::Page::Wall);
+                assert!(m.shell.query.is_empty());
+            } else {
+                assert!(host.handle_search_click(x, panel.top + 17., &mut m));
+                assert_eq!(m.shell.query, "晴天");
+                assert_eq!(m.page, model::Page::Search);
+            }
+            assert!(host.field.is_none() && m.shell.edit.is_none());
+            assert!(!m.mosaic.suggest.visible());
+        }
+        drop(host);
+        DestroyWindow(hwnd)?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -249,6 +311,67 @@ fn shared_input_dialogs() -> Result<()> {
         DestroyWindow(hwnd)?;
         UnregisterClassW(name, Some(instance))?;
         CUSTOM.set(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn inline_comment_edit_uses_ime_and_preserves_draft_on_failed_send() -> Result<()> {
+    use windows::Win32::UI::Input::Ime::*;
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let name = w!("CodaOmni.InlineCommentTest");
+        let hwnd = window_loop::create_window(instance, name, Some(procedure), false)?;
+        let mut host = Host::new(hwnd);
+        let mut m = Model::fixture();
+        m.stage.set_open(true);
+        m.shell.panel = Some(Panel::Comments);
+        m.online.composer.writable = true;
+        let id = m.index();
+        let mut song = crate::online::Song::default();
+        song.id = "one".into();
+        song.source = "mock".into();
+        m.shell.current = Some((id, song));
+        let kind = Edit::Comment(id);
+        assert!(!kind.dialog());
+        m.register(crate::paint::rect(520., 610., 420., 40.), Action::Do(Cmd::Input(kind)));
+        m.register(crate::paint::rect(950., 611., 38., 38.), Action::Do(Cmd::PostComment(id)));
+        for dpi in [96, 144, 192] {
+            let bounds = search::active_geometry(kind, &m, RECT::default(), dpi, 0).unwrap();
+            assert_eq!(bounds, [536, 620, 388, 22].map(|v| v * dpi / 96));
+        }
+        host.field(kind, &m)?;
+        m.shell.edit = Some(kind);
+        let edit = host.field.as_ref().unwrap().hwnd;
+        assert_eq!(GetFocus(), edit);
+        let imc = ImmGetContext(edit);
+        assert!(!imc.is_invalid());
+        let _ = ImmReleaseContext(edit, imc);
+        for ch in "中文🎧".encode_utf16() {
+            SendMessageW(edit, WM_CHAR, Some(WPARAM(ch as usize)), None);
+        }
+        assert!(host.editing(&MSG {
+            hwnd: edit, message: WM_KEYDOWN, wParam: WPARAM(VK_RETURN.0 as usize), ..Default::default()
+        }, &mut m));
+        assert_eq!(m.online.composer.draft, "中文🎧");
+        assert_eq!(m.online.composer.error.take(), Some("评论服务暂不可用"));
+        assert!(host.field.is_none() && m.shell.edit.is_none());
+        host.field(kind, &m)?;
+        m.shell.edit = Some(kind);
+        let dpi = GetDpiForWindow(hwnd) as i32;
+        let x = 960 * dpi / 96;
+        let y = 625 * dpi / 96;
+        assert!(!host.editing(&MSG {
+            hwnd, message: WM_LBUTTONDOWN, lParam: LPARAM((x | (y << 16)) as isize), ..Default::default()
+        }, &mut m));
+        assert!(host.field.is_none());
+        m.down(960., 625.);
+        m.up(960., 625., false);
+        assert_eq!(m.online.composer.error, Some("评论服务暂不可用"));
+        assert_eq!(m.online.composer.draft, "中文🎧");
+        drop(host);
+        DestroyWindow(hwnd)?;
+        UnregisterClassW(name, Some(instance))?;
     }
     Ok(())
 }

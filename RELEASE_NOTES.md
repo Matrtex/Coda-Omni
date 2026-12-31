@@ -1,3 +1,69 @@
+## v0.1.22 (2026-12-31)
+
+### 简体中文
+
+- **全端通用 / 核心与 Bridge**
+  - 引入分段点播、跨片定位与队列下一首预热机制：在 `@coda-omni/core`、`bridge-rs` 与 Android 本地宿主间统一基于帧的片段时钟、时间线与分段错误契约，加固分段流归属隔离、EOF 校验、Seek 边界刷新、`native-queue-timeout` 有界重试与孤儿流数据回收。
+  - 新增通用评论发表与两步验证（2FA）契约：支持已认证插件原地发表歌曲评论，串行化音源会话并在入队前校验账号变更与会话吊销状态（冲突映射为 `409`）；支持平台无关的 2FA 渠道切换与验证码重发。
+  - 强化插件宿主与音质对齐：Rust Bridge 对通过 SHA-256 完整性与路径边界校验的原生扩展默认自动启用，加固插件下载重试与镜像回退；全端对齐音质名称、选中态与插件目录，修复喜欢列表分页与恢复时的重复计数。
+- **Windows 桌面端**
+  - 升级 V2 唱片内页（Record Index）界面：重构「设置」与「音乐平台」页面，支持已安装音源拖拽排优、停用组折叠与插件按需安装，并移除装饰性分区编号与冗余前缀留白。
+  - 新增 720p–4K 界面缩放与窗口自适配：支持自动或手动保存 75%–175% 界面缩放与输入坐标重排；优化窗口控制区悬停动效与主色协调，恢复专辑与歌单详情页左图右文经典排版。
+  - 升级海报级艺术字与桌面歌词混搭配色：歌手详情页内置 23 套智能海报艺术字与封面主色无缝融底引擎；透明桌面歌词支持深底/浅底双球跨卡自由混搭配色与跟随封面取色；播放大屏支持内联评论查看与原地发表，修复暂停态首次进入播放大屏未触发歌词加载、音质切换失败阶段上报、陈旧播放时长残留与分段流失败误回退，自动消隐更新横幅并修复悬浮提示裁切。
+- **Android 移动端（含 Wear OS）**
+  - 推出「唱片室」极简主页：保留音源筛选与右上角主音源用户头像，去除旧版冗余翻面/扇形菜单，将原有功能统一收口至「我的」与设置入口，同时支持切换编辑画廊与六格快选。
+  - 重构「我的」账号区与「我的音源 / 插件商店」：账号区落地主音源置顶的可中断弹簧叠卡，展开底部新增低存在感收起入口并保持视口焦点锚定；「音乐平台与账号」分离「我的音源」与「插件商店」，「我的音源」改为常驻展开并支持拖拽排优，同时通用修复平台小图标纯白方块渲染异常与「全部音源」聚合搜索按主音源/音源优先级稳定重排。
+  - 完善详情页、全屏歌词与播放内核：歌手详情页内置 23 套艺术字与封面主色融底，新增自建歌单全屏详情页（支持 1:1 自定义封面）与播放大屏内联发评；全屏歌词底栏升级 4 颗独立液态玻璃圆钮、消除音质/音频输出玻璃浮层底部黑角裁切并彻底剥离 `<00:21.975>` 等原始内联时间戳泄漏；加固 Media3 / MediaCodec 分段播放、播放中 Seek 旧输出静音隔离、连续 Range 续传校验与热切换会话隔离。
+  - Wear OS 手表端尚未正式上线与专项优化，仅随共享模块与版本参考构建。
+- **Linux 桌面端**
+  - 当前尚未进入专项优化阶段；本次修复 `coda_omni_linux` 缺少 `__main__.py` 启动入口的问题，补充 `.deb` 打包结构校验，并随版本同步构建。
+- **Web / 小程序**
+  - 当前尚未进入专项优化阶段；仅随版本同步构建与版本对齐。
+
+#### 下个版本规划与说明
+
+- **音源现状说明**：目前**网易云音乐**与**酷狗音乐**已稳定可用；**QQ 音乐**已支持歌单同步（开发者目前暂未持有 QQ 音乐 VIP 账号，尚未完成会员播放实测）；部分其他音源当前仍存在无法播放的情况。
+- **下版本重点方向**：下一版本将重点攻关**音乐播放核心逻辑稳定性**与**全音源真实可用性验证**（涵盖 QQ 音乐 VIP 及其他生态音源，确保每个音源都能真实稳定播放，而不只是停留在列表中），同时持续打磨双端 UI 交互细节。
+- **升级与反馈呼吁**：建议大家发现新版本后及时更新以获得最新修复与体验，使用中遇到任何播放或界面问题，欢迎随时提交 GitHub Issue 反馈。
+
+- **安装与升级**
+  - Windows x64 请运行 `Coda-Omni-0.1.22-Windows-x64-Full-Setup.exe`。v0.1.19 及以上也可确认应用内更新提示后覆盖升级。
+  - 手机和平板请用 `Coda-Omni-0.1.22-Android.apk`（沿用正式签名，可覆盖同签名旧版）；`Coda-Omni-0.1.22-WearOS.apk` 仅作为手表端参考构建包附带。
+  - Linux 参考包为 `Coda-Omni-0.1.22-Linux-amd64.deb`。下载后可用 `SHA256SUMS.txt` 核对文件摘要。
+
+### English
+
+- **Cross-platform / Core & Bridge**
+  - Introduced segmented on-demand streaming, cross-segment seeking, and next-track queue prefetch: unified frame-based fragment clock, timeline, and segment error contracts across `@coda-omni/core`, `bridge-rs`, and the Android local host, hardening stream ownership isolation, EOF verification, seek bound refresh, bounded retry on `native-queue-timeout`, and orphan data reclamation.
+  - Added generic comment posting and two-factor authentication (2FA) contracts: authenticated plugins can post comments inline with serialized source sessions and pre-dispatch revocation/account-change checks (`409` on conflict); added platform-agnostic 2FA channel switching and verification code resend.
+  - Hardened plugin hosts and audio quality alignment: Rust Bridge automatically enables native extensions that pass SHA-256 integrity and path-boundary verification, with stronger download retry/mirror fallback; aligned quality labels and selected states with plugin catalogs across clients and fixed duplicate favorite counts on restore/pagination.
+- **Windows Desktop**
+  - Upgraded to the V2 Record Index UI for Settings and Music Platforms, supporting drag-to-reorder source priority, collapsible disabled groups, on-demand plugin installation, and cleaner headings without decorative section numbers.
+  - Added automatic and saved 75%–175% interface scaling for 720p–4K displays with reflowed layout and input hit-testing; refined window control hover contours and restored the classic side-by-side album/playlist detail layout.
+  - Introduced 23 poster-grade artist wordmarks with cover-mood backdrop blending, paired dual-orb cross-card color mixing for transparent desktop lyrics (plus cover-following colors), and inline comment posting on the playback stage; fixed automatic lyric loading when entering the playback stage while paused, quality-switch failure stage reporting, stale pre-playback duration, segmented-failure fallback guards, auto-dismissing update banners, and tooltip clipping.
+- **Android Mobile & Wear OS**
+  - Introduced the minimalist Record Room home screen: retains the source filter and top-right primary-source user avatar while removing the legacy redundant flip/radial menu and consolidating those entries into the Me tab and Settings, alongside switchable editorial and quick-grid layouts.
+  - Redesigned the Me tab account section with a spring-physics stacked source deck (including a subtle bottom collapse control with viewport anchoring) and separated My Sources (always expanded, drag-to-reorder) from the Plugin Store; fixed solid-white square rendering for platform small icons and enforced primary-source and source-order priority ranking for aggregate search across all sources.
+  - Added 23 poster artist wordmarks with cover-mood blending, full-screen custom playlist detail pages (1:1 custom covers), inline comment posting, 4 staggered liquid-glass round controls in the full-screen lyrics footer, bottom black-corner clipping fixes on the quality and audio-output glass overlays, and stripping of raw inline `<00:21.975>` timestamps; hardened Media3/MediaCodec segmented playback, while-playing seek output quiescing, contiguous range resume verification, and hot-switch session isolation.
+  - Wear OS is not yet officially launched or optimized for watches; built only as a reference artifact alongside the shared module.
+- **Linux Desktop**
+  - Not yet in a dedicated optimization phase; fixed the missing `__main__.py` entry point for `coda_omni_linux`, added `.deb` packaging verification, and built alongside the release.
+- **Web / Miniapps**
+  - Not yet in a dedicated optimization phase; built and version-aligned alongside the release.
+
+#### Next Release Plan & Notes
+
+- **Current Audio Source Status**: **NetEase Cloud Music** and **Kugou Music** are currently stable and ready for daily use; **QQ Music** supports playlist synchronization (the developer does not currently hold a QQ Music VIP account, so VIP playback has not yet been live-tested); several other audio sources still cannot play tracks reliably.
+- **Focus for the Next Release**: The next release will focus on **core audio playback stability** and **real-world playability verification across all audio sources** (including QQ Music VIP and other ecosystem sources, ensuring every source plays reliably rather than merely appearing in lists), alongside continued UI/UX polish on Windows and Android.
+- **Upgrade & Feedback**: Please update promptly when a new release is available for the latest fixes and improvements. If you encounter any playback or UI issues, please open a GitHub Issue.
+
+- **Install and upgrade**
+  - Run `Coda-Omni-0.1.22-Windows-x64-Full-Setup.exe` on Windows x64. Version 0.1.19 and later also support confirmed in-app updates.
+  - Use `Coda-Omni-0.1.22-Android.apk` for phones and tablets (supports in-place upgrades from builds signed with the same release key); `Coda-Omni-0.1.22-WearOS.apk` is included only as a reference build artifact.
+  - The Linux reference package is `Coda-Omni-0.1.22-Linux-amd64.deb`. Check downloaded files against `SHA256SUMS.txt`.
+
+---
+
 ## v0.1.21 (2026-12-29)
 
 ### 简体中文

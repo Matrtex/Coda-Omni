@@ -65,6 +65,13 @@ pub(super) async fn probe_audio_stream_validity(
     let Some(url) = audio.get("url").and_then(|v| v.as_str()) else {
         return AudioProbeStatus::Unusable;
     };
+    if url.starts_with("/api/proxy/stream/") {
+        return if st.media_blobs.streams.owns(plugin_id, url) {
+            AudioProbeStatus::Valid
+        } else {
+            AudioProbeStatus::Unusable
+        };
+    }
     if let Some(valid) = st.media_blobs.check_blob_url(plugin_id, url) {
         return if valid {
             AudioProbeStatus::Valid

@@ -1,5 +1,5 @@
 // 平台能力与单曲动态音质解析、30 秒缓存、播放优先与切换失败保护。
-use super::{engine::Group, string, valid_id, Online, Playback, Result, Song};
+use super::{engine::Group, string, valid_id, Online, Playback, Song};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -88,10 +88,7 @@ pub(super) fn parse_options(parent: &Value, key: &str) -> Vec<QualityOption> {
     let mut seen = HashSet::new();
     let mut list = Vec::new();
     for item in items {
-        if !item.is_object() {
-            continue;
-        }
-        let id = string(&item["id"]);
+        let id = if item.is_string() { string(item) } else { string(&item["id"]) };
         if !valid_id(&id) || !seen.insert(id.clone()) {
             continue;
         }
@@ -126,7 +123,7 @@ pub(super) fn parse_catalog(root: &Value) -> QualityCatalog {
         // 动态项只有内部编号时仅补同源名称；静态 profile 中显式不可用且不可选的档位被省略时置灰保留。
         let levels = parse_options(profile, "qualities");
         for opt in options.iter_mut().filter(|q| q.label.eq_ignore_ascii_case(&q.id)) {
-            if let Some(level) = levels.iter().find(|l| l.id == opt.id) {
+            if let Some(level) = super::declared_quality(&levels, &opt.id) {
                 opt.label.clone_from(&level.label);
             }
         }
@@ -182,40 +179,7 @@ fn selectable_ids(options: &[QualityOption], supports_switch: bool) -> Vec<Strin
         .collect()
 }
 
-fn is_preview(root: &Value) -> bool {
-    root["status"] == "trial_only"
-        || root["audio"]["isTrial"] == true
-        || root["audio"]["isPreview"] == true
-        || root["isPreview"] == true
-}
-
-pub(super) fn ticket(root: &Value, port: u16, source: &str, quality: &str) -> Result<String> {
-    let audio = &root["audio"];
-    if root["sourceId"] != source
-        || !matches!(root["status"].as_str(), Some("playable" | "trial_only"))
-    {
-        return Err("该音乐源暂时无法播放");
-    }
-    let returned = string(&audio["quality"]);
-    if !quality.is_empty() && is_preview(root) {
-        return Err("所选档位仅返回试听，已保留当前播放");
-    }
-    if !quality.is_empty() && returned != quality.trim() {
-        return Err("当前曲目暂不支持所选音质");
-    }
-    let path = audio["proxiedUrl"].as_str().unwrap_or_default();
-    let code = path
-        .strip_prefix("/api/proxy/audio?ticket=")
-        .unwrap_or_default();
-    if code.len() != 32
-        || !code
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-    {
-        return Err("无效的本机播放票据");
-    }
-    Ok(format!("http://127.0.0.1:{port}{path}"))
-}
+use super::playback_ticket::{is_preview, ticket, Pending};
 
 impl Online {
     pub fn take_quality_error(&mut self) -> Option<String> { self.quality_state.take_error() }
@@ -235,6 +199,7 @@ impl Online {
         if !self.ready || self.loading_lyrics() || self.lyrics_settled_for(song) { return; }
         let key = song_key(song);
         if self.quality_state.lyrics_requested_key.as_deref() == Some(key.as_str()) { return; }
+        if self.plugins.is_empty() && self.starting_sources() { return; }
         if !self.plugins.iter().any(|p| p.id == song.source && p.enabled && !p.lx) {
             self.quality_state.lyrics_settled_key = Some(key);
             return;
@@ -248,6 +213,11 @@ impl Online {
         self.quality_state.lyrics_settled_key = Some(song_key(song));
     }
 
+    #[cfg(test)]
+    pub fn set_lyrics_for_test(&mut self, lrc: &str) {
+        self.lyrics = Some(lrc.into());
+    }
+
     pub fn starting_sources(&self) -> bool {
         self.is_starting() || (self.plugins.is_empty() && self.group_active(Group::Sources))
     }
@@ -258,7 +228,7 @@ impl Online {
     pub fn resolve_song(&mut self, song: Song, quality: &str, switching: bool) {
         if switching {
             self.cancel(Group::Playback);
-            self.playback = None;
+            self.discard_pending();
             self.quality_state.error = None;
         } else {
             self.cancel_playback();
@@ -290,7 +260,9 @@ impl Online {
         let payload = song.request();
         let lyrics_request = payload.clone();
         self.status = if switching { "正在切换音质…" } else { "" }.into();
+        let account = self.cache_source(&song.source);
         let submitted = self.submit(Group::Playback, move |task| {
+            coda_native::audio::Player::prime_output();
             let automatic = requested.is_empty();
             let root = match task.http.post_with_error_body(
                 "/api/playback/resolve",
@@ -327,6 +299,7 @@ impl Online {
                     return Ok(());
                 }
             };
+            let mut pending = Pending::new(&root, task.http.port);
             let url = match ticket(
                 &root,
                 task.http.port,
@@ -353,6 +326,10 @@ impl Online {
             let parsed_options = parse_options(&root, "availableQualities");
             let actual_quality = string(&root["audio"]["quality"]);
             let resolved_actual = string(&root["audio"]["actualQuality"]);
+            let quality_label = super::declared_quality(&parsed_options, &actual_quality)
+                .filter(|q| !q.label.eq_ignore_ascii_case(&actual_quality))
+                .map(|q| q.label.clone())
+                .unwrap_or_else(|| string(&root["audio"]["qualityLabel"]));
             let trial = is_preview(&root);
             let resolved_cover = [
                 &root["song"]["cover"],
@@ -369,19 +346,23 @@ impl Online {
             .unwrap_or_default();
             let key_for_audio = active_key.clone();
             task.deliver(move |o| {
-                if o.quality_state.song_key != key_for_audio {
+                if o.quality_state.song_key != key_for_audio || o.cache_source(&song.source) != account {
                     return;
                 }
                 let mut song = song;
                 if song.cover.is_empty() && !resolved_cover.is_empty() {
                     song.cover = resolved_cover;
                 }
+                o.discard_pending();
+                o.bind_cache_scope(&url, account);
+                pending.accept();
                 o.playback = Some(Playback {
                     song,
                     url,
                     lrc: o.lyrics.take().unwrap_or_default(),
                     quality: actual_quality,
                     actual_quality: resolved_actual,
+                    quality_label,
                     is_preview: trial,
                     lx,
                     switching,
@@ -442,6 +423,7 @@ impl Online {
             self.cancel(Group::Qualities);
         }
         self.current_quality_id.clone_from(&p.quality);
+        self.current_quality_label.clone_from(&p.quality_label);
         self.current_actual_quality_id.clone_from(&p.actual_quality);
         self.current_preview = p.is_preview;
         self.resolved = true;
@@ -549,16 +531,19 @@ impl Online {
     }
 
     pub fn cancel_playback(&mut self) {
+        self.prefetch(None);
+        self.warm_queue = None;
+        self.archive_scope = None;
         self.cancel(Group::Playback);
         self.cancel(Group::Lyrics);
         self.cancel(Group::Comments);
         self.cancel(Group::Qualities);
         self.playing_source.clear();
-        self.playback = None;
+        self.discard_pending();
         self.resolved = false;
         self.lyrics = None;
         self.comments.clear();
-        self.local_notes.clear();
+        self.reset_composer();
         self.comment_total = 0;
         self.comments_has_more = false;
         self.comments_loading_more = false;
@@ -568,6 +553,8 @@ impl Online {
         self.quality_options.clear();
         self.supports_quality_switch = false;
         self.current_quality_id.clear();
+        self.current_quality_label.clear();
+        self.pending_quality_label = None;
         self.current_actual_quality_id.clear();
         self.current_preview = false;
         self.quality_state.clear();
@@ -577,7 +564,7 @@ impl Online {
         self.playback.take()
     }
     pub fn take_lyrics(&mut self) -> Option<String> {
-        if self.resolved && self.playback.is_none() {
+        if self.playback.is_none() && (self.resolved || !self.group_active(Group::Playback)) {
             self.lyrics.take()
         } else {
             None

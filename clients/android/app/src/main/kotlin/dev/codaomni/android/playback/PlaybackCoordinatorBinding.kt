@@ -23,6 +23,46 @@ import dev.codaomni.shared.LyricParser
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 
+internal fun createCoordinatorPlayerListener(
+    coordinator: PlaybackCoordinator,
+    bridge: BridgeApiClient,
+    ctrl: Player,
+): Player.Listener = object : Player.Listener {
+    private var started = System.nanoTime()
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        coordinator.isPlaying = isPlaying
+        if (isPlaying) LocalDiagnostics.record(DiagnosticEvent.PLAYING, bridge.remoteBridgeOnline, started)
+    }
+
+    override fun onPlaybackStateChanged(state: Int) {
+        if (!coordinator.ownsOutput(ctrl)) return
+        if (state == Player.STATE_BUFFERING) started = System.nanoTime()
+        if (ctrl.duration > 0L) coordinator.durationMs = ctrl.duration
+        when (state) {
+            Player.STATE_READY -> coordinator.onOutputReady()
+            Player.STATE_ENDED -> {
+                coordinator.positionMs = ctrl.currentPosition.coerceAtLeast(0L)
+                coordinator.playNext(manual = false)
+            }
+        }
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        if (!coordinator.ownsOutput(ctrl)) return
+        val classified = classifyPlaybackError(error)
+        LocalDiagnostics.record(
+            event = classified.event,
+            bridge = bridge.remoteBridgeOnline,
+            started = started,
+            stage = classified.stage,
+            reason = classified.reason,
+            deltaFrames = classified.deltaFrames,
+        )
+        coordinator.failPlayback(classified.userMessage)
+    }
+}
+
 @Composable
 fun rememberPlaybackCoordinator(
     context: Context,
@@ -41,45 +81,19 @@ fun rememberPlaybackCoordinator(
         bridge.playbackGeneration.collect(coordinator::onContextChanged)
     }
 
+    LaunchedEffect(coordinator.currentSong, coordinator.isPlaying, coordinator.allQueueTracks, coordinator.loopMode) {
+        if (coordinator.isPlaying) coordinator.prefetchNext()
+    }
+
     DisposableEffect(coordinator.mediaController) {
         val ctrl = coordinator.mediaController
-        val listener = object : Player.Listener {
-            private var started = System.nanoTime()
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                coordinator.isPlaying = isPlaying
-                if (isPlaying) LocalDiagnostics.record(DiagnosticEvent.PLAYING, bridge.remoteBridgeOnline, started)
-            }
-
-            override fun onPlaybackStateChanged(state: Int) {
-                if (ctrl == null || !coordinator.ownsOutput(ctrl)) return
-                if (state == Player.STATE_BUFFERING) started = System.nanoTime()
-                when (state) {
-                    Player.STATE_READY -> coordinator.onOutputReady()
-                    Player.STATE_ENDED -> coordinator.playNext(manual = false)
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                if (ctrl == null || !coordinator.ownsOutput(ctrl)) return
-                val event = when (error.errorCode) {
-                    in 2000..2999 -> DiagnosticEvent.NETWORK_ERROR
-                    in 3000..3999 -> DiagnosticEvent.FORMAT_ERROR
-                    in 4000..4999 -> DiagnosticEvent.DECODER_ERROR
-                    else -> DiagnosticEvent.PLAYBACK_ERROR
-                }
-                LocalDiagnostics.record(event, bridge.remoteBridgeOnline, started)
-                coordinator.failPlayback(when (error.errorCode) {
-                    in 2000..2999 -> "音频加载失败，请检查网络或播放权限"
-                    in 3000..4999 -> "音频格式或解码失败"
-                    else -> "音频输出失败"
-                })
-            }
+        val listener = ctrl?.let { createCoordinatorPlayerListener(coordinator, bridge, it) }
+        if (ctrl != null && listener != null) {
+            ctrl.addListener(listener)
+            ctrl.playerError?.let(listener::onPlayerError)
+            if (ctrl.playbackState == Player.STATE_READY) listener.onPlaybackStateChanged(Player.STATE_READY)
         }
-        ctrl?.addListener(listener)
-        ctrl?.playerError?.let(listener::onPlayerError)
-        if (ctrl?.playbackState == Player.STATE_READY) listener.onPlaybackStateChanged(Player.STATE_READY)
-        onDispose { ctrl?.removeListener(listener) }
+        onDispose { if (ctrl != null && listener != null) ctrl.removeListener(listener) }
     }
 
     DisposableEffect(coordinator) {

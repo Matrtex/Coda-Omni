@@ -32,6 +32,7 @@ internal class QuickJsPluginHost(
     val plugin: InstalledLocalPlugin,
     private var storage: DirectStorage,
     private val inlineCode: String? = null,
+    internal var native: PluginNativeBridge = PluginNativeBridge(plugin, storage),
 ) {
     private val mutex = Mutex()
     val sessionMutex = Mutex()
@@ -39,10 +40,11 @@ internal class QuickJsPluginHost(
     @Volatile var sessionRestored = false
     @Volatile var invalidated = false
         private set
-
     @Volatile var qrKey = ""
 
     suspend fun attachStorage(target: DirectStorage) = mutex.withLock {
+        native.close()
+        native = PluginNativeBridge(plugin, target)
         storage = target
         saveCookies()
         saveKv()
@@ -51,12 +53,15 @@ internal class QuickJsPluginHost(
 
     fun invalidate() {
         invalidated = true
-        mediaRequest?.cancel()
+        cancelPlayback()
     }
-
+    fun cancelPlayback() {
+        mediaRequest?.cancel()
+        mediaStore.closeStreams()
+    }
     fun checkCurrent() = check(!invalidated) { "音源已停用或会话已变更" }
-
     // QuickJS 在自己的协程中执行宿主回调，不能依赖回调继承调用方的 Job。
+    @Volatile private var warming = false
     @Volatile private var mediaRequest: Job? = null
     @Volatile private var qjs: QuickJs? = null
     private val sources = linkedMapOf<String, RegisteredSourceMeta>()
@@ -76,10 +81,8 @@ internal class QuickJsPluginHost(
     init {
         loadPersistedState()
     }
-
     val registeredSources: List<RegisteredSourceMeta>
         get() = sources.values.toList()
-
     fun hasCapability(sourceId: String, cap: String): Boolean =
         sources[sourceId]?.capabilities?.contains(cap) == true
 
@@ -128,12 +131,14 @@ internal class QuickJsPluginHost(
         }
     }
 
-    suspend fun invoke(sourceId: String, capability: String, method: String, args: JSONArray = JSONArray()): Any? {
+    suspend fun invoke(sourceId: String, capability: String, method: String, args: JSONArray = JSONArray(), started: (() -> Unit)? = null): Any? {
         currentCoroutineContext().ensureActive()
         ensureBooted()
         return mutex.withLock {
+            checkCurrent()
             val caller = currentCoroutineContext()
             caller.ensureActive()
+            started?.invoke()
             val runtime = qjs ?: throw IllegalStateException("插件沙盒未就绪")
             val expr = "globalThis.__codaInvoke(${JSONObject.quote(sourceId)}, ${JSONObject.quote(capability)}, ${JSONObject.quote(method)}, ${JSONObject.quote(args.toString())})"
             val signal = if (isMediaRead(capability, method)) Job(caller[Job]) else null
@@ -141,10 +146,15 @@ internal class QuickJsPluginHost(
                 // 保持沙盒独占直到旧 Promise 处理完取消，登录和写操作不随媒体任务中断。
                 withContext(NonCancellable + Dispatchers.IO) {
                     caller.ensureActive()
+                    warming = capability == "playback.audio@1" && method == "prefetchTrack"
                     mediaRequest = signal
                     evalAsyncJson(runtime, expr, "${plugin.id}_invoke.js")
                 }
             } finally {
+                warming = false
+                if (capability == "playback.audio@1" && method in setOf("getAudioSource", "resolve")) {
+                    withContext(NonCancellable) { native.discardUnpublished() }
+                }
                 mediaRequest = null
                 signal?.complete()
                 caller.ensureActive()
@@ -157,17 +167,6 @@ internal class QuickJsPluginHost(
             if (ok === JSONObject.NULL) null else ok
         }
     }
-
-    private fun isMediaRead(capability: String, method: String): Boolean = when (capability) {
-        "search@1" -> true
-        "recommendations@1", "recommend@1", "explore@1" -> method in setOf("getRecommendations", "getHome", "getRecommend", "getHotKeywords")
-        "lyrics@1" -> method == "getLyrics"
-        "search@1" -> method == "searchSongs" || method == "search"
-        "playback.audio@1" -> method == "getTrackQualities" || method == "getAudioSource" || method == "resolve"
-        "coda.comments@1", "comments@1" -> method == "getComments" || method == "getSongComments"
-        else -> false
-    }
-
     suspend fun inspectAuth(sourceId: String): JSONObject {
         ensureBooted()
         return mutex.withLock {
@@ -202,6 +201,7 @@ internal class QuickJsPluginHost(
     suspend fun close() = mutex.withLock {
         invalidate()
         mediaStore.close()
+        native.close()
         runCatching { qjs?.close() }
         qjs = null
     }
@@ -311,6 +311,10 @@ internal class QuickJsPluginHost(
         try {
             signal?.ensureActive()
             val p = if (payloadStr.isBlank()) JSONObject() else JSONObject(payloadStr)
+            if (warming && (op.startsWith("native_") || op == "media_stream_publish")) {
+                if (op == "native_is_available") return@withContext """{"ok":false}"""
+                throw PluginNativeException("unsupported_op", "预热不能占用播放原生进程")
+            }
             val res: Any = when (op) {
                 "sleep" -> {
                     val ms = p.optLong("ms", 0L).coerceIn(0L, 30_000L)
@@ -327,8 +331,9 @@ internal class QuickJsPluginHost(
                     signal?.ensureActive()
                     true
                 }
+                "media_stream_publish" -> mediaStore.publish(this@QuickJsPluginHost, p)
                 "coda_fetch" -> performPluginFetch(p, signal)
-                else -> PluginNativeBridge.handleAsyncOp(plugin, op, p)
+                else -> native.dispatch(op, p, signal)
                     ?: throw IllegalArgumentException("未知宿主异步操作: $op")
             }
             JSONObject().put("ok", res).toString()
