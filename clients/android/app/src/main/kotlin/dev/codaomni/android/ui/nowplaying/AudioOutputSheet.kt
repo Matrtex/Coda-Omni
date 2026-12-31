@@ -110,6 +110,7 @@ internal fun AudioOutputPickerDropdown(
         modifier = modifier,
         enter = expandVertically(
             expandFrom = Alignment.Bottom,
+            clip = false,
             animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
         ) + scaleIn(
             initialScale = 0.92f,
@@ -118,6 +119,7 @@ internal fun AudioOutputPickerDropdown(
         ) + fadeIn(tween(150)),
         exit = shrinkVertically(
             shrinkTowards = Alignment.Bottom,
+            clip = false,
             animationSpec = tween(150),
         ) + fadeOut(tween(130)),
     ) {
@@ -125,13 +127,14 @@ internal fun AudioOutputPickerDropdown(
             modifier = Modifier
                 .padding(horizontal = 28.dp)
                 .widthIn(min = 232.dp, max = 268.dp)
-                .verticalScroll(rememberScrollState())
                 .iosLiquidGlass(
                     cornerRadius = 20.dp,
                     tintAlpha = 0.90f,
                     elevation = 22.dp,
                     isLight = panel.isLight,
                 )
+                .clip(IosSquircleShape(20.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

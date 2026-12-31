@@ -430,6 +430,7 @@ internal fun QualityPickerDropdown(
         modifier = modifier,
         enter = expandVertically(
             expandFrom = Alignment.Bottom,
+            clip = false,
             animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
         ) + scaleIn(
             initialScale = 0.90f,
@@ -438,6 +439,7 @@ internal fun QualityPickerDropdown(
         ) + fadeIn(tween(150)),
         exit = shrinkVertically(
             shrinkTowards = Alignment.Bottom,
+            clip = false,
             animationSpec = tween(140),
         ) + fadeOut(tween(120)),
     ) {
@@ -445,17 +447,6 @@ internal fun QualityPickerDropdown(
             modifier = Modifier
                 .width(248.dp)
                 .heightIn(max = 320.dp)
-                .drawWithContent {
-                    drawSoftCapsuleAmbientShadow(
-                        left = 0f,
-                        top = 0f,
-                        width = size.width,
-                        height = size.height,
-                        cornerRadius = 22.dp.toPx(),
-                        isLight = false,
-                    )
-                    drawContent()
-                }
                 .iosLiquidGlass(
                     cornerRadius = 22.dp,
                     tintAlpha = LiquidGlassOpticalParams.unifiedRequestedTint(isLight = false),
@@ -463,6 +454,7 @@ internal fun QualityPickerDropdown(
                     isLight = false,
                     blurRadius = LiquidGlassOpticalParams.unifiedBlurRadiusDp(isLight = false),
                 )
+                .clip(IosSquircleShape(22.dp))
                 .padding(horizontal = 8.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
