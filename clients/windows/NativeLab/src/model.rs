@@ -312,6 +312,7 @@ impl Model {
                 if self.stage.open {
                     self.request_qualities();
                     self.prefetch_stage_comment_count();
+                    self.ensure_stage_lyrics();
                 }
             }
             Action::Grab => {

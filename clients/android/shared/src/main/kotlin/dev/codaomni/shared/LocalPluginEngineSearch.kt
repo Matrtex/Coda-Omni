@@ -41,6 +41,7 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
         it.enabled && (sourceId.isBlank() || sourceId.equals("aggregate", true) || it.sourceId.equals(sourceId, true))
     }
     val order = targets.mapIndexed { i, rec -> rec.sourceId.lowercase() to i }.toMap()
+    val primary = targets.firstOrNull()?.sourceId
     val mergeLock = Mutex()
     var snapshot = SearchBundleResult()
     val jobs = targets.map { rec ->
@@ -85,7 +86,7 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
             if (bundle.songs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty()) return@async
             mergeLock.withLock {
                 currentCoroutineContext().ensureActive()
-                snapshot = (snapshot + bundle).ranked(kw, sourceId, order)
+                snapshot = (snapshot + bundle).ranked(kw, sourceId, order, primary)
                 onPartial(snapshot)
             }
         }

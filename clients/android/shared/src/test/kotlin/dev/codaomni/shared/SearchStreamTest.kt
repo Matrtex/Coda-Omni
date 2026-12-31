@@ -104,4 +104,25 @@ class SearchStreamTest {
         assertNull(parse("""{"failed":true,"tracks":[]}"""))
         assertEquals(RecommendBundleModel(), parse("""{"tracks":[]}"""))
     }
+
+    @Test
+    fun slowPrimarySourceReranksAheadOfFastLowPrioritySourceAcrossAllShelves() {
+        val lowFast = SearchBundleResult(
+            songs = listOf(SongModel("low-1", "zeta", "蓝专", "陶喆", "David Tao")),
+            artists = listOf(ArtistItemModel("low-a", "zeta", name = "陶喆")),
+            albums = listOf(AlbumItemModel("low-al", "zeta", "David Tao", artistName = "陶喆")),
+        )
+        val primarySlow = SearchBundleResult(
+            songs = listOf(SongModel("pri-1", "alpha", "蓝专", "陶喆", "David Tao")),
+            artists = listOf(ArtistItemModel("pri-a", "alpha", name = "陶喆")),
+            albums = listOf(AlbumItemModel("pri-al", "alpha", "David Tao", artistName = "陶喆")),
+        )
+        val order = mapOf("alpha" to 0, "beta" to 1, "zeta" to 2)
+        val firstBatch = lowFast.ranked("陶喆", "aggregate", order, primary = "alpha")
+        assertEquals(listOf("zeta"), firstBatch.songs.map { it.sourceId })
+        val merged = (firstBatch + primarySlow).ranked("陶喆", "aggregate", order, primary = "alpha")
+        assertEquals(listOf("alpha", "zeta"), merged.songs.map { it.sourceId })
+        assertEquals(listOf("alpha", "zeta"), merged.artists.map { it.sourceId })
+        assertEquals(listOf("alpha", "zeta"), merged.albums.map { it.sourceId })
+    }
 }

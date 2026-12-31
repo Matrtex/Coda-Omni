@@ -517,12 +517,14 @@ impl Model {
             dirty = true;
         }
         if let Some(lrc) = self.online.take_lyrics() {
-            if self
+            let idx = self.index();
+            let active_online = self
                 .shell
                 .current
                 .as_ref()
-                .is_some_and(|(id, _)| *id == self.index())
-            {
+                .is_some_and(|(id, _)| *id == idx)
+                || self.shell.streams.contains_key(&idx);
+            if active_online {
                 self.media.apply_lyrics(&lrc);
                 dirty = true;
             }

@@ -199,6 +199,7 @@ impl Online {
         if !self.ready || self.loading_lyrics() || self.lyrics_settled_for(song) { return; }
         let key = song_key(song);
         if self.quality_state.lyrics_requested_key.as_deref() == Some(key.as_str()) { return; }
+        if self.plugins.is_empty() && self.starting_sources() { return; }
         if !self.plugins.iter().any(|p| p.id == song.source && p.enabled && !p.lx) {
             self.quality_state.lyrics_settled_key = Some(key);
             return;
@@ -210,6 +211,11 @@ impl Online {
     #[cfg(test)]
     pub fn mark_lyrics_settled_for_test(&mut self, song: &Song) {
         self.quality_state.lyrics_settled_key = Some(song_key(song));
+    }
+
+    #[cfg(test)]
+    pub fn set_lyrics_for_test(&mut self, lrc: &str) {
+        self.lyrics = Some(lrc.into());
     }
 
     pub fn starting_sources(&self) -> bool {
@@ -558,7 +564,7 @@ impl Online {
         self.playback.take()
     }
     pub fn take_lyrics(&mut self) -> Option<String> {
-        if self.resolved && self.playback.is_none() {
+        if self.playback.is_none() && (self.resolved || !self.group_active(Group::Playback)) {
             self.lyrics.take()
         } else {
             None
