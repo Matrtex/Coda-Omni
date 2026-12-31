@@ -11,7 +11,7 @@
   - 新增 720p–4K 界面缩放与窗口自适配：支持自动或手动保存 75%–175% 界面缩放与输入坐标重排；优化窗口控制区悬停动效与主色协调，恢复专辑与歌单详情页左图右文经典排版。
   - 升级海报级艺术字与桌面歌词混搭配色：歌手详情页内置 23 套智能海报艺术字与封面主色无缝融底引擎；透明桌面歌词支持深底/浅底双球跨卡自由混搭配色与跟随封面取色；播放大屏支持内联评论查看与原地发表，修复暂停态首次进入播放大屏未触发歌词加载、音质切换失败阶段上报、陈旧播放时长残留与分段流失败误回退，自动消隐更新横幅并修复悬浮提示裁切。
 - **Android 移动端（含 Wear OS）**
-  - 推出「G 唱片室」主页与 3D 唱片背面目录：默认首页支持点击目录 3D 翻出唱片 B 面实心五图标快捷菜单，支持切换编辑画廊与六格快选，消除 3D 翻转阴影裁切与末端抖动。
+  - 推出「唱片室」极简主页：保留音源筛选与右上角主音源用户头像，去除旧版冗余翻面/扇形菜单，将原有功能统一收口至「我的」与设置入口，同时支持切换编辑画廊与六格快选。
   - 重构「我的」账号区与「我的音源 / 插件商店」：账号区落地主音源置顶的可中断弹簧叠卡，展开底部新增低存在感收起入口并保持视口焦点锚定；「音乐平台与账号」分离「我的音源」与「插件商店」，「我的音源」改为常驻展开并支持拖拽排优，同时通用修复平台小图标纯白方块渲染异常与「全部音源」聚合搜索按主音源/音源优先级稳定重排。
   - 完善详情页、全屏歌词与播放内核：歌手详情页内置 23 套艺术字与封面主色融底，新增自建歌单全屏详情页（支持 1:1 自定义封面）与播放大屏内联发评；全屏歌词底栏升级 4 颗独立液态玻璃圆钮、消除音质/音频输出玻璃浮层底部黑角裁切并彻底剥离 `<00:21.975>` 等原始内联时间戳泄漏；加固 Media3 / MediaCodec 分段播放、播放中 Seek 旧输出静音隔离、连续 Range 续传校验与热切换会话隔离。
   - Wear OS 随共享模块与版本更新构建，无独立界面改动。
@@ -40,11 +40,11 @@
 - **Windows Desktop**
   - Upgraded to the V2 Record Index UI for Settings and Music Platforms, supporting drag-to-reorder source priority, collapsible disabled groups, on-demand plugin installation, and cleaner headings without decorative section numbers.
   - Added automatic and saved 75%–175% interface scaling for 720p–4K displays with reflowed layout and input hit-testing; refined window control hover contours and restored the classic side-by-side album/playlist detail layout.
-  - Introduced 23 poster-grade artist wordmarks with cover-mood backdrop blending, paired dual-orb cross-card color mixing for transparent desktop lyrics (plus cover-following colors), and inline comment posting on the playback stage; fixed quality-switch failure stage reporting, stale pre-playback duration, segmented-failure fallback guards, auto-dismissing update banners, and tooltip clipping.
+  - Introduced 23 poster-grade artist wordmarks with cover-mood backdrop blending, paired dual-orb cross-card color mixing for transparent desktop lyrics (plus cover-following colors), and inline comment posting on the playback stage; fixed automatic lyric loading when entering the playback stage while paused, quality-switch failure stage reporting, stale pre-playback duration, segmented-failure fallback guards, auto-dismissing update banners, and tooltip clipping.
 - **Android Mobile & Wear OS**
-  - Introduced the G Record Room home screen with a 3D flippable vinyl B-side 5-icon menu alongside switchable editorial and quick-grid layouts, eliminating 3D flip shadow clipping and end twitch.
-  - Redesigned the Me tab account section with a spring-physics stacked source deck (including a subtle bottom collapse control with viewport anchoring) and separated My Sources (always expanded, drag-to-reorder) from the Plugin Store; fixed solid-white square rendering for platform small icons.
-  - Added 23 poster artist wordmarks with cover-mood blending, full-screen custom playlist detail pages (1:1 custom covers), inline comment posting, 4 staggered liquid-glass round controls in the full-screen lyrics footer, and stripping of raw inline `<00:21.975>` timestamps; hardened Media3/MediaCodec segmented playback, while-playing seek output quiescing, contiguous range resume verification, and hot-switch session isolation.
+  - Introduced the minimalist Record Room home screen: retains the source filter and top-right primary-source user avatar while removing the legacy redundant flip/radial menu and consolidating those entries into the Me tab and Settings, alongside switchable editorial and quick-grid layouts.
+  - Redesigned the Me tab account section with a spring-physics stacked source deck (including a subtle bottom collapse control with viewport anchoring) and separated My Sources (always expanded, drag-to-reorder) from the Plugin Store; fixed solid-white square rendering for platform small icons and enforced primary-source and source-order priority ranking for aggregate search across all sources.
+  - Added 23 poster artist wordmarks with cover-mood blending, full-screen custom playlist detail pages (1:1 custom covers), inline comment posting, 4 staggered liquid-glass round controls in the full-screen lyrics footer, bottom black-corner clipping fixes on the quality and audio-output glass overlays, and stripping of raw inline `<00:21.975>` timestamps; hardened Media3/MediaCodec segmented playback, while-playing seek output quiescing, contiguous range resume verification, and hot-switch session isolation.
   - Wear OS ships with the updated shared module and no separate UI changes.
 - **Linux Desktop**
   - Not yet in a dedicated optimization phase; fixed the missing `__main__.py` entry point for `coda_omni_linux`, added `.deb` packaging verification, and built alongside the release.
