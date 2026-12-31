@@ -27,11 +27,6 @@
     <img src="docs/images/screenshots/android/home-light.png" width="23%" alt="Android v0.1.22 G 唱片室主页，黑胶唱片封套与新到唱片列表">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/bside-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/bside-light.png">
-    <img src="docs/images/screenshots/android/bside-light.png" width="23%" alt="Android v0.1.22 3D 唱片背面目录，哑光 5 图标快捷菜单">
-  </picture>
-  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/artist-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/artist-light.png">
     <img src="docs/images/screenshots/android/artist-light.png" width="23%" alt="Android v0.1.22 歌手海报艺术字详情页与歌曲排行">
@@ -41,8 +36,13 @@
     <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/nowplaying-light.png">
     <img src="docs/images/screenshots/android/nowplaying-light.png" width="23%" alt="Android v0.1.22 液态玻璃播放大屏与流光银盐背景">
   </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png">
+    <img src="docs/images/screenshots/android/lyrics-light.png" width="23%" alt="Android v0.1.22 全屏景深同步歌词与底栏 4 枚液态玻璃圆钮">
+  </picture>
   <br>
-  <sub>Windows 与 Android v0.1.22 原生客户端实拍（随系统自动切换深浅主题）<br>演示账号昵称均为隔离示例数据，在线内容需另装音源插件</sub>
+  <sub>Windows 与 Android v0.1.22 原生客户端实拍（随系统自动切换深浅主题）<br>演示账号昵称均已脱敏为「Omni音友」，在线内容需另装音源插件</sub>
 </p>
 
 ## v0.1.22 亮点
@@ -107,32 +107,32 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png">
-    <img src="docs/images/screenshots/android/lyrics-light.png" width="19%" alt="Android 液态玻璃同步歌词大屏">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/album-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/album-light.png">
+    <img src="docs/images/screenshots/android/album-light.png" width="19%" alt="Android 专辑详情页，封面主色无缝融底与曲目列表">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-light.png">
-    <img src="docs/images/screenshots/android/profile-light.png" width="19%" alt="Android 新版「我的」页面，展示账号身份、资产快捷卡与歌单分组">
+    <img src="docs/images/screenshots/android/profile-light.png" width="19%" alt="Android 新版「我的」页面，主音源置顶弹簧叠卡与歌单分组">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/playlist-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/playlist-light.png">
-    <img src="docs/images/screenshots/android/playlist-light.png" width="19%" alt="Android 自建歌单全屏详情页，1:1 自定义封面与主色氛围背景">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-expanded-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-expanded-light.png">
+    <img src="docs/images/screenshots/android/profile-expanded-light.png" width="19%" alt="Android 「我的」账号管理叠卡展开态与底部收起控制">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/sources-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/sources-light.png">
+    <img src="docs/images/screenshots/android/sources-light.png" width="19%" alt="Android V2 音乐平台与账号「我的音源」常驻展开与插件商店切换">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/settings-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/settings-light.png">
     <img src="docs/images/screenshots/android/settings-light.png" width="19%" alt="Android V2 唱片内页设置，包含外观、音频缓存刻度与系统更新">
   </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/sources-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/sources-light.png">
-    <img src="docs/images/screenshots/android/sources-light.png" width="19%" alt="Android V2 音乐平台与插件商店，支持拖拽排优与独立商店切换">
-  </picture>
   <br>
-  <sub>同步歌词 · 新版「我的」 · 自建歌单全屏页 · V2 设置 · 音源管理与插件商店</sub>
+  <sub>专辑主色融底 · 新版「我的」叠卡 · 账号叠卡展开态 · 「我的音源」常驻展开 · V2 设置</sub>
 </p>
 
 ## 支持平台
